@@ -1,0 +1,602 @@
+// Structural type-tree queries, carrier path projection, and alias edge collection.
+
+use super::*;
+
+pub(super) fn find_type(
+    types: &[StructuralTypeDeclaration],
+    id: StructuralTypeId,
+) -> Option<&StructuralTypeDeclaration> {
+    if let Some(index) = usize::try_from(id.get() - 1).ok()
+        && let Some(ty) = types.get(index)
+        && ty.id == id
+    {
+        return Some(ty);
+    }
+    types
+        .binary_search_by_key(&id, |ty| ty.id)
+        .ok()
+        .map(|position| &types[position])
+}
+
+pub(super) fn is_reference_type(types: &[StructuralTypeDeclaration], id: StructuralTypeId) -> bool {
+    find_type(types, id).is_some_and(|ty| matches!(ty.shape, StructuralTypeShape::Reference { .. }))
+}
+
+/// Precomputes once per module whether each structural type (indexed by
+/// `id.get() - 1` when dense) or any transitively nested field/case/element
+/// declaration carries a non-empty `requires` clause.
+pub(crate) fn compute_type_tree_has_requires(types: &[StructuralTypeDeclaration]) -> Vec<bool> {
+    let dense = types
+        .iter()
+        .enumerate()
+        .all(|(index, declaration)| declaration.id.get() == index as u64 + 1);
+    if !dense {
+        return Vec::new();
+    }
+    let count = types.len();
+    let mut visit_state = vec![0u8; count];
+    let mut has_requires = vec![false; count];
+    enum Step {
+        Visit(usize),
+        Finish(usize, Vec<usize>),
+    }
+    for root in 0..count {
+        if visit_state[root] == 2 {
+            continue;
+        }
+        let mut pending = vec![Step::Visit(root)];
+        while let Some(step) = pending.pop() {
+            match step {
+                Step::Visit(slot) => {
+                    match visit_state[slot] {
+                        2 => continue,
+                        1 => {
+                            has_requires[slot] = true;
+                            visit_state[slot] = 2;
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    let declaration = &types[slot];
+                    if !declaration.requires.is_empty() {
+                        has_requires[slot] = true;
+                        visit_state[slot] = 2;
+                        continue;
+                    }
+                    let mut children = Vec::new();
+                    match &declaration.shape {
+                        StructuralTypeShape::Record { fields, .. } => {
+                            for field in fields {
+                                if !field.relevance.is_erased()
+                                    && let StructuralFieldType::Structural(nested) =
+                                        field.field_type
+                                {
+                                    let child_slot = (nested.get() - 1) as usize;
+                                    if child_slot < count {
+                                        children.push(child_slot);
+                                    }
+                                }
+                            }
+                        }
+                        StructuralTypeShape::Sum { cases }
+                        | StructuralTypeShape::Mixed { cases, .. }
+                        | StructuralTypeShape::TargetSum { cases, .. } => {
+                            if let StructuralTypeShape::Mixed { fields, .. }
+                            | StructuralTypeShape::TargetSum { fields, .. } = &declaration.shape
+                            {
+                                for field in fields {
+                                    if !field.relevance.is_erased()
+                                        && let StructuralFieldType::Structural(nested) =
+                                            field.field_type
+                                    {
+                                        let child_slot = (nested.get() - 1) as usize;
+                                        if child_slot < count {
+                                            children.push(child_slot);
+                                        }
+                                    }
+                                }
+                            }
+                            for case in cases {
+                                for field in &case.fields {
+                                    if !field.relevance.is_erased()
+                                        && let StructuralFieldType::Structural(nested) =
+                                            field.field_type
+                                    {
+                                        let child_slot = (nested.get() - 1) as usize;
+                                        if child_slot < count {
+                                            children.push(child_slot);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        StructuralTypeShape::FixedArray { element, .. }
+                        | StructuralTypeShape::ElementView { element, .. } => {
+                            let child_slot = (element.get() - 1) as usize;
+                            if child_slot < count {
+                                children.push(child_slot);
+                            }
+                        }
+                        _ => {}
+                    }
+                    if children.is_empty() {
+                        visit_state[slot] = 2;
+                    } else {
+                        visit_state[slot] = 1;
+                        pending.push(Step::Finish(slot, children.clone()));
+                        pending.extend(children.into_iter().rev().map(Step::Visit));
+                    }
+                }
+                Step::Finish(slot, children) => {
+                    if visit_state[slot] == 2 {
+                        continue;
+                    }
+                    has_requires[slot] = children.into_iter().any(|child| has_requires[child]);
+                    visit_state[slot] = 2;
+                }
+            }
+        }
+    }
+    has_requires
+}
+
+pub(super) fn collect_roots_with_possible_defaults(
+    machine: &TerminalMachine,
+    types: &[StructuralTypeDeclaration],
+    type_tree_has_requires: &[bool],
+) -> Vec<bool> {
+    let place_count = machine
+        .structural_places
+        .iter()
+        .map(|place| place.id.get() as usize)
+        .max()
+        .unwrap_or(0);
+    if type_tree_has_requires.len() != types.len() {
+        return vec![true; place_count];
+    }
+    let mut may_default = vec![false; place_count];
+    let mut mark_place = |place: PlaceId, structural_type: StructuralTypeId, has_quals: bool| {
+        let slot = (place.get() - 1) as usize;
+        if slot >= may_default.len() {
+            may_default.resize(slot + 1, false);
+        }
+        if has_quals {
+            may_default[slot] = true;
+            return;
+        }
+        let type_slot = (structural_type.get() - 1) as usize;
+        if type_tree_has_requires.get(type_slot) != Some(&false) {
+            may_default[slot] = true;
+        }
+    };
+    for parameter in &machine.structural_parameters {
+        mark_place(
+            parameter.place,
+            parameter.structural_type,
+            !parameter.qualifications.is_empty() || !parameter.projected_qualifications.is_empty(),
+        );
+    }
+    for block in &machine.blocks {
+        for parameter in &block.structural_parameters {
+            mark_place(
+                parameter.place,
+                parameter.structural_type,
+                !parameter.qualifications.is_empty()
+                    || !parameter.projected_qualifications.is_empty(),
+            );
+        }
+        for operation in &block.operations {
+            if let Some(result) = operation.result.structural() {
+                mark_place(
+                    result.place,
+                    result.structural_type,
+                    !result.qualifications.is_empty()
+                        || !result.projected_qualifications.is_empty(),
+                );
+            }
+        }
+    }
+    if let Some(result) = machine.result.structural() {
+        mark_place(
+            result.place,
+            result.structural_type,
+            !result.qualifications.is_empty() || !result.projected_qualifications.is_empty(),
+        );
+    }
+    may_default
+}
+
+pub(super) fn segment_path_to_structural_carrier_into(
+    types: &[StructuralTypeDeclaration],
+    root_type: StructuralTypeId,
+    segments: &[Segment],
+    path: &mut Vec<StructuralPathSegment>,
+) -> Option<StructuralTypeId> {
+    path.clear();
+    let mut current = root_type;
+    let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
+    for &segment in segments {
+        match segment {
+            Segment::Field(field_id) => {
+                let fields = match case_fields.take() {
+                    Some(fields) => fields,
+                    None => match &find_type(types, current)?.shape {
+                        StructuralTypeShape::Record { fields, .. } => fields.as_slice(),
+                        _ => return None,
+                    },
+                };
+                let field = fields.iter().find(|candidate| {
+                    candidate.id == field_id && !candidate.relevance.is_erased()
+                })?;
+                path.push(StructuralPathSegment::Field(field.identity));
+                match field.field_type {
+                    StructuralFieldType::Structural(nested) => current = nested,
+                    _ => return None,
+                }
+            }
+            Segment::Case(case_id) => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let StructuralTypeShape::Sum { cases } = &find_type(types, current)?.shape else {
+                    return None;
+                };
+                let case = cases.iter().find(|candidate| candidate.id == case_id)?;
+                path.push(StructuralPathSegment::Case(case_id));
+                case_fields = Some(&case.fields);
+            }
+            Segment::FixedIndex(index) => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let element = match find_type(types, current)?.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                path.push(StructuralPathSegment::FixedIndex(index));
+                current = element;
+            }
+            Segment::RuntimeIndex { .. } | Segment::AnyElement => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let element = match find_type(types, current)?.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                path.push(StructuralPathSegment::AllElements);
+                current = element;
+            }
+            Segment::Referent
+            | Segment::Extent
+            | Segment::RepresentationView { .. }
+            | Segment::FixedRange { .. }
+            | Segment::UnknownContents => return None,
+        }
+    }
+    if case_fields.is_some() {
+        return None;
+    }
+    Some(current)
+}
+
+pub(super) fn segment_path_to_structural_carrier(
+    types: &[StructuralTypeDeclaration],
+    root_type: StructuralTypeId,
+    segments: &[Segment],
+) -> Option<(Vec<StructuralPathSegment>, StructuralTypeId)> {
+    let mut path = Vec::with_capacity(segments.len());
+    let mut current = root_type;
+    let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
+    for &segment in segments {
+        match segment {
+            Segment::Field(field_id) => {
+                let fields = match case_fields.take() {
+                    Some(fields) => fields,
+                    None => match &find_type(types, current)?.shape {
+                        StructuralTypeShape::Record { fields, .. } => fields.as_slice(),
+                        _ => return None,
+                    },
+                };
+                let field = fields.iter().find(|candidate| {
+                    candidate.id == field_id && !candidate.relevance.is_erased()
+                })?;
+                path.push(StructuralPathSegment::Field(field.identity));
+                match field.field_type {
+                    StructuralFieldType::Structural(nested) => current = nested,
+                    _ => return None,
+                }
+            }
+            Segment::Case(case_id) => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let StructuralTypeShape::Sum { cases } = &find_type(types, current)?.shape else {
+                    return None;
+                };
+                let case = cases.iter().find(|candidate| candidate.id == case_id)?;
+                path.push(StructuralPathSegment::Case(case_id));
+                case_fields = Some(&case.fields);
+            }
+            Segment::FixedIndex(index) => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let element = match find_type(types, current)?.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                path.push(StructuralPathSegment::FixedIndex(index));
+                current = element;
+            }
+            Segment::RuntimeIndex { .. } | Segment::AnyElement => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let element = match find_type(types, current)?.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                path.push(StructuralPathSegment::AllElements);
+                current = element;
+            }
+            Segment::Referent
+            | Segment::Extent
+            | Segment::RepresentationView { .. }
+            | Segment::FixedRange { .. }
+            | Segment::UnknownContents => return None,
+        }
+    }
+    if case_fields.is_some() {
+        return None;
+    }
+    Some((path, current))
+}
+
+pub(crate) fn structural_path_to_segments(
+    types: &[StructuralTypeDeclaration],
+    root_type: StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Option<Vec<Segment>> {
+    let mut segments = Vec::with_capacity(path.len());
+    let mut current = Some(root_type);
+    let mut case_fields: Option<&[terminal_psi::StructuralFieldDeclaration]> = None;
+    for step in path {
+        match step {
+            StructuralPathSegment::Field(identity) => {
+                let fields = match case_fields.take() {
+                    Some(fields) => fields,
+                    None => match &find_type(types, current?)?.shape {
+                        StructuralTypeShape::Record { fields, .. } => fields.as_slice(),
+                        _ => return None,
+                    },
+                };
+                let field = fields.iter().find(|candidate| {
+                    candidate.identity == *identity && !candidate.relevance.is_erased()
+                })?;
+                segments.push(Segment::Field(field.id));
+                current = match field.field_type {
+                    StructuralFieldType::Structural(nested) => Some(nested),
+                    _ => None,
+                };
+            }
+            StructuralPathSegment::Case(case_id) => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let StructuralTypeShape::Sum { cases } = &find_type(types, current?)?.shape else {
+                    return None;
+                };
+                let case = cases.iter().find(|candidate| candidate.id == *case_id)?;
+                segments.push(Segment::Case(*case_id));
+                case_fields = Some(&case.fields);
+            }
+            StructuralPathSegment::FixedIndex(index) => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let element = match find_type(types, current?)?.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                segments.push(Segment::FixedIndex(*index));
+                current = Some(element);
+            }
+            StructuralPathSegment::RuntimeIndex { index, .. } => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let element = match find_type(types, current?)?.shape {
+                    StructuralTypeShape::FixedArray { element, .. }
+                    | StructuralTypeShape::ElementView { element, .. } => element,
+                    _ => return None,
+                };
+                segments.push(Segment::RuntimeIndex { selector: *index });
+                current = Some(element);
+            }
+            StructuralPathSegment::Referent => {
+                if case_fields.is_some() {
+                    return None;
+                }
+                let StructuralTypeShape::Reference { referent, .. } =
+                    find_type(types, current?)?.shape
+                else {
+                    return None;
+                };
+                segments.push(Segment::Referent);
+                current = Some(referent);
+            }
+            StructuralPathSegment::AllElements
+            | StructuralPathSegment::FixedRange { .. }
+            | StructuralPathSegment::RepresentationView { .. } => return None,
+        }
+    }
+    Some(segments)
+}
+
+pub(super) fn collect_alias_edges(
+    machine: &TerminalMachine,
+    types: &[StructuralTypeDeclaration],
+    root_type_of: impl Fn(PlaceId) -> Option<StructuralTypeId>,
+) -> AliasEdgeTable {
+    let mut raw_edges: Vec<(usize, AliasEdge)> = Vec::new();
+    let mut max_slot = 0usize;
+    let mut push_edge = |place: PlaceId, edge: AliasEdge| {
+        let slot = (place.get() - 1) as usize;
+        if slot > max_slot {
+            max_slot = slot;
+        }
+        raw_edges.push((slot, edge));
+    };
+    for operation in machine.operations() {
+        let Some(result) = operation.result.structural() else {
+            continue;
+        };
+        match &operation.kind {
+            OperationKind::EstablishReference {
+                source,
+                storage: None,
+            }
+            | OperationKind::EstablishAccessReference { source, .. } => {
+                if let Some(root_ty) = root_type_of(source.place)
+                    && let Some(target_prefix) =
+                        structural_path_to_segments(types, root_ty, &source.path)
+                {
+                    push_edge(
+                        result.place,
+                        AliasEdge {
+                            strip_referent: true,
+                            target_root: source.place,
+                            target_prefix,
+                        },
+                    );
+                }
+            }
+            OperationKind::UpgradeMutability { source }
+                if is_reference_type(types, result.structural_type) =>
+            {
+                if let Some(root_ty) = root_type_of(source.place)
+                    && let Some(target_prefix) =
+                        structural_path_to_segments(types, root_ty, &source.path)
+                {
+                    push_edge(
+                        result.place,
+                        AliasEdge {
+                            strip_referent: false,
+                            target_root: source.place,
+                            target_prefix,
+                        },
+                    );
+                }
+            }
+            OperationKind::MoveStructuralValue { source }
+                if is_reference_type(types, result.structural_type) =>
+            {
+                if let Some(root_ty) = root_type_of(source.place)
+                    && let Some(target_prefix) =
+                        structural_path_to_segments(types, root_ty, &source.path)
+                {
+                    push_edge(
+                        result.place,
+                        AliasEdge {
+                            strip_referent: false,
+                            target_root: source.place,
+                            target_prefix,
+                        },
+                    );
+                }
+            }
+            OperationKind::MoveStructuralField {
+                source,
+                path,
+                field,
+            } if is_reference_type(types, result.structural_type) => {
+                if let Some(root_ty) = root_type_of(*source)
+                    && let Some(mut target_prefix) =
+                        structural_path_to_segments(types, root_ty, path)
+                {
+                    if let Some(field) = *field {
+                        target_prefix.push(Segment::Field(field));
+                    }
+                    push_edge(
+                        result.place,
+                        AliasEdge {
+                            strip_referent: false,
+                            target_root: *source,
+                            target_prefix,
+                        },
+                    );
+                }
+            }
+            _ => {}
+        }
+    }
+    for block in &machine.blocks {
+        for ((_, destination), arguments) in block
+            .terminator
+            .successor_edges()
+            .into_iter()
+            .zip(block.terminator.successor_block_arguments())
+        {
+            let Some(target) = machine
+                .blocks
+                .get((destination.get() - 1) as usize)
+                .filter(|candidate| candidate.id == destination)
+            else {
+                continue;
+            };
+            for (argument, formal) in arguments.iter().zip(&target.structural_parameters) {
+                if formal.access == StructuralAccess::Owned
+                    && !is_reference_type(types, formal.structural_type)
+                {
+                    continue;
+                }
+                let Some(root_ty) = root_type_of(argument.place) else {
+                    continue;
+                };
+                let Some(target_prefix) =
+                    structural_path_to_segments(types, root_ty, &argument.path)
+                else {
+                    continue;
+                };
+                if argument.place == formal.place && target_prefix.is_empty() {
+                    continue;
+                }
+                push_edge(
+                    formal.place,
+                    AliasEdge {
+                        strip_referent: false,
+                        target_root: argument.place,
+                        target_prefix,
+                    },
+                );
+            }
+        }
+    }
+    if raw_edges.is_empty() {
+        return AliasEdgeTable::default();
+    }
+    if raw_edges.len() > 1 && !raw_edges.is_sorted_by_key(|(slot, _)| *slot) {
+        raw_edges.sort_by_key(|(slot, _)| *slot);
+    }
+    let slot_count = max_slot + 1;
+    let mut edge_offsets = vec![0usize; slot_count + 1];
+    for &(slot, _) in &raw_edges {
+        edge_offsets[slot + 1] += 1;
+    }
+    let mut running_total = 0usize;
+    for offset in edge_offsets.iter_mut().skip(1) {
+        running_total += *offset;
+        *offset = running_total;
+    }
+    let edges = raw_edges.into_iter().map(|(_, edge)| edge).collect();
+    AliasEdgeTable {
+        edge_offsets,
+        edges,
+    }
+}

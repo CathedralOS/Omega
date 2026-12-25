@@ -450,6 +450,28 @@ machine push_preds_to_stack(
 // itself. Fails closed (`true` = treat block as on a cycle) if the DFS stack
 // overflows, the step budget runs out, a predecessor index is out of range, or
 // the CSR slice bounds are malformed.
+machine push_node_preds_step(
+    nxt: u64,
+    rem_len: u64,
+    pred_offsets: @[u32],
+    pred_nodes: @[u32],
+    seen: @mutable [bool8],
+    stack: @mutable [u32]
+) -> PredPushResult
+    requires pred_offsets.length > 0u64
+    requires nxt < seen.length
+    requires nxt < pred_offsets.length - 1u64
+    requires rem_len <= stack.length
+    ensures result.len <= stack.length {
+    seen[nxt] = true;
+    let ps: u64 = pred_offsets[nxt] as u64;
+    let pe: u64 = pred_offsets[nxt + 1u64] as u64;
+    match ps <= pe && pe <= pred_nodes.length {
+        false -> PredPushResult { len: rem_len, overflow: true },
+        true -> push_preds_to_stack(ps, pe, pred_nodes, stack, rem_len)
+    }
+}
+
 machine rev_dfs_cycle(
     target: u64,
     count: u64,
@@ -482,18 +504,10 @@ machine rev_dfs_cycle(
                                     match seen[nxt] {
                                         true -> rev_dfs_cycle(target, count, budget - 1u64, rem_len, pred_offsets, pred_nodes, seen, stack),
                                         false -> {
-                                            seen[nxt] = true;
-                                            let ps: u64 = pred_offsets[nxt] as u64;
-                                            let pe: u64 = pred_offsets[nxt + 1u64] as u64;
-                                            match ps <= pe && pe <= pred_nodes.length {
-                                                false -> true,
-                                                true -> {
-                                                    let pushed: PredPushResult = push_preds_to_stack(ps, pe, pred_nodes, stack, rem_len);
-                                                    match pushed.overflow {
-                                                        true -> true,
-                                                        false -> rev_dfs_cycle(target, count, budget - 1u64, pushed.len, pred_offsets, pred_nodes, seen, stack)
-                                                    }
-                                                }
+                                            let pushed: PredPushResult = push_node_preds_step(nxt, rem_len, pred_offsets, pred_nodes, seen, stack);
+                                            match pushed.overflow {
+                                                true -> true,
+                                                false -> rev_dfs_cycle(target, count, budget - 1u64, pushed.len, pred_offsets, pred_nodes, seen, stack)
                                             }
                                         }
                                     }

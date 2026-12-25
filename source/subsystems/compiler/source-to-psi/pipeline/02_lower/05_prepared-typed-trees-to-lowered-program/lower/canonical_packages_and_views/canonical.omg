@@ -317,6 +317,36 @@ machine mergesort_clauses_rounds(
 
 // Unbounded slice-backed associated clause canonicalizer lifting the 8-item
 // ceiling of `associated_clauses` via O(N) sorted fast path + O(N log N)
+machine sort_and_dedup_clauses(
+    input: @[AssociatedClause],
+    out: @mutable [AssociatedClause],
+    scratch: @mutable [AssociatedClause],
+    len: u64,
+    repeated_mode: u64
+) -> ClausesSliceResult
+    requires len >= 2u64
+    requires len <= input.length
+    requires len <= out.length {
+    copy_clauses_range(input, out, 0u64, len);
+    let already_sorted: bool8 = clauses_sorted_loop(@out[..], len, 1u64);
+    match !already_sorted && (len > scratch.length) {
+        true -> ClausesSliceResult { status: 8u64, len: 0u64, did_sort: false },
+        false -> {
+            match already_sorted {
+                true -> {},
+                false -> mergesort_clauses_rounds(out, scratch, len, 1u64, false)
+            };
+            match (repeated_mode == 1u64) && has_adjacent_dup(@out[..], len, 0u64) {
+                true -> ClausesSliceResult { status: 2u64, len: 0u64, did_sort: !already_sorted },
+                false -> {
+                    let final_len: u64 = dedup_sorted_loop(out, len, 1u64, 1u64);
+                    ClausesSliceResult { status: 0u64, len: final_len, did_sort: !already_sorted }
+                }
+            }
+        }
+    }
+}
+
 // bottom-up stable mergesort. Fails closed with `status = 8` on undersized
 // `out` or `scratch`.
 public machine associated_clauses_into(
@@ -344,26 +374,7 @@ public machine associated_clauses_into(
                         false ->
                             match check_encodable_loop(input, len, 0u64) {
                                 false -> ClausesSliceResult { status: 1u64, len: 0u64, did_sort: false },
-                                true -> {
-                                    copy_clauses_range(input, out, 0u64, len);
-                                    let already_sorted: bool8 = clauses_sorted_loop(@out[..], len, 1u64);
-                                    match !already_sorted && (len > scratch.length) {
-                                        true -> ClausesSliceResult { status: 8u64, len: 0u64, did_sort: false },
-                                        false -> {
-                                            match already_sorted {
-                                                true -> {},
-                                                false -> mergesort_clauses_rounds(out, scratch, len, 1u64, false)
-                                            };
-                                            match (repeated_mode == 1u64) && has_adjacent_dup(@out[..], len, 0u64) {
-                                                true -> ClausesSliceResult { status: 2u64, len: 0u64, did_sort: !already_sorted },
-                                                false -> {
-                                                    let final_len: u64 = dedup_sorted_loop(out, len, 1u64, 1u64);
-                                                    ClausesSliceResult { status: 0u64, len: final_len, did_sort: !already_sorted }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                true -> sort_and_dedup_clauses(input, out, scratch, len, repeated_mode)
                             }
                     }
             }

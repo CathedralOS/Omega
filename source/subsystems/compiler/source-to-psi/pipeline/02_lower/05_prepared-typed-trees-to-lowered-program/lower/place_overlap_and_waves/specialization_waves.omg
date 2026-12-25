@@ -321,34 +321,44 @@ public machine insert_template_commitment(
                                     TemplateInsertOutcome { kind: TEMPLATE_INSERT_APPENDED_TAIL, new_count: count + 1u64 }
                                 }
                             },
-                        false -> {
-                            let pos: u64 = lower_bound(@entries[..], 0u64, count, arena_index, generation);
-                            match pos < count {
-                                true -> {
-                                    let existing: TemplateCommitmentEntry = entries[pos];
-                                    match template_key_equal(existing.arena_index, existing.generation, arena_index, generation) {
-                                        true -> {
-                                            entries[pos] = entry;
-                                            TemplateInsertOutcome { kind: TEMPLATE_INSERT_BINARY_UPDATED, new_count: count }
-                                        },
-                                        false ->
-                                            match count >= entries.length {
-                                                true -> TemplateInsertOutcome { kind: TEMPLATE_INSERT_CAPACITY_FULL, new_count: count },
-                                                false -> {
-                                                    shift_right(entries, count, pos);
-                                                    entries[pos] = entry;
-                                                    TemplateInsertOutcome {
-                                                        kind: TEMPLATE_INSERT_BINARY_INSERTED,
-                                                        new_count: count + 1u64
-                                                    }
-                                                }
-                                            }
-                                    }
-                                },
-                                false -> TemplateInsertOutcome { kind: TEMPLATE_INSERT_CAPACITY_FULL, new_count: count }
+                        false -> insert_template_binary(entries, count, arena_index, generation, entry)
+                    }
+            }
+        }
+    }
+
+    machine insert_template_binary(
+        entries: @mutable [TemplateCommitmentEntry],
+        count: u64,
+        arena_index: u32,
+        generation: u32,
+        entry: TemplateCommitmentEntry
+    ) -> TemplateInsertOutcome
+        requires count <= entries.length
+        ensures result.new_count <= entries.length {
+        let pos: u64 = lower_bound(@entries[..], 0u64, count, arena_index, generation);
+        match pos < count {
+            false -> TemplateInsertOutcome { kind: TEMPLATE_INSERT_CAPACITY_FULL, new_count: count },
+            true -> {
+                let existing: TemplateCommitmentEntry = entries[pos];
+                match template_key_equal(existing.arena_index, existing.generation, arena_index, generation) {
+                    true -> {
+                        entries[pos] = entry;
+                        TemplateInsertOutcome { kind: TEMPLATE_INSERT_BINARY_UPDATED, new_count: count }
+                    },
+                    false ->
+                        match count >= entries.length {
+                            true -> TemplateInsertOutcome { kind: TEMPLATE_INSERT_CAPACITY_FULL, new_count: count },
+                            false -> {
+                                shift_right(entries, count, pos);
+                                entries[pos] = entry;
+                                TemplateInsertOutcome {
+                                    kind: TEMPLATE_INSERT_BINARY_INSERTED,
+                                    new_count: count + 1u64
+                                }
                             }
                         }
-                    }
+                }
             }
         }
     }

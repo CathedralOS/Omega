@@ -113,6 +113,74 @@ machine pop_scc_members(
     }
 }
 
+machine tarjan_visit_neighbor(
+    v: u64,
+    w: u64,
+    edge_offsets: @[u32],
+    index_of: @mutable [u32],
+    lowlink: @mutable [u32],
+    on_stack: @mutable [bool8],
+    tarjan_stack: @mutable [u32],
+    call_node: @mutable [u32],
+    call_pos: @mutable [u32],
+    st: TarjanState
+) -> TarjanState
+    requires v < lowlink.length
+    requires w < index_of.length
+    requires w < lowlink.length
+    requires w < on_stack.length
+    requires w < edge_offsets.length
+    requires st.tarjan_len <= tarjan_stack.length
+    requires st.call_len <= call_node.length
+    requires st.call_len <= call_pos.length
+    ensures result.tarjan_len <= tarjan_stack.length
+    ensures result.call_len <= call_node.length
+    ensures result.call_len <= call_pos.length {
+    match index_of[w] == 4294967295u32 {
+        true -> {
+            let ni: u32 = st.next_index;
+            index_of[w] = ni;
+            lowlink[w] = ni;
+            on_stack[w] = true;
+            let next_ni: u32 = match ni < 4294967294u32 {
+                true -> ni + 1u32,
+                false -> ni
+            };
+            let next_tlen: u64 = match st.tarjan_len < tarjan_stack.length && w <= 4294967295u64 {
+                true -> {
+                    tarjan_stack[st.tarjan_len] = w as u32;
+                    st.tarjan_len + 1u64
+                },
+                false -> st.tarjan_len
+            };
+            let next_clen: u64 = match st.call_len < call_node.length && st.call_len < call_pos.length && w <= 4294967295u64 {
+                true -> {
+                    call_node[st.call_len] = w as u32;
+                    call_pos[st.call_len] = edge_offsets[w];
+                    st.call_len + 1u64
+                },
+                false -> st.call_len
+            };
+            TarjanState {
+                next_index: next_ni,
+                tarjan_len: next_tlen,
+                call_len: next_clen,
+                scc_count: st.scc_count
+            }
+        },
+        false -> {
+            let _: u64 = match on_stack[w] && index_of[w] < lowlink[v] {
+                true -> {
+                    lowlink[v] = index_of[w];
+                    1u64
+                },
+                false -> 0u64
+            };
+            st
+        }
+    }
+}
+
 machine tarjan_dfs_loop(
     budget: u64,
     count: u64,
@@ -193,76 +261,34 @@ machine tarjan_dfs_loop(
                                         call_pos,
                                         st
                                     ),
-                                true ->
-                                    match index_of[w] == 4294967295u32 {
-                                        true -> {
-                                            let ni: u32 = st.next_index;
-                                            index_of[w] = ni;
-                                            lowlink[w] = ni;
-                                            on_stack[w] = true;
-                                            let next_ni: u32 = match ni < 4294967294u32 {
-                                                true -> ni + 1u32,
-                                                false -> ni
-                                            };
-                                            let next_tlen: u64 = match st.tarjan_len < tarjan_stack.length && w <= 4294967295u64 {
-                                                true -> {
-                                                    tarjan_stack[st.tarjan_len] = w as u32;
-                                                    st.tarjan_len + 1u64
-                                                },
-                                                false -> st.tarjan_len
-                                            };
-                                            let next_clen: u64 = match st.call_len < call_node.length && st.call_len < call_pos.length && w <= 4294967295u64 {
-                                                true -> {
-                                                    call_node[st.call_len] = w as u32;
-                                                    call_pos[st.call_len] = edge_offsets[w];
-                                                    st.call_len + 1u64
-                                                },
-                                                false -> st.call_len
-                                            };
-                                            tarjan_dfs_loop(
-                                                budget - 1u64,
-                                                count,
-                                                edge_offsets,
-                                                edge_targets,
-                                                index_of,
-                                                lowlink,
-                                                on_stack,
-                                                scc_of,
-                                                tarjan_stack,
-                                                call_node,
-                                                call_pos,
-                                                TarjanState {
-                                                    next_index: next_ni,
-                                                    tarjan_len: next_tlen,
-                                                    call_len: next_clen,
-                                                    scc_count: st.scc_count
-                                                }
-                                            )
-                                        },
-                                        false -> {
-                                            let _: u64 = match on_stack[w] && index_of[w] < lowlink[v] {
-                                                true -> {
-                                                    lowlink[v] = index_of[w];
-                                                    1u64
-                                                },
-                                                false -> 0u64
-                                            };
-                                            tarjan_dfs_loop(
-                                                budget - 1u64,
-                                                count,
-                                                edge_offsets,
-                                                edge_targets,
-                                                index_of,
-                                                lowlink,
-                                                on_stack,
-                                                scc_of,
-                                                tarjan_stack,
-                                                call_node,
-                                                call_pos,
-                                                st
-                                            )
-                                        }
-                                    }
+                                true -> {
+                                    let next_st: TarjanState = tarjan_visit_neighbor(
+                                        v,
+                                        w,
+                                        edge_offsets,
+                                        index_of,
+                                        lowlink,
+                                        on_stack,
+                                        tarjan_stack,
+                                        call_node,
+                                        call_pos,
+                                        st
+                                    );
+                                    tarjan_dfs_loop(
+                                        budget - 1u64,
+                                        count,
+                                        edge_offsets,
+                                        edge_targets,
+                                        index_of,
+                                        lowlink,
+                                        on_stack,
+                                        scc_of,
+                                        tarjan_stack,
+                                        call_node,
+                                        call_pos,
+                                        next_st
+                                    )
+                                }
                             }
                         },
                         false -> {
