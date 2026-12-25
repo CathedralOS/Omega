@@ -506,15 +506,17 @@ pub(crate) fn normalize_baseline_addressing(
                 let ranges = proved_value_ranges
                     .filter(|_| !changed && !if_converted)
                     .and_then(crate::aegraph::EntryRanges::selected);
-                if !if_convert::if_convert_diamonds_with_evidence_and_scratch(
+                if !if_convert::if_convert_diamonds_in(
                     function,
                     environment,
                     &keys,
                     gpr64_class,
-                    ranges,
-                    // The baseline addressing path carries no publication facts.
-                    None,
-                    &mut if_convert_scratch,
+                    if_convert::IfConvertOptions {
+                        ranges,
+                        // The baseline addressing path carries no publication facts.
+                        publication: None,
+                        scratch: Some(&mut if_convert_scratch),
+                    },
                 ) {
                     break;
                 }

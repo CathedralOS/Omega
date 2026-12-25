@@ -32,7 +32,7 @@ use machine_code::{
     FunctionAppliedFrameEpilogue, FunctionFragment, FunctionFragmentBranchEvidence,
     FunctionFragmentControlProvenance, FunctionFragmentInstructionSpan, FunctionTargetFrameLayout,
 };
-use scheduler::{MAX_SCHED_REGION, schedule_region_into_with_scratch};
+use scheduler::{MAX_SCHED_REGION, ScheduleRegionOptions, schedule_region_into};
 use selected_instructions::SelectedBlockId;
 use target::Architecture;
 use x86::decode::decode_x86_64;
@@ -1313,10 +1313,13 @@ fn optimize_region(
                 active_len -= 1;
             }
             if active_len >= 3
-                && schedule_region_into_with_scratch(
+                && schedule_region_into(
                     &decoded[..active_len],
                     &mut order,
-                    sched_scratch,
+                    ScheduleRegionOptions {
+                        scratch: Some(sched_scratch),
+                        ..ScheduleRegionOptions::default()
+                    },
                 )
             {
                 sched_changed = true;

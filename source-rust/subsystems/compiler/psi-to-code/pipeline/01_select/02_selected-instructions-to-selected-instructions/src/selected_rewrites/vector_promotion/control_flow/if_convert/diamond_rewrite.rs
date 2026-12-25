@@ -4,7 +4,7 @@ use super::super::literal_speculation::LiteralSpeculationSite;
 use super::arm_lowering_and_branch_extract::*;
 use super::*;
 
-pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_evidence_and_scratch(
+pub(super) fn if_convert_diamonds_core(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
     keys: &SelectedConstraintKeys,

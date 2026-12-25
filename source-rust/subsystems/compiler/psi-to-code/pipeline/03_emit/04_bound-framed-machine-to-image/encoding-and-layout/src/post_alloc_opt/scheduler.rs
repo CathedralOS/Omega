@@ -27,52 +27,42 @@ impl Default for SchedulerScratch {
     }
 }
 
+/// Optional microarchitecture model and reusable scratch workspace for
+/// [`schedule_region_into`].
+pub(crate) struct ScheduleRegionOptions<'a> {
+    pub(crate) model: &'a MicroarchModel,
+    pub(crate) scratch: Option<&'a mut SchedulerScratch>,
+}
+
+impl Default for ScheduleRegionOptions<'static> {
+    fn default() -> Self {
+        Self {
+            model: &MicroarchModel::X86_64_ZEN4,
+            scratch: None,
+        }
+    }
+}
+
 /// Schedule a straight-line pure region of up to `MAX_SCHED_REGION` decoded
 /// instructions into caller-provided stack storage with zero heap allocations.
 ///
 /// Returns `true` when reordering reduces or hides stalls (writing a
 /// permutation of `0..insns.len()` into `order_out[..insns.len()]`), or
 /// `false` when the schedule equals the original order.
-#[cfg(test)]
 pub(crate) fn schedule_region_into(
     insns: &[DecodedInsn],
     order_out: &mut [usize; MAX_SCHED_REGION],
+    options: ScheduleRegionOptions<'_>,
 ) -> bool {
-    let mut scratch = SchedulerScratch::default();
-    schedule_region_into_with_scratch(insns, order_out, &mut scratch)
-}
-
-pub(crate) fn schedule_region_into_with_scratch(
-    insns: &[DecodedInsn],
-    order_out: &mut [usize; MAX_SCHED_REGION],
-    scratch: &mut SchedulerScratch,
-) -> bool {
-    schedule_region_into_with_model_and_scratch(
-        insns,
-        &MicroarchModel::X86_64_ZEN4,
-        order_out,
-        scratch,
-    )
-}
-
-/// Schedule a straight-line pure region of up to `MAX_SCHED_REGION` decoded
-/// instructions using execution-port vectors from `model`.
-#[cfg(test)]
-pub(crate) fn schedule_region_into_with_model(
-    insns: &[DecodedInsn],
-    model: &MicroarchModel,
-    order_out: &mut [usize; MAX_SCHED_REGION],
-) -> bool {
-    let mut scratch = SchedulerScratch::default();
-    schedule_region_into_with_model_and_scratch(insns, model, order_out, &mut scratch)
-}
-
-fn schedule_region_into_with_model_and_scratch(
-    insns: &[DecodedInsn],
-    model: &MicroarchModel,
-    order_out: &mut [usize; MAX_SCHED_REGION],
-    scratch: &mut SchedulerScratch,
-) -> bool {
+    let model = options.model;
+    let mut local_scratch;
+    let scratch = match options.scratch {
+        Some(scratch) => scratch,
+        None => {
+            local_scratch = SchedulerScratch::default();
+            &mut local_scratch
+        }
+    };
     let instruction_count = insns.len();
     debug_assert!(instruction_count <= MAX_SCHED_REGION);
     if instruction_count < 3 {
@@ -258,7 +248,8 @@ pub(crate) fn schedule_region(insns: &[DecodedInsn]) -> Option<Vec<usize>> {
         return None;
     }
     let mut order = [0usize; MAX_SCHED_REGION];
-    schedule_region_into(insns, &mut order).then(|| order[..instruction_count].to_vec())
+    schedule_region_into(insns, &mut order, ScheduleRegionOptions::default())
+        .then(|| order[..instruction_count].to_vec())
 }
 
 fn mem_may_alias_across(first: MemLoc, second: MemLoc, modified_between: u128) -> bool {
@@ -314,7 +305,14 @@ mod tests {
         ];
 
         let mut first_order = [0usize; MAX_SCHED_REGION];
-        let changed = schedule_region_into_with_model(&insns, &skylake, &mut first_order);
+        let changed = schedule_region_into(
+            &insns,
+            &mut first_order,
+            ScheduleRegionOptions {
+                model: &skylake,
+                scratch: None,
+            },
+        );
         assert!(
             changed,
             "equal-slack Port-5 shuffles should be interleaved with P0|P1 ops"
@@ -331,7 +329,14 @@ mod tests {
         // Determinism: repeated invocations produce the exact same schedule.
         let mut second_order = [0usize; MAX_SCHED_REGION];
         assert_eq!(
-            schedule_region_into_with_model(&insns, &skylake, &mut second_order),
+            schedule_region_into(
+                &insns,
+                &mut second_order,
+                ScheduleRegionOptions {
+                    model: &skylake,
+                    scratch: None,
+                },
+            ),
             changed
         );
         assert_eq!(first_order[..insns.len()], second_order[..insns.len()]);
@@ -358,10 +363,13 @@ mod tests {
             ),
         ];
         let mut uniform_order = [0usize; MAX_SCHED_REGION];
-        assert!(!schedule_region_into_with_model(
+        assert!(!schedule_region_into(
             &uniform,
-            &skylake,
-            &mut uniform_order
+            &mut uniform_order,
+            ScheduleRegionOptions {
+                model: &skylake,
+                scratch: None,
+            },
         ));
     }
 }

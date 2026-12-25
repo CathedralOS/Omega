@@ -1039,7 +1039,7 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
             guaranteed: X86FeatureSet::from_feature(feature).with_implied(),
             disabled: X86FeatureSet::EMPTY,
         };
-        super::licm::hoist_with_machine(
+        super::licm::hoist_invariants_for_machine(
             &FunctionMachineContext::from_policies(
                 &function,
                 &env,
@@ -1052,6 +1052,7 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
             vec_class,
             |_| 0,
             |_| false,
+            super::licm::LicmHoistOptions::default(),
         );
         let preheader = &function.blocks[0].instructions;
         assert_eq!(
@@ -1142,7 +1143,7 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
             },
             disabled: target::X86FeatureSet::EMPTY,
         };
-        super::licm::hoist_with_machine(
+        super::licm::hoist_invariants_for_machine(
             &FunctionMachineContext::from_policies(
                 &function,
                 &env,
@@ -1155,6 +1156,7 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
             vec_class,
             |_| 0,
             |_| false,
+            super::licm::LicmHoistOptions::default(),
         );
         assert_eq!(function.blocks[0].instructions.len(), expected);
         let body = &function.blocks[2].instructions;
@@ -1254,7 +1256,7 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
                     guaranteed,
                     disabled: target::X86FeatureSet::EMPTY,
                 };
-                super::licm::hoist_with_machine(
+                super::licm::hoist_invariants_for_machine(
                     &FunctionMachineContext::from_policies(
                         &guarded,
                         &env,
@@ -1267,6 +1269,7 @@ fn licm_limits_packed_loads_by_access_calls_and_shared_vector_pressure() {
                     vec_class,
                     |_| 0,
                     |_| false,
+                    super::licm::LicmHoistOptions::default(),
                 );
                 assert_eq!(guarded.blocks[0].instructions.len(), hoisted);
             }

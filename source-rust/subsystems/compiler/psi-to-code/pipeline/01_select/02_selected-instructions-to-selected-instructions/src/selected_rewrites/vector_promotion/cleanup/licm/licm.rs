@@ -453,14 +453,15 @@ pub(super) fn hoist_loop_invariants(
     slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
 ) -> bool {
-    hoist_with_machine(
+    hoist_invariants_for_machine(
         &FunctionMachineContext::baseline(function, environment),
         function,
         environment,
         vec128_class,
         slot_size_of,
         is_multi_def,
-    )
+        LicmHoistOptions::default(),
+    ) == HoistOutcome::Changed
 }
 
 /// Stage 06 Loop-Invariant Code Motion (LICM):
@@ -519,49 +520,12 @@ pub(super) struct LicmScratch {
     num_gpr_vregs: usize,
 }
 
-#[cfg(test)]
-pub(super) fn hoist_with_machine(
-    machine: &FunctionMachineContext,
-    function: &mut SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    vec128_class: RegisterClassId,
-    slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
-    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
-) -> bool {
-    let mut scratch = LicmScratch::default();
-    hoist_with_machine_and_scratch(
-        machine,
-        function,
-        environment,
-        None,
-        vec128_class,
-        slot_size_of,
-        is_multi_def,
-        &mut scratch,
-    ) == HoistOutcome::Changed
-}
-
-#[cfg(test)]
-pub(super) fn hoist_with_machine_and_publication(
-    machine: &FunctionMachineContext,
-    function: &mut SelectedFunction,
-    environment: &ValidatedTargetRegisterEnvironment,
-    publication: Option<&target_vocabulary::NativePublicationFacts>,
-    vec128_class: RegisterClassId,
-    slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
-    is_multi_def: impl Fn(VirtualRegisterId) -> bool,
-) -> bool {
-    let mut scratch = LicmScratch::default();
-    hoist_with_machine_and_scratch(
-        machine,
-        function,
-        environment,
-        publication,
-        vec128_class,
-        slot_size_of,
-        is_multi_def,
-        &mut scratch,
-    ) == HoistOutcome::Changed
+/// Optional publication facts and reusable scratch workspace for
+/// [`hoist_invariants_for_machine`].
+#[derive(Default)]
+pub(super) struct LicmHoistOptions<'a> {
+    pub(super) publication: Option<&'a target_vocabulary::NativePublicationFacts>,
+    pub(super) scratch: Option<&'a mut LicmScratch>,
 }
 
 pub(in crate::selected_rewrites::vector_promotion::licm) struct InitialLoopCfg {
@@ -574,16 +538,24 @@ pub(in crate::selected_rewrites::vector_promotion::licm) struct InitialLoopCfg {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn hoist_with_machine_and_scratch(
+pub(super) fn hoist_invariants_for_machine(
     machine: &FunctionMachineContext,
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
-    publication: Option<&target_vocabulary::NativePublicationFacts>,
     vec128_class: RegisterClassId,
     slot_size_of: impl Fn(LocalStorageSlotId) -> usize,
     is_multi_def: impl Fn(VirtualRegisterId) -> bool,
-    scratch: &mut LicmScratch,
+    options: LicmHoistOptions<'_>,
 ) -> HoistOutcome {
+    let mut local_scratch;
+    let scratch = match options.scratch {
+        Some(scratch) => scratch,
+        None => {
+            local_scratch = LicmScratch::default();
+            &mut local_scratch
+        }
+    };
+    let publication = options.publication;
     let (outcome, initial_cfg) = hoist_invariants_outcome(
         function,
         environment,

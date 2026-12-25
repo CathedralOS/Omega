@@ -882,15 +882,17 @@ pub(super) fn promote_function(
     // out of call-free natural loops.
     machine.refresh(function);
     let mut machine_fresh = true;
-    let licm1_outcome = licm::hoist_with_machine_and_scratch(
+    let licm1_outcome = licm::hoist_invariants_for_machine(
         machine,
         function,
         environment,
-        publication,
         vec128_class,
         |slot| slot_sizes.get(&slot).copied().unwrap_or(0),
         |vreg| multi_def_vregs.contains(&vreg),
-        licm_scratch,
+        licm::LicmHoistOptions {
+            publication,
+            scratch: Some(licm_scratch),
+        },
     );
     let cfg_is_acyclic = licm1_outcome == licm::HoistOutcome::Acyclic;
     if licm1_outcome == licm::HoistOutcome::Changed {
@@ -1322,13 +1324,16 @@ pub(super) fn promote_function(
     // across fused blocks.
     let mut if_converted_any = false;
     for _ in 0..6 {
-        if !if_convert::if_convert_diamonds_with_publication(
+        if !if_convert::if_convert_diamonds_in(
             function,
             environment,
             keys,
             gpr64_class,
-            publication,
-            if_convert_scratch,
+            if_convert::IfConvertOptions {
+                publication,
+                scratch: Some(if_convert_scratch),
+                ..Default::default()
+            },
         ) {
             break;
         }
@@ -1395,15 +1400,17 @@ pub(super) fn promote_function(
         }
         machine.refresh(function);
         machine_fresh = true;
-        if licm::hoist_with_machine_and_scratch(
+        if licm::hoist_invariants_for_machine(
             machine,
             function,
             environment,
-            publication,
             vec128_class,
             |slot| slot_sizes.get(&slot).copied().unwrap_or(0),
             |vreg| multi_def_vregs.contains(&vreg),
-            licm_scratch,
+            licm::LicmHoistOptions {
+                publication,
+                scratch: Some(licm_scratch),
+            },
         ) == licm::HoistOutcome::Changed
         {
             machine_fresh = false;
@@ -1565,13 +1572,16 @@ pub(super) fn promote_function(
         let mut post_addr_if_converted = false;
         if folded_addr {
             for _ in 0..6 {
-                if !if_convert::if_convert_diamonds_with_publication(
+                if !if_convert::if_convert_diamonds_in(
                     function,
                     environment,
                     keys,
                     gpr64_class,
-                    publication,
-                    if_convert_scratch,
+                    if_convert::IfConvertOptions {
+                        publication,
+                        scratch: Some(if_convert_scratch),
+                        ..Default::default()
+                    },
                 ) {
                     break;
                 }

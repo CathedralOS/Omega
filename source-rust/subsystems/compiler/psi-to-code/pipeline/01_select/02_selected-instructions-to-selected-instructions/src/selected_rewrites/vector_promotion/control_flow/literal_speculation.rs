@@ -929,13 +929,16 @@ mod tests {
                 &mut selected_instructions::SelectedInvariantScratch::new(),
             )
             .unwrap_or_else(|error| panic!("{label}: fixture invalid before rewrite: {error:?}"));
-            let changed = super::super::if_convert::if_convert_diamonds_with_evidence(
+            let changed = super::super::if_convert::if_convert_diamonds_in(
                 &mut function,
                 &env,
                 &keys,
                 class,
-                ranges,
-                facts,
+                super::super::if_convert::IfConvertOptions {
+                    ranges,
+                    publication: facts,
+                    scratch: None,
+                },
             );
             assert_eq!(changed, expect_convert, "{label} on {target:?}");
             if expect_convert {
