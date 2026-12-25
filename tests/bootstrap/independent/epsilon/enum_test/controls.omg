@@ -1115,63 +1115,22 @@ public machine verify_alpha_cross_check(
                     expected_output
                 );
                 |alpha_mod|::release_alpha_outcome(move vm_outcome);
-                let stamped_ok: bool8 = match vm_ok {
+                let seed_ok: bool8 = match vm_ok {
                     false -> false,
-                    true -> blocks? run_stamped_alpha(repo_root, work_dir, tape_slice, payload, expected_output, host_kind)
+                    true -> {
+                        let run: |process_mod|::ProcessResult = blocks? |process_mod|::execute_alpha(repo_root, host_kind, tape_slice, payload, 0u64);
+                        let bytes: @[u8] = |pages|::as_slice::<u8>(@run.stdout.run);
+                        let ok: bool8 = run.ok && run.exit_code == 0u32 && run.stdout.length <= bytes.length && |byte_buffer|::bytes_equal(
+                            @bytes[0..run.stdout.length],
+                            expected_output
+                        );
+                        |process_mod|::release_process_result(move run);
+                        ok
+                    }
                 };
                 |byte_buffer|::buffer_close(move tape_buf);
-                stamped_ok
+                seed_ok
             }
-        }
-    }
-
-    machine run_stamped_alpha(
-        repo_root: @[u8],
-        work_dir: @[u8],
-        tape_slice: @[u8],
-        payload: @[u8],
-        expected_output: @[u8],
-        host_kind: u8
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        transition tape_slice.length <= |process_mod|::ALPHA_MAX_RAW_TAPE_SIZE {
-            false -> false,
-            true ->
-                match |byte_buffer|::buffer_open(4096u64) {
-                    |byte_buffer|::BufferOpenOutcome::Failed -> false,
-                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
-                        match |byte_buffer|::join_path(work_dir, "enum-alpha", move path_init) {
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                |byte_buffer|::buffer_close(move kept);
-                                false
-                            },
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
-                                let ep_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
-                                let ep_length: u64 = |byte_buffer|::min_u64(exe_path.length, ep_raw.length);
-                                let stamped: bool8 = blocks? |process_mod|::stamp_alpha_seed(repo_root, tape_slice, @ep_raw[0..ep_length], host_kind);
-                                let ok: bool8 = match stamped {
-                                    false -> false,
-                                    true -> {
-                                        let run_res: |process_mod|::ProcessResult = blocks? run_simple_process(@ep_raw[0..ep_length], payload);
-                                        let r_raw: @[u8] = |pages|::as_slice::<u8>(@run_res.stdout.run);
-                                        let r_length: u64 = |byte_buffer|::min_u64(run_res.stdout.length, r_raw.length);
-                                        let matched: bool8 = run_res.ok && run_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(
-                                            @r_raw[0..r_length],
-                                            expected_output
-                                        );
-                                        |process_mod|::release_process_result(move run_res);
-                                        matched
-                                    }
-                                };
-                                |byte_buffer|::buffer_close(move exe_path);
-                                ok
-                            }
-                        }
-                }
         }
     }
 }

@@ -1,5 +1,4 @@
 use {compiled_bootstrap}/requests.omg as requests_lib;
-use {compiler_cases}/alpha_stamp.omg as stamp_lib;
 use {compiler_cases}/buffer.omg as buffer_lib;
 use {compiler_cases}/fixtures.omg as fixtures_lib;
 use {compiler_cases}/runner.omg as case_runner;
@@ -41,11 +40,6 @@ data ServiceReachOptions [linear] {
 data AuthoredLoadOutcome [linear] {
     ok: bool8;
     store: |case_runner|::CaseStore;
-}
-
-data LoopRunOutcome [linear] {
-    ok: bool8;
-    cache: |stamp_lib|::SeedCache;
 }
 
 machine close_options(
@@ -1145,13 +1139,31 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |stamp_lib|::seed_cache_open() {
-            |stamp_lib|::SeedCacheOutcome::Failed -> 1i32,
-            |stamp_lib|::SeedCacheOutcome::Ok { cache as seed_cache } -> {
-                let target_kind: u8 = blocks? |requests_lib|::detect_native_target();
-                let programmatic_outcome: LoopRunOutcome = blocks? loop_emit_programmatic(
+        let target_kind: u8 = blocks? |requests_lib|::detect_native_target();
+        let programmatic_outcome: bool8 = blocks? loop_emit_programmatic(
+            repo_root,
+            bank,
+            case_filter,
+            out_dir,
+            runner_path,
+            use_constructor,
+            use_evaluator,
+            evaluator_bytes,
+            compiler_driver_bytes,
+            target_kind,
+            timeout_seconds,
+            0u64,
+            total_programmatic
+        );
+        let prog_ok: bool8 = programmatic_outcome;
+        transition prog_ok {
+            false -> {
+                1i32
+            },
+            true -> {
+                let authored_outcome: bool8 = blocks? loop_emit_authored(
                     repo_root,
-                    bank,
+                    store,
                     case_filter,
                     out_dir,
                     runner_path,
@@ -1162,41 +1174,14 @@ machine main()
                     target_kind,
                     timeout_seconds,
                     0u64,
-                    total_programmatic,
-                    move seed_cache
+                    store.count
                 );
-                let { ok as prog_ok, cache as cache_after_prog } = move programmatic_outcome;
-                transition prog_ok {
-                    false -> {
-                        |stamp_lib|::seed_cache_close(move cache_after_prog);
-                        1i32
-                    },
+                let auth_ok: bool8 = authored_outcome;
+                match auth_ok {
+                    false -> 1i32,
                     true -> {
-                        let authored_outcome: LoopRunOutcome = blocks? loop_emit_authored(
-                            repo_root,
-                            store,
-                            case_filter,
-                            out_dir,
-                            runner_path,
-                            use_constructor,
-                            use_evaluator,
-                            evaluator_bytes,
-                            compiler_driver_bytes,
-                            target_kind,
-                            timeout_seconds,
-                            0u64,
-                            store.count,
-                            move cache_after_prog
-                        );
-                        let { ok as auth_ok, cache as final_cache } = move authored_outcome;
-                        |stamp_lib|::seed_cache_close(move final_cache);
-                        match auth_ok {
-                            false -> 1i32,
-                            true -> {
-                                |console|::Console::write_line("ok");
-                                0i32
-                            }
-                        }
+                        |console|::Console::write_line("ok");
+                        0i32
                     }
                 }
             }
@@ -1216,9 +1201,8 @@ machine main()
         target_kind: u8,
         timeout_seconds: u64,
         index: u64,
-        total: u64,
-        seed_cache: |stamp_lib|::SeedCache
-    ) -> LoopRunOutcome
+        total: u64
+    ) -> bool8
         requires index <= total
         blocks?
         terminates?
@@ -1226,7 +1210,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         transition index == total {
-            true -> LoopRunOutcome { ok: true, cache: move seed_cache },
+            true -> true,
             false -> {
                 let entry: |suites|::DeploymentCase = |runner|::build_case_by_global_index(bank, index);
                 let name_storage: @[u8] = |pages|::as_slice::<u8>(@entry.case_name.run);
@@ -1235,12 +1219,12 @@ machine main()
                 let name_length: u64 = entry.case_name.length;
                 let packet_length: u64 = entry.wire_packet.length;
                 let expected_length: u64 = entry.expected_bytes.length;
-                let step_outcome: LoopRunOutcome = match name_length <= name_storage.length && packet_length <= packet_storage.length && expected_length <= expected_storage.length {
-                    false -> LoopRunOutcome { ok: false, cache: move seed_cache },
+                let step_outcome: bool8 = match name_length <= name_storage.length && packet_length <= packet_storage.length && expected_length <= expected_storage.length {
+                    false -> false,
                     true -> {
                         let case_name: @[u8] = @name_storage[0..name_length];
                         match matches_filter_list(case_filter, case_name) {
-                            false -> LoopRunOutcome { ok: true, cache: move seed_cache },
+                            false -> true,
                             true ->
                                 blocks? run_single_case_artifacts(
                                     repo_root,
@@ -1256,16 +1240,15 @@ machine main()
                                     @packet_storage[0..packet_length],
                                     entry.expected_kind,
                                     entry.expected_exit,
-                                    @expected_storage[0..expected_length],
-                                    move seed_cache
+                                    @expected_storage[0..expected_length]
                                 )
                         }
                     }
                 };
                 |suites|::deployment_case_close(move entry);
-                let { ok as step_ok, cache as next_cache } = move step_outcome;
+                let step_ok: bool8 = step_outcome;
                 transition step_ok {
-                    false -> LoopRunOutcome { ok: false, cache: move next_cache },
+                    false -> false,
                     true ->
                         blocks? loop_emit_programmatic(
                             repo_root,
@@ -1280,8 +1263,7 @@ machine main()
                             target_kind,
                             timeout_seconds,
                             index + 1u64,
-                            total,
-                            move next_cache
+                            total
                         )
                 }
             }
@@ -1301,9 +1283,8 @@ machine main()
         target_kind: u8,
         timeout_seconds: u64,
         index: u64,
-        total: u64,
-        seed_cache: |stamp_lib|::SeedCache
-    ) -> LoopRunOutcome
+        total: u64
+    ) -> bool8
         requires index <= total
         blocks?
         terminates?
@@ -1311,7 +1292,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         transition index == total {
-            true -> LoopRunOutcome { ok: true, cache: move seed_cache },
+            true -> true,
             false -> {
                 let view: |case_runner|::CaseView = |case_runner|::case_store_view(store, index);
                 let names_storage: @[u8] = |pages|::as_slice::<u8>(@store.names.run);
@@ -1320,13 +1301,13 @@ machine main()
                 let packet_end: u64 = view.packet_start +| view.packet_len;
                 let bounds_ok: bool8 = view.ok && view.name_start <= name_end && name_end <= names_storage.length && view.packet_start <= packet_end
                     && packet_end <= packets_storage.length;
-                let step_outcome: LoopRunOutcome = match bounds_ok {
-                    false -> LoopRunOutcome { ok: false, cache: move seed_cache },
+                let step_outcome: bool8 = match bounds_ok {
+                    false -> false,
                     true -> {
                         let case_name: @[u8] = @names_storage[view.name_start..name_end];
                         let packet_slice: @[u8] = @packets_storage[view.packet_start..packet_end];
                         match matches_filter_list(case_filter, case_name) {
-                            false -> LoopRunOutcome { ok: true, cache: move seed_cache },
+                            false -> true,
                             true ->
                                 match view.outcome == |case_runner|::OUTCOME_REFUSE {
                                     false -> {
@@ -1345,8 +1326,7 @@ machine main()
                                             packet_slice,
                                             |suites|::EXPECT_EXIT,
                                             decoded_exit,
-                                            "",
-                                            move seed_cache
+                                            ""
                                         )
                                     },
                                     true -> {
@@ -1379,17 +1359,16 @@ machine main()
                                             packet_slice,
                                             |suites|::EXPECT_REFUSAL,
                                             0i32,
-                                            @refusal_expected[0..expected_len],
-                                            move seed_cache
+                                            @refusal_expected[0..expected_len]
                                         )
                                     }
                                 }
                         }
                     }
                 };
-                let { ok as step_ok, cache as next_cache } = move step_outcome;
+                let step_ok: bool8 = step_outcome;
                 transition step_ok {
-                    false -> LoopRunOutcome { ok: false, cache: move next_cache },
+                    false -> false,
                     true ->
                         blocks? loop_emit_authored(
                             repo_root,
@@ -1404,8 +1383,7 @@ machine main()
                             target_kind,
                             timeout_seconds,
                             index + 1u64,
-                            total,
-                            move next_cache
+                            total
                         )
                 }
             }
@@ -1465,9 +1443,8 @@ machine main()
         packet_bytes: @[u8],
         expected_kind: u32,
         expected_exit: i32,
-        expected_bytes: @[u8],
-        seed_cache: |stamp_lib|::SeedCache
-    ) -> LoopRunOutcome
+        expected_bytes: @[u8]
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1475,14 +1452,14 @@ machine main()
         crashes? Abort {
         let wrote_input: bool8 = blocks? write_case_suffixed_file(out_dir, case_name, ".input", packet_bytes);
         transition wrote_input && (use_constructor || use_evaluator) {
-            false -> LoopRunOutcome { ok: wrote_input, cache: move seed_cache },
+            false -> wrote_input,
             true -> {
                 let wrote_eereq: bool8 = match use_evaluator {
                     false -> true,
                     true -> blocks? emit_eereq_file(out_dir, case_name, evaluator_bytes, compiler_driver_bytes, packet_bytes)
                 };
                 match wrote_eereq {
-                    false -> LoopRunOutcome { ok: false, cache: move seed_cache },
+                    false -> false,
                     true -> {
                         let invocation: |runner|::RunnerInvocationOutcome = blocks? |runner|::invoke_runner_bytes(
                             runner_path,
@@ -1493,8 +1470,8 @@ machine main()
                             timeout_seconds
                         );
                         let { ok as invoke_ok, stdout_buffer } = move invocation;
-                        let next_outcome: LoopRunOutcome = match invoke_ok {
-                            false -> LoopRunOutcome { ok: false, cache: move seed_cache },
+                        let next_outcome: bool8 = match invoke_ok {
+                            false -> false,
                             true ->
                                 blocks? verify_case_stdout_buffer(
                                     repo_root,
@@ -1505,8 +1482,7 @@ machine main()
                                     @stdout_buffer,
                                     expected_kind,
                                     expected_exit,
-                                    expected_bytes,
-                                    move seed_cache
+                                    expected_bytes
                                 )
                         };
                         |buffer_lib|::buffer_close(move stdout_buffer);
@@ -1526,9 +1502,8 @@ machine main()
         stdout_buffer: @|buffer_lib|::ByteBuffer,
         expected_kind: u32,
         expected_exit: i32,
-        expected_bytes: @[u8],
-        seed_cache: |stamp_lib|::SeedCache
-    ) -> LoopRunOutcome
+        expected_bytes: @[u8]
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
@@ -1537,7 +1512,7 @@ machine main()
         let obs_storage: @[u8] = |pages|::as_slice::<u8>(@stdout_buffer.run);
         let obs_length: u64 = stdout_buffer.length;
         transition obs_length <= obs_storage.length {
-            false -> LoopRunOutcome { ok: false, cache: move seed_cache },
+            false -> false,
             true -> {
                 let observed_slice: @[u8] = @obs_storage[0..obs_length];
                 let wrote_output: bool8 = blocks? write_case_suffixed_file(out_dir, case_name, ".output", observed_slice);
@@ -1545,22 +1520,18 @@ machine main()
                     true -> blocks? write_case_suffixed_file(out_dir, case_name, ".tape", @observed_slice[5..observed_slice.length]),
                     false -> true
                 };
-                let verified_outcome: |runner|::TapeVerifyOutcome = blocks? |runner|::verify_compiled_output_with_cache(
+                let verified_outcome: bool8 = blocks? |runner|::verify_compiled_output(
                     repo_root,
                     out_dir,
                     target_kind,
-                    move seed_cache,
                     observed_slice,
                     expected_kind,
                     expected_exit,
                     expected_bytes,
                     timeout_seconds
                 );
-                let { passed, cache as next_cache } = move verified_outcome;
-                LoopRunOutcome {
-                    ok: wrote_output && wrote_tape && passed,
-                    cache: move next_cache
-                }
+                let passed: bool8 = verified_outcome;
+                wrote_output && wrote_tape && passed
             }
         }
     }

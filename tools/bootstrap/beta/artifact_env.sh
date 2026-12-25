@@ -12,7 +12,7 @@
 # Bound Alpha-to-Beta edge subject. These are the same identities audited in
 # bootstrap/beta/AUDIT.md ("Bound subject") and independently decoded by
 # tests/bootstrap/interpreted/beta/compiler/root_audit. A digest here is an identity check that
-# the bytes being stamped are the audited ones; it is not a proof of the
+# the bytes loaded are the audited ones; it is not a proof of the
 # compiler and does not replace reading that audit. Changing the source or
 # tape invalidates the dependent evidence and must update all three records.
 BETA_COMPILER_SOURCE_SIZE=12536
@@ -30,11 +30,4 @@ require_beta_compiler_identity() {
   require_bound_identity "beta_compiler_bytecode.tape" "$OMEGA_PATH_BETA_COMPILER_TAPE" \
     "$BETA_COMPILER_TAPE_SIZE" "$BETA_COMPILER_TAPE_SHA256" \
     "bootstrap/beta/AUDIT.md" || return $?
-}
-
-materialize_beta_compiler() {
-  BETA_COMPILER_DEST=$1
-  require_beta_compiler_identity || return $?
-  stamp_seed "$OMEGA_PATH_BETA_COMPILER_TAPE" \
-    "$OMEGA_PATH_ALPHA/$ALPHA_SEED" "$BETA_COMPILER_DEST"
 }

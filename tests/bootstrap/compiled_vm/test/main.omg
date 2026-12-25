@@ -1,7 +1,6 @@
 use {compiled_bootstrap}/cases.omg as case_lib;
 use {compiled_bootstrap}/process.omg as process_lib;
 use {compiled_bootstrap}/requests.omg as request_lib;
-use {compiler_cases}/alpha_stamp.omg as stamp_lib;
 use {compiler_cases}/buffer.omg as buffer_lib;
 use {compiler_cases}/sources.omg as source_lib;
 use {conformance_vectors}/vectors.omg as vector_lib;
@@ -1134,28 +1133,21 @@ machine run_tape_capacity_control(
                                                 false
                                             },
                                             true -> {
-                                                let executed: bool8 = match |stamp_lib|::seed_cache_open() {
-                                                    |stamp_lib|::SeedCacheOutcome::Failed -> false,
-                                                    |stamp_lib|::SeedCacheOutcome::Ok { cache } -> {
-                                                        let outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
-                                                            repository_root,
-                                                            target_kind,
-                                                            move cache,
-                                                            tape_slice,
-                                                            @exec_path_storage[0..exec_path.length],
-                                                            "",
-                                                            timeout_seconds
-                                                        );
-                                                        let output_storage: @[u8] = |pages|::as_slice::<u8>(@outcome.stdout_buffer.run);
-                                                        let matched: bool8 = outcome.ok && !outcome.signaled && outcome.exit_code == 0u32 && outcome.stdout_buffer.length == 1u64
-                                                            && outcome.stdout_buffer.length <= output_storage.length && |buffer_lib|::bytes_equal(
-                                                            @output_storage[0..1u64],
-                                                            "A"
-                                                        );
-                                                        |request_lib|::alpha_vm_outcome_close(move outcome);
-                                                        matched
-                                                    }
-                                                };
+                                                let outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
+                                                    repository_root,
+                                                    target_kind,
+                                                    tape_slice,
+                                                    "",
+                                                    timeout_seconds
+                                                );
+                                                let output_storage: @[u8] = |pages|::as_slice::<u8>(@outcome.stdout_buffer.run);
+                                                let matched: bool8 = outcome.ok && !outcome.signaled && outcome.exit_code == 0u32 && outcome.stdout_buffer.length == 1u64
+                                                    && outcome.stdout_buffer.length <= output_storage.length && |buffer_lib|::bytes_equal(
+                                                    @output_storage[0..1u64],
+                                                    "A"
+                                                );
+                                                |request_lib|::alpha_vm_outcome_close(move outcome);
+                                                let executed: bool8 = matched;
                                                 |buffer_lib|::buffer_close(move exec_path);
                                                 executed
                                             }
@@ -1589,28 +1581,21 @@ machine run_host_compiler_controls(
                                 false
                             },
                             true -> {
-                                let matched: bool8 = match |stamp_lib|::seed_cache_open() {
-                                    |stamp_lib|::SeedCacheOutcome::Failed -> false,
-                                    |stamp_lib|::SeedCacheOutcome::Ok { cache } -> {
-                                        let outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
-                                            repository_root,
-                                            target_kind,
-                                            move cache,
-                                            @tape_storage[0..tape_bytes.length],
-                                            @executable_storage[0..exec_path.length],
-                                            stdin_bytes,
-                                            timeout_seconds
-                                        );
-                                        let output_storage: @[u8] = |pages|::as_slice::<u8>(@outcome.stdout_buffer.run);
-                                        let passed: bool8 = outcome.ok && !outcome.signaled && outcome.exit_code == expected_exit && outcome.stdout_buffer.length == expected_stdout.length
-                                            && outcome.stdout_buffer.length <= output_storage.length && |buffer_lib|::bytes_equal(
-                                            @output_storage[0..outcome.stdout_buffer.length],
-                                            expected_stdout
-                                        );
-                                        |request_lib|::alpha_vm_outcome_close(move outcome);
-                                        passed
-                                    }
-                                };
+                                let outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
+                                    repository_root,
+                                    target_kind,
+                                    @tape_storage[0..tape_bytes.length],
+                                    stdin_bytes,
+                                    timeout_seconds
+                                );
+                                let output_storage: @[u8] = |pages|::as_slice::<u8>(@outcome.stdout_buffer.run);
+                                let passed: bool8 = outcome.ok && !outcome.signaled && outcome.exit_code == expected_exit && outcome.stdout_buffer.length == expected_stdout.length
+                                    && outcome.stdout_buffer.length <= output_storage.length && |buffer_lib|::bytes_equal(
+                                    @output_storage[0..outcome.stdout_buffer.length],
+                                    expected_stdout
+                                );
+                                |request_lib|::alpha_vm_outcome_close(move outcome);
+                                let matched: bool8 = passed;
                                 |buffer_lib|::buffer_close(move exec_path);
                                 matched
                             }
@@ -1768,7 +1753,7 @@ machine run_runner_suite(
         crashes? Trap
         crashes? Abort {
         let ref_init: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
-        transition |case_lib|::build_work_file_path(work_directory, "reference", "", move ref_init) {
+        transition |case_lib|::build_work_file_path(work_directory, "gamma.tape", "", move ref_init) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
@@ -2110,7 +2095,7 @@ machine run_runner_suite(
                     compiler_mode,
                     true,
                     evaluator_executable,
-                    |case_lib|::REALIZE_STAMP,
+                    |case_lib|::REALIZE_ALPHA,
                     options.timeout_seconds
                 );
                 let host_ok: bool8 = match controls_result.ok {
@@ -2151,7 +2136,7 @@ machine run_runner_suite(
                     compiler_mode,
                     true,
                     evaluator_executable,
-                    |case_lib|::REALIZE_STAMP,
+                    |case_lib|::REALIZE_ALPHA,
                     options.timeout_seconds
                 );
                 match ok {
@@ -2168,7 +2153,7 @@ machine run_runner_suite(
                             target_kind,
                             compiler_executable,
                             compiler_mode,
-                            |case_lib|::REALIZE_STAMP,
+                            |case_lib|::REALIZE_ALPHA,
                             false,
                             options.timeout_seconds
                         );

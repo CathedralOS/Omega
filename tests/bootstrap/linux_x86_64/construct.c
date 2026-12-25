@@ -10,7 +10,7 @@
 #include "sha256.h"
 
 extern long kernel(long number, ...);
-extern const unsigned char alpha_prefix[], alpha_suffix[], beta_root[], beta_end[];
+extern const unsigned char alpha_seed[], beta_root[], beta_end[];
 
 static int repository;
 static int target_alpha;
@@ -18,7 +18,6 @@ static int live_pairs;
 static const char *operation;
 static const char partial[] = "stage.partial";
 static unsigned char chunk[16384];
-enum { hole_size = 0x1000000 };
 
 static void message(const char *s) {
     size_t n = 0;
@@ -47,7 +46,7 @@ static int open_input(int dir, const char *path) {
 
 static int create(const char *path) {
     return checked(kernel(__NR_openat, AT_FDCWD, path,
-                          O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600), path);
+                          O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600), path);
 }
 
 static void close_file(int fd) {
@@ -96,24 +95,21 @@ static void finish(int fd, const char *name, int executable) {
     checked(kernel(__NR_rename, partial, name), "rename failed");
 }
 
-/* Preserve the audited Linux executable. The hole contains a little-endian
-   length, the exact Alpha program, then zeroes up to the original trailer. */
-static void stamp(const char *tape, const char *image) {
-    operation = image;
+/* x86-64 stores the byte count little endian. Unlink the request before
+   writing it so only the two stage artifacts survive the invocation. */
+static int frame(const char *tape, int input) {
     int src = open_input(AT_FDCWD, tape);
-    long size = seek(src, 0, 2);
-    if (size > hole_size - 4) fail("tape exceeds the seed hole");
+    uint64_t size = seek(src, 0, 2);
     seek(src, 0, 0);
-    int dst = create(partial);
-    size_t prefix_size = (uintptr_t)alpha_suffix - (uintptr_t)alpha_prefix;
-    uint32_t length = size;
-    write_all(dst, alpha_prefix, prefix_size);
-    write_all(dst, &length, sizeof length);
-    copy(src, dst);
+    int request = create("request.partial");
+    checked(kernel(__NR_unlink, "request.partial"), "unlink failed");
+    write_all(request, &size, sizeof size);
+    copy(src, request);
     close_file(src);
-    seek(dst, prefix_size + hole_size, 0);
-    write_all(dst, alpha_suffix, (uintptr_t)beta_root - (uintptr_t)alpha_suffix);
-    finish(dst, image, 1);
+    copy(input, request);
+    close_file(input);
+    seek(request, 0, 0);
+    return request;
 }
 
 /* Alpha's byte writer cannot report a host disk error. Drain a blocking
@@ -216,14 +212,12 @@ static void snapshot_input(int input, const char *name) {
     close_file(input);
     close_file(output);
 }
-
-/* The native backend emits an executable image. The Alpha backend emits a
-   tape, which runs only after the same audited seed has been stamped. */
-static void compile_stage(const char *producer, const char *input,
-                          const char *image, const char *tape) {
+static void produce(const char *producer, const char *input, const char *output) {
     int source = open_input(AT_FDCWD, input);
-    run(producer, source, target_alpha ? tape : image, !target_alpha);
-    if (target_alpha) stamp(tape, image);
+    if (target_alpha)
+        run("./alpha", frame(producer, source), output, 0);
+    else
+        run(producer, source, output, 1);
 }
 
 static int compare(const char *a, const char *b) {
@@ -417,27 +411,33 @@ int construct(long argc, const char *argv[]) {
     int fd = create("admitted-beta.tape");
     write_all(fd, beta_root, (uintptr_t)beta_end - (uintptr_t)beta_root);
     close_file(fd);
-    stamp("admitted-beta.tape", "beta-seed");
-    run("./beta-seed", open_input(repository, "bootstrap/beta/beta_compiler.beta"),
-        "candidate-beta.tape", 0);
+    fd = create(partial);
+    write_all(fd, alpha_seed, (uintptr_t)beta_root - (uintptr_t)alpha_seed);
+    finish(fd, "alpha", 1);
+    run("./alpha", frame("admitted-beta.tape", open_input(repository,
+        "bootstrap/beta/beta_compiler.beta")), "candidate-beta.tape", 0);
     require_equal("admitted-beta.tape", "candidate-beta.tape");
     checked(kernel(__NR_rename, "candidate-beta.tape", "beta.tape"), "cannot admit Beta");
-    stamp("beta.tape", "beta");
-    run("./beta", open_input(repository, "bootstrap/gamma/interpreter/gamma_evaluator.beta"),
-        "gamma.tape", 0);
-    stamp("gamma.tape", "gamma-evaluator");
+    run("./alpha", frame("beta.tape", open_input(repository,
+        "bootstrap/gamma/interpreter/gamma_evaluator.beta")), "gamma.tape", 0);
     prepare_source();
-    compile_stage("./gamma-evaluator", "compiler.request", "gamma0", "gamma0.tape");
-    compile_stage("./gamma0", "compiler.gamma", "gamma1", "gamma1.tape");
+    run("./alpha", frame("gamma.tape", open_input(AT_FDCWD, "compiler.request")),
+        "gamma0", !target_alpha);
+    produce("./gamma0", "compiler.gamma", "gamma1");
     require_equal("gamma0", "gamma1");
-    compile_stage("./gamma1", "compiler.gamma", "gamma2", "gamma2.tape");
+    produce("./gamma1", "compiler.gamma", "gamma2");
     require_equal("gamma1", "gamma2");
-    checked(kernel(__NR_rename, "gamma2", "gamma-compiler"), "cannot publish compiler");
+    const char *compiler = target_alpha ? "gamma-compiler.tape" : "gamma-compiler";
+    checked(kernel(__NR_rename, "gamma2", compiler), "cannot publish compiler");
     if (delta || customer >= 0)
-        compile_stage("./gamma-compiler", "program.gamma", "program", "program.tape");
+        produce(compiler, "program.gamma", target_alpha ? "program.tape" : "program");
     if (request >= 0) {
-        run("./program", open_input(AT_FDCWD, "program.input"), "producer.output", 0);
-        compile_stage("./gamma-compiler", "producer.output", "successor", "successor.tape");
+        int input = open_input(AT_FDCWD, "program.input");
+        if (target_alpha)
+            run("./alpha", frame("program.tape", input), "producer.output", 0);
+        else
+            run("./program", input, "producer.output", 0);
+        produce(compiler, "producer.output", target_alpha ? "successor.tape" : "successor");
     }
     return 0;
 }

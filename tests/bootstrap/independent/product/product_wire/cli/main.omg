@@ -1,5 +1,5 @@
 use {product_wire}/lib.omg as wire_inputs;
-use {compiler_cases}/alpha_stamp.omg as stamp;
+use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_lib;
 use {compiler_cases}/wire.omg;
@@ -196,7 +196,7 @@ machine check_tape_and_report(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+        let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
         transition |byte_buffer|::buffer_open(work_dir.length +| case_name.length +| 32u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as exe_init } ->
@@ -256,7 +256,7 @@ machine check_tape_and_report(
                         false
                     },
                     true -> {
-                        let ran: bool8 = blocks? |ocreq|::run_alpha_tape(repo_root, tape_bytes, @raw[0..exe_path_buffer.length], expected_exit, timeout_seconds);
+                        let ran: bool8 = blocks? |ocreq|::run_alpha_tape(repo_root, tape_bytes, expected_exit, timeout_seconds);
                         |byte_buffer|::buffer_close(move exe_path_buffer);
                         match ran {
                             false -> false,
@@ -284,7 +284,7 @@ machine check_tape_and_report(
             |byte_buffer|::BufferOpenOutcome::Failed -> {},
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as line } -> {
                 mutable hex_digits: [u8; 64];
-                let hex_ok: bool8 = |stamp|::compute_sha256_hex(tape_bytes, @mutable hex_digits);
+                let hex_ok: bool8 = |alpha_seed|::compute_sha256_hex(tape_bytes, @mutable hex_digits);
                 let step1: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_two(move line, case_name, " exited ");
                 match step1 {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::buffer_close(move kept_buffer),

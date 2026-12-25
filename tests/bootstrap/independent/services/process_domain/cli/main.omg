@@ -1,5 +1,4 @@
 use {compiled_bootstrap}/requests.omg as requests_lib;
-use {compiler_cases}/alpha_stamp.omg as stamp_lib;
 use {compiler_cases}/buffer.omg as buffer_lib;
 use {compiler_cases}/sources.omg as source_lib;
 use {construct_host}/cli_io.omg;
@@ -1245,26 +1244,18 @@ machine main()
                     true -> blocks? write_relative_file(out_dir, "exit.tape", @observed_slice[5..observed_slice.length]),
                     false -> true
                 };
-                let verified_main: bool8 = match |stamp_lib|::seed_cache_open() {
-                    |stamp_lib|::SeedCacheOutcome::Failed -> false,
-                    |stamp_lib|::SeedCacheOutcome::Ok { cache as seed_cache } -> {
-                        let target_kind: u8 = blocks? |requests_lib|::detect_native_target();
-                        let verify_outcome: |runner|::TapeVerifyOutcome = blocks? |runner|::verify_compiled_output_with_cache(
-                            repo_root,
-                            out_dir,
-                            target_kind,
-                            move seed_cache,
-                            observed_slice,
-                            selected.expected_kind,
-                            selected.expected_exit,
-                            expected_slice,
-                            timeout_seconds
-                        );
-                        let { passed, cache as returned_cache } = move verify_outcome;
-                        |stamp_lib|::seed_cache_close(move returned_cache);
-                        passed
-                    }
-                };
+                let target_kind: u8 = blocks? |requests_lib|::detect_native_target();
+                let verify_outcome: bool8 = blocks? |runner|::verify_compiled_output(
+                    repo_root,
+                    out_dir,
+                    target_kind,
+                    observed_slice,
+                    selected.expected_kind,
+                    selected.expected_exit,
+                    expected_slice,
+                    timeout_seconds
+                );
+                let verified_main: bool8 = verify_outcome;
                 wrote_out && wrote_tape && verified_main
             }
         }

@@ -1,3 +1,4 @@
+use {system}/filesystem/filesystem.omg as fs;
 // Literal prefix controls for the shared Beta hexadecimal-word parser.
 // Exercises every printable initial token byte (33..126 except ',' and ';') across
 // assertion, late-assertion, control-word, and data-word templates with '' and '\n'.
@@ -59,6 +60,7 @@ machine bytes_eq(
 
 machine run_child(
     executable: @[u8],
+    header: @[u8],
     stdin_bytes: @[u8],
     stdout_buf: @mutable [u8],
     stderr_buf: @mutable [u8]
@@ -88,7 +90,7 @@ machine run_child(
                         stdout_len: 0u64,
                         stderr_len: 0u64
                     },
-                |cp|::SpawnOutcome::Ok { child } -> blocks? drive(move child, stdin_bytes, stdout_buf, stderr_buf)
+                |cp|::SpawnOutcome::Ok { child } -> blocks? drive(move child, header, stdin_bytes, stdout_buf, stderr_buf)
             }
         }
     }
@@ -124,6 +126,7 @@ machine run_child(
 
     machine drive(
         child: |cp|::SpawnedChild,
+        header: @[u8],
         stdin_bytes: @[u8],
         stdout_buf: @mutable [u8],
         stderr_buf: @mutable [u8]
@@ -138,7 +141,7 @@ machine run_child(
             stderr as err_pipe
         } = move child;
         let write_ok: bool8 = match stdin_bytes.length > 0u64 {
-            true -> blocks? write_all_pipe(@input_pipe, stdin_bytes, 0u64),
+            true -> blocks? write_all_pipe(@input_pipe, header, 0u64) && blocks? write_all_pipe(@input_pipe, stdin_bytes, 0u64),
             false -> true
         };
         _ = |cp|::ConsoleProcessService::close_writer(move input_pipe);
@@ -372,6 +375,7 @@ machine expected_stdout_for_case(
 
 machine run_case_both_endings(
     compiler: @[u8],
+    header: @[u8],
     case_kind: u64,
     prefix: u8,
     valid: bool8,
@@ -380,10 +384,19 @@ machine run_case_both_endings(
     blocks?
     terminates?
     reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError {
-    blocks? run_one(compiler, case_kind, prefix, valid, false, observations) && blocks? run_one(compiler, case_kind, prefix, valid, true, observations)
+    blocks? run_one(compiler, header, case_kind, prefix, valid, false, observations) && blocks? run_one(
+        compiler,
+        header,
+        case_kind,
+        prefix,
+        valid,
+        true,
+        observations
+    )
 
     machine run_one(
         compiler: @[u8],
+        header: @[u8],
         case_kind: u64,
         prefix: u8,
         valid: bool8,
@@ -400,7 +413,7 @@ machine run_case_both_endings(
         transition src_len <= 32u64 {
             false -> false,
             true -> {
-                let res: CaptureOutcome = blocks? run_child(compiler, @src_buf[0..src_len], @mutable out_buf[..], @mutable err_buf[..]);
+                let res: CaptureOutcome = blocks? run_child(compiler, header, @src_buf[0..src_len], @mutable out_buf[..], @mutable err_buf[..]);
                 let expected_exit: u32 = match valid {
                     true -> 0u32,
                     false -> 7u32
@@ -427,6 +440,7 @@ machine run_case_both_endings(
 
 machine run_all_cases_for_prefix(
     compiler: @[u8],
+    header: @[u8],
     prefix: u8,
     observations: @mutable [u64; 1]
 ) -> bool8
@@ -434,9 +448,16 @@ machine run_all_cases_for_prefix(
     terminates?
     reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardError {
     let valid: bool8 = prefix == 48u8;
-    blocks? run_case_both_endings(compiler, 0u64, prefix, valid, observations) && blocks? run_case_both_endings(compiler, 1u64, prefix, valid, observations)
-        && blocks? run_case_both_endings(compiler, 2u64, prefix, valid, observations) && blocks? run_case_both_endings(
+    blocks? run_case_both_endings(compiler, header, 0u64, prefix, valid, observations) && blocks? run_case_both_endings(
         compiler,
+        header,
+        1u64,
+        prefix,
+        valid,
+        observations
+    ) && blocks? run_case_both_endings(compiler, header, 2u64, prefix, valid, observations) && blocks? run_case_both_endings(
+        compiler,
+        header,
         3u64,
         prefix,
         valid,
@@ -446,6 +467,7 @@ machine run_all_cases_for_prefix(
 
 machine sweep_prefixes(
     compiler: @[u8],
+    header: @[u8],
     byte_val: u64,
     observations: @mutable [u64; 1]
 ) -> bool8
@@ -458,11 +480,11 @@ machine sweep_prefixes(
             let skip: bool8 = byte_val == 44u64 || byte_val == 59u64;
             let ok: bool8 = match skip {
                 true -> true,
-                false -> blocks? run_all_cases_for_prefix(compiler, byte_val as u8, observations)
+                false -> blocks? run_all_cases_for_prefix(compiler, header, byte_val as u8, observations)
             };
             match ok {
                 false -> false,
-                true -> blocks? sweep_prefixes(compiler, byte_val + 1u64, observations)
+                true -> blocks? sweep_prefixes(compiler, header, byte_val + 1u64, observations)
             }
         }
     }
@@ -518,13 +540,14 @@ machine format_u64_decimal(
 }
 
 machine run_sweep(
-    compiler: @[u8]
+    compiler: @[u8],
+    header: @[u8]
 ) -> i32
     blocks?
     terminates?
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
     mutable observations: [u64; 1] = [0u64];
-    match blocks? sweep_prefixes(compiler, 33u64, @mutable observations) {
+    match blocks? sweep_prefixes(compiler, header, 33u64, @mutable observations) {
         false -> 1,
         true -> {
             mutable dec: [u8; 24];
@@ -537,23 +560,55 @@ machine run_sweep(
     }
 }
 
+machine read_header(
+    bytes: @mutable [u8],
+    offset: u64
+) -> u64
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardInput {
+    transition offset < bytes.length {
+        false -> 0u64,
+        true ->
+            match blocks? |console|::Console::read_stdin_bytes(@mutable bytes[offset..bytes.length]) {
+                |fs|::IoResult::Error { kind } ->
+                    match kind {
+                        |fs|::ErrorKind::Interrupted -> blocks? read_header(bytes, offset),
+                        _ -> 0u64
+                    },
+                |fs|::IoResult::Ok { count } ->
+                    match count == 0u64 {
+                        true -> offset,
+                        false -> blocks? read_header(bytes, offset +| count)
+                    }
+            }
+    }
+}
+
 public machine main()
     blocks?
     terminates?
-    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    reaches |proc_auth|::StandardInput + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
     mutable compiler_buf: [u8; 4096];
     let code: i32 = match |args_svc|::ProcessArgumentReader::read_argument(1u64, @mutable compiler_buf[..]) {
         |args_svc|::ArgumentRead::Ok { length } -> {
             match length > 0u64 && length <= 4096u64 {
                 false -> {
-                    |stderr|::ErrorConsole::write_line("usage: word_prefix COMPILER");
+                    |stderr|::ErrorConsole::write_line("usage: word_prefix ALPHA < FRAMED_COMPILER");
                     2
                 },
-                true -> blocks? run_sweep(@compiler_buf[0..length])
+                true -> {
+                    mutable frame: [u8; 4096];
+                    let size: u64 = blocks? read_header(@mutable frame[..], 0u64);
+                    match size > 8u64 && size <= 4096u64 {
+                        true -> blocks? run_sweep(@compiler_buf[0..length], @frame[0..size]),
+                        false -> 2
+                    }
+                }
             }
         },
         _ -> {
-            |stderr|::ErrorConsole::write_line("usage: word_prefix COMPILER");
+            |stderr|::ErrorConsole::write_line("usage: word_prefix ALPHA < FRAMED_COMPILER");
             2
         }
     };

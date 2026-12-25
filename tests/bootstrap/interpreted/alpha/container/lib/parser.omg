@@ -58,19 +58,6 @@ public data SectionTable {
     count: u64;
 }
 
-public data CheckOutcome [copy] {
-    case Ok(stamped_length: u64);
-    case InvalidContainer;
-    case MissingTapeSection;
-    case HoleGeometryMismatch(actual_off: u64, actual_size: u64);
-    case PristineHoleNonZero;
-    case StampedLengthTooLarge(length: u64);
-    case StampedTailNonZero;
-    case TapePayloadMismatch;
-    case PristineSizeMismatch;
-    case PristineOutsideHoleChanged;
-}
-
 data U16Read [copy] {
     case Ok(value: u16);
     case OutOfBounds;
@@ -1605,16 +1592,8 @@ machine parse_elf(
 
 public machine validate_container(
     data: @[u8],
-    format: ContainerFormat,
-    hole_off: u64,
-    hole_size: u64,
-    max_tape: u64,
-    stamped: bool8,
-    has_tape: bool8,
-    tape: @[u8],
-    has_pristine: bool8,
-    pristine: @[u8]
-) -> CheckOutcome
+    format: ContainerFormat
+) -> bool8
     reaches none {
     mutable sections: SectionTable;
     let parsed: bool8 = match format {
@@ -1622,10 +1601,7 @@ public machine validate_container(
         ContainerFormat::MachO -> parse_macho(data, @mutable sections),
         ContainerFormat::Elf -> parse_elf(data, @mutable sections)
     };
-    transition parsed {
-        false -> CheckOutcome::InvalidContainer,
-        true -> check_hole(data, @sections, hole_off, hole_size, max_tape, stamped, has_tape, tape, has_pristine, pristine)
-    }
+    parsed && sections.count <= MAX_SECTIONS && find_tape_section(@sections, sections.count, 0u64) < 0i64
 
     machine find_tape_section(
         sections: @SectionTable,
@@ -1643,153 +1619,6 @@ public machine validate_container(
                     true -> index as i64,
                     false -> find_tape_section(sections, count, index + 1u64)
                 }
-        }
-    }
-
-    machine check_hole(
-        data: @[u8],
-        sections: @SectionTable,
-        hole_off: u64,
-        hole_size: u64,
-        max_tape: u64,
-        stamped: bool8,
-        has_tape: bool8,
-        tape: @[u8],
-        has_pristine: bool8,
-        pristine: @[u8]
-    ) -> CheckOutcome
-        reaches none {
-        let count: u64 = match sections.count <= MAX_SECTIONS {
-            true -> sections.count,
-            false -> MAX_SECTIONS
-        };
-        let found_idx: i64 = find_tape_section(sections, count, 0u64);
-        transition found_idx < 0i64 {
-            true -> CheckOutcome::MissingTapeSection,
-            false -> {
-                let sec: Section = sections.items[found_idx as u64];
-                transition sec.raw_offset == hole_off && sec.raw_size == hole_size {
-                    false -> CheckOutcome::HoleGeometryMismatch { actual_off: sec.raw_offset, actual_size: sec.raw_size },
-                    true -> {
-                        transition data.length >= 4u64 && hole_off <= data.length - 4u64 && hole_off <= data.length && hole_size <= data.length - hole_off
-                                && hole_size >= 4u64 {
-                            false -> CheckOutcome::InvalidContainer,
-                            true -> check_hole_bytes(data, hole_off, hole_size, max_tape, stamped, has_tape, tape, has_pristine, pristine)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine tape_payload_matches(
-        data: @[u8],
-        has_tape: bool8,
-        tape: @[u8],
-        payload_start: u64,
-        tail_start: u64,
-        length: u64
-    ) -> bool8
-        reaches none {
-        transition has_tape {
-            false -> true,
-            true -> {
-                transition payload_start <= tail_start && tail_start <= data.length {
-                    false -> false,
-                    true -> length == tape.length && bytes_eq(@data [payload_start..tail_start], tape)
-                }
-            }
-        }
-    }
-
-    machine check_stamped_tail(
-        data: @[u8],
-        hole_off: u64,
-        hole_end: u64,
-        payload_start: u64,
-        tail_start: u64,
-        length: u64,
-        has_tape: bool8,
-        tape: @[u8],
-        has_pristine: bool8,
-        pristine: @[u8]
-    ) -> CheckOutcome
-        requires hole_off <= payload_start, payload_start <= tail_start, tail_start <= hole_end, hole_end <= data.length
-        reaches none {
-        transition slice_all_zero(data, tail_start, hole_end) {
-            false -> CheckOutcome::StampedTailNonZero,
-            true -> {
-                match tape_payload_matches(data, has_tape, tape, payload_start, tail_start, length) {
-                    false -> CheckOutcome::TapePayloadMismatch,
-                    true -> check_pristine_outer(data, hole_off, hole_end, length, has_pristine, pristine)
-                }
-            }
-        }
-    }
-
-    machine check_hole_bytes(
-        data: @[u8],
-        hole_off: u64,
-        hole_size: u64,
-        max_tape: u64,
-        stamped: bool8,
-        has_tape: bool8,
-        tape: @[u8],
-        has_pristine: bool8,
-        pristine: @[u8]
-    ) -> CheckOutcome
-        requires data.length >= 4u64, hole_off <= data.length - 4u64, hole_off <= data.length, hole_size <= data.length - hole_off, hole_size >= 4u64
-        reaches none {
-        transition stamped {
-            false ->
-                match slice_all_zero(data, hole_off, hole_off + hole_size) {
-                    true -> CheckOutcome::Ok { stamped_length: 0u64 },
-                    false -> CheckOutcome::PristineHoleNonZero
-                },
-            true -> {
-                let len_u32: u32 = |byte_obs|::load_u32_le(data, hole_off);
-                let length: u64 = len_u32 as u64;
-                transition length <= max_tape && length <= hole_size - 4u64 {
-                    false -> CheckOutcome::StampedLengthTooLarge { length: length },
-                    true -> {
-                        let payload_start: u64 = hole_off +% 4u64;
-                        let tail_start: u64 = payload_start +% length;
-                        let hole_end: u64 = hole_off +% hole_size;
-                        transition hole_off <= payload_start && payload_start <= tail_start && tail_start <= hole_end && hole_end <= data.length {
-                            false -> CheckOutcome::InvalidContainer,
-                            true -> check_stamped_tail(data, hole_off, hole_end, payload_start, tail_start, length, has_tape, tape, has_pristine, pristine)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine check_pristine_outer(
-        data: @[u8],
-        hole_off: u64,
-        hole_end: u64,
-        length: u64,
-        has_pristine: bool8,
-        pristine: @[u8]
-    ) -> CheckOutcome
-        requires hole_off <= hole_end, hole_end <= data.length
-        reaches none {
-        transition has_pristine {
-            false -> CheckOutcome::Ok { stamped_length: length },
-            true -> {
-                transition pristine.length == data.length {
-                    false -> CheckOutcome::PristineSizeMismatch,
-                    true -> {
-                        let prefix_ok: bool8 = bytes_eq(@pristine[0..hole_off], @data [0..hole_off]);
-                        let suffix_ok: bool8 = bytes_eq(@pristine[hole_end..data.length], @data [hole_end..data.length]);
-                        match prefix_ok && suffix_ok {
-                            true -> CheckOutcome::Ok { stamped_length: length },
-                            false -> CheckOutcome::PristineOutsideHoleChanged
-                        }
-                    }
-                }
-            }
         }
     }
 }

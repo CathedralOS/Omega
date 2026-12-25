@@ -170,9 +170,9 @@ their conformance tests):
 
 | Container | Bytes | SHA-256 |
 | --- | ---: | --- |
-| `alpha_arm64_macos` | 16,844,016 | `a8a198082d00458c2645ca388e07dc814166f4380f2a42104724e6185763624b` |
-| `alpha_x64_windows.exe` | 16,782,336 | `4bf1f4ebc5d5daf4f4ad5636d8778650c88bc439940223f143e072f8d657fe60` |
-| `alpha_x64_linux` | 16,789,856 | `39ccffa0303d07c0c1fee7dc40ded00e0e667b311836cdbced2768f868b775b1` |
+| `alpha_arm64_macos` | 50,592 | `ce561026c470693ef5eb6b155b7ee343b5f1f5f078c9d76483989263ace2cb90` |
+| `alpha_x64_windows.exe` | 5,120 | `18fac1182a2f86851a8b5fa5b2be159d42966c4f51806bc00384839535b06eba` |
+| `alpha_x64_linux` | 10,528 | `f282d7ad00162eb9139256c496e45280ea4f9af39eaaab627b0aa0c67614be5c` |
 
 | Retained files | Direct role | Deletion condition |
 | --- | --- | --- |

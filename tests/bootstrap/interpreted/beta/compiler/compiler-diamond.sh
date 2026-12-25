@@ -19,12 +19,11 @@ require_seed_execution_host "Beta compiler diamond"
 BETA_REF_BIN=$(ensure_bootstrap_tool beta_ref "$OMEGA_GATE_DIR/beta_ref") || exit $?
 
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
-materialize_beta_compiler "$T/assembler" >/dev/null
-ASM="$T/assembler"
+require_beta_compiler_identity
 PASS=0; FAIL=0
 
 cmp_asm() {  # name  asmfile
-  "$ASM" < "$2" > "$T/real.tape" 2>/dev/null
+  run_alpha "$OMEGA_PATH_BETA_COMPILER_TAPE" < "$2" > "$T/real.tape" 2>/dev/null
   if ! "$BETA_REF_BIN" < "$2" > "$T/ref.tape" 2>"$T/e"; then
     FAIL=$((FAIL+1)); echo "  FAIL $1 : beta_ref error: $(cat "$T/e")"; return; fi
   if cmp -s "$T/real.tape" "$T/ref.tape"; then PASS=$((PASS+1)); else

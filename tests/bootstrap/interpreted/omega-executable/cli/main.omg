@@ -1,5 +1,5 @@
 use core.omg as core_dep;
-use {compiler_cases}/alpha_stamp.omg as stamp;
+use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_lib;
 use {delta_literal_compiler_pkg}/delta_literal_compiler.omg as delta_literals;
@@ -2869,7 +2869,7 @@ machine run_gate(
         transition |byte_buffer|::buffer_open(work_dir.length +| 32u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> 1i32,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
-                match |source_lib|::join_path(work_dir, "evaluator.exe", move path_init) {
+                match |source_lib|::join_path(work_dir, "gamma.tape", move path_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                         |byte_buffer|::buffer_close(move kept_buffer);
                         1i32
@@ -2909,7 +2909,7 @@ machine run_gate(
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
         let result: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::evaluate_with_watchdog(
@@ -2947,7 +2947,7 @@ machine run_gate(
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
         let has_cached: bool8 = match cache_path.length > 0u64 {
@@ -3150,7 +3150,7 @@ machine run_gate(
                         blocks? fail_exit_blocking()
                     },
                     false -> {
-                        let is_linux: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_LINUX_X64;
+                        let is_linux: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_LINUX_X64;
                         match over_128 && !is_linux {
                             true -> {
                                 write_stderr_line("Fixed-point inputs over 128 MiB require the Linux x86-64 deployment evaluator");
@@ -3381,7 +3381,7 @@ machine run_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        let is_linux: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_LINUX_X64;
+        let is_linux: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_LINUX_X64;
         transition !is_linux {
             true -> {
                 write_stderr_line("Compiled fixed-point execution requires Linux x86-64");
@@ -3526,17 +3526,19 @@ machine run_gate(
             crashes? Abort {
             mutable ready: bool8 = true;
             let route_script_buffer: |byte_buffer|::ByteBuffer = take_argument(
-                resolve_bootstrap_tool_path(
-                    "OMEGA_BOOTSTRAP_ROUTE_BIN",
-                    repo_root,
-                    "build/bootstrap-tools/bootstrap_route/omega-program"
-                ),
+                resolve_bootstrap_tool_path("OMEGA_BOOTSTRAP_ROUTE_BIN", repo_root, "build/bootstrap-tools/bootstrap_route/omega-program"),
                 @mutable ready
             );
-            let source_path_buffer: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "customer.epsilon", open_zero_buffer()), @mutable ready);
+            let source_path_buffer: |byte_buffer|::ByteBuffer = take_argument(
+                |source_lib|::join_path(scratch, "customer.epsilon", open_zero_buffer()),
+                @mutable ready
+            );
             let stdin_path_buffer: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "input.bin", open_zero_buffer()), @mutable ready);
             let result_dir_buffer: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "route", open_zero_buffer()), @mutable ready);
-            let seconds_text_buffer: |byte_buffer|::ByteBuffer = take_argument(|byte_buffer|::buffer_push_u64_decimal(open_zero_buffer(), timeout_seconds), @mutable ready);
+            let seconds_text_buffer: |byte_buffer|::ByteBuffer = take_argument(
+                |byte_buffer|::buffer_push_u64_decimal(open_zero_buffer(), timeout_seconds),
+                @mutable ready
+            );
             let out: |byte_buffer|::BufferGrowOutcome = blocks? run_route_buffers(
                 ready,
                 repo_root,
@@ -3658,7 +3660,7 @@ machine run_gate(
         ) -> |byte_buffer|::BufferGrowOutcome
             blocks?
             terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments
             crashes? Trap
             crashes? Abort {
             let no_env: [@[u8]; 0] = [];
@@ -3921,7 +3923,6 @@ machine run_gate(
                     }
             }
         }
-
     }
 
     // Both outcomes own a buffer. Keep every allocation in the same cleanup
@@ -4010,7 +4011,7 @@ machine run_gate(
         ) -> |byte_buffer|::BufferGrowOutcome
             blocks?
             terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
             let no_env: [@[u8]; 0] = [];
@@ -4059,29 +4060,24 @@ machine run_gate(
         ) -> |byte_buffer|::BufferGrowOutcome
             blocks?
             terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
             mutable ready: bool8 = true;
-            let bootstrap_path: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(repo_root, "tests/bootstrap/linux_x86_64/bootstrap", open_zero_buffer()), @mutable ready);
+            let bootstrap_path: |byte_buffer|::ByteBuffer = take_argument(
+                |source_lib|::join_path(repo_root, "tests/bootstrap/linux_x86_64/bootstrap", open_zero_buffer()),
+                @mutable ready
+            );
             let cold_path: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "cold", open_zero_buffer()), @mutable ready);
             let image_path: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "image", open_zero_buffer()), @mutable ready);
             let evaluator_path: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "evaluator", open_zero_buffer()), @mutable ready);
             let receipt_path: |byte_buffer|::ByteBuffer = take_argument(|source_lib|::join_path(scratch, "receipt.gamma", open_zero_buffer()), @mutable ready);
             let image_script_path: |byte_buffer|::ByteBuffer = take_argument(
-                resolve_bootstrap_tool_path(
-                    "OMEGA_LINUX_IMAGE_COMPILER_BIN",
-                    repo_root,
-                    "build/bootstrap-tools/linux_image_compiler/omega-program"
-                ),
+                resolve_bootstrap_tool_path("OMEGA_LINUX_IMAGE_COMPILER_BIN", repo_root, "build/bootstrap-tools/linux_image_compiler/omega-program"),
                 @mutable ready
             );
             let deployment_script_path: |byte_buffer|::ByteBuffer = take_argument(
-                resolve_bootstrap_tool_path(
-                    "OMEGA_DEPLOYMENT_COMPILER_BIN",
-                    repo_root,
-                    "build/bootstrap-tools/deployment_compiler/omega-program"
-                ),
+                resolve_bootstrap_tool_path("OMEGA_DEPLOYMENT_COMPILER_BIN", repo_root, "build/bootstrap-tools/deployment_compiler/omega-program"),
                 @mutable ready
             );
             let out: |byte_buffer|::BufferGrowOutcome = blocks? run_pipeline_paths(
@@ -4122,7 +4118,7 @@ machine run_gate(
         ) -> |byte_buffer|::BufferGrowOutcome
             blocks?
             terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
             let bootstrap_raw: @[u8] = |pages|::as_slice::<u8>(@bootstrap_path.run);
@@ -4195,7 +4191,7 @@ machine run_gate(
         ) -> |byte_buffer|::BufferGrowOutcome
             blocks?
             terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
             let deployed_raw: @[u8] = |pages|::as_slice::<u8>(@deployed_path.run);
@@ -4618,81 +4614,14 @@ machine run_gate(
             reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
             crashes? Trap
             crashes? Abort {
-            let is_win: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
-            let prog_name: @[u8] = match is_win {
-                true -> "program.exe",
-                false -> "program.run"
-            };
-            match |source_lib|::join_path(scratch, prog_name, open_zero_buffer()) {
-                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_program_buffer } ->
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_program_buffer },
-                |byte_buffer|::BufferGrowOutcome::Ok { buffer as program_buffer } -> {
-                    let res: |byte_buffer|::BufferGrowOutcome = blocks? rebuild_with_prog_path(
-                        repo_root,
-                        scratch,
-                        label,
-                        tape_bytes,
-                        request_bytes,
-                        limit,
-                        @program_buffer
-                    );
-                    |byte_buffer|::buffer_close(move program_buffer);
-                    res
-                }
-            }
-        }
-
-        machine rebuild_with_prog_path(
-            repo_root: @[u8],
-            scratch: @[u8],
-            label: @[u8],
-            tape_bytes: @[u8],
-            request_bytes: @[u8],
-            limit: u64,
-            program_buffer: @|byte_buffer|::ByteBuffer
-        ) -> |byte_buffer|::BufferGrowOutcome
-            blocks?
-            terminates?
-            reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
-            crashes? Trap
-            crashes? Abort {
-            let prog_raw: @[u8] = |pages|::as_slice::<u8>(@program_buffer.run);
-            transition program_buffer.length <= prog_raw.length && blocks? write_file_in(scratch, "program.tape", tape_bytes) {
-                false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() },
-                true ->
-                    match |stamp|::seed_cache_open() {
-                        |stamp|::SeedCacheOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() },
-                        |stamp|::SeedCacheOutcome::Ok { cache as init_cache } ->
-                            match blocks? |stamp|::stamp_seed(repo_root, move init_cache, tape_bytes, @prog_raw[0..program_buffer.length]) {
-                                |stamp|::StampOutcome::Failed { cache as kept_cache } -> {
-                                    |stamp|::seed_cache_close(move kept_cache);
-                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_buffer() }
-                                },
-                                |stamp|::StampOutcome::Ok { cache as ready_cache } -> {
-                                    |stamp|::seed_cache_close(move ready_cache);
-                                    let no_args: [@[u8]; 0] = [];
-                                    let no_env: [@[u8]; 0] = [];
-                                    let proc_out: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_watched(
-                                        @prog_raw[0..program_buffer.length],
-                                        @no_args[..],
-                                        "",
-                                        @no_env[..],
-                                        request_bytes,
-                                        limit,
-                                        label,
-                                        "compiler rebuild did not finish"
-                                    );
-                                    let ok: bool8 = proc_out.ok && !proc_out.timed_out && proc_out.exited && proc_out.exit_code == 0u32 && proc_out.stderr_buffer.length == 0u64
-                                        && proc_out.stdout_buffer.length > 0u64;
-                                    |byte_buffer|::buffer_close(move proc_out.stderr_buffer);
-                                    let non_refusal: bool8 = check_tape_non_refusal(@proc_out.stdout_buffer, ok);
-                                    match non_refusal {
-                                        true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move proc_out.stdout_buffer },
-                                        false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move proc_out.stdout_buffer }
-                                    }
-                                }
-                            }
-                    }
+            let proc_out: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_alpha(repo_root, tape_bytes, request_bytes, limit);
+            let ok: bool8 = proc_out.ok && !proc_out.timed_out && proc_out.exited && proc_out.exit_code == 0u32 && proc_out.stderr_buffer.length == 0u64
+                && proc_out.stdout_buffer.length > 0u64;
+            |byte_buffer|::buffer_close(move proc_out.stderr_buffer);
+            let non_refusal: bool8 = check_tape_non_refusal(@proc_out.stdout_buffer, ok);
+            match non_refusal {
+                true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move proc_out.stdout_buffer },
+                false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move proc_out.stdout_buffer }
             }
         }
 
@@ -4940,7 +4869,7 @@ machine run_gate(
                                                                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as step_seven_buffer } ->
                                                                             |byte_buffer|::buffer_push_slice(
                                                                                 move step_seven_buffer,
-                                                                                ",\n  \"assumptions\": \"Caller selects the compiler subject. execute.sh stamps the audited host Alpha seed.\"\n}\n"
+                                                                                ",\n  \"assumptions\": \"Caller selects the compiler subject. execute.sh feeds program.tape to the audited host Alpha seed.\"\n}\n"
                                                                             )
                                                                     }
                                                             }
@@ -4991,7 +4920,7 @@ machine run_gate(
                             },
                             |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
                                 let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
-                                let is_win: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+                                let is_win: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
                                 let prog_suffix: @[u8] = match is_win {
                                     true -> "program.exe",
                                     false -> "program.run"
@@ -5026,7 +4955,6 @@ machine run_gate(
                                                                 let ran_inner: bool8 = blocks? |ocreq|::run_alpha_tape(
                                                                     @root_raw[0..root_buffer.length],
                                                                     tape_bytes,
-                                                                    @exe_raw[0..exe_path.length],
                                                                     expected_exit,
                                                                     30u64
                                                                 );
@@ -5056,11 +4984,11 @@ machine run_gate(
         ) -> @[u8]
             blocks?
             reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery {
-            let host_kind: u8 = blocks? |stamp|::detect_host_kind();
-            transition host_kind == |stamp|::HOST_WINDOWS_X64 {
+            let host_kind: u8 = blocks? |alpha_seed|::detect_host_kind();
+            transition host_kind == |alpha_seed|::HOST_WINDOWS_X64 {
                 true -> "alpha_x64_windows.exe",
                 false ->
-                    match host_kind == |stamp|::HOST_DARWIN_ARM64 {
+                    match host_kind == |alpha_seed|::HOST_DARWIN_ARM64 {
                         true -> "alpha_arm64_macos",
                         false -> "alpha_x64_linux"
                     }
@@ -5071,11 +4999,11 @@ machine run_gate(
         ) -> @[u8]
             blocks?
             reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery {
-            let host_kind: u8 = blocks? |stamp|::detect_host_kind();
-            transition host_kind == |stamp|::HOST_WINDOWS_X64 {
+            let host_kind: u8 = blocks? |alpha_seed|::detect_host_kind();
+            transition host_kind == |alpha_seed|::HOST_WINDOWS_X64 {
                 true -> "4bf1f4ebc5d5daf4f4ad5636d8778650c88bc439940223f143e072f8d657fe60",
                 false ->
-                    match host_kind == |stamp|::HOST_DARWIN_ARM64 {
+                    match host_kind == |alpha_seed|::HOST_DARWIN_ARM64 {
                         true -> "a8a198082d00458c2645ca388e07dc814166f4380f2a42104724e6185763624b",
                         false -> "39ccffa0303d07c0c1fee7dc40ded00e0e667b311836cdbced2768f868b775b1"
                     }

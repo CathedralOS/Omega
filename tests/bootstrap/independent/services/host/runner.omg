@@ -1,6 +1,5 @@
 use {compiled_bootstrap}/process.omg as process_lib;
 use {compiled_bootstrap}/requests.omg as requests_lib;
-use {compiler_cases}/alpha_stamp.omg as stamp_lib;
 use {compiler_cases}/buffer.omg as buffer_lib;
 use {compiler_cases}/sources.omg as source_lib;
 use {construct_lib}/wire_v2.omg;
@@ -56,18 +55,12 @@ public data RunnerInvocationOutcome [linear] {
     stdout_buffer: |buffer_lib|::ByteBuffer;
 }
 
-public data TapeVerifyOutcome [linear] {
-    passed: bool8;
-    cache: |stamp_lib|::SeedCache;
-}
-
 data TapeTrialOutcome [linear] {
     passed: bool8;
     exit_code: u32;
     signaled: bool8;
     signal_number: u32;
     stdout_buffer: |buffer_lib|::ByteBuffer;
-    cache: |stamp_lib|::SeedCache;
 }
 
 public machine runner_invocation_outcome_close(
@@ -1170,53 +1163,40 @@ public machine invoke_runner_bytes(
     }
 }
 
-public machine verify_compiled_output_with_cache(
+public machine verify_compiled_output(
     repo_root: @[u8],
     work_dir: @[u8],
     target_kind: u8,
-    seed_cache: |stamp_lib|::SeedCache,
     observed_bytes: @[u8],
     expected_kind: u32,
     expected_exit: i32,
     expected_bytes: @[u8],
     timeout_seconds: u64
-) -> TapeVerifyOutcome
+) -> bool8
     blocks?
     terminates?
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
     transition expected_kind == |suites|::EXPECT_REFUSAL {
-        true -> TapeVerifyOutcome {
-                passed: |buffer_lib|::bytes_equal(observed_bytes, expected_bytes),
-                cache: move seed_cache
-            },
+        true -> |buffer_lib|::bytes_equal(observed_bytes, expected_bytes),
         false -> {
             let valid_tape_prefix: bool8 = observed_bytes.length > 5u64 && observed_bytes[0] == 0u8 && observed_bytes[1] == 0u8 && observed_bytes[2] == 0u8
                 && observed_bytes[3] == 0u8 && observed_bytes[4] == 0u8;
             transition valid_tape_prefix {
-                false -> TapeVerifyOutcome { passed: false, cache: move seed_cache },
+                false -> false,
                 true -> {
                     let tape_bytes: @[u8] = @observed_bytes[5..observed_bytes.length];
                     transition expected_kind == |suites|::EXPECT_STREAMS {
-                        true -> blocks? verify_stream_trials(repo_root, work_dir, target_kind, move seed_cache, tape_bytes, timeout_seconds),
+                        true -> blocks? verify_stream_trials(repo_root, work_dir, target_kind, tape_bytes, timeout_seconds),
                         false -> {
-                            let trial_outcome: TapeTrialOutcome = blocks? run_tape_trial(
-                                repo_root,
-                                work_dir,
-                                target_kind,
-                                move seed_cache,
-                                tape_bytes,
-                                "",
-                                timeout_seconds
-                            );
+                            let trial_outcome: TapeTrialOutcome = blocks? run_tape_trial(repo_root, work_dir, target_kind, tape_bytes, "", timeout_seconds);
                             let TapeTrialOutcome {
                                 passed as trial_ok,
                                 exit_code,
                                 signaled,
                                 signal_number,
-                                stdout_buffer,
-                                cache as returned_cache
+                                stdout_buffer
                             } = move trial_outcome;
                             let matched: bool8 = match expected_kind == |suites|::EXPECT_TRAP {
                                 true -> trial_ok && matches_expected_trap(work_dir, target_kind, signaled, signal_number, exit_code),
@@ -1227,7 +1207,7 @@ public machine verify_compiled_output_with_cache(
                                     )
                             };
                             |buffer_lib|::buffer_close(move stdout_buffer);
-                            TapeVerifyOutcome { passed: matched, cache: move returned_cache }
+                            matched
                         }
                     }
                 }
@@ -1239,58 +1219,46 @@ public machine verify_compiled_output_with_cache(
         repo_root: @[u8],
         work_dir: @[u8],
         target_kind: u8,
-        seed_cache: |stamp_lib|::SeedCache,
         tape_bytes: @[u8],
         timeout_seconds: u64
-    ) -> TapeVerifyOutcome
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let trial_empty: TapeTrialOutcome = blocks? run_tape_trial(repo_root, work_dir, target_kind, move seed_cache, tape_bytes, "", timeout_seconds);
+        let trial_empty: TapeTrialOutcome = blocks? run_tape_trial(repo_root, work_dir, target_kind, tape_bytes, "", timeout_seconds);
         let TapeTrialOutcome {
             passed as ok_empty,
             exit_code as code_empty,
             signaled as sig_empty,
             signal_number as _,
-            stdout_buffer as out_empty,
-            cache as cache_after_empty
+            stdout_buffer as out_empty
         } = move trial_empty;
         let match_empty: bool8 = ok_empty && !sig_empty && code_empty == 42u32 && matches_buffer_bytes(@out_empty, "A");
         |buffer_lib|::buffer_close(move out_empty);
         transition match_empty {
-            false -> TapeVerifyOutcome { passed: false, cache: move cache_after_empty },
+            false -> false,
             true -> {
                 mutable zero_input: [u8; 1] = [0u8];
-                let trial_zero: TapeTrialOutcome = blocks? run_tape_trial(
-                    repo_root,
-                    work_dir,
-                    target_kind,
-                    move cache_after_empty,
-                    tape_bytes,
-                    @zero_input[..],
-                    timeout_seconds
-                );
+                let trial_zero: TapeTrialOutcome = blocks? run_tape_trial(repo_root, work_dir, target_kind, tape_bytes, @zero_input[..], timeout_seconds);
                 let TapeTrialOutcome {
                     passed as ok_zero,
                     exit_code as code_zero,
                     signaled as sig_zero,
                     signal_number as _,
-                    stdout_buffer as out_zero,
-                    cache as cache_after_zero
+                    stdout_buffer as out_zero
                 } = move trial_zero;
                 let match_zero: bool8 = ok_zero && !sig_zero && code_zero == 43u32 && matches_buffer_bytes(@out_zero, "A");
                 |buffer_lib|::buffer_close(move out_zero);
                 transition match_zero {
-                    false -> TapeVerifyOutcome { passed: false, cache: move cache_after_zero },
+                    false -> false,
                     true -> {
                         mutable full_byte_input: [u8; 1] = [255u8];
                         let trial_full: TapeTrialOutcome = blocks? run_tape_trial(
                             repo_root,
                             work_dir,
                             target_kind,
-                            move cache_after_zero,
                             tape_bytes,
                             @full_byte_input[..],
                             timeout_seconds
@@ -1300,12 +1268,11 @@ public machine verify_compiled_output_with_cache(
                             exit_code as code_full,
                             signaled as sig_full,
                             signal_number as _,
-                            stdout_buffer as out_full,
-                            cache as cache_after_full
+                            stdout_buffer as out_full
                         } = move trial_full;
                         let match_full: bool8 = ok_full && !sig_full && code_full == 43u32 && matches_buffer_bytes(@out_full, "A");
                         |buffer_lib|::buffer_close(move out_full);
-                        TapeVerifyOutcome { passed: match_full, cache: move cache_after_full }
+                        match_full
                     }
                 }
             }
@@ -1347,7 +1314,6 @@ public machine verify_compiled_output_with_cache(
         repo_root: @[u8],
         work_dir: @[u8],
         target_kind: u8,
-        seed_cache: |stamp_lib|::SeedCache,
         tape_bytes: @[u8],
         stdin_bytes: @[u8],
         timeout_seconds: u64
@@ -1357,125 +1323,26 @@ public machine verify_compiled_output_with_cache(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition work_dir.length > 0u64 && |requests_lib|::alpha_seed_executable(target_kind) {
-            false -> {
-                let vm_outcome: |requests_lib|::AlphaVmOutcome = |requests_lib|::execute_alpha_tape_vm(tape_bytes, stdin_bytes);
-                let {
-                    ok as vm_ok,
-                    exit_code,
-                    signaled,
-                    signal_number,
-                    stdout_buffer
-                } = move vm_outcome;
-                TapeTrialOutcome {
-                    passed: vm_ok,
-                    exit_code: exit_code,
-                    signaled: signaled,
-                    signal_number: signal_number,
-                    stdout_buffer: move stdout_buffer,
-                    cache: move seed_cache
-                }
-            },
-            true -> {
-                let leaf_name: @[u8] = match target_kind == |requests_lib|::TARGET_WINDOWS_X64 {
-                    true -> "alpha_run.exe",
-                    false -> "alpha_run"
-                };
-                let path_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
-                match |source_lib|::join_path(work_dir, leaf_name, move path_init) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                        |buffer_lib|::buffer_close(move kept);
-                        TapeTrialOutcome {
-                            passed: false,
-                            exit_code: 1u32,
-                            signaled: false,
-                            signal_number: 0u32,
-                            stdout_buffer: |helpers|::open_buffer_from_slice(""),
-                            cache: move seed_cache
-                        }
-                    },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as exec_path_buffer } -> {
-                        let outcome: TapeTrialOutcome = blocks? run_stamped_at_buffer(
-                            repo_root,
-                            move seed_cache,
-                            tape_bytes,
-                            @exec_path_buffer,
-                            stdin_bytes,
-                            timeout_seconds
-                        );
-                        |buffer_lib|::buffer_close(move exec_path_buffer);
-                        move outcome
-                    }
-                }
-            }
-        }
-    }
-
-    machine run_stamped_at_buffer(
-        repo_root: @[u8],
-        seed_cache: |stamp_lib|::SeedCache,
-        tape_bytes: @[u8],
-        exec_path_buffer: @|buffer_lib|::ByteBuffer,
-        stdin_bytes: @[u8],
-        timeout_seconds: u64
-    ) -> TapeTrialOutcome
-        blocks?
-        terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        let storage: @[u8] = |pages|::as_slice::<u8>(@exec_path_buffer.run);
-        let path_length: u64 = exec_path_buffer.length;
-        transition path_length <= storage.length {
-            false ->
-                TapeTrialOutcome {
-                    passed: false,
-                    exit_code: 1u32,
-                    signaled: false,
-                    signal_number: 0u32,
-                    stdout_buffer: |helpers|::open_buffer_from_slice(""),
-                    cache: move seed_cache
-                },
-            true -> {
-                let executable_path: @[u8] = @storage[0..path_length];
-                match blocks? |stamp_lib|::stamp_seed(repo_root, move seed_cache, tape_bytes, executable_path) {
-                    |stamp_lib|::StampOutcome::Failed { cache as kept_cache } ->
-                        TapeTrialOutcome {
-                            passed: false,
-                            exit_code: 1u32,
-                            signaled: false,
-                            signal_number: 0u32,
-                            stdout_buffer: |helpers|::open_buffer_from_slice(""),
-                            cache: move kept_cache
-                        },
-                    |stamp_lib|::StampOutcome::Ok { cache as next_cache } -> {
-                        let process_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
-                            executable_path,
-                            stdin_bytes,
-                            timeout_seconds
-                        );
-                        let {
-                            ok as ran_ok,
-                            exited as did_exit,
-                            exit_code,
-                            signaled,
-                            signal_number,
-                            stdout_buffer,
-                            stderr_buffer
-                        } = move process_result;
-                        let stderr_empty: bool8 = stderr_buffer.length == 0u64;
-                        |buffer_lib|::buffer_close(move stderr_buffer);
-                        TapeTrialOutcome {
-                            passed: ran_ok && (did_exit || signaled) && stderr_empty,
-                            exit_code: exit_code,
-                            signaled: signaled,
-                            signal_number: signal_number,
-                            stdout_buffer: move stdout_buffer,
-                            cache: move next_cache
-                        }
-                    }
-                }
-            }
+        let vm_outcome: |requests_lib|::AlphaVmOutcome = blocks? |requests_lib|::run_alpha_tape_bytes(
+            repo_root,
+            target_kind,
+            tape_bytes,
+            stdin_bytes,
+            timeout_seconds
+        );
+        let {
+            ok as vm_ok,
+            exit_code,
+            signaled,
+            signal_number,
+            stdout_buffer
+        } = move vm_outcome;
+        TapeTrialOutcome {
+            passed: vm_ok,
+            exit_code: exit_code,
+            signaled: signaled,
+            signal_number: signal_number,
+            stdout_buffer: move stdout_buffer
         }
     }
 }
@@ -1545,27 +1412,21 @@ public machine execute_case_against_runner(
             let obs_length: u64 = stdout_buffer.length;
             let verified: bool8 = match invoke_ok && obs_length <= obs_storage.length {
                 false -> false,
-                true ->
-                    match |stamp_lib|::seed_cache_open() {
-                        |stamp_lib|::SeedCacheOutcome::Failed -> false,
-                        |stamp_lib|::SeedCacheOutcome::Ok { cache as seed_cache } -> {
-                            let target_kind: u8 = blocks? |requests_lib|::detect_native_target();
-                            let outcome: TapeVerifyOutcome = blocks? verify_compiled_output_with_cache(
-                                repo_root,
-                                work_dir,
-                                target_kind,
-                                move seed_cache,
-                                @obs_storage[0..obs_length],
-                                case_entry.expected_kind,
-                                case_entry.expected_exit,
-                                @expected_storage[0..expected_length],
-                                timeout_seconds
-                            );
-                            let TapeVerifyOutcome { passed, cache as returned_cache } = move outcome;
-                            |stamp_lib|::seed_cache_close(move returned_cache);
-                            passed
-                        }
-                    }
+                true -> {
+                    let target_kind: u8 = blocks? |requests_lib|::detect_native_target();
+                    let outcome: bool8 = blocks? verify_compiled_output(
+                        repo_root,
+                        work_dir,
+                        target_kind,
+                        @obs_storage[0..obs_length],
+                        case_entry.expected_kind,
+                        case_entry.expected_exit,
+                        @expected_storage[0..expected_length],
+                        timeout_seconds
+                    );
+                    let passed: bool8 = outcome;
+                    passed
+                }
             };
             |buffer_lib|::buffer_close(move stdout_buffer);
             verified

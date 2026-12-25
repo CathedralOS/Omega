@@ -149,9 +149,11 @@ machine write_with_suffix(
 }
 
 machine verify_rejection_18(
+    repo_root: @[u8],
+    host_kind: u8,
     work_dir: @[u8],
     compiler_exe: @[u8],
-    alpha_host_exe: @[u8],
+    alpha_host_tape: @[u8],
     has_alpha_host: bool8,
     evaluator_exe: @[u8],
     closure: @[u8],
@@ -176,8 +178,10 @@ machine verify_rejection_18(
     } = move comp_res;
     |byte_buffer|::buffer_close(move err_buf);
     let line_ok: bool8 = blocks? check_obs_against_expected(
+        repo_root,
+        host_kind,
         work_dir,
-        alpha_host_exe,
+        alpha_host_tape,
         has_alpha_host,
         invalid_source,
         expected_offset,
@@ -212,8 +216,10 @@ machine verify_rejection_18(
     }
 
     machine check_obs_against_expected(
+        repo_root: @[u8],
+        host_kind: u8,
         work_dir: @[u8],
-        alpha_host_exe: @[u8],
+        alpha_host_tape: @[u8],
         has_alpha_host: bool8,
         invalid_source: @[u8],
         expected_offset: u64,
@@ -238,7 +244,7 @@ machine verify_rejection_18(
         let alpha_ok: bool8 = match wrote_out && has_alpha_host {
             false -> !has_alpha_host && wrote_out,
             true -> {
-                let alpha_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(alpha_host_exe, invalid_source, 0u64);
+                let alpha_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_alpha(repo_root, host_kind, alpha_host_tape, invalid_source, 0u64);
                 let a_raw: @[u8] = |pages|::as_slice::<u8>(@alpha_res.stdout.run);
                 let a_length: u64 = |byte_buffer|::min_u64(alpha_res.stdout.length, a_raw.length);
                 let matched: bool8 = alpha_res.ok && alpha_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@a_raw[0..a_length], obs_slice);
@@ -277,7 +283,7 @@ machine verify_rejection_18(
     }
 }
 
-machine compile_stamp_and_check_alpha(
+machine compile_and_check_alpha(
     repo_root: @[u8],
     work_dir: @[u8],
     alpha_compiler_exe: @[u8],
@@ -319,16 +325,16 @@ machine compile_stamp_and_check_alpha(
                 expected_output
             );
             |alpha_mod|::release_alpha_outcome(move vm_outcome);
-            let stamped_ok: bool8 = match vm_ok && tape_slice.length <= |process_mod|::ALPHA_MAX_RAW_TAPE_SIZE {
+            let seed_ok: bool8 = match vm_ok {
                 false -> false,
-                true -> blocks? stamp_and_exec_alpha(repo_root, work_dir, name, tape_slice, payload, expected_output, host_kind)
+                true -> blocks? run_seed(repo_root, work_dir, name, tape_slice, payload, expected_output, host_kind)
             };
             |byte_buffer|::buffer_close(move tape_buf);
-            stamped_ok
+            seed_ok
         }
     }
 
-    machine stamp_and_exec_alpha(
+    machine run_seed(
         repo_root: @[u8],
         work_dir: @[u8],
         name: @[u8],
@@ -337,96 +343,18 @@ machine compile_stamp_and_check_alpha(
         expected_output: @[u8],
         host_kind: u8
     ) -> bool8
-        requires tape_slice.length <= |process_mod|::ALPHA_MAX_RAW_TAPE_SIZE
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(name.length +| 16u64) {
-            |byte_buffer|::BufferOpenOutcome::Failed -> false,
-            |byte_buffer|::BufferOpenOutcome::Ok { buffer as n_init } ->
-                match |byte_buffer|::buffer_push_slice(move n_init, name) {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                        |byte_buffer|::buffer_close(move kept);
-                        false
-                    },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as n1 } ->
-                        match |byte_buffer|::buffer_push_slice(move n1, "-alpha") {
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                |byte_buffer|::buffer_close(move kept);
-                                false
-                            },
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_name_buf } -> {
-                                let en_raw: @[u8] = |pages|::as_slice::<u8>(@exe_name_buf.run);
-                                let en_length: u64 = |byte_buffer|::min_u64(exe_name_buf.length, en_raw.length);
-                                let ok: bool8 = blocks? join_stamp_and_exec(
-                                    repo_root,
-                                    work_dir,
-                                    name,
-                                    @en_raw[0..en_length],
-                                    tape_slice,
-                                    payload,
-                                    expected_output,
-                                    host_kind
-                                );
-                                |byte_buffer|::buffer_close(move exe_name_buf);
-                                ok
-                            }
-                        }
-                }
-        }
-    }
-
-    machine join_stamp_and_exec(
-        repo_root: @[u8],
-        work_dir: @[u8],
-        name: @[u8],
-        exe_name: @[u8],
-        tape_slice: @[u8],
-        payload: @[u8],
-        expected_output: @[u8],
-        host_kind: u8
-    ) -> bool8
-        requires tape_slice.length <= |process_mod|::ALPHA_MAX_RAW_TAPE_SIZE
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        match |byte_buffer|::buffer_open(4096u64) {
-            |byte_buffer|::BufferOpenOutcome::Failed -> false,
-            |byte_buffer|::BufferOpenOutcome::Ok { buffer as p_init } ->
-                match |byte_buffer|::join_path(work_dir, exe_name, move p_init) {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                        |byte_buffer|::buffer_close(move kept);
-                        false
-                    },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_path } -> {
-                        let ep_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
-                        let ep_length: u64 = |byte_buffer|::min_u64(exe_path.length, ep_raw.length);
-                        let exe_slice: @[u8] = @ep_raw[0..ep_length];
-                        let stamped: bool8 = blocks? |process_mod|::stamp_alpha_seed(repo_root, tape_slice, exe_slice, host_kind);
-                        let ok: bool8 = match stamped {
-                            false -> false,
-                            true -> {
-                                let run_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(exe_slice, payload, 0u64);
-                                let r_raw: @[u8] = |pages|::as_slice::<u8>(@run_res.stdout.run);
-                                let r_length: u64 = |byte_buffer|::min_u64(run_res.stdout.length, r_raw.length);
-                                let wrote_out: bool8 = blocks? write_with_suffix(work_dir, name, ".alpha.output", @r_raw[0..r_length]);
-                                let matched: bool8 = wrote_out && run_res.ok && run_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(
-                                    @r_raw[0..r_length],
-                                    expected_output
-                                );
-                                |process_mod|::release_process_result(move run_res);
-                                matched
-                            }
-                        };
-                        |byte_buffer|::buffer_close(move exe_path);
-                        ok
-                    }
-                }
-        }
+        let run_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_alpha(repo_root, host_kind, tape_slice, payload, 0u64);
+        let r_raw: @[u8] = |pages|::as_slice::<u8>(@run_res.stdout.run);
+        let r_length: u64 = |byte_buffer|::min_u64(run_res.stdout.length, r_raw.length);
+        let wrote_out: bool8 = blocks? write_with_suffix(work_dir, name, ".alpha.output", @r_raw[0..r_length]);
+        let matched: bool8 = wrote_out && run_res.ok && run_res.exit_code == 0u32 && |byte_buffer|::bytes_equal(@r_raw[0..r_length], expected_output);
+        |process_mod|::release_process_result(move run_res);
+        matched
     }
 }
 
@@ -437,7 +365,7 @@ machine run_scan_target(
     delta_exe: @[u8],
     gamma_exe: @[u8],
     evaluator_exe: @[u8],
-    alpha_host_exe: @[u8],
+    alpha_host_tape: @[u8],
     has_alpha_host: bool8,
     alpha_compiler_exe: @[u8],
     has_alpha_compiler: bool8,
@@ -479,7 +407,7 @@ machine run_scan_target(
                 delta_exe,
                 gamma_exe,
                 evaluator_exe,
-                alpha_host_exe,
+                alpha_host_tape,
                 has_alpha_host,
                 alpha_compiler_exe,
                 has_alpha_compiler,
@@ -506,7 +434,7 @@ machine run_scan_target(
         delta_exe: @[u8],
         gamma_exe: @[u8],
         evaluator_exe: @[u8],
-        alpha_host_exe: @[u8],
+        alpha_host_tape: @[u8],
         has_alpha_host: bool8,
         alpha_compiler_exe: @[u8],
         has_alpha_compiler: bool8,
@@ -532,7 +460,7 @@ machine run_scan_target(
         let alpha_host_ok: bool8 = match check_alpha_host && has_alpha_host {
             false -> true,
             true -> {
-                let a_res: |process_mod|::ProcessResult = blocks? |corpus_mod|::run_simple_process(alpha_host_exe, source, 0u64);
+                let a_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_alpha(repo_root, host_kind, alpha_host_tape, source, 0u64);
                 let a_raw: @[u8] = |pages|::as_slice::<u8>(@a_res.stdout.run);
                 let a_length: u64 = |byte_buffer|::min_u64(a_res.stdout.length, a_raw.length);
                 let a_slice: @[u8] = @a_raw[0..a_length];
@@ -558,7 +486,7 @@ machine run_scan_target(
                                     delta_exe,
                                     gamma_exe,
                                     evaluator_exe,
-                                    alpha_host_exe,
+                                    alpha_host_tape,
                                     has_alpha_host,
                                     alpha_compiler_exe,
                                     has_alpha_compiler,
@@ -587,7 +515,7 @@ machine run_scan_target(
         delta_exe: @[u8],
         gamma_exe: @[u8],
         evaluator_exe: @[u8],
-        alpha_host_exe: @[u8],
+        alpha_host_tape: @[u8],
         has_alpha_host: bool8,
         alpha_compiler_exe: @[u8],
         has_alpha_compiler: bool8,
@@ -625,7 +553,7 @@ machine run_scan_target(
                             delta_exe,
                             gamma_exe,
                             evaluator_exe,
-                            alpha_host_exe,
+                            alpha_host_tape,
                             has_alpha_host,
                             alpha_compiler_exe,
                             has_alpha_compiler,
@@ -653,7 +581,7 @@ machine run_scan_target(
         delta_exe: @[u8],
         gamma_exe: @[u8],
         evaluator_exe: @[u8],
-        alpha_host_exe: @[u8],
+        alpha_host_tape: @[u8],
         has_alpha_host: bool8,
         alpha_compiler_exe: @[u8],
         has_alpha_compiler: bool8,
@@ -712,7 +640,7 @@ machine run_scan_target(
                                             compiler_exe,
                                             gamma_exe,
                                             evaluator_exe,
-                                            alpha_host_exe,
+                                            alpha_host_tape,
                                             has_alpha_host,
                                             alpha_compiler_exe,
                                             has_alpha_compiler,
@@ -741,7 +669,7 @@ machine run_scan_target(
         compiler_exe: @[u8],
         gamma_exe: @[u8],
         evaluator_exe: @[u8],
-        alpha_host_exe: @[u8],
+        alpha_host_tape: @[u8],
         has_alpha_host: bool8,
         alpha_compiler_exe: @[u8],
         has_alpha_compiler: bool8,
@@ -797,7 +725,7 @@ machine run_scan_target(
                                             work_dir,
                                             compiler_exe,
                                             evaluator_exe,
-                                            alpha_host_exe,
+                                            alpha_host_tape,
                                             has_alpha_host,
                                             alpha_compiler_exe,
                                             has_alpha_compiler,
@@ -828,7 +756,7 @@ machine run_scan_target(
         work_dir: @[u8],
         compiler_exe: @[u8],
         evaluator_exe: @[u8],
-        alpha_host_exe: @[u8],
+        alpha_host_tape: @[u8],
         has_alpha_host: bool8,
         alpha_compiler_exe: @[u8],
         has_alpha_compiler: bool8,
@@ -871,12 +799,13 @@ machine run_scan_target(
             true ->
                 match has_alpha_compiler {
                     false -> true,
-                    true -> blocks? compile_stamp_and_check_alpha(repo_root, work_dir, alpha_compiler_exe, receipt, name, payload, expected_output, host_kind)
+                    true -> blocks? compile_and_check_alpha(repo_root, work_dir, alpha_compiler_exe, receipt, name, payload, expected_output, host_kind)
                 }
         };
         transition alpha_ok && check_wrong_owner {
             false -> alpha_ok,
-            true -> blocks? check_wrong_owner_case(work_dir, compiler_exe, alpha_host_exe, has_alpha_host, evaluator_exe, closure, source)
+            true ->
+                blocks? check_wrong_owner_case(repo_root, host_kind, work_dir, compiler_exe, alpha_host_tape, has_alpha_host, evaluator_exe, closure, source)
         }
     }
 
@@ -945,9 +874,11 @@ machine run_scan_target(
     }
 
     machine check_wrong_owner_case(
+        repo_root: @[u8],
+        host_kind: u8,
         work_dir: @[u8],
         compiler_exe: @[u8],
-        alpha_host_exe: @[u8],
+        alpha_host_tape: @[u8],
         has_alpha_host: bool8,
         evaluator_exe: @[u8],
         closure: @[u8],
@@ -978,9 +909,11 @@ machine run_scan_target(
                                         let b_raw: @[u8] = |pages|::as_slice::<u8>(@bad_buf.run);
                                         let b_length: u64 = |byte_buffer|::min_u64(bad_buf.length, b_raw.length);
                                         let ok: bool8 = blocks? verify_rejection_18(
+                                            repo_root,
+                                            host_kind,
                                             work_dir,
                                             compiler_exe,
-                                            alpha_host_exe,
+                                            alpha_host_tape,
                                             has_alpha_host,
                                             evaluator_exe,
                                             closure,
@@ -1150,7 +1083,7 @@ public machine run_lexer_scan_suite(
                                     stderr as err_buf
                                 } = move comp_res;
                                 |byte_buffer|::buffer_close(move err_buf);
-                                let ok: bool8 = blocks? stamp_host_and_continue(
+                                let ok: bool8 = blocks? run_with_host_tape(
                                     repo_root,
                                     work_dir,
                                     compiler_exe,
@@ -1172,7 +1105,7 @@ public machine run_lexer_scan_suite(
         }
     }
 
-    machine stamp_host_and_continue(
+    machine run_with_host_tape(
         repo_root: @[u8],
         work_dir: @[u8],
         compiler_exe: @[u8],
@@ -1194,47 +1127,21 @@ public machine run_lexer_scan_suite(
         let t_length: u64 = |byte_buffer|::min_u64(tape_buf.length, t_raw.length);
         let tape_slice: @[u8] = @t_raw[0..t_length];
         let wrote_tape: bool8 = blocks? |corpus_mod|::write_work_file(work_dir, "scan-compiler.alpha.tape", tape_slice);
-        transition wrote_tape && tape_slice.length <= |process_mod|::ALPHA_MAX_RAW_TAPE_SIZE {
-            false -> false,
-            true ->
-                match |byte_buffer|::buffer_open(4096u64) {
-                    |byte_buffer|::BufferOpenOutcome::Failed -> false,
-                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as h_init } ->
-                        match |byte_buffer|::join_path(work_dir, "scan-compiler-alpha", move h_init) {
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                |byte_buffer|::buffer_close(move kept);
-                                false
-                            },
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as host_path } -> {
-                                let hp_raw: @[u8] = |pages|::as_slice::<u8>(@host_path.run);
-                                let hp_length: u64 = |byte_buffer|::min_u64(host_path.length, hp_raw.length);
-                                let host_slice: @[u8] = @hp_raw[0..hp_length];
-                                let stamped: bool8 = blocks? |process_mod|::stamp_alpha_seed(repo_root, tape_slice, host_slice, host_kind);
-                                let ok: bool8 = match stamped {
-                                    false -> false,
-                                    true ->
-                                        blocks? run_all_lexer_targets(
-                                            repo_root,
-                                            work_dir,
-                                            compiler_exe,
-                                            delta_exe,
-                                            gamma_exe,
-                                            evaluator_exe,
-                                            host_slice,
-                                            true,
-                                            alpha_compiler_exe,
-                                            true,
-                                            closure,
-                                            support,
-                                            host_kind
-                                        )
-                                };
-                                |byte_buffer|::buffer_close(move host_path);
-                                ok
-                            }
-                        }
-                }
-        }
+        wrote_tape && blocks? run_all_lexer_targets(
+            repo_root,
+            work_dir,
+            compiler_exe,
+            delta_exe,
+            gamma_exe,
+            evaluator_exe,
+            tape_slice,
+            true,
+            alpha_compiler_exe,
+            true,
+            closure,
+            support,
+            host_kind
+        )
     }
 
     machine run_all_lexer_targets(
@@ -1244,7 +1151,7 @@ public machine run_lexer_scan_suite(
         delta_exe: @[u8],
         gamma_exe: @[u8],
         evaluator_exe: @[u8],
-        alpha_host_exe: @[u8],
+        alpha_host_tape: @[u8],
         has_alpha_host: bool8,
         alpha_compiler_exe: @[u8],
         has_alpha_compiler: bool8,
@@ -1264,7 +1171,7 @@ public machine run_lexer_scan_suite(
             delta_exe,
             gamma_exe,
             evaluator_exe,
-            alpha_host_exe,
+            alpha_host_tape,
             has_alpha_host,
             alpha_compiler_exe,
             has_alpha_compiler,
@@ -1288,7 +1195,7 @@ public machine run_lexer_scan_suite(
                     delta_exe,
                     gamma_exe,
                     evaluator_exe,
-                    alpha_host_exe,
+                    alpha_host_tape,
                     has_alpha_host,
                     alpha_compiler_exe,
                     has_alpha_compiler,
@@ -1313,7 +1220,7 @@ public machine run_lexer_scan_suite(
                     delta_exe,
                     gamma_exe,
                     evaluator_exe,
-                    alpha_host_exe,
+                    alpha_host_tape,
                     has_alpha_host,
                     alpha_compiler_exe,
                     has_alpha_compiler,
@@ -1335,7 +1242,7 @@ public machine run_lexer_scan_suite(
         delta_exe: @[u8],
         gamma_exe: @[u8],
         evaluator_exe: @[u8],
-        alpha_host_exe: @[u8],
+        alpha_host_tape: @[u8],
         has_alpha_host: bool8,
         alpha_compiler_exe: @[u8],
         has_alpha_compiler: bool8,
@@ -1364,7 +1271,7 @@ public machine run_lexer_scan_suite(
                     delta_exe,
                     gamma_exe,
                     evaluator_exe,
-                    alpha_host_exe,
+                    alpha_host_tape,
                     has_alpha_host,
                     alpha_compiler_exe,
                     has_alpha_compiler,
@@ -1392,7 +1299,7 @@ public machine run_lexer_scan_suite(
             delta_exe: @[u8],
             gamma_exe: @[u8],
             evaluator_exe: @[u8],
-            alpha_host_exe: @[u8],
+            alpha_host_tape: @[u8],
             has_alpha_host: bool8,
             alpha_compiler_exe: @[u8],
             has_alpha_compiler: bool8,
@@ -1434,7 +1341,7 @@ public machine run_lexer_scan_suite(
                                 delta_exe,
                                 gamma_exe,
                                 evaluator_exe,
-                                alpha_host_exe,
+                                alpha_host_tape,
                                 has_alpha_host,
                                 alpha_compiler_exe,
                                 has_alpha_compiler,
@@ -1463,7 +1370,7 @@ public machine run_lexer_scan_suite(
         delta_exe: @[u8],
         gamma_exe: @[u8],
         evaluator_exe: @[u8],
-        alpha_host_exe: @[u8],
+        alpha_host_tape: @[u8],
         has_alpha_host: bool8,
         alpha_compiler_exe: @[u8],
         has_alpha_compiler: bool8,
@@ -1492,7 +1399,7 @@ public machine run_lexer_scan_suite(
                             delta_exe,
                             gamma_exe,
                             evaluator_exe,
-                            alpha_host_exe,
+                            alpha_host_tape,
                             has_alpha_host,
                             alpha_compiler_exe,
                             has_alpha_compiler,
@@ -1510,15 +1417,16 @@ public machine run_lexer_scan_suite(
         };
         transition punct_ok {
             false -> false,
-            true -> blocks? check_public_wrong_offset(repo_root, work_dir, compiler_exe, alpha_host_exe, has_alpha_host, evaluator_exe, closure)
+            true -> blocks? check_public_wrong_offset(host_kind, repo_root, work_dir, compiler_exe, alpha_host_tape, has_alpha_host, evaluator_exe, closure)
         }
     }
 
     machine check_public_wrong_offset(
+        host_kind: u8,
         repo_root: @[u8],
         work_dir: @[u8],
         compiler_exe: @[u8],
-        alpha_host_exe: @[u8],
+        alpha_host_tape: @[u8],
         has_alpha_host: bool8,
         evaluator_exe: @[u8],
         closure: @[u8]
@@ -1538,9 +1446,11 @@ public machine run_lexer_scan_suite(
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as src_buf } -> {
                         let ok: bool8 = blocks? replace_and_verify_offset(
+                            repo_root,
+                            host_kind,
                             work_dir,
                             compiler_exe,
-                            alpha_host_exe,
+                            alpha_host_tape,
                             has_alpha_host,
                             evaluator_exe,
                             closure,
@@ -1554,9 +1464,11 @@ public machine run_lexer_scan_suite(
     }
 
     machine replace_and_verify_offset(
+        repo_root: @[u8],
+        host_kind: u8,
         work_dir: @[u8],
         compiler_exe: @[u8],
-        alpha_host_exe: @[u8],
+        alpha_host_tape: @[u8],
         has_alpha_host: bool8,
         evaluator_exe: @[u8],
         closure: @[u8],
@@ -1590,9 +1502,11 @@ public machine run_lexer_scan_suite(
                                         let b_raw: @[u8] = |pages|::as_slice::<u8>(@bad_buf.run);
                                         let b_length: u64 = |byte_buffer|::min_u64(bad_buf.length, b_raw.length);
                                         let ok: bool8 = blocks? verify_rejection_18(
+                                            repo_root,
+                                            host_kind,
                                             work_dir,
                                             compiler_exe,
-                                            alpha_host_exe,
+                                            alpha_host_tape,
                                             has_alpha_host,
                                             evaluator_exe,
                                             closure,

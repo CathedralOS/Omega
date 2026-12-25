@@ -39,7 +39,7 @@ if [ "$IDENTITY_ONLY" = 1 ]; then
     echo "Omega executable: identity legs green; execution legs need a seed host"
     exit 0
 fi
-materialize_gamma_evaluator "$OUTPUT_DIR/evaluator.exe" >/dev/null
+materialize_gamma_evaluator "$OUTPUT_DIR/gamma.tape" >/dev/null
 echo "Beta self-reconstruction and Gamma source construction: byte-exact"
 # Native Omega gate executable receives host paths, including any path options supplied by the caller.
 GATE_BIN=$(ensure_bootstrap_tool omega_executable "$GATE_DIR/cli") || exit $?

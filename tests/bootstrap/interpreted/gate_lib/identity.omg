@@ -1,4 +1,4 @@
-use {compiler_cases}/alpha_stamp.omg as stamp;
+use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_lib;
 use process.omg as proc_lib;
@@ -59,7 +59,7 @@ public machine sha256_hex_slice(
     out_hex: @mutable [u8; 64]
 ) -> bool8
     reaches none {
-    |stamp|::compute_sha256_hex(source_bytes, out_hex)
+    |alpha_seed|::compute_sha256_hex(source_bytes, out_hex)
 }
 
 public machine require_identity(
@@ -70,7 +70,7 @@ public machine require_identity(
 ) -> bool8
     reaches |proc_auth|::StandardError {
     mutable actual_hex: [u8; 64];
-    transition expected_digest_hex.length == 64u64 && |stamp|::compute_sha256_hex(source_bytes, @mutable actual_hex) {
+    transition expected_digest_hex.length == 64u64 && |alpha_seed|::compute_sha256_hex(source_bytes, @mutable actual_hex) {
         false -> {
             write_stderr_slice("identity check failed\n");
             false

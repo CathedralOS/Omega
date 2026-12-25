@@ -16,7 +16,7 @@ use {system}/console_process/console_process.omg as cp;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/time/time_host.omg;
-use {system}/virtual_memory/pages.omg as pages;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const TIMEOUT_SECS: u64 = 300u64;
@@ -31,7 +31,6 @@ data PlatformKind [copy] {
 
 data CliConfig {
     platform: PlatformKind;
-    seed_offset: u64;
     reference: bool8;
     stack_only: bool8;
     has_ref_bin: bool8;
@@ -45,11 +44,6 @@ data CliConfig {
     tmp_len: u64;
     seed_path: [u8; 4096];
     seed_path_len: u64;
-}
-
-data SeedLoadResult [copy] {
-    case Ok(seed_len: u64);
-    case Failed;
 }
 
 data CaptureOutcome [copy] {
@@ -69,8 +63,6 @@ data DrainProgress [copy] {
 
 data BoundsRunnerArena {
     case_buf: |bounds_cases|::BoundsCaseBuf;
-    seed_bytes: [u8; 25165824];
-    seed_len: u64;
     work_buf: [u8; 25165824];
     vm_tags: [u64; 32768];
     vm_slots: [u64; 32768];
@@ -198,74 +190,6 @@ machine file_exists(
             |fs|::OpenResult::Ok { file } -> {
                 _ = blocks? |fs|::Filesystem::close(file);
                 true
-            }
-        }
-    }
-}
-
-machine read_entire_into_slice(
-    path: @[u8],
-    destination: @mutable [u8]
-) -> SeedLoadResult
-    blocks?
-    terminates?
-    reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    transition |byte_obs|::no_nul(path) {
-        false -> SeedLoadResult::Failed,
-        true -> blocks? open_read(path, destination)
-    }
-
-    machine open_read(
-        path: @[u8],
-        destination: @mutable [u8]
-    ) -> SeedLoadResult
-        requires |byte_obs|::no_nul(path)
-        blocks?
-        terminates?
-        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
-            |fs|::OpenResult::Error { .. } -> SeedLoadResult::Failed,
-            |fs|::OpenResult::Ok { file } -> {
-                let read_result: SeedLoadResult = blocks? read_loop(file, destination, 0u64);
-                _ = blocks? |fs|::Filesystem::close(file);
-                read_result
-            }
-        }
-    }
-
-    machine read_loop(
-        file: |fs|::File,
-        destination: @mutable [u8],
-        offset: u64
-    ) -> SeedLoadResult
-        requires offset <= destination.length
-        blocks?
-        terminates?
-        reaches |fs_auth|::FilesystemContentRead {
-        transition offset >= destination.length {
-            true -> SeedLoadResult::Failed,
-            false -> {
-                let space: u64 = destination.length - offset;
-                let chunk: u64 = match space <= 65536u64 {
-                    true -> space,
-                    false -> 65536u64
-                };
-                match blocks? |fs|::Filesystem::read(file, @mutable destination[offset..destination.length], chunk) {
-                    |fs|::IoResult::Error { kind } ->
-                        match kind {
-                            |fs|::ErrorKind::Interrupted -> blocks? read_loop(file, destination, offset),
-                            _ -> SeedLoadResult::Failed
-                        },
-                    |fs|::IoResult::Ok { count } ->
-                        match count == 0u64 {
-                            true -> SeedLoadResult::Ok { seed_len: offset },
-                            false ->
-                                match count <= destination.length - offset {
-                                    true -> blocks? read_loop(file, destination, offset + count),
-                                    false -> SeedLoadResult::Failed
-                                }
-                        }
-                }
             }
         }
     }
@@ -866,9 +790,9 @@ machine execute_one_case(
         true -> arena.case_buf.meta.header_len,
         false -> |bounds_cases|::CASE_CAP
     };
-    let tlen: u64 = match arena.case_buf.meta.total_len <= |bounds_cases|::MAX_TAPE + 16u64 {
+    let tlen: u64 = match arena.case_buf.meta.total_len <= |bounds_cases|::LARGE_TAPE + 16u64 {
         true -> arena.case_buf.meta.total_len,
-        false -> |bounds_cases|::MAX_TAPE + 16u64
+        false -> |bounds_cases|::LARGE_TAPE + 16u64
     };
     let passed: bool8 = match cfg.reference {
         true -> {
@@ -884,7 +808,7 @@ machine execute_one_case(
                 }
             }
         },
-        false -> blocks? check_native_case(cfg, arena, scratch_path, hlen, tlen)
+        false -> blocks? check_native_case(cfg, arena, hlen, tlen)
     };
     match passed {
         true -> {},
@@ -942,85 +866,35 @@ machine execute_one_case(
     machine check_native_case(
         cfg: @CliConfig,
         arena: @mutable BoundsRunnerArena,
-        exe_path: @[u8],
         hlen: u64,
         tlen: u64
     ) -> bool8
         blocks?
         terminates?
         reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let slen: u64 = arena.seed_len;
-        let off: u64 = cfg.seed_offset;
-        transition slen == 0u64 || slen > arena.seed_bytes.length || slen > arena.work_buf.length || off >= slen || off > arena.work_buf.length - 4u64
-                || tlen > 0xFFFFFFFFu64 || slen - off < 4u64 +| tlen || tlen < hlen || hlen > arena.case_buf.tape.length {
-            true -> false,
-            false -> {
-                copy_at(@mutable arena.work_buf[..], 0u64, @arena.seed_bytes[0..slen], 0u64);
-                let decl: u32 = match arena.case_buf.meta.has_declared_override {
-                    true -> arena.case_buf.meta.declared_len,
-                    false -> tlen as u32
-                };
-                |byte_obs|::store_u32_le(@mutable arena.work_buf[..], off, decl);
-                let tape_off: u64 = off + 4u64;
-                let pad_start: u64 = tape_off +% hlen;
-                let pad_end: u64 = tape_off +% tlen;
-                transition tape_off <= arena.work_buf.length && hlen <= arena.work_buf.length - tape_off && pad_start <= pad_end && pad_end <= arena.work_buf.length {
-                    false -> false,
-                    true -> {
-                        copy_at(@mutable arena.work_buf[..], tape_off, @arena.case_buf.tape[0..hlen], 0u64);
-                        zero_slice(@mutable arena.work_buf[..], pad_start, pad_end);
-                        match blocks? write_entire_slice(exe_path, @arena.work_buf[0..slen]) {
-                            false -> false,
-                            true -> {
-                                let prep_ok: bool8 = match cfg.platform {
-                                    PlatformKind::Windows -> true,
-                                    PlatformKind::Linux -> blocks? prepare_posix_exe(exe_path, false),
-                                    PlatformKind::MacOs -> blocks? prepare_posix_exe(exe_path, true),
-                                    PlatformKind::Unsupported -> false
-                                };
-                                match prep_ok {
-                                    false -> false,
-                                    true -> {
-                                        let no_args: [@[u8]; 0] = [];
-                                        mutable out_buf: [u8; 4096];
-                                        mutable err_buf: [u8; 4096];
-                                        let cap: CaptureOutcome = blocks? run_child(exe_path, @no_args[..], "Z", @mutable out_buf[..], @mutable err_buf[..]);
-                                        verify_native_outcome(cfg.platform, arena.case_buf.meta, @arena.case_buf.expected_out[..], cap, @out_buf[..])
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine prepare_posix_exe(
-        exe_path: @[u8],
-        needs_codesign: bool8
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation {
-        match |byte_obs|::no_nul(exe_path) {
+        let n: u64 = cfg.seed_path_len;
+        transition n > 0u64 && n <= cfg.seed_path.length && hlen <= tlen && hlen <= arena.case_buf.tape.length && tlen <= 25165815u64 {
             false -> false,
             true -> {
-                match blocks? |fs|::Filesystem::set_permissions(exe_path as + |paths|::Path, |fs|::Permissions::Posix { mode: 493u32 }) {
-                    |fs|::UnitResult::Error { .. } -> false,
-                    |fs|::UnitResult::Ok -> {
-                        match needs_codesign {
-                            false -> true,
-                            true -> {
-                                let args: [@[u8]; 4] = ["-f", "-s", "-", exe_path];
-                                mutable cs_out: [u8; 1024];
-                                mutable cs_err: [u8; 1024];
-                                let cap: CaptureOutcome = blocks? run_child("/usr/bin/codesign", @args[..], "", @mutable cs_out[..], @mutable cs_err[..]);
-                                cap.ok && cap.exited && cap.exit_code == 0u32
-                            }
-                        }
-                    }
-                }
+                let length: u64 = match arena.case_buf.meta.has_declared_override {
+                    true -> arena.case_buf.meta.declared_len,
+                    false -> tlen
+                };
+                |byte_obs|::store_u64_le(@mutable arena.work_buf[..], 0u64, length);
+                copy_at(@mutable arena.work_buf[..], 8u64, @arena.case_buf.tape[0..hlen], 0u64);
+                zero_slice(@mutable arena.work_buf[..], 8u64 + hlen, 8u64 + tlen);
+                arena.work_buf[8u64 + tlen] = 90u8;
+                let no_args: [@[u8]; 0] = [];
+                mutable out_buf: [u8; 4096];
+                mutable err_buf: [u8; 4096];
+                let cap: CaptureOutcome = blocks? run_child(
+                    @cfg.seed_path[0..n],
+                    @no_args[..],
+                    @arena.work_buf[0..9u64 + tlen],
+                    @mutable out_buf[..],
+                    @mutable err_buf[..]
+                );
+                verify_native_outcome(cfg.platform, arena.case_buf.meta, @arena.case_buf.expected_out[..], cap, @out_buf[..])
             }
         }
     }
@@ -1055,24 +929,8 @@ machine run_all_cases(
             }
     };
     let scratch_rel: @[u8] = match cfg.has_tmp {
-        true ->
-            match cfg.reference {
-                true -> "alpha-bounds-tmp.tape",
-                false ->
-                    match cfg.platform {
-                        PlatformKind::Windows -> "alpha-bounds-tmp.exe",
-                        _ -> "alpha-bounds-tmp"
-                    }
-            },
-        false ->
-            match cfg.reference {
-                true -> "build/alpha-bounds-tmp.tape",
-                false ->
-                    match cfg.platform {
-                        PlatformKind::Windows -> "build/alpha-bounds-tmp.exe",
-                        _ -> "build/alpha-bounds-tmp"
-                    }
-            }
+        true -> "alpha-bounds-tmp.tape",
+        false -> "build/alpha-bounds-tmp.tape"
     };
     let sp_len: u64 = join_path(@mutable scratch[..], dir_prefix, scratch_rel);
     transition sp_len > 0u64 && sp_len <= 4096u64 {
@@ -1135,9 +993,10 @@ machine run_all_cases(
         match cfg.reference {
             true -> {
                 arena.case_buf.meta.header_len = 0u64;
-                arena.case_buf.meta.total_len = |bounds_cases|::MAX_TAPE + 1u64;
+                arena.case_buf.meta.total_len = |bounds_cases|::LARGE_TAPE + 1u64;
                 arena.case_buf.meta.has_declared_override = false;
-                arena.case_buf.meta.expect_trap = true;
+                arena.case_buf.meta.expect_trap = false;
+                arena.case_buf.meta.expected_status = 0u32;
                 arena.case_buf.meta.expected_out_len = 0u64;
                 copy_at(@mutable arena.case_buf.name[..], 0u64, "loader-adjacent", 0u64);
                 arena.case_buf.name_len = 15u64;
@@ -1150,16 +1009,16 @@ machine run_all_cases(
                 arena.case_buf.meta.header_len = 2u64;
                 arena.case_buf.meta.total_len = 2u64;
                 arena.case_buf.meta.has_declared_override = true;
-                arena.case_buf.meta.declared_len = 0x01000000u32;
+                arena.case_buf.meta.declared_len = 0x01000000u64;
                 arena.case_buf.meta.expect_trap = true;
                 arena.case_buf.meta.expected_out_len = 0u64;
                 copy_at(@mutable arena.case_buf.name[..], 0u64, "loader-1000000", 0u64);
                 arena.case_buf.name_len = 14u64;
                 blocks? execute_one_case(cfg, arena, scratch_path, counts);
 
-                // loader-ffffffff
-                arena.case_buf.meta.declared_len = 0xFFFFFFFFu32;
-                copy_at(@mutable arena.case_buf.name[..], 0u64, "loader-ffffffff", 0u64);
+                // loader-oversize
+                arena.case_buf.meta.declared_len = 0x2000000001u64;
+                copy_at(@mutable arena.case_buf.name[..], 0u64, "loader-oversize", 0u64);
                 arena.case_buf.name_len = 15u64;
                 blocks? execute_one_case(cfg, arena, scratch_path, counts);
             }
@@ -1270,45 +1129,12 @@ machine dispatch_in_arena(
     let slots: @mutable [BoundsRunnerArena] = |pages|::as_mut_slice::<BoundsRunnerArena>(storage);
     transition slots.length == 0u64 {
         true -> 1,
-        false -> blocks? load_and_run(cfg, @mutable slots[0])
-    }
-
-    machine load_and_run(
-        cfg: @CliConfig,
-        arena: @mutable BoundsRunnerArena
-    ) -> i32
-        blocks?
-        terminates?
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        let seed_ready: bool8 = match cfg.reference {
-            true -> true,
-            false -> {
-                let slen: u64 = match cfg.seed_path_len <= 4096u64 {
-                    true -> cfg.seed_path_len,
-                    false -> 4096u64
-                };
-                match blocks? read_entire_into_slice(@cfg.seed_path[0..slen], @mutable arena.seed_bytes[..]) {
-                    SeedLoadResult::Failed -> {
-                        |stderr|::ErrorConsole::write_line("alpha bounds: failed to read seed executable");
-                        false
-                    },
-                    SeedLoadResult::Ok { seed_len } -> {
-                        arena.seed_len = seed_len;
-                        true
-                    }
-                }
-            }
-        };
-        match seed_ready {
-            false -> 1,
-            true -> blocks? run_all_cases(cfg, arena)
-        }
+        false -> blocks? run_all_cases(cfg, @mutable slots[0])
     }
 }
 
 machine run_with_platform(
-    platform: PlatformKind,
-    seed_offset: u64
+    platform: PlatformKind
 ) -> i32
     blocks?
     terminates?
@@ -1317,7 +1143,6 @@ machine run_with_platform(
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
     mutable cfg: CliConfig;
     cfg.platform = platform;
-    cfg.seed_offset = seed_offset;
     cfg.reference = false;
     cfg.stack_only = false;
     cfg.has_ref_bin = false;
@@ -1351,7 +1176,7 @@ public machine main_windows()
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let code: i32 = blocks? run_with_platform(PlatformKind::Windows, 5120u64);
+    let code: i32 = blocks? run_with_platform(PlatformKind::Windows);
     |proc_exit|::ProcessExit::exit_process(code);
 }
 
@@ -1361,7 +1186,7 @@ public machine main_linux()
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let code: i32 = blocks? run_with_platform(PlatformKind::Linux, 12288u64);
+    let code: i32 = blocks? run_with_platform(PlatformKind::Linux);
     |proc_exit|::ProcessExit::exit_process(code);
 }
 
@@ -1371,7 +1196,7 @@ public machine main_macos()
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let code: i32 = blocks? run_with_platform(PlatformKind::MacOs, 32768u64);
+    let code: i32 = blocks? run_with_platform(PlatformKind::MacOs);
     |proc_exit|::ProcessExit::exit_process(code);
 }
 
@@ -1381,6 +1206,6 @@ public machine main_unsupported()
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    let code: i32 = blocks? run_with_platform(PlatformKind::Unsupported, 0u64);
+    let code: i32 = blocks? run_with_platform(PlatformKind::Unsupported);
     |proc_exit|::ProcessExit::exit_process(code);
 }

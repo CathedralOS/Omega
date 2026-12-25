@@ -4,7 +4,6 @@
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const MEMSIZE: u64 = 0x2000000000u64;
-public const TAPE_MAX: u64 = 0x00FFFFFCu64;
 public const SP_INIT: u64 = 0x10000000u64;
 public const PAGE_SIZE: u64 = 4096u64;
 public const PAGE_MASK: u64 = 4095u64;
@@ -482,8 +481,7 @@ machine load_tape_into_memory(
                             PageAlloc::Full -> false,
                             PageAlloc::Ok { slot } -> {
                                 let dst_start: u64 = slot *% PAGE_SIZE;
-                                match slot < max_pages && count <= tape.length && offset <= tape.length - count && count <= page_data.length
-                                        && dst_start <= page_data.length - count {
+                                match slot < max_pages && count <= tape.length && offset <= tape.length - count && count <= page_data.length && dst_start <= page_data.length - count {
                                     false -> false,
                                     true -> {
                                         copy_page_bytes(tape, offset, page_data, dst_start, count);
@@ -520,7 +518,7 @@ public machine observe(
     clear_bytes(page_data, 0u64);
     mutable used_pages: [u64; 1] = [0u64];
 
-    transition page_tags.length > 0u64 && page_tags.length == page_slots.length && tape.length <= TAPE_MAX && tape.length <= MEMSIZE {
+    transition page_tags.length > 0u64 && page_tags.length == page_slots.length && tape.length <= MEMSIZE {
         false -> {
             transition page_tags.length > 0u64 && page_tags.length == page_slots.length {
                 false -> VmOutcome::MemoryExhausted { output_len: 0u64 },

@@ -26,13 +26,11 @@ materialize_gamma_evaluator() (
   dest=$1
   work=$(dirname "$dest") || exit $?
   require_gamma_evaluator_identity || exit $?
-  materialize_beta_compiler "$work/beta-seed.exe" || exit $?
-  "$work/beta-seed.exe" < "$OMEGA_PATH_BETA_COMPILER_SOURCE" > "$work/beta.tape" || exit $?
+  require_beta_compiler_identity || exit $?
+  run_alpha "$OMEGA_PATH_BETA_COMPILER_TAPE" < "$OMEGA_PATH_BETA_COMPILER_SOURCE" > "$work/beta.tape" || exit $?
   cmp "$work/beta.tape" "$OMEGA_PATH_BETA_COMPILER_TAPE" || exit $?
-  stamp_seed "$work/beta.tape" "$OMEGA_PATH_ALPHA/$ALPHA_SEED" "$work/beta.exe" || exit $?
-  "$work/beta.exe" < "$OMEGA_PATH_GAMMA_EVALUATOR_SOURCE" > "$work/gamma.tape" || exit $?
-  require_bound_identity "gamma.tape" "$work/gamma.tape" \
+  run_alpha "$work/beta.tape" < "$OMEGA_PATH_GAMMA_EVALUATOR_SOURCE" > "$dest" || exit $?
+  require_bound_identity "gamma.tape" "$dest" \
     "$GAMMA_EVALUATOR_TAPE_SIZE" "$GAMMA_EVALUATOR_TAPE_SHA256" \
-    "bootstrap/gamma/interpreter/EVALUATOR_PROFILE.md" || exit $?
-  stamp_seed "$work/gamma.tape" "$OMEGA_PATH_ALPHA/$ALPHA_SEED" "$dest"
+    "bootstrap/gamma/interpreter/EVALUATOR_PROFILE.md"
 )

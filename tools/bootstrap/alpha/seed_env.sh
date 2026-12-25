@@ -1,66 +1,27 @@
 #!/usr/bin/env sh
-# Sourced by the bootstrap build scripts. Selects the per-platform alpha seed
-# and the stamping mechanics, so one script set serves every host. The Linux
-# x86-64 branch selects the audited static ELF seed (alpha_x64_linux, hole at
-# file offset 12288, no signing); the remaining non-mac branch selects the
-# hand-audited Windows flow (seed alpha_x64_windows.exe, hole at file offset
-# 5120/5124, no signing).
-#
-# macOS arm64 differs in three ways, all OS-imposed: a Mach-O seed
-# (alpha_arm64_macos), the hole at a different file offset, and a mandatory
-# re-sign after stamping (dd invalidates the code signature; Apple Silicon
-# refuses to exec an invalid one). AlphaBootstrapV5 gives all three containers
-# one exact 16 MiB hole including the four-byte length.
-ALPHA_SEED_HOLE_SIZE=16777216
-ALPHA_MAX_RAW_TAPE_SIZE=16777212
-
-# Bound audited seed identities. These are the same SHA-256 commitments as the
-# bootstrap/alpha/README.md retention inventory; the byte sizes are recorded
-# beside them. A digest here is an identity check that the container being
-# stamped is the audited one; it is not a correctness proof of the VM. A
-# rebuilt or re-signed container that differs by one byte is not the audited
-# seed, and stamping refuses below rather than carrying it.
-ALPHA_SEED_ARM64_MACOS_SIZE=16844016
-ALPHA_SEED_ARM64_MACOS_SHA256=a8a198082d00458c2645ca388e07dc814166f4380f2a42104724e6185763624b
-ALPHA_SEED_X64_WINDOWS_SIZE=16782336
-ALPHA_SEED_X64_WINDOWS_SHA256=4bf1f4ebc5d5daf4f4ad5636d8778650c88bc439940223f143e072f8d657fe60
-ALPHA_SEED_X64_LINUX_SIZE=16789856
-ALPHA_SEED_X64_LINUX_SHA256=39ccffa0303d07c0c1fee7dc40ded00e0e667b311836cdbced2768f868b775b1
-
-# Each container's stamping hole file offset, recorded beside the bound
-# identities so non-host gates can address every container. The hole is the
-# raw extent of the container's tape section (`.tape` in the PE32+ and the
-# ELF64, `__tape` in the Mach-O); tests/bootstrap/interpreted/alpha/container.sh pins that equality,
-# so a rebuilt or re-signed container that moved the section is refused here
-# rather than stamped into the wrong bytes.
-ALPHA_SEED_ARM64_MACOS_HOLE_OFF=32768
-ALPHA_SEED_X64_WINDOWS_HOLE_OFF=5120
-ALPHA_SEED_X64_LINUX_HOLE_OFF=12288
+# Immutable seed identities from bootstrap/alpha/README.md.
+ALPHA_SEED_ARM64_MACOS_SIZE=50592
+ALPHA_SEED_ARM64_MACOS_SHA256=ce561026c470693ef5eb6b155b7ee343b5f1f5f078c9d76483989263ace2cb90
+ALPHA_SEED_X64_WINDOWS_SIZE=5120
+ALPHA_SEED_X64_WINDOWS_SHA256=18fac1182a2f86851a8b5fa5b2be159d42966c4f51806bc00384839535b06eba
+ALPHA_SEED_X64_LINUX_SIZE=10528
+ALPHA_SEED_X64_LINUX_SHA256=f282d7ad00162eb9139256c496e45280ea4f9af39eaaab627b0aa0c67614be5c
 
 case "$(uname -s)-$(uname -m)" in
   Darwin-arm64)
     ALPHA_SEED=alpha_arm64_macos
     ALPHA_SEED_SIZE=$ALPHA_SEED_ARM64_MACOS_SIZE
     ALPHA_SEED_SHA256=$ALPHA_SEED_ARM64_MACOS_SHA256
-    HOLE_OFF=$ALPHA_SEED_ARM64_MACOS_HOLE_OFF
-    HOLE_SIZE=$ALPHA_SEED_HOLE_SIZE
-    SEED_SIGN=1
     ;;
   Linux-x86_64)
     ALPHA_SEED=alpha_x64_linux
     ALPHA_SEED_SIZE=$ALPHA_SEED_X64_LINUX_SIZE
     ALPHA_SEED_SHA256=$ALPHA_SEED_X64_LINUX_SHA256
-    HOLE_OFF=$ALPHA_SEED_X64_LINUX_HOLE_OFF
-    HOLE_SIZE=$ALPHA_SEED_HOLE_SIZE
-    SEED_SIGN=0
     ;;
   *)
     ALPHA_SEED=alpha_x64_windows.exe
     ALPHA_SEED_SIZE=$ALPHA_SEED_X64_WINDOWS_SIZE
     ALPHA_SEED_SHA256=$ALPHA_SEED_X64_WINDOWS_SHA256
-    HOLE_OFF=$ALPHA_SEED_X64_WINDOWS_HOLE_OFF
-    HOLE_SIZE=$ALPHA_SEED_HOLE_SIZE
-    SEED_SIGN=0
     ;;
 esac
 
@@ -169,97 +130,24 @@ require_packed_closure_identity() {
   return "$BOOTSTRAP_PACKED_CLOSURE_RC"
 }
 
-# require_alpha_seed_identity SEED_BINARY : the container is exactly the
-# audited seed selected above. stamp_seed runs it on every stamp, so every
-# materialized artifact carries the audited VM rather than an assumed one.
 require_alpha_seed_identity() {
   require_bound_identity "$ALPHA_SEED" "$1" \
     "$ALPHA_SEED_SIZE" "$ALPHA_SEED_SHA256" "bootstrap/alpha/README.md"
 }
 
-# stamp_seed TAPE SEED_BINARY OUT : copy SEED, memcpy [4-byte LE len][TAPE] into
-# its hole, re-sign on macOS. The byte-identical content (modulo the macOS
-# signature blob) is the bootstrap's reproducibility guarantee. SEED_BINARY
-# must be the audited container; anything else refuses before OUT is written.
-stamp_seed() {
-  tape="$1"; seed="$2"; out="$3"
-  [ -f "$tape" ] || {
-    printf 'stamp_seed: missing tape %s\n' "$tape" >&2
-    return 1
-  }
-  [ -f "$seed" ] || {
-    printf 'stamp_seed: missing seed %s\n' "$seed" >&2
-    return 1
-  }
-  require_alpha_seed_identity "$seed" || return $?
-  L=$(wc -c < "$tape" | tr -d ' ')
-  if [ "$L" -gt "$ALPHA_MAX_RAW_TAPE_SIZE" ]; then
-    printf 'stamp_seed: tape (%s bytes) exceeds %s-byte AlphaBootstrapV5 raw maximum\n' \
-      "$L" "$ALPHA_MAX_RAW_TAPE_SIZE" >&2
-    return 1
-  fi
-  SEED_SIZE=$(wc -c < "$seed" | tr -d ' ')
-  REQUIRED_SIZE=$((HOLE_OFF + ALPHA_SEED_HOLE_SIZE))
-  if [ "$SEED_SIZE" -lt "$REQUIRED_SIZE" ]; then
-    printf 'stamp_seed: seed container is %s bytes; profile requires at least %s\n' \
-      "$SEED_SIZE" "$REQUIRED_SIZE" >&2
-    return 1
-  fi
-  cp "$seed" "$out" || return $?
-  if command -v dd >/dev/null 2>&1; then
-    printf "$(printf '\\%03o\\%03o\\%03o\\%03o' $((L & 255)) $(((L >> 8) & 255)) $(((L >> 16) & 255)) $(((L >> 24) & 255)))" \
-      | dd of="$out" bs=1 seek="$HOLE_OFF" conv=notrunc status=none || return $?
-    # One output block spans the seed prefix and the four-byte length. Seeking
-    # one block starts the tape at exactly that byte offset on every host.
-    dd if="$tape" of="$out" bs=$((HOLE_OFF + 4)) seek=1 conv=notrunc status=none || return $?
-  else
-    # Minimal POSIX shells without dd (e.g. Windows MinGit) assemble the same
-    # [seed prefix][u32le length][tape][seed suffix] image in place.
-    {
-      head -c "$HOLE_OFF" "$seed"
-      printf "$(printf '\\%03o\\%03o\\%03o\\%03o' $((L & 255)) $(((L >> 8) & 255)) $(((L >> 16) & 255)) $(((L >> 24) & 255)))"
-      cat "$tape"
-      tail -c "+$((HOLE_OFF + 4 + L + 1))" "$seed"
-    } > "$out" || return $?
-  fi
-  if [ "$SEED_SIGN" = 1 ]; then
-    codesign -f -s - "$out" 2>/dev/null || return 1
-  fi
-  return 0
-}
+# Send the length without storing binary bytes in shell variables.
+alpha_frame() (
+  n=$(wc -c < "$1") || exit 1
+  for byte in 0 1 2 3 4 5 6 7; do
+    printf "$(printf '\\%03o' "$((n & 255))")" || exit 1
+    n=$((n >> 8))
+  done
+  cat "$1"
+)
 
-# tape_in_seed SEED_BINARY : extract the [len][tape] currently stamped in a seed's
-# hole to stdout (signature-independent — the deterministic content to compare).
-tape_in_seed() {
-  [ -f "$1" ] || {
-    printf 'tape_in_seed: missing seed %s\n' "$1" >&2
-    return 1
-  }
-  SEED_SIZE=$(wc -c < "$1" | tr -d ' ')
-  REQUIRED_SIZE=$((HOLE_OFF + ALPHA_SEED_HOLE_SIZE))
-  if [ "$SEED_SIZE" -lt "$REQUIRED_SIZE" ]; then
-    printf 'tape_in_seed: seed container is %s bytes; profile requires at least %s\n' \
-      "$SEED_SIZE" "$REQUIRED_SIZE" >&2
-    return 1
-  fi
-  if command -v od >/dev/null 2>&1; then
-    L=$(od -An -tu4 -j "$HOLE_OFF" -N4 "$1" | tr -dc 0-9)
-  else
-    printf 'tape_in_seed: od unavailable to read embedded length\n' >&2
-    return 1
-  fi
-  if [ -z "$L" ] || [ "$L" -gt "$ALPHA_MAX_RAW_TAPE_SIZE" ]; then
-    printf 'tape_in_seed: embedded length %s exceeds profile maximum %s\n' \
-      "${L:-invalid}" "$ALPHA_MAX_RAW_TAPE_SIZE" >&2
-    return 1
-  fi
-  if [ $((HOLE_OFF + 4 + L)) -gt "$SEED_SIZE" ]; then
-    printf 'tape_in_seed: embedded length exceeds the physical container\n' >&2
-    return 1
-  fi
-  if command -v dd >/dev/null 2>&1; then
-    dd if="$1" bs=1 skip="$HOLE_OFF" count=$((L + 4)) status=none
-  else
-    tail -c "+$((HOLE_OFF + 1))" "$1" | head -c "$((L + 4))"
-  fi
-}
+# Guest stdin follows the last program byte on the same stream.
+run_alpha() (
+  seed=$OMEGA_PATH_ALPHA/$ALPHA_SEED
+  require_alpha_seed_identity "$seed" || exit 1
+  { alpha_frame "$1" && cat; } | "$seed"
+)

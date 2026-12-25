@@ -1,4 +1,4 @@
-use {compiler_cases}/alpha_stamp.omg as stamp;
+use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_lib;
 use {gate_lib}/frames.omg as wire_frames;
@@ -1202,7 +1202,7 @@ machine run_compiler_mode(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+        let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
         transition |byte_buffer|::buffer_open(evaluator_path.length +| 64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as work_init } ->
@@ -1247,14 +1247,7 @@ machine run_compiler_mode(
                                                 let exe_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
                                                 let ok: bool8 = match exe_path.length <= exe_raw.length {
                                                     false -> false,
-                                                    true ->
-                                                        blocks? |ocreq|::run_alpha_tape(
-                                                            repo_root,
-                                                            tape_bytes,
-                                                            @exe_raw[0..exe_path.length],
-                                                            42i32,
-                                                            timeout_seconds
-                                                        )
+                                                    true -> blocks? |ocreq|::run_alpha_tape(repo_root, tape_bytes, 42i32, timeout_seconds)
                                                 };
                                                 |byte_buffer|::buffer_close(move exe_path);
                                                 ok
@@ -1551,7 +1544,7 @@ machine run_omega_customer_case(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+        let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
         transition |byte_buffer|::buffer_open(evaluator_path.length +| 64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as work_init } ->
@@ -1585,14 +1578,7 @@ machine run_omega_customer_case(
                                                 let exe_raw: @[u8] = |pages|::as_slice::<u8>(@exe_path.run);
                                                 let ran: bool8 = match exe_path.length <= exe_raw.length {
                                                     false -> false,
-                                                    true ->
-                                                        blocks? |ocreq|::run_alpha_tape(
-                                                            repo_root,
-                                                            tape_bytes,
-                                                            @exe_raw[0..exe_path.length],
-                                                            42i32,
-                                                            timeout_seconds
-                                                        )
+                                                    true -> blocks? |ocreq|::run_alpha_tape(repo_root, tape_bytes, 42i32, timeout_seconds)
                                                 };
                                                 |byte_buffer|::buffer_close(move exe_path);
                                                 ran

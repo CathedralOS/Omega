@@ -1,6 +1,6 @@
 use process.omg as process_lib;
 use requests.omg as request_lib;
-use {compiler_cases}/alpha_stamp.omg as stamp_lib;
+use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as buffer_lib;
 use {compiler_cases}/sources.omg as source_lib;
 use {conformance_vectors}/vectors.omg as vector_lib;
@@ -17,7 +17,7 @@ use {system}/virtual_memory/virtual_memory.omg;
 
 // Shared differential semantic controls, call-depth checks, and customer gates
 // matching `tests/bootstrap/compiled.py`.
-public const REALIZE_STAMP: u8 = 0u8;
+public const REALIZE_ALPHA: u8 = 0u8;
 public const REALIZE_NATIVE: u8 = 1u8;
 public const GAMMA_MODE_STDIN_STDOUT: u8 = 0u8;
 public const GAMMA_MODE_FILE_ARGS: u8 = 1u8;
@@ -129,6 +129,7 @@ data CompileSourceOutcome [linear] {
 }
 
 machine compile_gamma_source_to_buffer(
+    repo_root: @[u8],
     work_directory: @[u8],
     compiler_executable: @[u8],
     compiler_mode: u8,
@@ -137,12 +138,17 @@ machine compile_gamma_source_to_buffer(
 ) -> CompileSourceOutcome
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |process_auth|::ProcessArguments
     crashes? Trap
     crashes? Abort {
     transition compiler_mode == GAMMA_MODE_FILE_ARGS {
         false -> {
-            let compiled: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(compiler_executable, source_bytes, timeout_seconds);
+            let compiled: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
+                repo_root,
+                compiler_executable,
+                source_bytes,
+                timeout_seconds
+            );
             let compile_ok: bool8 = compiled.ok && compiled.exited && compiled.exit_code == 0u32 && compiled.stderr_buffer.length == 0u64 && compiled.stdout_buffer.length > 0u64;
             let |process_lib|::ProcessRunResult {
                 ok as _,
@@ -328,6 +334,7 @@ machine compile_program_with_compiler_mode(
     crashes? Trap
     crashes? Abort {
     let compiled: CompileSourceOutcome = blocks? compile_gamma_source_to_buffer(
+        repo_root,
         work_directory,
         compiler_executable,
         compiler_mode,
@@ -372,7 +379,7 @@ public machine realize_compiled_artifact(
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let suffix: @[u8] = match realize_mode == REALIZE_STAMP {
+    let suffix: @[u8] = match realize_mode == REALIZE_ALPHA {
         true -> ".tape",
         false -> |request_lib|::native_extension(target_kind)
     };
@@ -445,31 +452,17 @@ public machine realize_compiled_artifact(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition realize_mode == REALIZE_STAMP {
-            false -> blocks? |request_lib|::realize_native_executable(target_kind, artifact_bytes, executable_slice),
-            true -> {
-                transition |request_lib|::alpha_seed_executable(target_kind) {
-                    false -> true,
-                    true -> {
-                        transition |stamp_lib|::seed_cache_open() {
-                            |stamp_lib|::SeedCacheOutcome::Failed -> false,
-                            |stamp_lib|::SeedCacheOutcome::Ok { cache } -> {
-                                transition blocks? |stamp_lib|::stamp_seed(repo_root, move cache, artifact_bytes, executable_slice) {
-                                    |stamp_lib|::StampOutcome::Ok { cache as returned } -> {
-                                        |stamp_lib|::seed_cache_close(move returned);
-                                        true
-                                    },
-                                    |stamp_lib|::StampOutcome::Failed { cache as returned } -> {
-                                        |stamp_lib|::seed_cache_close(move returned);
-                                        false
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        realize_mode == REALIZE_ALPHA || blocks? |request_lib|::realize_native_executable(target_kind, artifact_bytes, executable_slice)
+    }
+}
+
+machine program_suffix(
+    mode: u8
+) -> @[u8]
+    reaches none {
+    match mode == REALIZE_ALPHA {
+        true -> ".tape",
+        false -> ""
     }
 }
 
@@ -533,6 +526,7 @@ machine check_program_outcome_with_mode(
     crashes? Trap
     crashes? Abort {
     let compiled: CompileSourceOutcome = blocks? compile_gamma_source_to_buffer(
+        repo_root,
         work_directory,
         compiler_executable,
         compiler_mode,
@@ -545,8 +539,8 @@ machine check_program_outcome_with_mode(
     match compiled_valid {
         true -> {
             let artifact_slice: @[u8] = @compiled_storage[0..compiled.tape_buffer.length];
-            let outcome: |request_lib|::AlphaVmOutcome = match realize_mode == REALIZE_STAMP && !(|request_lib|::alpha_seed_executable(target_kind)) {
-                true -> |request_lib|::execute_alpha_tape_vm(artifact_slice, stdin_bytes),
+            let outcome: |request_lib|::AlphaVmOutcome = match realize_mode == REALIZE_ALPHA {
+                true -> blocks? |request_lib|::run_alpha_tape_bytes(repo_root, target_kind, artifact_slice, stdin_bytes, timeout_seconds),
                 false ->
                     blocks? run_subject_case(repo_root, work_directory, target_kind, realize_mode, artifact_slice, stdin_bytes, case_index, timeout_seconds)
             };
@@ -562,6 +556,7 @@ machine check_program_outcome_with_mode(
                         },
                         true -> {
                             passed = blocks? verify_against_evaluator(
+                                repo_root,
                                 evaluator_executable,
                                 source_bytes,
                                 stdin_bytes,
@@ -702,7 +697,8 @@ machine check_program_outcome_with_mode(
                                         match exec_path.length <= executable_view.length {
                                             false -> empty_vm_fail_outcome(),
                                             true -> {
-                                                let run_out: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                                let run_out: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
+                                                    repo_root,
                                                     @executable_view[0..exec_path.length],
                                                     stdin_bytes,
                                                     timeout_seconds
@@ -740,6 +736,7 @@ machine check_program_outcome_with_mode(
     }
 
     machine verify_against_evaluator(
+        repo_root: @[u8],
         evaluator_executable: @[u8],
         source_bytes: @[u8],
         stdin_bytes: @[u8],
@@ -749,7 +746,7 @@ machine check_program_outcome_with_mode(
     ) -> bool8
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         transition |buffer_lib|::buffer_open(65536u64) {
@@ -765,7 +762,8 @@ machine check_program_outcome_with_mode(
                         mutable matched: bool8 = false;
                         match request_buffer.length <= request_storage.length {
                             true -> {
-                                let ref_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                let ref_run: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
+                                    repo_root,
                                     evaluator_executable,
                                     @request_storage[0..request_buffer.length],
                                     timeout_seconds
@@ -790,6 +788,7 @@ machine check_program_outcome_with_mode(
 }
 
 machine check_rejected_source_with_mode(
+    repo_root: @[u8],
     work_directory: @[u8],
     compiler_executable: @[u8],
     compiler_mode: u8,
@@ -800,12 +799,17 @@ machine check_rejected_source_with_mode(
 ) -> bool8
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |process_auth|::ProcessArguments
     crashes? Trap
     crashes? Abort {
     let refused_ok: bool8 = match compiler_mode == GAMMA_MODE_FILE_ARGS {
         false -> {
-            let compiled: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(compiler_executable, source_bytes, timeout_seconds);
+            let compiled: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
+                repo_root,
+                compiler_executable,
+                source_bytes,
+                timeout_seconds
+            );
             let ok_stdin: bool8 = compiled.ok && compiled.exited && compiled.exit_code == 249u32 && compiled.stdout_buffer.length == 0u64 && compiled.stderr_buffer.length == 0u64;
             |process_lib|::process_run_result_close(move compiled);
             ok_stdin
@@ -831,7 +835,8 @@ machine check_rejected_source_with_mode(
                                     let eval_ok: bool8 = match request_buffer.length <= request_storage.length {
                                         false -> false,
                                         true -> {
-                                            let ref_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                            let ref_run: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
+                                                repo_root,
                                                 evaluator_executable,
                                                 @request_storage[0..request_buffer.length],
                                                 timeout_seconds
@@ -1081,6 +1086,7 @@ public machine run_controls_with_compiler_mode(
     match all_ok {
         true -> {
             let invalid_outcome: CountOutcome = blocks? run_invalid_cases(
+                repo_root,
                 0u64,
                 work_directory,
                 compiler_executable,
@@ -1095,6 +1101,7 @@ public machine run_controls_with_compiler_mode(
             match all_ok {
                 true -> {
                     let dup_ok: bool8 = blocks? check_rejected_source_with_mode(
+                        repo_root,
                         work_directory,
                         compiler_executable,
                         compiler_mode,
@@ -1310,6 +1317,7 @@ public machine run_controls_with_compiler_mode(
     }
 
     machine run_invalid_cases(
+        repo_root: @[u8],
         case_index: u64,
         work_directory: @[u8],
         compiler_executable: @[u8],
@@ -1322,7 +1330,7 @@ public machine run_controls_with_compiler_mode(
         requires case_index <= |vector_lib|::INVALID_GAMMA_COUNT
         terminates?
         blocks?
-        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |process_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
         transition case_index == |vector_lib|::INVALID_GAMMA_COUNT {
@@ -1330,6 +1338,7 @@ public machine run_controls_with_compiler_mode(
             false -> {
                 let bad_source: @[u8] = |vector_lib|::invalid_gamma_source(case_index);
                 let refused: bool8 = blocks? check_rejected_source_with_mode(
+                    repo_root,
                     work_directory,
                     compiler_executable,
                     compiler_mode,
@@ -1342,6 +1351,7 @@ public machine run_controls_with_compiler_mode(
                     false -> CountOutcome { ok: false, count: rejected_so_far },
                     true ->
                         blocks? run_invalid_cases(
+                            repo_root,
                             case_index + 1u64,
                             work_directory,
                             compiler_executable,
@@ -1391,7 +1401,7 @@ public machine run_call_depth_controls(
                     match |buffer_lib|::buffer_open(4096u64) {
                         |buffer_lib|::BufferOpenOutcome::Failed -> false,
                         |buffer_lib|::BufferOpenOutcome::Ok { buffer as exec_empty } -> {
-                            match build_work_file_path(work_directory, "call-depth", "", move exec_empty) {
+                            match build_work_file_path(work_directory, "call-depth", program_suffix(realize_mode), move exec_empty) {
                                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                     |buffer_lib|::buffer_close(move kept);
                                     false
@@ -1404,7 +1414,8 @@ public machine run_call_depth_controls(
                                             let exec_slice: @[u8] = @executable_view[0..executable_buffer.length];
                                             let zero_input: [u8; 1] = [0u8];
                                             let one_input: [u8; 1] = [1u8];
-                                            let first_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                            let first_run: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
+                                                repo_root,
                                                 exec_slice,
                                                 @zero_input[..],
                                                 timeout_seconds
@@ -1418,7 +1429,8 @@ public machine run_call_depth_controls(
                                             |process_lib|::process_run_result_close(move first_run);
                                             match first_ok {
                                                 true -> {
-                                                    let second_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                                    let second_run: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
+                                                        repo_root,
                                                         exec_slice,
                                                         @one_input[..],
                                                         timeout_seconds
@@ -1747,7 +1759,7 @@ public machine run_delta_customer_with_compiler_mode(
                                 match |buffer_lib|::buffer_open(4096u64) {
                                     |buffer_lib|::BufferOpenOutcome::Failed -> {},
                                     |buffer_lib|::BufferOpenOutcome::Ok { buffer as delta_exec_empty } -> {
-                                        match build_work_file_path(work_directory, "delta", "", move delta_exec_empty) {
+                                        match build_work_file_path(work_directory, "delta", program_suffix(realize_mode), move delta_exec_empty) {
                                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                                 |buffer_lib|::buffer_close(move kept);
                                             },
@@ -1756,7 +1768,8 @@ public machine run_delta_customer_with_compiler_mode(
                                                 match delta_executable_buffer.length <= delta_executable_view.length {
                                                     true -> {
                                                         let delta_exec_slice: @[u8] = @delta_executable_view[0..delta_executable_buffer.length];
-                                                        let actual: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                                        let actual: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
+                                                            repo_root,
                                                             delta_exec_slice,
                                                             @request_storage[0..request_buffer.length],
                                                             timeout_seconds
@@ -1788,7 +1801,8 @@ public machine run_delta_customer_with_compiler_mode(
                                                                                         let gamma_request_view: @[u8] = |pages|::as_slice::<u8>(@gamma_request_buffer.run);
                                                                                         match gamma_request_buffer.length <= gamma_request_view.length {
                                                                                             true -> {
-                                                                                                let evaluator_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                                                                                let evaluator_run: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
+                                                                                                    repo_root,
                                                                                                     evaluator_executable,
                                                                                                     @gamma_request_view[0..gamma_request_buffer.length],
                                                                                                     timeout_seconds
@@ -1898,7 +1912,7 @@ public machine run_delta_customer_with_compiler_mode(
                         match |buffer_lib|::buffer_open(4096u64) {
                             |buffer_lib|::BufferOpenOutcome::Failed -> {},
                             |buffer_lib|::BufferOpenOutcome::Ok { buffer as receipt_exec_empty } -> {
-                                match build_work_file_path(work_directory, "receipt", "", move receipt_exec_empty) {
+                                match build_work_file_path(work_directory, "receipt", program_suffix(realize_mode), move receipt_exec_empty) {
                                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                         |buffer_lib|::buffer_close(move kept);
                                     },
@@ -1909,36 +1923,22 @@ public machine run_delta_customer_with_compiler_mode(
                                                 let receipt_executable: @[u8] = @receipt_exec_storage[0..receipt_executable_buffer.length];
                                                 mutable all_256: [u8; 256];
                                                 fill_all_bytes(@mutable all_256, 0u64);
-                                                let empty_payload_ok: bool8 = blocks? check_double_payload(receipt_executable, "", timeout_seconds);
+                                                let empty_payload_ok: bool8 = blocks? check_double_payload(repo_root, receipt_executable, "", timeout_seconds);
                                                 let ascii_payload_ok: bool8 = match empty_payload_ok {
-                                                    true -> blocks? check_double_payload(receipt_executable, "ABC", timeout_seconds),
+                                                    true -> blocks? check_double_payload(repo_root, receipt_executable, "ABC", timeout_seconds),
                                                     false -> false
                                                 };
                                                 let all_bytes_ok: bool8 = match ascii_payload_ok {
-                                                    true -> blocks? check_double_payload(receipt_executable, @all_256[..], timeout_seconds),
+                                                    true -> blocks? check_double_payload(repo_root, receipt_executable, @all_256[..], timeout_seconds),
                                                     false -> false
                                                 };
                                                 let bad_head: [u8; 16] = [
-                                                    68u8,
-                                                    67u8,
-                                                    82u8,
-                                                    69u8,
-                                                    81u8,
-                                                    1u8,
-                                                    0u8,
-                                                    0u8,
-                                                    0u8,
-                                                    0u8,
-                                                    0u8,
-                                                    0u8,
-                                                    0u8,
-                                                    0u8,
-                                                    0u8,
-                                                    0u8
+                                                    68u8, 67u8, 82u8, 69u8, 81u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
                                                 ];
                                                 let empty_request_rejected: bool8 = match all_bytes_ok {
                                                     true ->
                                                         blocks? check_bad_delta_request(
+                                                            repo_root,
                                                             delta_executable,
                                                             has_evaluator,
                                                             evaluator_executable,
@@ -1951,6 +1951,7 @@ public machine run_delta_customer_with_compiler_mode(
                                                 let truncated_request_rejected: bool8 = match empty_request_rejected {
                                                     true ->
                                                         blocks? check_bad_delta_request(
+                                                            repo_root,
                                                             delta_executable,
                                                             has_evaluator,
                                                             evaluator_executable,
@@ -1964,7 +1965,7 @@ public machine run_delta_customer_with_compiler_mode(
                                                 match verified {
                                                     true -> {
                                                         mutable hex_out: [u8; 64];
-                                                        _ = |stamp_lib|::compute_sha256_hex(receipt_slice, @mutable hex_out);
+                                                        _ = |alpha_seed|::compute_sha256_hex(receipt_slice, @mutable hex_out);
                                                         print_bytes("Delta customer: exact receipt ");
                                                         print_u64(receipt_slice.length);
                                                         print_bytes(" bytes sha256=");
@@ -2005,16 +2006,17 @@ public machine run_delta_customer_with_compiler_mode(
     }
 
     machine check_double_payload(
+        repo_root: @[u8],
         receipt_executable: @[u8],
         payload: @[u8],
         timeout_seconds: u64
     ) -> bool8
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let process_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(receipt_executable, payload, timeout_seconds);
+        let process_run: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(repo_root, receipt_executable, payload, timeout_seconds);
         let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@process_run.stdout_buffer.run);
         let matched: bool8 = process_run.ok && process_run.exited && process_run.exit_code == 0u32 && process_run.stderr_buffer.length == 0u64
             && payload.length <= 0x3FFFFFFFFFFFFFFFu64 && process_run.stdout_buffer.length == payload.length * 2u64 && process_run.stdout_buffer.length <= stdout_storage.length
@@ -2027,6 +2029,7 @@ public machine run_delta_customer_with_compiler_mode(
     }
 
     machine check_bad_delta_request(
+        repo_root: @[u8],
         delta_executable: @[u8],
         has_evaluator: bool8,
         evaluator_executable: @[u8],
@@ -2036,15 +2039,24 @@ public machine run_delta_customer_with_compiler_mode(
     ) -> bool8
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let process_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(delta_executable, bad_request, timeout_seconds);
-        let ok: bool8 = blocks? verify_bad_delta_result(@process_run, has_evaluator, evaluator_executable, delta_source_slice, bad_request, timeout_seconds);
+        let process_run: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(repo_root, delta_executable, bad_request, timeout_seconds);
+        let ok: bool8 = blocks? verify_bad_delta_result(
+            repo_root,
+            @process_run,
+            has_evaluator,
+            evaluator_executable,
+            delta_source_slice,
+            bad_request,
+            timeout_seconds
+        );
         |process_lib|::process_run_result_close(move process_run);
         ok
 
         machine verify_bad_delta_result(
+            repo_root: @[u8],
             process_run: @|process_lib|::ProcessRunResult,
             has_evaluator: bool8,
             evaluator_executable: @[u8],
@@ -2054,7 +2066,7 @@ public machine run_delta_customer_with_compiler_mode(
         ) -> bool8
             blocks?
             terminates?
-            reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
             let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@process_run.stdout_buffer.run);
@@ -2085,7 +2097,8 @@ public machine run_delta_customer_with_compiler_mode(
                                                     false
                                                 },
                                                 true -> {
-                                                    let evaluator_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                                    let evaluator_run: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
+                                                        repo_root,
                                                         evaluator_executable,
                                                         @gamma_request_storage[0..gamma_request_buffer.length],
                                                         timeout_seconds
@@ -2462,7 +2475,7 @@ public machine run_epsilon_customer_with_compiler_mode(
         match |buffer_lib|::buffer_open(4096u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> {},
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as delta_exec_init } -> {
-                match build_work_file_path(work_directory, "delta", "", move delta_exec_init) {
+                match build_work_file_path(work_directory, "delta", program_suffix(realize_mode), move delta_exec_init) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                     },
@@ -2470,7 +2483,8 @@ public machine run_epsilon_customer_with_compiler_mode(
                         let delta_executable_storage: @[u8] = |pages|::as_slice::<u8>(@delta_executable_buffer.run);
                         match delta_executable_buffer.length <= delta_executable_storage.length {
                             true -> {
-                                let delta_outcome: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                let delta_outcome: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
+                                    repo_root,
                                     @delta_executable_storage[0..delta_executable_buffer.length],
                                     delta_req_slice,
                                     timeout_seconds
@@ -2507,6 +2521,8 @@ public machine run_epsilon_customer_with_compiler_mode(
                                                                 match profile == 1u32 {
                                                                     true -> {
                                                                         ok = blocks? check_epsilon_observations(
+                                                                            repo_root,
+                                                                            realize_mode,
                                                                             work_directory,
                                                                             output_name,
                                                                             timeout_seconds,
@@ -2548,6 +2564,8 @@ public machine run_epsilon_customer_with_compiler_mode(
     }
 
     machine check_epsilon_observations(
+        repo_root: @[u8],
+        realize_mode: u8,
         work_directory: @[u8],
         output_name: @[u8],
         timeout_seconds: u64,
@@ -2557,14 +2575,14 @@ public machine run_epsilon_customer_with_compiler_mode(
     ) -> bool8
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         mutable ok: bool8 = false;
         match |buffer_lib|::buffer_open(4096u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> {},
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as exec_init } -> {
-                match build_work_file_path(work_directory, output_name, "", move exec_init) {
+                match build_work_file_path(work_directory, output_name, program_suffix(realize_mode), move exec_init) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                     },
@@ -2573,7 +2591,7 @@ public machine run_epsilon_customer_with_compiler_mode(
                         match executable_buffer.length <= executable_storage.length {
                             true -> {
                                 let exec_slice: @[u8] = @executable_storage[0..executable_buffer.length];
-                                ok = blocks? run_epsilon_cases_with_prefix(exec_slice, closure_slice, timeout_seconds);
+                                ok = blocks? run_epsilon_cases_with_prefix(repo_root, exec_slice, closure_slice, timeout_seconds);
                                 match ok {
                                     true -> {
                                         print_bytes("Epsilon customer: reconstructed bound ");
@@ -2596,13 +2614,14 @@ public machine run_epsilon_customer_with_compiler_mode(
     }
 
     machine run_epsilon_cases_with_prefix(
+        repo_root: @[u8],
         exec_slice: @[u8],
         closure_slice: @[u8],
         timeout_seconds: u64
     ) -> bool8
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         match |buffer_lib|::buffer_open(4096u64) {
@@ -2610,7 +2629,7 @@ public machine run_epsilon_customer_with_compiler_mode(
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as prefix_init } -> {
                 mutable prefix_buffer: |buffer_lib|::ByteBuffer = move prefix_init;
                 let prefix_length: u64 = write_console_prefix(@mutable prefix_buffer);
-                let ok: bool8 = blocks? run_cases_with_prefix_buffer(exec_slice, closure_slice, @prefix_buffer, prefix_length, timeout_seconds);
+                let ok: bool8 = blocks? run_cases_with_prefix_buffer(repo_root, exec_slice, closure_slice, @prefix_buffer, prefix_length, timeout_seconds);
                 |buffer_lib|::buffer_close(move prefix_buffer);
                 ok
             }
@@ -2626,6 +2645,7 @@ public machine run_epsilon_customer_with_compiler_mode(
     }
 
     machine run_cases_with_prefix_buffer(
+        repo_root: @[u8],
         exec_slice: @[u8],
         closure_slice: @[u8],
         prefix_buffer: @|buffer_lib|::ByteBuffer,
@@ -2634,17 +2654,18 @@ public machine run_epsilon_customer_with_compiler_mode(
     ) -> bool8
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         let prefix_storage: @[u8] = |pages|::as_slice::<u8>(@prefix_buffer.run);
         match prefix_length > 0u64 && prefix_length <= prefix_storage.length {
             false -> false,
-            true -> blocks? run_cases_slice(exec_slice, closure_slice, @prefix_storage[0..prefix_length], timeout_seconds)
+            true -> blocks? run_cases_slice(repo_root, exec_slice, closure_slice, @prefix_storage[0..prefix_length], timeout_seconds)
         }
     }
 
     machine run_cases_slice(
+        repo_root: @[u8],
         exec_slice: @[u8],
         closure_slice: @[u8],
         console_prefix: @[u8],
@@ -2652,13 +2673,14 @@ public machine run_epsilon_customer_with_compiler_mode(
     ) -> bool8
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let case_zero_ok: bool8 = blocks? check_single_epsilon_case(exec_slice, closure_slice, "", "", "\x02\x08\x00\x00\x00\x00", timeout_seconds);
+        let case_zero_ok: bool8 = blocks? check_single_epsilon_case(repo_root, exec_slice, closure_slice, "", "", "\x02\x08\x00\x00\x00\x00", timeout_seconds);
         let case_one_ok: bool8 = match case_zero_ok {
             true ->
                 blocks? check_prefix_epsilon_case(
+                    repo_root,
                     exec_slice,
                     closure_slice,
                     console_prefix,
@@ -2672,6 +2694,7 @@ public machine run_epsilon_customer_with_compiler_mode(
         let case_two_ok: bool8 = match case_one_ok {
             true ->
                 blocks? check_prefix_epsilon_case(
+                    repo_root,
                     exec_slice,
                     closure_slice,
                     console_prefix,
@@ -2685,6 +2708,7 @@ public machine run_epsilon_customer_with_compiler_mode(
         let case_three_ok: bool8 = match case_two_ok {
             true ->
                 blocks? check_prefix_epsilon_case(
+                    repo_root,
                     exec_slice,
                     closure_slice,
                     console_prefix,
@@ -2696,51 +2720,13 @@ public machine run_epsilon_customer_with_compiler_mode(
             false -> false
         };
         let malformed: [u8; 40] = [
-            255u8,
-            69u8,
-            69u8,
-            79u8,
-            85u8,
-            84u8,
-            1u8,
-            0u8,
-            1u8,
-            1u8,
-            0u8,
-            0u8,
-            1u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8
+            255u8, 69u8, 69u8, 79u8, 85u8, 84u8, 1u8, 0u8, 1u8, 1u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
         ];
         match case_three_ok {
             false -> false,
             true -> {
-                let malformed_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(exec_slice, "", timeout_seconds);
+                let malformed_result: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(repo_root, exec_slice, "", timeout_seconds);
                 let malformed_storage: @[u8] = |pages|::as_slice::<u8>(@malformed_result.stdout_buffer.run);
                 let malformed_ok: bool8 = malformed_result.ok && malformed_result.exited && malformed_result.exit_code == 0u32 && malformed_result.stderr_buffer.length == 0u64
                     && malformed_result.stdout_buffer.length == 40u64 && malformed_result.stdout_buffer.length <= malformed_storage.length && |buffer_lib|::bytes_equal(
@@ -2754,6 +2740,7 @@ public machine run_epsilon_customer_with_compiler_mode(
     }
 
     machine check_prefix_epsilon_case(
+        repo_root: @[u8],
         exec_slice: @[u8],
         closure_slice: @[u8],
         prefix: @[u8],
@@ -2764,7 +2751,7 @@ public machine run_epsilon_customer_with_compiler_mode(
     ) -> bool8
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         match |buffer_lib|::buffer_open(prefix.length +% body.length +% 64u64) {
@@ -2781,6 +2768,7 @@ public machine run_epsilon_customer_with_compiler_mode(
                             false -> false,
                             true ->
                                 blocks? check_single_epsilon_case(
+                                    repo_root,
                                     exec_slice,
                                     closure_slice,
                                     @full_storage[0..full_source_buffer.length],
@@ -2798,6 +2786,7 @@ public machine run_epsilon_customer_with_compiler_mode(
     }
 
     machine check_single_epsilon_case(
+        repo_root: @[u8],
         exec_slice: @[u8],
         closure_slice: @[u8],
         source_bytes: @[u8],
@@ -2807,7 +2796,7 @@ public machine run_epsilon_customer_with_compiler_mode(
     ) -> bool8
         blocks?
         terminates?
-        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         mutable ok: bool8 = false;
@@ -2822,7 +2811,8 @@ public machine run_epsilon_customer_with_compiler_mode(
                         let request_storage: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
                         match request_buffer.length <= request_storage.length {
                             true -> {
-                                let run_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                let run_result: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
+                                    repo_root,
                                     exec_slice,
                                     @request_storage[0..request_buffer.length],
                                     timeout_seconds
@@ -2857,14 +2847,34 @@ public machine omega_evaluator_path(
     crashes? Abort {
     let target_kind: u8 = blocks? |request_lib|::detect_native_target();
     let extension: @[u8] = |request_lib|::native_extension(target_kind);
+    let p2_tape: bool8 = blocks? check_work_file_exists(work_directory, "epsilon-p2", ".tape");
+    let base_tape: bool8 = blocks? check_work_file_exists(work_directory, "epsilon", ".tape");
     let has_p2_ext: bool8 = blocks? check_work_file_exists(work_directory, "epsilon-p2", extension);
     let use_p2: bool8 = match has_p2_ext {
         true -> true,
         false -> blocks? check_work_file_exists(work_directory, "epsilon-p2", "")
     };
-    match use_p2 {
-        true -> build_work_file_path(work_directory, "epsilon-p2", "", move output),
-        false -> build_work_file_path(work_directory, "epsilon", "", move output)
+    match use_p2 || p2_tape {
+        true ->
+            build_work_file_path(
+                work_directory,
+                "epsilon-p2",
+                match p2_tape {
+                    true -> ".tape",
+                    false -> ""
+                },
+                move output
+            ),
+        false ->
+            build_work_file_path(
+                work_directory,
+                "epsilon",
+                match base_tape {
+                    true -> ".tape",
+                    false -> ""
+                },
+                move output
+            )
     }
 
     machine check_work_file_exists(
@@ -3192,7 +3202,8 @@ public machine run_omega_customer(
                                 let evaluator_view: @[u8] = |pages|::as_slice::<u8>(@evaluator_path_buffer.run);
                                 match evaluator_path_buffer.length <= evaluator_view.length {
                                     true -> {
-                                        let obs_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                        let obs_run: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
+                                            repo_root,
                                             @evaluator_view[0..evaluator_path_buffer.length],
                                             @request_storage[0..request_buffer.length],
                                             timeout_seconds
@@ -3233,25 +3244,7 @@ public machine run_omega_customer(
             true -> {
                 let obs_slice: @[u8] = @obs_storage[0..obs_run.stdout_buffer.length];
                 let expected_tape: [u8; 19] = [
-                    19u8,
-                    11u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    1u8,
-                    0u8,
-                    42u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    0u8,
-                    20u8
+                    19u8, 11u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 1u8, 0u8, 42u8, 0u8, 0u8, 0u8, 0u8, 20u8
                 ];
                 transition controls_only {
                     true -> {
@@ -3297,22 +3290,15 @@ public machine run_omega_customer(
                         let path_storage: @[u8] = |pages|::as_slice::<u8>(@program_buffer.run);
                         match program_buffer.length <= path_storage.length {
                             true -> {
-                                match |stamp_lib|::seed_cache_open() {
-                                    |stamp_lib|::SeedCacheOutcome::Failed -> {},
-                                    |stamp_lib|::SeedCacheOutcome::Ok { cache } -> {
-                                        let vm_outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
-                                            repo_root,
-                                            target_kind,
-                                            move cache,
-                                            tape_slice,
-                                            @path_storage[0..program_buffer.length],
-                                            "",
-                                            timeout_seconds
-                                        );
-                                        ok = vm_outcome.ok && vm_outcome.exit_code == 42u32 && vm_outcome.stdout_buffer.length == 0u64;
-                                        |request_lib|::alpha_vm_outcome_close(move vm_outcome);
-                                    }
-                                };
+                                let vm_outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
+                                    repo_root,
+                                    target_kind,
+                                    tape_slice,
+                                    "",
+                                    timeout_seconds
+                                );
+                                ok = vm_outcome.ok && vm_outcome.exit_code == 42u32 && vm_outcome.stdout_buffer.length == 0u64;
+                                |request_lib|::alpha_vm_outcome_close(move vm_outcome);
                             },
                             false -> {}
                         };
@@ -3338,81 +3324,14 @@ public machine run_omega_multi_executable_gate(
     crashes? Trap
     crashes? Abort {
     let values_expected: [i32; 13] = [
-        42i32,
-        42i32,
-        53i32,
-        44i32,
-        52i32,
-        42i32,
-        56i32,
-        37i32,
-        0i32,
-        2i32,
-        47i32,
-        42i32,
-        43i32
+        42i32, 42i32, 53i32, 44i32, 52i32, 42i32, 56i32, 37i32, 0i32, 2i32, 47i32, 42i32, 43i32
     ];
     let control_expected: [i32; 41] = [
-        42i32,
-        42i32,
-        43i32,
-        44i32,
-        45i32,
-        46i32,
-        42i32,
-        47i32,
-        42i32,
-        43i32,
-        43i32,
-        43i32,
-        42i32,
-        43i32,
-        42i32,
-        43i32,
-        42i32,
-        42i32,
-        0i32,
-        42i32,
-        42i32,
-        42i32,
-        0i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32
+        42i32, 42i32, 43i32, 44i32, 45i32, 46i32, 42i32, 47i32, 42i32, 43i32, 43i32, 43i32, 42i32, 43i32, 42i32, 43i32, 42i32, 42i32, 0i32, 42i32, 42i32, 42i32,
+        0i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32
     ];
     let storage_expected: [i32; 17] = [
-        42i32,
-        43i32,
-        44i32,
-        45i32,
-        46i32,
-        0i32,
-        2i32,
-        48i32,
-        44i32,
-        0i32,
-        51i32,
-        53i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        59i32
+        42i32, 43i32, 44i32, 45i32, 46i32, 0i32, 2i32, 48i32, 44i32, 0i32, 51i32, 53i32, 42i32, 42i32, 42i32, 42i32, 59i32
     ];
 
     mutable ok: bool8 = false;
@@ -3868,7 +3787,8 @@ machine execute_and_check_multi(
                             let evaluator_view: @[u8] = |pages|::as_slice::<u8>(@evaluator_path_buffer.run);
                             match evaluator_path_buffer.length <= evaluator_view.length {
                                 true -> {
-                                    let obs_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                    let obs_run: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
+                                        repo_root,
                                         @evaluator_view[0..evaluator_path_buffer.length],
                                         @request_storage[0..request_buffer.length],
                                         timeout_seconds
@@ -3950,11 +3870,11 @@ machine check_framed_tapes(
                         true -> expected_status as u32,
                         false -> 0u32
                     };
-                    transition wire_code == expected_wire && length > 0u64 && length <= 16777212u64 && next_start <= 0xFFFFFFFFFFFFFFFFu64 - 16777212u64
+                    transition wire_code == expected_wire && length > 0u64 && next_start <= next_start +| length && next_start +| length <= observation.length
                             && next_start <= observation.length && length <= observation.length - next_start {
                         false -> false,
                         true -> {
-                            let tape_end: u64 = next_start + length;
+                            let tape_end: u64 = next_start +| length;
                             let tape_slice: @[u8] = @observation[next_start..tape_end];
                             mutable tape_ok: bool8 = false;
                             match |buffer_lib|::buffer_open(4096u64) {
@@ -3968,22 +3888,15 @@ machine check_framed_tapes(
                                             let executable_storage: @[u8] = |pages|::as_slice::<u8>(@executable_buffer.run);
                                             match executable_buffer.length <= executable_storage.length {
                                                 true -> {
-                                                    match |stamp_lib|::seed_cache_open() {
-                                                        |stamp_lib|::SeedCacheOutcome::Failed -> {},
-                                                        |stamp_lib|::SeedCacheOutcome::Ok { cache } -> {
-                                                            let vm_outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
-                                                                repo_root,
-                                                                target_kind,
-                                                                move cache,
-                                                                tape_slice,
-                                                                @executable_storage[0..executable_buffer.length],
-                                                                "",
-                                                                timeout_seconds
-                                                            );
-                                                            tape_ok = matches_expected_tape_outcome(target_kind, expected_status, @vm_outcome);
-                                                            |request_lib|::alpha_vm_outcome_close(move vm_outcome);
-                                                        }
-                                                    };
+                                                    let vm_outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
+                                                        repo_root,
+                                                        target_kind,
+                                                        tape_slice,
+                                                        "",
+                                                        timeout_seconds
+                                                    );
+                                                    tape_ok = matches_expected_tape_outcome(target_kind, expected_status, @vm_outcome);
+                                                    |request_lib|::alpha_vm_outcome_close(move vm_outcome);
                                                 },
                                                 false -> {}
                                             };
@@ -4128,123 +4041,16 @@ public machine run_omega_utf8_customer(
         crashes? Trap
         crashes? Abort {
         let all_expected: [i32; 79] = [
-            42i32,
-            42i32,
-            -4i32,
-            -4i32,
-            -4i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            -4i32,
-            42i32,
-            -4i32,
-            -4i32,
-            42i32,
-            -4i32,
-            59i32,
-            42i32,
-            43i32,
-            44i32,
-            59i32,
-            42i32,
-            42i32,
-            43i32,
-            44i32,
-            43i32,
-            45i32,
-            59i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            -4i32,
-            43i32,
-            43i32,
-            44i32,
-            42i32,
-            44i32,
-            42i32,
-            42i32,
-            43i32,
-            44i32,
-            45i32,
-            42i32,
-            -4i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            -4i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            -4i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            42i32,
-            -4i32
+            42i32, 42i32, -4i32, -4i32, -4i32, 42i32, 42i32, 42i32, 42i32, -4i32, 42i32, -4i32, -4i32, 42i32, -4i32, 59i32, 42i32, 43i32, 44i32, 59i32, 42i32,
+            42i32, 43i32, 44i32, 43i32, 45i32, 59i32, 42i32, 42i32, 42i32, 42i32, 42i32, -4i32, 43i32, 43i32, 44i32, 42i32, 44i32, 42i32, 42i32, 43i32, 44i32,
+            45i32, 42i32, -4i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, -4i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32,
+            42i32, -4i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, -4i32
         ];
         let batch_starts: [u64; 17] = [
-            0u64,
-            1u64,
-            10u64,
-            13u64,
-            16u64,
-            20u64,
-            27u64,
-            31u64,
-            36u64,
-            38u64,
-            43u64,
-            49u64,
-            58u64,
-            63u64,
-            66u64,
-            72u64,
-            77u64
+            0u64, 1u64, 10u64, 13u64, 16u64, 20u64, 27u64, 31u64, 36u64, 38u64, 43u64, 49u64, 58u64, 63u64, 66u64, 72u64, 77u64
         ];
         let batch_counts: [u64; 17] = [
-            1u64,
-            9u64,
-            3u64,
-            3u64,
-            4u64,
-            7u64,
-            4u64,
-            5u64,
-            2u64,
-            5u64,
-            6u64,
-            9u64,
-            5u64,
-            3u64,
-            6u64,
-            5u64,
-            2u64
+            1u64, 9u64, 3u64, 3u64, 4u64, 7u64, 4u64, 5u64, 2u64, 5u64, 6u64, 9u64, 5u64, 3u64, 6u64, 5u64, 2u64
         ];
         transition selected_batch < 0i64 {
             true ->

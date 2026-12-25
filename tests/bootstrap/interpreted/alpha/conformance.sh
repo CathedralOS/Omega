@@ -26,6 +26,7 @@ BOUNDS_BIN=$(ensure_bootstrap_tool bounds "$TEST_DIR/bounds") || exit $?
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 SEED="$OMEGA_PATH_ALPHA/$ALPHA_SEED"
+require_alpha_seed_identity "$SEED" || exit 1
 PASS=0; FAIL=0
 
 # tc NAME EXPECT_EXIT EXPECT_OUT STDIN HEX...
@@ -35,15 +36,12 @@ tc() {
   if ! decode_hex_to_file "$TMP/tape" "$@"; then
     FAIL=$((FAIL+1)); echo "  FAIL $name : invalid hexadecimal fixture"; return
   fi
-  if ! stamp_seed "$TMP/tape" "$SEED" "$TMP/exe" >/dev/null 2>&1; then
-    FAIL=$((FAIL+1)); echo "  FAIL $name : seed stamping failed"; return
-  fi
   if [ "$ALPHA_SEED_EXIT_COLLAPSED" = 1 ]; then
-    printf '%s' "$stdin" > "$TMP/case-stdin"
-    got_exit=$("$NATIVE_EXIT_BIN" "$TMP/exe" "$TMP/case-stdin" "$TMP/case-stdout")
+    { alpha_frame "$TMP/tape" && printf '%s' "$stdin"; } > "$TMP/case-stdin"
+    got_exit=$("$NATIVE_EXIT_BIN" "$SEED" "$TMP/case-stdin" "$TMP/case-stdout")
     out=$(cat "$TMP/case-stdout")
   else
-    out=$(printf '%s' "$stdin" | "$TMP/exe" 2>/dev/null); got_exit=$?
+    out=$({ alpha_frame "$TMP/tape" && printf '%s' "$stdin"; } | "$SEED" 2>/dev/null); got_exit=$?
   fi
   ok=1
   [ "$got_exit" = "$exp_exit" ] || ok=0
@@ -113,61 +111,6 @@ tc upper_final_byte 231 "" "" 01 00 ffffffff01000000 01 01 e700000000000000 09 0
 tc upper_final_word 42 "" "" 01 00 f8ffffff01000000 01 01 8877665544332211 0b 00 01 0a 02 00 01 03 0100000000000000 10 01 02 3100000000000000 00 03 01 03 2a00000000000000 00 03
 # The first call still stores return offset 9 at 0x0ffffff8, then returns.
 tc unchanged_stack_origin 9 "" "" 13 0b00000000000000 00 00 01 01 f8ffff0f00000000 0a 00 01 14
-
-# AlphaBootstrapV5 realization profile: the exact maximum raw tape must fit the
-# physical hole, round-trip unchanged, and execute. The adjacent raw byte must
-# be rejected before the caller's destination is touched.
-dd if=/dev/zero of="$TMP/exact-capacity.tape" bs="$ALPHA_MAX_RAW_TAPE_SIZE" count=1 2>/dev/null
-printf '\000\000' | dd of="$TMP/exact-capacity.tape" bs=1 seek=0 conv=notrunc status=none
-capacity_ok=1
-stamp_seed "$TMP/exact-capacity.tape" "$SEED" "$TMP/exact-capacity.exe" >/dev/null 2>&1 || capacity_ok=0
-if [ "$capacity_ok" = 1 ]; then
-  tape_in_seed "$TMP/exact-capacity.exe" > "$TMP/exact-capacity.framed" 2>/dev/null || capacity_ok=0
-fi
-if [ "$capacity_ok" = 1 ]; then
-  [ "$(wc -c < "$TMP/exact-capacity.framed" | tr -d ' ')" -eq "$ALPHA_SEED_HOLE_SIZE" ] || capacity_ok=0
-  [ "$(od -An -tu4 -N4 "$TMP/exact-capacity.framed" | tr -dc 0-9)" -eq "$ALPHA_MAX_RAW_TAPE_SIZE" ] || capacity_ok=0
-  tail -c +5 "$TMP/exact-capacity.framed" > "$TMP/exact-capacity.extracted"
-  cmp -s "$TMP/exact-capacity.tape" "$TMP/exact-capacity.extracted" || capacity_ok=0
-fi
-if [ "$capacity_ok" = 1 ]; then
-  "$TMP/exact-capacity.exe" >/dev/null 2>&1
-  [ "$?" -eq 0 ] || capacity_ok=0
-fi
-
-cp "$TMP/exact-capacity.tape" "$TMP/adjacent-capacity.tape"
-printf '\000' >> "$TMP/adjacent-capacity.tape"
-printf 'preserve-on-refusal' > "$TMP/adjacent-capacity.exe"
-cp "$TMP/adjacent-capacity.exe" "$TMP/adjacent-capacity.before"
-if stamp_seed "$TMP/adjacent-capacity.tape" "$SEED" "$TMP/adjacent-capacity.exe" >/dev/null 2>&1; then
-  capacity_ok=0
-fi
-cmp -s "$TMP/adjacent-capacity.before" "$TMP/adjacent-capacity.exe" || capacity_ok=0
-
-# A stale V1-sized container must fail before copy, and extraction must not trust
-# an embedded length outside the selected profile even when the file is large.
-head -c $((HOLE_OFF + ALPHA_SEED_HOLE_SIZE - 1)) "$SEED" > "$TMP/stale-seed"
-printf 'preserve-stale-refusal' > "$TMP/stale-destination"
-cp "$TMP/stale-destination" "$TMP/stale-destination.before"
-if stamp_seed "$TMP/exact-capacity.tape" "$TMP/stale-seed" "$TMP/stale-destination" >/dev/null 2>&1; then
-  capacity_ok=0
-fi
-cmp -s "$TMP/stale-destination.before" "$TMP/stale-destination" || capacity_ok=0
-
-cp "$SEED" "$TMP/bad-embedded-length"
-bad_length=$((ALPHA_MAX_RAW_TAPE_SIZE + 1))
-printf "$(printf '\\%03o\\%03o\\%03o\\%03o' $((bad_length & 255)) $(((bad_length >> 8) & 255)) $(((bad_length >> 16) & 255)) $(((bad_length >> 24) & 255)))" \
-  | dd of="$TMP/bad-embedded-length" bs=1 seek="$HOLE_OFF" conv=notrunc status=none
-if tape_in_seed "$TMP/bad-embedded-length" > "$TMP/bad-embedded-output" 2>/dev/null; then
-  capacity_ok=0
-fi
-[ ! -s "$TMP/bad-embedded-output" ] || capacity_ok=0
-
-if [ "$capacity_ok" = 1 ]; then
-  PASS=$((PASS+1))
-else
-  FAIL=$((FAIL+1)); echo "  FAIL AlphaBootstrapV5 exact/adjacent capacity"
-fi
 
 echo ""
 echo "alpha conformance ($SEED): $PASS passed, $FAIL failed"

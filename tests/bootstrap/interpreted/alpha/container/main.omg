@@ -7,11 +7,10 @@ use {omega}/language/core/authority/process_authority.omg as proc_auth;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega}/language/core/process/process_exit.omg as proc_exit;
 use {system}/arguments/arguments.omg as args_svc;
-use {system}/console/console.omg;
 use {system}/console/stderr.omg;
 use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
-use {system}/virtual_memory/pages.omg as pages;
+use {system}/virtual_memory/pages.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const INITIAL_BUF_CAP: u64 = 65536;
@@ -40,17 +39,6 @@ data CliConfig {
     container_len: u64;
     has_format: bool8;
     format_kind: u8;
-    has_hole_off: bool8;
-    hole_off: u64;
-    has_hole_size: bool8;
-    hole_size: u64;
-    has_max_tape: bool8;
-    max_tape: u64;
-    stamped: bool8;
-    tape_path: [u8; 4096];
-    tape_len: u64;
-    pristine_path: [u8; 4096];
-    pristine_len: u64;
 }
 
 machine release_page_buffer(
@@ -74,8 +62,7 @@ machine allocate_page_buffer(
         true -> BufferAllocResult::Failed,
         false -> {
             transition |pages|::allocate_zeroed::<u8>(rounded) {
-                |pages|::ZeroedAllocation::Ready { storage } ->
-                    BufferAllocResult::Ready { buffer: PageBuffer { storage: move storage } },
+                |pages|::ZeroedAllocation::Ready { storage } -> BufferAllocResult::Ready { buffer: PageBuffer { storage: move storage } },
                 |pages|::ZeroedAllocation::Failed -> BufferAllocResult::Failed
             }
         }
@@ -335,95 +322,6 @@ machine slice_eq(
     }
 }
 
-machine parse_u64_decimal(
-    text: @[u8],
-    out_val: @mutable [u64; 1]
-) -> bool8
-    reaches none {
-    transition text.length > 0u64 {
-        false -> false,
-        true -> walk(text, 0u64, 0u64, out_val)
-    }
-
-    machine walk(
-        text: @[u8],
-        index: u64,
-        acc: u64,
-        out_val: @mutable [u64; 1]
-    ) -> bool8
-        requires index <= text.length
-        reaches none
-        terminates by text.length - index {
-        transition index == text.length {
-            true -> {
-                out_val[0] = acc;
-                true
-            },
-            false -> {
-                let ch: u8 = text[index];
-                transition ch >= 48u8 && ch <= 57u8 {
-                    false -> false,
-                    true -> {
-                        let digit: u64 = (ch - 48u8) as u64;
-                        transition acc <= (0xFFFFFFFFFFFFFFFFu64 - digit) / 10u64 {
-                            false -> false,
-                            true -> walk(text, index + 1u64, acc *% 10u64 +% digit, out_val)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine format_u64_decimal(
-    value: u64,
-    out_buf: @mutable [u8; 24]
-) -> u64
-    reaches none
-    ensures result >= 1u64 && result <= 24u64 {
-    mutable reversed_digits: [u8; 24];
-    let count: u64 = digits(value, @mutable reversed_digits, 0u64);
-    reverse(@reversed_digits, out_buf, count, 0u64);
-    count
-
-    machine digits(
-        remaining: u64,
-        reversed_digits: @mutable [u8; 24],
-        count: u64
-    ) -> u64
-        requires count <= 23u64
-        ensures result >= 1u64 && result <= 24u64
-        reaches none
-        terminates by 24u64 - count {
-        reversed_digits[count] = ((remaining % 10u64) as u8) + 48u8;
-        let next_value: u64 = remaining / 10u64;
-        let next_count: u64 = count + 1u64;
-        transition next_value > 0u64 && next_count < 24u64 {
-            true -> digits(next_value, reversed_digits, next_count),
-            false -> next_count
-        }
-    }
-
-    machine reverse(
-        reversed_digits: @[u8; 24],
-        destination: @mutable [u8; 24],
-        total: u64,
-        index: u64
-    )
-        requires total >= 1u64 && total <= 24u64, index <= total
-        reaches none
-        terminates by total - index {
-        transition index == total {
-            true -> {},
-            false -> {
-                destination[index] = reversed_digits[total - 1u64 - index];
-                reverse(reversed_digits, destination, total, index + 1u64)
-            }
-        }
-    }
-}
-
 machine copy_path_4096(
     source: @[u8],
     destination: @mutable [u8]
@@ -480,36 +378,9 @@ machine parse_cli(
                 walk(slots, index +% 1u64)
             },
             false ->
-                match slice_eq(arg, "--stamped") {
-                    true -> {
-                        slots[0].stamped = true;
-                        walk(slots, index +% 1u64)
-                    },
-                    false ->
-                        match slice_eq(arg, "--format") {
-                            true -> read_format(slots, index +% 1u64),
-                            false ->
-                                match slice_eq(arg, "--hole-off") {
-                                    true -> read_hole_off(slots, index +% 1u64),
-                                    false ->
-                                        match slice_eq(arg, "--hole-size") {
-                                            true -> read_hole_size(slots, index +% 1u64),
-                                            false ->
-                                                match slice_eq(arg, "--max-tape") {
-                                                    true -> read_max_tape(slots, index +% 1u64),
-                                                    false ->
-                                                        match slice_eq(arg, "--tape") {
-                                                            true -> read_tape_path(slots, index +% 1u64),
-                                                            false ->
-                                                                match slice_eq(arg, "--pristine") {
-                                                                    true -> read_pristine_path(slots, index +% 1u64),
-                                                                    false -> accept_positional(slots, index, arg)
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
+                match slice_eq(arg, "--format") {
+                    true -> read_format(slots, index +% 1u64),
+                    false -> accept_positional(slots, index, arg)
                 }
         }
     }
@@ -552,139 +423,6 @@ machine parse_cli(
                                         }
                                 }
                         }
-                    }
-                }
-            },
-            _ -> false
-        }
-    }
-
-    machine read_hole_off(
-        slots: @mutable [CliConfig],
-        index: u64
-    ) -> bool8
-        requires slots.length >= 1u64
-        terminates?
-        reaches |proc_auth|::ProcessArguments {
-        mutable val_buf: [u8; 64];
-        match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable val_buf[..]) {
-            |args_svc|::ArgumentRead::Ok { length } -> {
-                transition length <= 64u64 {
-                    false -> false,
-                    true -> {
-                        mutable parsed: [u64; 1];
-                        match parse_u64_decimal(@val_buf[0..length], @mutable parsed) {
-                            false -> false,
-                            true -> {
-                                slots[0].has_hole_off = true;
-                                slots[0].hole_off = parsed[0];
-                                walk(slots, index +% 1u64)
-                            }
-                        }
-                    }
-                }
-            },
-            _ -> false
-        }
-    }
-
-    machine read_hole_size(
-        slots: @mutable [CliConfig],
-        index: u64
-    ) -> bool8
-        requires slots.length >= 1u64
-        terminates?
-        reaches |proc_auth|::ProcessArguments {
-        mutable val_buf: [u8; 64];
-        match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable val_buf[..]) {
-            |args_svc|::ArgumentRead::Ok { length } -> {
-                transition length <= 64u64 {
-                    false -> false,
-                    true -> {
-                        mutable parsed: [u64; 1];
-                        match parse_u64_decimal(@val_buf[0..length], @mutable parsed) {
-                            false -> false,
-                            true -> {
-                                slots[0].has_hole_size = true;
-                                slots[0].hole_size = parsed[0];
-                                walk(slots, index +% 1u64)
-                            }
-                        }
-                    }
-                }
-            },
-            _ -> false
-        }
-    }
-
-    machine read_max_tape(
-        slots: @mutable [CliConfig],
-        index: u64
-    ) -> bool8
-        requires slots.length >= 1u64
-        terminates?
-        reaches |proc_auth|::ProcessArguments {
-        mutable val_buf: [u8; 64];
-        match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable val_buf[..]) {
-            |args_svc|::ArgumentRead::Ok { length } -> {
-                transition length <= 64u64 {
-                    false -> false,
-                    true -> {
-                        mutable parsed: [u64; 1];
-                        match parse_u64_decimal(@val_buf[0..length], @mutable parsed) {
-                            false -> false,
-                            true -> {
-                                slots[0].has_max_tape = true;
-                                slots[0].max_tape = parsed[0];
-                                walk(slots, index +% 1u64)
-                            }
-                        }
-                    }
-                }
-            },
-            _ -> false
-        }
-    }
-
-    machine read_tape_path(
-        slots: @mutable [CliConfig],
-        index: u64
-    ) -> bool8
-        requires slots.length >= 1u64
-        terminates?
-        reaches |proc_auth|::ProcessArguments {
-        mutable val_buf: [u8; 4096];
-        match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable val_buf[..]) {
-            |args_svc|::ArgumentRead::Ok { length } -> {
-                transition length > 0u64 && length <= 4096u64 {
-                    false -> false,
-                    true -> {
-                        let copied: u64 = copy_path_4096(@val_buf[0..length], @mutable slots[0].tape_path[..]);
-                        slots[0].tape_len = copied;
-                        walk(slots, index +% 1u64)
-                    }
-                }
-            },
-            _ -> false
-        }
-    }
-
-    machine read_pristine_path(
-        slots: @mutable [CliConfig],
-        index: u64
-    ) -> bool8
-        requires slots.length >= 1u64
-        terminates?
-        reaches |proc_auth|::ProcessArguments {
-        mutable val_buf: [u8; 4096];
-        match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable val_buf[..]) {
-            |args_svc|::ArgumentRead::Ok { length } -> {
-                transition length > 0u64 && length <= 4096u64 {
-                    false -> false,
-                    true -> {
-                        let copied: u64 = copy_path_4096(@val_buf[0..length], @mutable slots[0].pristine_path[..]);
-                        slots[0].pristine_len = copied;
-                        walk(slots, index +% 1u64)
                     }
                 }
             },
@@ -738,7 +476,7 @@ machine parse_cli(
         reaches none {
         match slots[0].normalize_macho {
             true -> slots[0].norm_count >= 1u64,
-            false -> slots[0].container_len > 0u64 && slots[0].has_format && slots[0].has_hole_off && slots[0].has_hole_size && slots[0].has_max_tape
+            false -> slots[0].container_len > 0u64 && slots[0].has_format
         }
     }
 }
@@ -822,108 +560,6 @@ machine run_normalize_all(
     }
 }
 
-machine invoke_validate(
-    cfg: @CliConfig,
-    container_buf: @PageBuffer,
-    container_len: u64,
-    has_tape: bool8,
-    tape_buf: @PageBuffer,
-    tape_len: u64,
-    has_pristine: bool8,
-    pristine_buf: @PageBuffer,
-    pristine_len: u64
-) -> |container_parser|::CheckOutcome
-    reaches none {
-    let c_slice: @[u8] = |pages|::as_slice::<u8>(@container_buf.storage);
-    let t_slice: @[u8] = |pages|::as_slice::<u8>(@tape_buf.storage);
-    let p_slice: @[u8] = |pages|::as_slice::<u8>(@pristine_buf.storage);
-    let safe_c: u64 = match container_len <= c_slice.length {
-        true -> container_len,
-        false -> c_slice.length
-    };
-    let safe_t: u64 = match tape_len <= t_slice.length {
-        true -> tape_len,
-        false -> t_slice.length
-    };
-    let safe_p: u64 = match pristine_len <= p_slice.length {
-        true -> pristine_len,
-        false -> p_slice.length
-    };
-    let format: |container_parser|::ContainerFormat = match cfg.format_kind {
-        0u8 -> |container_parser|::ContainerFormat::Pe,
-        1u8 -> |container_parser|::ContainerFormat::MachO,
-        _ -> |container_parser|::ContainerFormat::Elf
-    };
-    |container_parser|::validate_container(
-        @c_slice[0..safe_c],
-        format,
-        cfg.hole_off,
-        cfg.hole_size,
-        cfg.max_tape,
-        cfg.stamped,
-        has_tape,
-        @t_slice[0..safe_t],
-        has_pristine,
-        @p_slice[0..safe_p]
-    )
-}
-
-machine report_outcome(
-    cfg: @CliConfig,
-    outcome: |container_parser|::CheckOutcome
-) -> i32
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
-    let c_len: u64 = match cfg.container_len <= 4096u64 {
-        true -> cfg.container_len,
-        false -> 4096u64
-    };
-    let path: @[u8] = @cfg.container_path[0..c_len];
-    match outcome {
-        |container_parser|::CheckOutcome::Ok { stamped_length } -> {
-            |console|::Console::write("container OK ");
-            |console|::Console::write(path);
-            |console|::Console::write(": valid ");
-            match cfg.format_kind {
-                0u8 -> |console|::Console::write("pe"),
-                1u8 -> |console|::Console::write("macho"),
-                _ -> |console|::Console::write("elf")
-            };
-            match cfg.stamped {
-                false -> |console|::Console::write_line("; pristine hole is all-zero"),
-                true -> {
-                    |console|::Console::write("; stamped hole carries [length ");
-                    mutable dec: [u8; 24];
-                    let dec_len: u64 = format_u64_decimal(stamped_length, @mutable dec);
-                    |console|::Console::write(@dec[0..dec_len]);
-                    |console|::Console::write_line("][tape], tail zeroed");
-                }
-            };
-            0
-        },
-        _ -> {
-            |stderr|::ErrorConsole::write("container FAIL ");
-            |stderr|::ErrorConsole::write(path);
-            |stderr|::ErrorConsole::write(": ");
-            match outcome {
-                |container_parser|::CheckOutcome::InvalidContainer -> |stderr|::ErrorConsole::write_line("invalid container structure"),
-                |container_parser|::CheckOutcome::MissingTapeSection -> |stderr|::ErrorConsole::write_line("container has no tape section (.tape/__tape)"),
-                |container_parser|::CheckOutcome::HoleGeometryMismatch { .. } ->
-                    |stderr|::ErrorConsole::write_line("recorded hole does not match tape section raw extent"),
-                |container_parser|::CheckOutcome::PristineHoleNonZero -> |stderr|::ErrorConsole::write_line("pristine container's hole is not all zero"),
-                |container_parser|::CheckOutcome::StampedLengthTooLarge { .. } -> |stderr|::ErrorConsole::write_line("stamped length exceeds raw tape maximum"),
-                |container_parser|::CheckOutcome::StampedTailNonZero ->
-                    |stderr|::ErrorConsole::write_line("stamped container's hole has bytes beyond [length][tape]"),
-                |container_parser|::CheckOutcome::TapePayloadMismatch -> |stderr|::ErrorConsole::write_line("stamped hole payload differs from the tape"),
-                |container_parser|::CheckOutcome::PristineSizeMismatch ->
-                    |stderr|::ErrorConsole::write_line("stamped container size differs from the pristine seed"),
-                |container_parser|::CheckOutcome::PristineOutsideHoleChanged -> |stderr|::ErrorConsole::write_line("stamping changed bytes outside the hole"),
-                |container_parser|::CheckOutcome::Ok { .. } -> {}
-            };
-            1
-        }
-    }
-}
-
 machine execute_validate(
     cfg: @CliConfig
 ) -> i32
@@ -942,118 +578,22 @@ machine execute_validate(
             1
         },
         ReadBytesOutcome::Loaded { buffer as c_owned, length as container_len } -> {
-            mutable c_buf: PageBuffer = move c_owned;
-            let has_tape: bool8 = cfg.tape_len > 0u64;
-            match has_tape {
+            let data: @[u8] = |pages|::as_slice::<u8>(@c_owned.storage);
+            let format: |container_parser|::ContainerFormat = match cfg.format_kind {
+                0u8 -> |container_parser|::ContainerFormat::Pe,
+                1u8 -> |container_parser|::ContainerFormat::MachO,
+                _ -> |container_parser|::ContainerFormat::Elf
+            };
+            let ok: bool8 = container_len <= data.length && |container_parser|::validate_container(@data [0..container_len], format);
+            release_page_buffer(move c_owned);
+            match ok {
+                true -> 0,
                 false -> {
-                    match allocate_page_buffer(4096u64) {
-                        BufferAllocResult::Failed -> {
-                            release_page_buffer(move c_buf);
-                            |stderr|::ErrorConsole::write_line("container: failed to read tape file");
-                            1
-                        },
-                        BufferAllocResult::Ready { buffer as t_owned } -> blocks? finish_with_tape(cfg, move c_buf, container_len, false, move t_owned, 0u64)
-                    }
-                },
-                true -> {
-                    let t_len: u64 = match cfg.tape_len <= 4096u64 {
-                        true -> cfg.tape_len,
-                        false -> 4096u64
-                    };
-                    match blocks? read_entire_file(@cfg.tape_path[0..t_len]) {
-                        ReadBytesOutcome::Failed -> {
-                            release_page_buffer(move c_buf);
-                            |stderr|::ErrorConsole::write_line("container: failed to read tape file");
-                            1
-                        },
-                        ReadBytesOutcome::Loaded { buffer as t_owned, length as tape_len } ->
-                            blocks? finish_with_tape(cfg, move c_buf, container_len, true, move t_owned, tape_len)
-                    }
+                    |stderr|::ErrorConsole::write_line("invalid Alpha seed or embedded tape section");
+                    1
                 }
             }
         }
-    }
-
-    machine finish_with_tape(
-        cfg: @CliConfig,
-        c_owned: PageBuffer,
-        container_len: u64,
-        has_tape: bool8,
-        t_owned: PageBuffer,
-        tape_len: u64
-    ) -> i32
-        blocks?
-        terminates?
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        mutable c_buf: PageBuffer = move c_owned;
-        mutable t_buf: PageBuffer = move t_owned;
-        let has_pristine: bool8 = cfg.pristine_len > 0u64;
-        match has_pristine {
-            false -> {
-                match allocate_page_buffer(4096u64) {
-                    BufferAllocResult::Failed -> {
-                        release_page_buffer(move t_buf);
-                        release_page_buffer(move c_buf);
-                        |stderr|::ErrorConsole::write_line("container: failed to read pristine file");
-                        1
-                    },
-                    BufferAllocResult::Ready { buffer as p_owned } ->
-                        finish_with_all(cfg, move c_buf, container_len, has_tape, move t_buf, tape_len, false, move p_owned, 0u64)
-                }
-            },
-            true -> {
-                let p_len: u64 = match cfg.pristine_len <= 4096u64 {
-                    true -> cfg.pristine_len,
-                    false -> 4096u64
-                };
-                match blocks? read_entire_file(@cfg.pristine_path[0..p_len]) {
-                    ReadBytesOutcome::Failed -> {
-                        release_page_buffer(move t_buf);
-                        release_page_buffer(move c_buf);
-                        |stderr|::ErrorConsole::write_line("container: failed to read pristine file");
-                        1
-                    },
-                    ReadBytesOutcome::Loaded { buffer as p_owned, length as pristine_len } ->
-                        finish_with_all(cfg, move c_buf, container_len, has_tape, move t_buf, tape_len, true, move p_owned, pristine_len)
-                }
-            }
-        }
-    }
-
-    machine finish_with_all(
-        cfg: @CliConfig,
-        c_owned: PageBuffer,
-        container_len: u64,
-        has_tape: bool8,
-        t_owned: PageBuffer,
-        tape_len: u64,
-        has_pristine: bool8,
-        p_owned: PageBuffer,
-        pristine_len: u64
-    ) -> i32
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        mutable c_buf: PageBuffer = move c_owned;
-        mutable t_buf: PageBuffer = move t_owned;
-        mutable p_buf: PageBuffer = move p_owned;
-        let outcome: |container_parser|::CheckOutcome = invoke_validate(
-            cfg,
-            @c_buf,
-            container_len,
-            has_tape,
-            @t_buf,
-            tape_len,
-            has_pristine,
-            @p_buf,
-            pristine_len
-        );
-        release_page_buffer(move p_buf);
-        release_page_buffer(move t_buf);
-        release_page_buffer(move c_buf);
-        report_outcome(cfg, outcome)
     }
 }
 
@@ -1108,7 +648,7 @@ machine run_with_cfg(
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
     match parse_into_storage(storage) {
         false -> {
-            |stderr|::ErrorConsole::write_line("usage: container CONTAINER --format {pe,macho,elf} --hole-off OFF --hole-size BYTES --max-tape BYTES [--stamped] [--tape FILE] [--pristine FILE]");
+            |stderr|::ErrorConsole::write_line("usage: container CONTAINER --format {pe,macho,elf}");
             2
         },
         true -> blocks? dispatch_from_storage(storage)

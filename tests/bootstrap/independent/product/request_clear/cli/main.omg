@@ -1,5 +1,5 @@
 use {request_clear}/tests.omg as helpers;
-use {compiler_cases}/alpha_stamp.omg as stamp;
+use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_lib;
 use {compiler_cases}/wire.omg;
@@ -155,7 +155,7 @@ machine make_work_subdir(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+        let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
         let base_dir: @[u8] = match is_windows {
             true -> ".",
             false -> "/tmp"
@@ -874,7 +874,7 @@ machine run_case(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+        let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
         transition |byte_buffer|::buffer_open(work_dir.length +| case_name.length +| 16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> blocks? fail_stamp_exec_blocking(),
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
@@ -897,7 +897,7 @@ machine run_case(
                                 let raw: @[u8] = |pages|::as_slice::<u8>(@exe_buffer.run);
                                 let ok: bool8 = match exe_buffer.length <= raw.length {
                                     false -> blocks? fail_stamp_exec_blocking(),
-                                    true -> blocks? |ocreq|::run_alpha_tape(repo_root, tape_bytes, @raw[0..exe_buffer.length], expected_exit, timeout_seconds)
+                                    true -> blocks? |ocreq|::run_alpha_tape(repo_root, tape_bytes, expected_exit, timeout_seconds)
                                 };
                                 |byte_buffer|::buffer_close(move exe_buffer);
                                 match ok {

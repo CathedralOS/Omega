@@ -1,5 +1,5 @@
 use {epsilon_portable}/tests.omg as helpers;
-use {compiler_cases}/alpha_stamp.omg as stamp;
+use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_lib;
 use {gate_lib}/epsilon_syntax.omg as eps_syn;
@@ -941,7 +941,7 @@ machine run_portable_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+        let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
         transition |byte_buffer|::buffer_open(work_dir.length +| 64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as work_posix_init } ->
@@ -1221,7 +1221,7 @@ machine run_portable_gate(
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
         let comp_res: |byte_buffer|::BufferGrowOutcome = blocks? read_work_rel(work_dir, "compiler.gamma");
@@ -1262,13 +1262,13 @@ machine run_portable_gate(
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
         transition |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero() },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as ref_path_init } ->
-                match |source_lib|::join_path(work_dir, "reference", move ref_path_init) {
+                match |source_lib|::join_path(work_dir, "gamma.tape", move ref_path_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as ref_path } -> {
                         let res: |byte_buffer|::BufferGrowOutcome = blocks? frame_and_compile_receipt(
@@ -1296,7 +1296,7 @@ machine run_portable_gate(
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
         transition |byte_buffer|::buffer_open(closure_bytes.length +| 8192u64) {
@@ -1333,7 +1333,7 @@ machine run_portable_gate(
     ) -> |byte_buffer|::BufferGrowOutcome
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         let subject_raw: @[u8] = |pages|::as_slice::<u8>(@subject_buffer.run);
@@ -1386,13 +1386,8 @@ machine run_portable_gate(
                                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero() }
                                                             },
                                                             true -> {
-                                                                let no_args: [@[u8]; 0] = [];
-                                                                let no_env: [@[u8]; 0] = [];
-                                                                let proc_out: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process(
+                                                                let proc_out: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_artifact(
                                                                     @ref_raw[0..ref_path.length],
-                                                                    @no_args[..],
-                                                                    "",
-                                                                    @no_env[..],
                                                                     @greq_raw[0..greq_buffer.length],
                                                                     timeout_seconds
                                                                 );
@@ -1432,7 +1427,7 @@ machine run_portable_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+        let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
         transition |byte_buffer|::buffer_open(work_dir.length +| 64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as pend_init } ->
@@ -1547,7 +1542,7 @@ machine run_portable_gate(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         let total: u64 = |eps_vec|::observation_list_count(list);
@@ -1570,7 +1565,7 @@ machine run_portable_gate(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         let item_meta: |eps_vec|::ObservationMeta = |eps_vec|::observation_list_meta(list, index);
@@ -1606,7 +1601,7 @@ machine run_portable_gate(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         let label_raw: @[u8] = |pages|::as_slice::<u8>(@label_buffer.run);
@@ -1638,13 +1633,13 @@ machine run_portable_gate(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         transition |byte_buffer|::buffer_open(work_dir.length +| 32u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as ref_init } ->
-                match |source_lib|::join_path(work_dir, "reference", move ref_init) {
+                match |source_lib|::join_path(work_dir, "gamma.tape", move ref_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                         |byte_buffer|::buffer_close(move kept_buffer);
                         false
@@ -1674,11 +1669,8 @@ machine run_portable_gate(
                                                 false
                                             },
                                             true -> {
-                                                let out_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process(
+                                                let out_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_artifact(
                                                     @ref_raw[0..ref_path.length],
-                                                    @no_args[..],
-                                                    "",
-                                                    @no_env[..],
                                                     @greq_raw[0..greq_buffer.length],
                                                     timeout_seconds
                                                 );
@@ -1782,7 +1774,14 @@ machine run_portable_gate(
                                 false
                             },
                             |source_lib|::ReadFileOutcome::Ok { buffer as guest_buffer } -> {
-                                let ok: bool8 = blocks? build_stdin_and_run_omega(repo_root, work_dir, eps_buffer, @guest_buffer, receipt_bytes, timeout_seconds);
+                                let ok: bool8 = blocks? build_stdin_and_run_omega(
+                                    repo_root,
+                                    work_dir,
+                                    eps_buffer,
+                                    @guest_buffer,
+                                    receipt_bytes,
+                                    timeout_seconds
+                                );
                                 |byte_buffer|::buffer_close(move guest_buffer);
                                 ok
                             }
@@ -1950,7 +1949,7 @@ machine run_portable_gate(
         transition |byte_buffer|::buffer_open(work_dir.length +| 32u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as ref_init } ->
-                match |source_lib|::join_path(work_dir, "reference", move ref_init) {
+                match |source_lib|::join_path(work_dir, "gamma.tape", move ref_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                         |byte_buffer|::buffer_close(move kept_buffer);
                         false
@@ -1966,11 +1965,8 @@ machine run_portable_gate(
                                 false
                             },
                             true -> {
-                                let out_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process(
+                                let out_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_artifact(
                                     @ref_raw[0..ref_path.length],
-                                    @no_args[..],
-                                    "",
-                                    @no_env[..],
                                     @greq_raw[0..greq_buffer.length],
                                     timeout_seconds
                                 );
@@ -2020,7 +2016,7 @@ machine run_portable_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+        let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
         transition |byte_buffer|::buffer_open(work_dir.length +| 32u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as exe_init } -> {
@@ -2041,13 +2037,7 @@ machine run_portable_gate(
                                 false
                             },
                             true -> {
-                                let ok: bool8 = blocks? |ocreq|::run_alpha_tape(
-                                    repo_root,
-                                    tape_bytes,
-                                    @executable_raw[0..exe_path.length],
-                                    42i32,
-                                    timeout_seconds
-                                );
+                                let ok: bool8 = blocks? |ocreq|::run_alpha_tape(repo_root, tape_bytes, 42i32, timeout_seconds);
                                 |byte_buffer|::buffer_close(move exe_path);
                                 ok
                             }

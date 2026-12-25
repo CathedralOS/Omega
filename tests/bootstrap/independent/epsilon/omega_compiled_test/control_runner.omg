@@ -214,7 +214,7 @@ machine append_control_entry_json(
     }
 }
 
-public machine stamp_and_verify_alpha_tape(
+public machine verify_alpha_tape(
     repo_root: @[u8],
     work_dir: @[u8],
     label: @[u8],
@@ -242,19 +242,12 @@ public machine stamp_and_verify_alpha_tape(
                     |bytes_mod|::buffer_close(move tape_name);
                     transition wrote {
                         false -> false,
-                        true ->
-                            match |bytes_mod|::buffer_open(256u64) {
-                                |bytes_mod|::BufferOpenOutcome::Failed -> false,
-                                |bytes_mod|::BufferOpenOutcome::Ok { buffer as p_init } ->
-                                    match build_control_name("control-", label, "", move p_init) {
-                                        |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                            |bytes_mod|::buffer_close(move kept);
-                                            false
-                                        },
-                                        |bytes_mod|::BufferGrowOutcome::Ok { buffer as exe_name } ->
-                                            blocks? run_stamped_exe(repo_root, work_dir, tape_bytes, expected_guest_exit, host_kind, move exe_name)
-                                    }
-                            }
+                        true -> {
+                            let result: |process_mod|::ProcessResult = blocks? |process_mod|::execute_alpha(repo_root, host_kind, tape_bytes, "", 0u64);
+                            let matched: bool8 = result.ok && result.exit_code == expected_guest_exit && result.stdout.length == 0u64;
+                            |process_mod|::release_process_result(move result);
+                            matched
+                        }
                     }
                 }
             }
@@ -276,59 +269,6 @@ public machine stamp_and_verify_alpha_tape(
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as s1 } -> |bytes_mod|::buffer_push_slice(move s1, suffix)
                 }
-        }
-    }
-
-    machine run_stamped_exe(
-        repo_root: @[u8],
-        work_dir: @[u8],
-        tape_bytes: @[u8],
-        expected_guest_exit: u32,
-        host_kind: u8,
-        exe_name_buf: |bytes_mod|::ByteBuffer
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        let en_raw: @[u8] = |pages|::as_slice::<u8>(@exe_name_buf.run);
-        let en_limit: u64 = |bytes_mod|::min_u64(exe_name_buf.length, en_raw.length);
-        transition |bytes_mod|::buffer_open(4096u64) {
-            |bytes_mod|::BufferOpenOutcome::Failed -> {
-                |bytes_mod|::buffer_close(move exe_name_buf);
-                false
-            },
-            |bytes_mod|::BufferOpenOutcome::Ok { buffer as path_init } -> {
-                let path_outcome: |bytes_mod|::BufferGrowOutcome = |bytes_mod|::join_path(work_dir, @en_raw[0..en_limit], move path_init);
-                |bytes_mod|::buffer_close(move exe_name_buf);
-                match path_outcome {
-                    |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                        |bytes_mod|::buffer_close(move kept);
-                        false
-                    },
-                    |bytes_mod|::BufferGrowOutcome::Ok { buffer as prog_path } -> {
-                        let pr_raw: @[u8] = |pages|::as_slice::<u8>(@prog_path.run);
-                        let pr_limit: u64 = |bytes_mod|::min_u64(prog_path.length, pr_raw.length);
-                        let prog_slice: @[u8] = @pr_raw[0..pr_limit];
-                        let stamped: bool8 = blocks? |process_mod|::stamp_alpha_seed(repo_root, tape_bytes, prog_slice, host_kind);
-                        transition stamped {
-                            false -> {
-                                |bytes_mod|::buffer_close(move prog_path);
-                                false
-                            },
-                            true -> {
-                                let empty_args: [@[u8]; 0] = [];
-                                let exec_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(prog_slice, @empty_args[..], "", 0u64);
-                                |bytes_mod|::buffer_close(move prog_path);
-                                let matched: bool8 = exec_res.ok && exec_res.exit_code == expected_guest_exit && exec_res.stdout.length == 0u64;
-                                |process_mod|::release_process_result(move exec_res);
-                                matched
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -381,7 +321,7 @@ public machine evaluate_control_case(
                             ControlEvalOutcome::Failed { reports_json: move reports_json }
                         },
                         true ->
-                            match blocks? stamp_and_verify_alpha_tape(repo_root, work_dir, label, @obs[5..obs.length], expected_guest_exit, host_kind) {
+                            match blocks? verify_alpha_tape(repo_root, work_dir, label, @obs[5..obs.length], expected_guest_exit, host_kind) {
                                 false -> {
                                     |process_mod|::release_process_result(move proc_res);
                                     ControlEvalOutcome::Failed { reports_json: move reports_json }

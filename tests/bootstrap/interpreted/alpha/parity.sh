@@ -7,7 +7,7 @@
 # executes on Linux x86-64 — container.sh already binds its identity and hole
 # contract host-free, and bounds runs it natively — yet no gate asserted
 # its parity with the reference. This gate is that assertion: every tape in
-# the corpus runs through BOTH the stamped Linux container and alpha_ref,
+# the corpus runs through BOTH the Linux container and alpha_ref,
 # and any exit-code or stdout disagreement fails.
 #
 # The corpus joins the conformance battery's per-opcode cases with the
@@ -28,7 +28,6 @@ GATE_ENVS=alpha/seed_env.sh
 }
 
 LIN_SEED="$OMEGA_PATH_ALPHA/alpha_x64_linux"
-LIN_HOLE_OFF=12288
 INVENTORY="bootstrap/alpha/README.md"
 
 # The Linux seed's bound identity lives in the retention inventory; parse the
@@ -46,23 +45,10 @@ REF_BIN=$(ensure_bootstrap_tool alpha_ref "$TEST_DIR/reference") || exit $?
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 PASS=0; FAIL=0
 
-# stamp TAPE OUT : write [4-byte LE len][tape] into the Linux container's
-# recorded hole — the same manual stamp container.sh applies to non-host
-# seeds, since stamp_seed follows the seed_env-selected profile.
-stamp_linux() {
-  cp "$LIN_SEED" "$2" && chmod +x "$2"
-  L=$(wc -c < "$1" | tr -d ' ')
-  printf "$(printf '\\%03o\\%03o\\%03o\\%03o' $((L & 255)) $(((L >> 8) & 255)) \
-$(((L >> 16) & 255)) $(((L >> 24) & 255)))" \
-    | dd of="$2" bs=1 seek="$LIN_HOLE_OFF" conv=notrunc status=none
-  dd if="$1" of="$2" bs=1 seek=$((LIN_HOLE_OFF + 4)) conv=notrunc status=none
-}
-
 # pc NAME TAPEFILE STDIN — assert seed and reference agree on exit + stdout.
 pc() {
-  stamp_linux "$2" "$T/exe" || { FAIL=$((FAIL+1)); echo "  FAIL $1 : linux seed stamping failed"; return; }
   set +e
-  so=$(printf '%s' "$3" | "$T/exe" 2>/dev/null); sc=$?
+  so=$({ alpha_frame "$2" && printf '%s' "$3"; } | "$LIN_SEED" 2>/dev/null); sc=$?
   po=$(printf '%s' "$3" | "$REF_BIN" "$2" 2>/dev/null); pc_=$?
   set -e
   if [ "$sc" = "$pc_" ] && [ "$so" = "$po" ]; then PASS=$((PASS+1)); else

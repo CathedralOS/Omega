@@ -21,14 +21,10 @@ kernel:
     syscall
     ret
 
-# The seed's 16 MiB .tape section contains only zeroes. A sparse file
-# restores the section between these two exact regions when stamping.
 .section .rodata
-.global alpha_prefix, alpha_suffix, beta_root, beta_end
-alpha_prefix:
-    .incbin "bootstrap/alpha/alpha_x64_linux", 0, 0x3000
-alpha_suffix:
-    .incbin "bootstrap/alpha/alpha_x64_linux", 0x1003000
+.global alpha_seed, beta_root, beta_end
+alpha_seed:
+    .incbin "bootstrap/alpha/alpha_x64_linux"
 beta_root:
     .incbin "bootstrap/beta/beta_compiler_bytecode.tape"
 beta_end:

@@ -27,11 +27,10 @@ require_seed_execution_host "Beta compiler reconstruction"
 
 TMP=$(mktemp -d)
 trap 'rm -rf -- "$TMP"' EXIT
-materialize_beta_compiler "$TMP/compiler" >/dev/null
+require_beta_compiler_identity
 
-"$TMP/compiler" < "$OMEGA_PATH_BETA_COMPILER_SOURCE" > "$TMP/compiler.tape"
+run_alpha "$OMEGA_PATH_BETA_COMPILER_TAPE" < "$OMEGA_PATH_BETA_COMPILER_SOURCE" > "$TMP/compiler.tape"
 L=$(wc -c < "$TMP/compiler.tape")
-[ "$L" -le "$ALPHA_MAX_RAW_TAPE_SIZE" ] || { echo "FAIL: assembler tape is $L B, exceeds the AlphaBootstrapV5 raw maximum ($ALPHA_MAX_RAW_TAPE_SIZE B)" >&2; exit 1; }
 
 if ! cmp -s "$TMP/compiler.tape" "$OMEGA_PATH_BETA_COMPILER_TAPE"; then
     echo "FAIL: beta_compiler.beta does not reproduce beta_compiler_bytecode.tape" >&2

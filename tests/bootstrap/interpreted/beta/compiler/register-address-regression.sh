@@ -5,7 +5,7 @@ GATE_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 GATE_ENVS=beta/artifact_env.sh
 . "$GATE_DIR/../../../support/gate_env.sh" || exit $?
 
-# The materialized compiler and every stamped program run inside the audited
+# The materialized compiler and each program run inside the audited
 # Alpha container. Hosts that cannot exec the selected container refuse
 # (exit 2) rather than crash on the execs below; the audited host matrix lives
 # in seed_env.sh.
@@ -14,28 +14,25 @@ BETA_REF_BIN=$(ensure_bootstrap_tool beta_ref "$GATE_DIR/beta_ref") || exit $?
 
 T=$(mktemp -d)
 PUBLICATION_TAPE=
-PUBLICATION_EXE=
 cleanup() {
   rm -rf -- "$T"
   [ -z "$PUBLICATION_TAPE" ] || rm -f -- "$PUBLICATION_TAPE"
-  [ -z "$PUBLICATION_EXE" ] || rm -f -- "$PUBLICATION_EXE"
 }
 trap cleanup EXIT HUP INT TERM
 SEED="$OMEGA_PATH_ALPHA/$ALPHA_SEED"
-materialize_beta_compiler "$T/compiler" >/dev/null
+require_beta_compiler_identity
 
 expect_equal() {
   NAME=$1 SOURCE=$2
-  "$T/compiler" < "$SOURCE" > "$T/$NAME.tape"
+  run_alpha "$OMEGA_PATH_BETA_COMPILER_TAPE" < "$SOURCE" > "$T/$NAME.tape"
   "$BETA_REF_BIN" < "$SOURCE" > "$T/$NAME.ref"
   cmp "$T/$NAME.tape" "$T/$NAME.ref"
 }
 
 expect_exit() {
   NAME=$1 EXPECTED=$2
-  stamp_seed "$T/$NAME.tape" "$SEED" "$T/$NAME.exe" >/dev/null
   set +e
-  "$T/$NAME.exe" > "$T/$NAME.stdout" 2> "$T/$NAME.stderr"
+  run_alpha "$T/$NAME.tape" </dev/null > "$T/$NAME.stdout" 2> "$T/$NAME.stderr"
   ACTUAL=$?
   set -e
   [ "$ACTUAL" -eq "$EXPECTED" ] || {
@@ -47,7 +44,7 @@ expect_exit() {
 expect_reject() {
   NAME=$1 EXPECTED=$2 SOURCE=$3
   set +e
-  "$T/compiler" < "$SOURCE" > "$T/$NAME.rejected" 2> "$T/$NAME.stderr"
+  run_alpha "$OMEGA_PATH_BETA_COMPILER_TAPE" < "$SOURCE" > "$T/$NAME.rejected" 2> "$T/$NAME.stderr"
   ACTUAL=$?
   set -e
   [ "$ACTUAL" -eq "$EXPECTED" ] || {
@@ -91,13 +88,10 @@ expect_reject late-address 9 "$T/late-address.beta"
 [ "$(wc -c < "$T/late-address.rejected" | tr -d ' ')" -eq 2 ]
 PUBLICATION_NAME="beta-late-publication-$(basename "$T")"
 PUBLICATION_TAPE="$OMEGA_REPO_ROOT/build/tools/beta/$PUBLICATION_NAME.tape"
-PUBLICATION_EXE="$OMEGA_REPO_ROOT/build/tools/beta/$PUBLICATION_NAME.exe"
 mkdir -p "$OMEGA_REPO_ROOT/build/tools/beta"
 [ ! -e "$PUBLICATION_TAPE" ]
-[ ! -e "$PUBLICATION_EXE" ]
 cp "$T/late-address.beta" "$T/$PUBLICATION_NAME.beta"
 printf 'keep-tape' > "$PUBLICATION_TAPE"
-printf 'keep-exe' > "$PUBLICATION_EXE"
 set +e
 "$OMEGA_REPO_ROOT/tools/bootstrap/beta/build.sh" "$T/$PUBLICATION_NAME.beta" \
   > "$T/publication.stdout" 2> "$T/publication.stderr"
@@ -105,7 +99,6 @@ ACTUAL=$?
 set -e
 [ "$ACTUAL" -eq 9 ]
 [ "$(cat "$PUBLICATION_TAPE")" = keep-tape ]
-[ "$(cat "$PUBLICATION_EXE")" = keep-exe ]
 # The shared prefix rejection also preserves both existing artifacts after
 # the assembler has streamed a valid instruction prefix.
 printf '%s\n' 'halt r0' 'qx2:' > "$T/$PUBLICATION_NAME.beta"
@@ -116,10 +109,7 @@ ACTUAL=$?
 set -e
 [ "$ACTUAL" -eq 7 ]
 [ "$(cat "$PUBLICATION_TAPE")" = keep-tape ]
-[ "$(cat "$PUBLICATION_EXE")" = keep-exe ]
-rm -f -- "$PUBLICATION_TAPE" "$PUBLICATION_EXE"
 PUBLICATION_TAPE=
-PUBLICATION_EXE=
 
 # Hexadecimal registers and words cover the complete Alpha operand domains.
 printf '%s\n' \
@@ -160,7 +150,7 @@ expect_reject dw-wide 7 "$T/dw-wide.beta"
 
 # The source and output regions are half-open and checked before advancement.
 dd if=/dev/zero bs=65536 count=1024 2>/dev/null | tr '\0' ' ' > "$T/source-full.beta"
-"$T/compiler" < "$T/source-full.beta" > "$T/source-full.tape"
+run_alpha "$OMEGA_PATH_BETA_COMPILER_TAPE" < "$T/source-full.beta" > "$T/source-full.tape"
 [ ! -s "$T/source-full.tape" ]
 { dd if=/dev/zero bs=65536 count=1024 2>/dev/null | tr '\0' ' '; printf ' '; } > "$T/source-over.beta"
 expect_reject source-over 9 "$T/source-over.beta"

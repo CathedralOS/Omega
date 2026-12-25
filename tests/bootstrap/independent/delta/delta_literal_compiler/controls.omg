@@ -2010,7 +2010,7 @@ public machine run_full_controls(
                                                                 let tr: @[u8] = |pages|::as_slice::<u8>(@tape_buf.run);
                                                                 let tl: u64 = |bytes_mod|::min_u64(tape_buf.length, tr.length);
                                                                 let tape: @[u8] = @tr[0..tl];
-                                                                let checked: bool8 = |bytes_mod|::compute_sha256_hex(tape, lookup_hex_out) && blocks? stamp_and_check_lookup(
+                                                                let checked: bool8 = |bytes_mod|::compute_sha256_hex(tape, lookup_hex_out) && blocks? check_lookup(
                                                                     repo_root,
                                                                     output_dir,
                                                                     tape,
@@ -2036,7 +2036,7 @@ public machine run_full_controls(
         }
     }
 
-    machine stamp_and_check_lookup(
+    machine check_lookup(
         repo_root: @[u8],
         output_dir: @[u8],
         tape: @[u8],
@@ -2063,38 +2063,18 @@ public machine run_full_controls(
                         |bytes_mod|::buffer_close(move t_path);
                         match wrote_tape {
                             false -> false,
-                            true ->
-                                match |bytes_mod|::buffer_open(4096u64) {
-                                    |bytes_mod|::BufferOpenOutcome::Failed -> false,
-                                    |bytes_mod|::BufferOpenOutcome::Ok { buffer as a_init } ->
-                                        match make_binary_path(output_dir, "lookup-alpha", move a_init) {
-                                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                                |bytes_mod|::buffer_close(move kept);
-                                                false
-                                            },
-                                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as a_path } -> {
-                                                let apr: @[u8] = |pages|::as_slice::<u8>(@a_path.run);
-                                                let apl: u64 = |bytes_mod|::min_u64(a_path.length, apr.length);
-                                                let stamped: bool8 = blocks? |process_mod|::stamp_alpha_seed(repo_root, tape, @apr[0..apl], host_kind);
-                                                let ok: bool8 = match stamped {
-                                                    false -> false,
-                                                    true -> {
-                                                        let sample_indices: [u64; 7] = [0u64, 6u64, 7u64, 12u64, 18u64, 35u64, 36u64];
-                                                        blocks? check_alpha_indices(@apr[0..apl], tape, content, @sample_indices[..], 0u64)
-                                                    }
-                                                };
-                                                |bytes_mod|::buffer_close(move a_path);
-                                                ok
-                                            }
-                                        }
-                                }
+                            true -> {
+                                let sample_indices: [u64; 7] = [0u64, 6u64, 7u64, 12u64, 18u64, 35u64, 36u64];
+                                blocks? check_alpha_indices(repo_root, host_kind, tape, content, @sample_indices[..], 0u64)
+                            }
                         }
                     }
                 }
         }
 
         machine check_alpha_indices(
-            alpha_exe: @[u8],
+            repo_root: @[u8],
+            host_kind: u8,
             tape: @[u8],
             content: @[u8],
             sample_indices: @[u64],
@@ -2103,7 +2083,7 @@ public machine run_full_controls(
             requires slot_index <= sample_indices.length
             terminates?
             blocks?
-            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
             transition slot_index >= sample_indices.length {
@@ -2114,21 +2094,27 @@ public machine run_full_controls(
                         false -> false,
                         true -> {
                             let stdin_b: [u8; 1] = [target_idx as u8];
-                            let ok_one: bool8 = match target_idx < content.length {
-                                true -> {
-                                    let exp_b: [u8; 1] = [content[target_idx]];
-                                    blocks? execute_expect(alpha_exe, @stdin_b[..], 0u32, @exp_b[..]) && observe_alpha_expect(
-                                        tape,
-                                        @stdin_b[..],
-                                        0u32,
-                                        @exp_b[..]
-                                    )
-                                },
-                                false -> blocks? execute_expect(alpha_exe, @stdin_b[..], 249u32, "") && observe_alpha_expect(tape, @stdin_b[..], 249u32, "")
-                            };
+                            let result: |process_mod|::ProcessResult = blocks? |process_mod|::execute_alpha(repo_root, host_kind, tape, @stdin_b[..], 30000u64);
+                            let raw: @[u8] = |pages|::as_slice::<u8>(@result.stdout.run);
+                            let ok_one: bool8 = result.ok && !result.timed_out && result.stderr.length == 0u64 && result.stdout.length <= raw.length
+                                && (
+                                match target_idx < content.length {
+                                    true -> {
+                                        let one: [u8; 1] = [content[target_idx]];
+                                        result.exit_code == 0u32 && |bytes_mod|::bytes_equal(@raw[0..result.stdout.length], @one[..]) && observe_alpha_expect(
+                                            tape,
+                                            @stdin_b[..],
+                                            0u32,
+                                            @one[..]
+                                        )
+                                    },
+                                    false -> result.exit_code == 249u32 && result.stdout.length == 0u64 && observe_alpha_expect(tape, @stdin_b[..], 249u32, "")
+                                }
+                            );
+                            |process_mod|::release_process_result(move result);
                             match ok_one {
                                 false -> false,
-                                true -> blocks? check_alpha_indices(alpha_exe, tape, content, sample_indices, slot_index + 1u64)
+                                true -> blocks? check_alpha_indices(repo_root, host_kind, tape, content, sample_indices, slot_index + 1u64)
                             }
                         }
                     }

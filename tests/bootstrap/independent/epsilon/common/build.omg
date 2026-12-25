@@ -29,6 +29,8 @@ machine build(
         Build::service::<|fs_auth|::FilesystemNamespaceMutation>(builder),
         Build::service::<|fs_auth|::DirectoryEnumeration>(builder)
     ];
+    let cases_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../../cases/compiler_cases" });
+    _ = |dependency|::add(builder, cases_dep, @allowed[..]);
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     _ = |dependency|::add(builder, system, @allowed[..]);
 

@@ -1,5 +1,5 @@
 use frames.omg as wire_frames;
-use {compiler_cases}/alpha_stamp.omg as stamp;
+use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_lib;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
@@ -820,6 +820,112 @@ public machine run_process(
     }
 }
 
+machine failed_launch(
+) -> ProcessRunOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    ProcessRunOutcome {
+        ok: false,
+        timed_out: false,
+        exited: false,
+        exit_code: 0u32,
+        signaled: false,
+        signal_num: 0u32,
+        stdout_buffer: open_empty_buffer(),
+        stderr_buffer: open_empty_buffer()
+    }
+}
+
+public machine run_alpha(
+    root: @[u8],
+    tape: @[u8],
+    input: @[u8],
+    seconds: u64
+) -> ProcessRunOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition blocks? |alpha_seed|::verified_path(root, open_empty_buffer()) {
+        |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> {
+            |byte_buffer|::buffer_close(move buffer);
+            failed_launch()
+        },
+        |byte_buffer|::BufferGrowOutcome::Ok { buffer as path } -> {
+            let outcome: ProcessRunOutcome = match |alpha_seed|::frame(open_empty_buffer(), tape, input) {
+                |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> {
+                    |byte_buffer|::buffer_close(move buffer);
+                    failed_launch()
+                },
+                |byte_buffer|::BufferGrowOutcome::Ok { buffer as frame } -> {
+                    let executable: @[u8] = |pages|::as_slice::<u8>(@path.run);
+                    let bytes: @[u8] = |pages|::as_slice::<u8>(@frame.run);
+                    let empty: [@[u8]; 0] = [];
+                    let result: ProcessRunOutcome = match path.length <= executable.length && frame.length <= bytes.length {
+                        true -> blocks? run_process(@executable[0..path.length], @empty[..], "", @empty[..], @bytes[0..frame.length], seconds),
+                        false -> failed_launch()
+                    };
+                    |byte_buffer|::buffer_close(move frame);
+                    move result
+                }
+            };
+            |byte_buffer|::buffer_close(move path);
+            move outcome
+        }
+    }
+}
+
+// Gate scripts export the repository root. A .tape path identifies raw
+// bytecode, while native stage paths go straight to the OS.
+public machine run_artifact(
+    executable: @[u8],
+    input: @[u8],
+    seconds: u64
+) -> ProcessRunOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let empty: [@[u8]; 0] = [];
+    transition |byte_buffer|::bytes_ends_with(executable, ".tape") {
+        false -> blocks? run_process(executable, @empty[..], "", @empty[..], input, seconds),
+        true ->
+            match env_var("OMEGA_REPO_ROOT", open_empty_buffer()) {
+                EnvVarOutcome::Failed { buffer } -> {
+                    |byte_buffer|::buffer_close(move buffer);
+                    failed_launch()
+                },
+                EnvVarOutcome::Missing { buffer } -> {
+                    |byte_buffer|::buffer_close(move buffer);
+                    failed_launch()
+                },
+                EnvVarOutcome::Present { buffer as root } -> {
+                    let result: ProcessRunOutcome = match blocks? read_sized_host_file(executable, open_empty_buffer()) {
+                        |source_lib|::ReadFileOutcome::Failed { buffer } -> {
+                            |byte_buffer|::buffer_close(move buffer);
+                            failed_launch()
+                        },
+                        |source_lib|::ReadFileOutcome::Ok { buffer as program } -> {
+                            let dir: @[u8] = |pages|::as_slice::<u8>(@root.run);
+                            let tape: @[u8] = |pages|::as_slice::<u8>(@program.run);
+                            let run: ProcessRunOutcome = match root.length <= dir.length && program.length <= tape.length {
+                                true -> blocks? run_alpha(@dir[0..root.length], @tape[0..program.length], input, seconds),
+                                false -> failed_launch()
+                            };
+                            |byte_buffer|::buffer_close(move program);
+                            move run
+                        }
+                    };
+                    |byte_buffer|::buffer_close(move root);
+                    move result
+                }
+            }
+    }
+}
+
 public machine run_watched(
     executable: @[u8],
     arguments: @[@[u8]],
@@ -832,7 +938,7 @@ public machine run_watched(
 ) -> ProcessRunOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
     write_stdout_slice(label);
@@ -841,7 +947,10 @@ public machine run_watched(
     write_stdout_slice("s watchdog\n");
     let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
     let frequency: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
-    let outcome: ProcessRunOutcome = blocks? run_process(executable, arguments, working_dir, env_entries, stdin_bytes, timeout_seconds);
+    let outcome: ProcessRunOutcome = match |byte_buffer|::bytes_ends_with(executable, ".tape") {
+        true -> blocks? run_artifact(executable, stdin_bytes, timeout_seconds),
+        false -> blocks? run_process(executable, arguments, working_dir, env_entries, stdin_bytes, timeout_seconds)
+    };
     let end_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
     transition outcome.timed_out {
         true -> {
@@ -897,13 +1006,13 @@ public machine evaluate_with_watchdog(
 ) -> ProcessRunOutcome
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
     transition |byte_buffer|::buffer_open(directory.length +| 32u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> blocks? fail_watchdog_blocking(),
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
-            match |source_lib|::join_path(directory, "evaluator.exe", move path_init) {
+            match |source_lib|::join_path(directory, "gamma.tape", move path_init) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                     |byte_buffer|::buffer_close(move kept_buffer);
                     blocks? fail_watchdog_blocking()
@@ -982,7 +1091,7 @@ public machine resolve_xtask_binary(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
-    let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+    let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
     match |byte_buffer|::buffer_open(64u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> blocks? fail_grow_blocking(move output),
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as env_init } ->
@@ -1129,7 +1238,7 @@ public machine find_sh_executable(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
-    let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+    let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
     transition is_windows {
         false -> blocks? push_sh_blocking(move output, "/bin/sh"),
         true ->
@@ -1359,7 +1468,7 @@ machine push_repo_env_entry(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
-    let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+    let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
     match |byte_buffer|::buffer_push_slice(move buffer, "OMEGA_REPO_ROOT=") {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_key } -> {
@@ -1616,8 +1725,8 @@ public machine reconstruct_beta_and_gamma(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardOutput
     crashes? Trap
     crashes? Abort {
-    let script: @[u8] = ". \"$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh\"; . \"$OMEGA_REPO_ROOT/tools/bootstrap/gamma/evaluator_env.sh\"; materialize_gamma_evaluator \"$1/reference\"";
-    let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+    let script: @[u8] = ". \"$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh\"; . \"$OMEGA_REPO_ROOT/tools/bootstrap/gamma/evaluator_env.sh\"; materialize_gamma_evaluator \"$1/gamma.tape\"";
+    let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
     transition |byte_buffer|::buffer_open(work_dir.length +| 16u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> blocks? fail_reconstruct_blocking(),
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as work_init } ->
