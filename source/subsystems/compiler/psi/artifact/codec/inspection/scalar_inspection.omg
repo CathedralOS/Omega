@@ -447,6 +447,264 @@ public machine inspect_program(
     )
 }
 
+public data HostedInspectOutcome {
+    case Retry;
+    case Done(status: InspectionStatus);
+}
+
+// Unbounded caller-slice inspection entry: hosted callers pass growable
+// `DynamicBuffer`-backed slices for every catalog, graph, link, body, and flow
+// table so Stage 3 modules (`38,880+` machines, `14.65+ MiB` byte literals,
+// `6.6M+` operations) admit with zero arbitrary stack caps.
+public machine inspect_program_with_tables(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    target: @[u8],
+    external_boundaries: @[u64],
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|record_types|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|providers|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callables|::CallableContractRow],
+    callable_descriptors: @mutable [|callables|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callables|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callables|::OptionalEnvelopeRow],
+    declaration_contracts: @mutable [|callables|::MachineContractSummary],
+    bindings: @mutable [|scope|::ProviderBody],
+    catalog_machines: @mutable [|catalog|::MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
+    calling_signatures_scratch: @mutable [|access_calling|::CallingSignatureRow],
+    declaration_envelopes_scratch: @mutable [|callables|::DeclarationEnvelopeRow],
+    pub_entry: @mutable [u32],
+    pub_calling: @mutable [u32],
+    pub_known: @mutable [u64],
+    entry_seen: @mutable [bool8],
+    graph_sites: @mutable [|scalar|::CallSite],
+    graph_progress: @mutable [bool8],
+    loans: @mutable [|inputs|::Loan],
+    heads: @mutable [u64],
+    folded_by: @mutable [u64],
+    formals: @mutable [|callbacks|::Formal],
+    wrappers: @mutable [PureWrapper],
+    visits: @mutable [|components|::Visit],
+    open: @mutable [u64],
+    expr_rows: @mutable [|conditions|::Term],
+    domain_rows: @mutable [|obligations|::Obligation],
+    selection_rows: @mutable [|closed_cb|::Selection],
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
+    tail_edges: @mutable [u64],
+    tail_callees: @mutable [u64],
+    runtime_ids: @mutable [u64],
+    block_transfers: @mutable [|inputs|::BlockInputs],
+    flow_offsets: @mutable [u64],
+    flow_targets: @mutable [u64],
+    flow_order: @mutable [u64],
+    flow_stack: @mutable [u64],
+    flow_marks: @mutable [u8],
+    flow_cursors: @mutable [u64],
+    flow_reached: @mutable [bool8],
+    flow_parents: @mutable [u64],
+    machines: @mutable [MachineSummary],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar|::ScalarBlock],
+    block_params: @mutable [|scalar|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    native_admission: bool8,
+    ids: @mutable [|prefix|::IdentitySlot],
+    scratch: @mutable InspectionWorkspace
+) -> HostedInspectOutcome {
+    let inspected: |mod_insp|::ModuleInspection = |mod_insp|::read_indexed_with_contracts_and_scratch(
+        bytes,
+        limits,
+        ids,
+        @mutable scratch.declaration_scratch[..],
+        @mutable scratch.metadata,
+        @mutable scratch.tables,
+        scalar_invariants,
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        unoptimized_behavior,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        declaration_contracts,
+        catalog_machines,
+        descriptor_edges,
+        native_layouts,
+        @mutable scratch.goals[..],
+        calling_signatures_scratch,
+        declaration_envelopes_scratch,
+        pub_entry,
+        pub_calling,
+        pub_known
+    );
+    match inspected {
+        |mod_insp|::ModuleInspection::Module { summary } -> {
+            let start: u64 = summary.sections.semantic_start;
+            let byte_length: u64 = summary.sections.semantic_len;
+            let count: u64 = summary.identity_count;
+            let size: u64 = summary.evidence_index_size;
+            transition {
+                start > bytes.length || byte_length > bytes.length - start ->
+                    HostedInspectOutcome::Done {
+                        status: InspectionStatus::RecordRefusal { reason: |records|::invalid_sections() }
+                    },
+                count > ids.length || size > ids.length - count || size > scratch.goals.length -> HostedInspectOutcome::Retry,
+                !within_work(summary.work, byte_length, parameters.length, operations.length) ->
+                    HostedInspectOutcome::Done {
+                        status: InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit }
+                    },
+                _ -> {
+                    let installed: u64 = match native_admission && target.length != 0 && summary.counts.boundary_machine_count != 0 {
+                        true -> summary.counts.boundary_machine_count,
+                        false -> 0
+                    };
+                    let semantic: @[u8] = @bytes[start..start + byte_length];
+                    let checked: u64 = match native_admission {
+                        true -> size,
+                        false -> 0
+                    };
+                    let selected: bool8 = target.length > 0 && summary.counts.program_entry_contract_count > 0;
+                    let contract: |providers|::ProgramEntryContractRow = match selected {
+                        true ->
+                            |contracts|::selected_contract_with_seen(
+                                semantic,
+                                @summary.counts,
+                                @scratch.tables,
+                                @calling_abi_signatures[..],
+                                @calling_policy_requests[..],
+                                @catalog_machines[..],
+                                @ids[..count],
+                                target,
+                                native_admission,
+                                entry_seen
+                            ),
+                        false -> |providers|::ProgramEntryContractRow { .. }
+                    };
+                    let root: u64 = contract.entry;
+                    let record_count: u64 = match native_admission && (!selected || |scope|::natural_layouts(
+                            semantic,
+                            @structural_types[..],
+                            @native_layouts[..],
+                            @summary.counts,
+                            true
+                        )) {
+                        true -> summary.counts.structural_type_count,
+                        false -> 0
+                    };
+                    scratch.summary.count = 0u64;
+                    |scalar|::reset_blocks(@mutable scratch.summary.blocks);
+                    transition {
+                        selected && (root == 0 || !matches_entry(summary.entry, root)) ->
+                            HostedInspectOutcome::Done { status: InspectionStatus::UnsupportedShape },
+                        summary.sections.pub_evidence_start > bytes.length || summary.sections.pub_evidence_len > bytes.length - summary.sections.pub_evidence_start ->
+                            HostedInspectOutcome::Done {
+                                status: InspectionStatus::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence }
+                            },
+                        !native_admission && summary.counts.scalar_domain_count != 0 ->
+                            HostedInspectOutcome::Done { status: InspectionStatus::UnsupportedShape },
+                        record_count > structural_types.length || installed > bindings.length -> HostedInspectOutcome::Retry,
+                        installed != 0 && !|selected_providers|::install_with_externals(semantic, target, @ids[..count], @summary.counts, @scratch.tables, @boundary_machines[..], @catalog_machines[..], external_boundaries, @mutable bindings[..installed]) ->
+                            HostedInspectOutcome::Done { status: InspectionStatus::UnsupportedShape },
+                        !|scope|::bind_program_graph(semantic, summary.next_semantic_table, @ids[..count], @mutable scratch.types[..], @scratch.tables, @structural_types[..], @boundary_machines[..], @unoptimized_behavior[..], @callable_descriptors[..], @machine_envelopes[..], @boundary_envelopes[..], @catalog_machines[..], @descriptor_edges[..], @native_layouts[..], @summary.counts, root, @ids[count..count + size], @scratch.goals[..checked], @mutable scratch.graph, graph_sites, graph_progress, record_count != 0, @bindings[..installed]) ->
+                            HostedInspectOutcome::Done { status: InspectionStatus::UnsupportedShape },
+                        scratch.graph.count > machines.length || scratch.graph.count > folded_by.length || scratch.graph.count > formals.length || scratch.graph.count > wrappers.length || scratch.graph.count > visits.length || scratch.graph.count > open.length ->
+                            HostedInspectOutcome::Retry,
+                        summary.entry in |prefix|::CallableEntry::None ->
+                            HostedInspectOutcome::Done {
+                                status: InspectionStatus::MissingEntry { fingerprint: summary.identity.program_fingerprint }
+                            },
+                        summary.counts.callable_contract_count > callable_contracts.length || summary.counts.callable_descriptor_count > callable_descriptors.length ->
+                            HostedInspectOutcome::Retry,
+                        !match native_admission { true -> |report|::matches_execution_calls_with_exits(semantic, @summary, @callable_descriptors[..], @catalog_machines[..], scratch.graph.boundary_call_count, scratch.graph.external_exit_count, scratch.graph.process_exit_boundary_count != 0), false -> |report|::matches_sync_obligation_count(semantic, @summary, @callable_descriptors[..], @catalog_machines[..], scratch.graph.boundary_call_count) } ->
+                            HostedInspectOutcome::Done { status: InspectionStatus::UnsupportedShape },
+                        _ -> {
+                            scratch.summary.identity = summary.identity;
+                            scratch.summary.entry = summary.entry;
+                            scratch.summary.contract = contract;
+                            scratch.summary.count = scratch.graph.count;
+                            |retained|::reset(@mutable scratch.summary.layouts);
+                            mutable saved: SavedWrappers;
+                            HostedInspectOutcome::Done {
+                                status: close_scalar_in_slices_with_flow(
+                                    bytes,
+                                    semantic,
+                                    @ids[..count],
+                                    @ids[count..count + size],
+                                    scratch,
+                                    @scalar_invariants[..],
+                                    @structural_types[..],
+                                    @callable_contracts[..],
+                                    @callable_descriptors[..],
+                                    @graph_sites[..],
+                                    @graph_progress[..],
+                                    @summary,
+                                    machines,
+                                    parameters,
+                                    operations,
+                                    arguments,
+                                    block_rows,
+                                    block_params,
+                                    block_literals,
+                                    record_rows,
+                                    proof_rows,
+                                    rt_rows,
+                                    rr_rows,
+                                    native_admission,
+                                    record_count,
+                                    checked,
+                                    loans,
+                                    heads,
+                                    folded_by,
+                                    formals,
+                                    wrappers,
+                                    @mutable saved,
+                                    visits,
+                                    open,
+                                    expr_rows,
+                                    domain_rows,
+                                    selection_rows,
+                                    route_rows,
+                                    tail_edges,
+                                    tail_callees,
+                                    runtime_ids,
+                                    block_transfers,
+                                    flow_offsets,
+                                    flow_targets,
+                                    flow_order,
+                                    flow_stack,
+                                    flow_marks,
+                                    flow_cursors,
+                                    flow_reached,
+                                    flow_parents
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        |mod_insp|::ModuleInspection::RecordRefusal { reason } -> HostedInspectOutcome::Done { status: InspectionStatus::RecordRefusal { reason: reason } },
+        _ ->
+            match |mod_insp|::is_collection_capacity_refusal(@inspected) {
+                true -> HostedInspectOutcome::Retry,
+                false -> HostedInspectOutcome::Done { status: InspectionStatus::UnsupportedShape }
+            }
+    }
+}
+
 data InspectProgramTierOutcome {
     case Retry;
     case Done(status: InspectionStatus);
@@ -2087,7 +2345,7 @@ machine close_scalar_with_sites(
             |retained|::reset(@mutable scratch.summary.layouts);
             let total_blocks: u64 = match module.counts.machine_count <= catalog_machines.length {
                 true -> count_catalog_blocks(catalog_machines, module.counts.machine_count, 0u64, 0u64),
-                false -> |scalar|::MAX_BLOCKS
+                false -> |scalar|::NO_BLOCK_SLOT
             };
             transition {
                 scratch.graph.count <= 32u64 && total_blocks <= 128u64 && record_count == 0u64 -> {
@@ -2740,10 +2998,412 @@ machine close_scalar_in_slices(
             InspectionStatus::UnsupportedShape,
         !linked_slices(bytes, scalar_invariants, @scratch.graph, graph_progress, loans, heads, wrappers, saved, @visits[..], @mutable scratch.summary, @machines[..], @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], @rr_rows[..], expr_rows, @domain_rows[..], @selection_rows[..], @route_rows[..], parameters, operations, arguments, @mutable scratch.row_scratch, @mutable scratch.callee_scratch, 0) ->
             InspectionStatus::UnsupportedShape,
-        !|inputs|::resolve_loans(@loans[..], @mutable scratch.summary.blocks.records, record_rows, |inputs|::MAX_INPUTS) -> InspectionStatus::UnsupportedShape,
+        !|inputs|::resolve_loans(@loans[..], @mutable scratch.summary.blocks.records, record_rows, record_rows.length) -> InspectionStatus::UnsupportedShape,
         !|components|::publish_groups_in_slices(visits, scratch.summary.count, machines, 0) -> InspectionStatus::UnsupportedShape,
         _ -> InspectionStatus::Program
     }
+}
+
+machine close_scalar_in_slices_with_flow(
+    artifact: @[u8],
+    bytes: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    keys: @[|prefix|::IdentitySlot],
+    scratch: @mutable InspectionWorkspace,
+    scalar_invariants: @[|proof_crash|::InvariantSpan],
+    structural_types: @[|record_types|::StructuralRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    callable_descriptors: @[|callables|::MachineDescriptorRow],
+    graph_sites: @[|scalar|::CallSite],
+    graph_progress: @[bool8],
+    module: @|mod_insp|::ModuleSummary,
+    machines: @mutable [MachineSummary],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar|::ScalarBlock],
+    block_params: @mutable [|scalar|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    native_admission: bool8,
+    record_count: u64,
+    checked: u64,
+    loans: @mutable [|inputs|::Loan],
+    heads: @mutable [u64],
+    folded_by: @mutable [u64],
+    formals: @mutable [|callbacks|::Formal],
+    wrappers: @mutable [PureWrapper],
+    saved: @mutable SavedWrappers,
+    visits: @mutable [|components|::Visit],
+    open: @mutable [u64],
+    expr_rows: @mutable [|conditions|::Term],
+    domain_rows: @mutable [|obligations|::Obligation],
+    selection_rows: @mutable [|closed_cb|::Selection],
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
+    tail_edges: @mutable [u64],
+    tail_callees: @mutable [u64],
+    runtime_ids: @mutable [u64],
+    block_transfers: @mutable [|inputs|::BlockInputs],
+    flow_offsets: @mutable [u64],
+    flow_targets: @mutable [u64],
+    flow_order: @mutable [u64],
+    flow_stack: @mutable [u64],
+    flow_marks: @mutable [u8],
+    flow_cursors: @mutable [u64],
+    flow_reached: @mutable [bool8],
+    flow_parents: @mutable [u64]
+) -> InspectionStatus
+    requires keys.length <= scratch.goals.length
+        && checked <= scratch.goals.length
+        && record_count <= structural_types.length
+        && module.sections.pub_evidence_start <= artifact.length
+        && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
+        && module.counts.callable_contract_count <= callable_contracts.length
+        && module.counts.callable_descriptor_count <= callable_descriptors.length {
+    mutable work: |loading|::LoadAccount = module.work;
+    mutable policy_bindings: |policies|::Bindings;
+    mutable array_defs: |array_reads|::StorageDefinitions;
+    mutable block_defs: |value_checks|::BlockDefinitions;
+    mutable discovered: u64 = 0u64;
+    mutable open_count: u64 = 0u64;
+    transition {
+        !bodies_with_flow(bytes, @scratch.tables.qualifications, @callable_contracts[..module.counts.callable_contract_count], native_admission, @artifact[module.sections.pub_evidence_start..module.sections.pub_evidence_start + module.sections.pub_evidence_len], keys, @scratch.goals[..checked], @mutable work, @structural_types[..record_count], scalar_invariants, @scratch.graph, graph_sites, identities, machines, parameters, operations, arguments, block_rows, block_params, block_literals, record_rows, proof_rows, rt_rows, rr_rows, @mutable scratch.summary, domain_rows, selection_rows, route_rows, heads, wrappers, @mutable policy_bindings, @mutable array_defs, @mutable scratch.local_places, @mutable block_defs, tail_edges, tail_callees, runtime_ids, block_transfers, flow_offsets, flow_targets, flow_order, flow_stack, flow_marks, flow_cursors, flow_reached, flow_parents, @mutable scratch.row_scratch.body, 0, 0, 0, 0) ->
+            InspectionStatus::UnsupportedShape,
+        !|callbacks|::resolve(@scratch.graph, @scratch.summary, @machines[..], parameters, operations, arguments, @callable_descriptors[..module.counts.callable_descriptor_count], formals) ->
+            InspectionStatus::UnsupportedShape,
+        !call_rows_slices(@scratch.graph, graph_sites, @machines[..], heads, folded_by, formals, visits, open, @mutable discovered, @mutable open_count, operations, @callable_descriptors[..module.counts.callable_descriptor_count], 0) ->
+            InspectionStatus::UnsupportedShape,
+        !linked_slices(bytes, scalar_invariants, @scratch.graph, graph_progress, loans, heads, wrappers, saved, @visits[..], @mutable scratch.summary, @machines[..], @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], @rr_rows[..], expr_rows, @domain_rows[..], @selection_rows[..], @route_rows[..], parameters, operations, arguments, @mutable scratch.row_scratch, @mutable scratch.callee_scratch, 0) ->
+            InspectionStatus::UnsupportedShape,
+        !|inputs|::resolve_loans(@loans[..], @mutable scratch.summary.blocks.records, record_rows, record_rows.length) -> InspectionStatus::UnsupportedShape,
+        !|components|::publish_groups_in_slices(visits, scratch.summary.count, machines, 0) -> InspectionStatus::UnsupportedShape,
+        _ -> InspectionStatus::Program
+    }
+}
+
+machine bodies_with_flow(
+    bytes: @[u8],
+    qualifications: @|prelude|::QualificationRows,
+    contracts: @[|callables|::CallableContractRow],
+    native_admission: bool8,
+    section: @[u8],
+    keys: @[|prefix|::IdentitySlot],
+    goals: @[|evidence|::GoalLink],
+    work: @mutable |loading|::LoadAccount,
+    storage: @[|record_types|::StructuralRow],
+    invariants: @[|proof_crash|::InvariantSpan],
+    graph: @|scope|::ScalarGraph,
+    graph_sites: @[|scalar|::CallSite],
+    identities: @[|prefix|::IdentitySlot],
+    machines: @mutable [MachineSummary],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar|::ScalarBlock],
+    block_params: @mutable [|scalar|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    summary: @mutable ScalarProgram,
+    domain_rows: @mutable [|obligations|::Obligation],
+    selection_rows: @mutable [|closed_cb|::Selection],
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
+    heads: @mutable [u64],
+    wrappers: @mutable [PureWrapper],
+    policy_bindings: @mutable |policies|::Bindings,
+    array_defs: @mutable |array_reads|::StorageDefinitions,
+    local_places: @mutable |local_records|::Locals,
+    block_defs: @mutable |value_checks|::BlockDefinitions,
+    tail_edges: @mutable [u64],
+    tail_callees: @mutable [u64],
+    runtime_ids: @mutable [u64],
+    block_transfers: @mutable [|inputs|::BlockInputs],
+    flow_offsets: @mutable [u64],
+    flow_targets: @mutable [u64],
+    flow_order: @mutable [u64],
+    flow_stack: @mutable [u64],
+    flow_marks: @mutable [u8],
+    flow_cursors: @mutable [u64],
+    flow_reached: @mutable [bool8],
+    flow_parents: @mutable [u64],
+    body: @mutable |scalar|::ScalarBodyResult,
+    machine_index: u64,
+    first_parameter: u64,
+    first_operation: u64,
+    first_argument: u64
+) -> bool8
+    requires machine_index <= graph.count
+    terminates by graph.count - machine_index {
+    let pc: u64 = parameters.length;
+    let oc: u64 = operations.length;
+    transition {
+        machine_index == graph.count -> true,
+        machine_index >= graph.rows.length || machine_index >= machines.length || first_parameter > pc || first_operation > oc -> false,
+        _ -> {
+            mutable span: |retained|::Span;
+            mutable requirements: |retained|::Clauses;
+            mutable exits: |retained|::Clauses;
+            let machine_row: |scope|::GraphMachine = graph.rows[machine_index];
+            let owner: u64 = machine_row.decl.
+
+            machine;
+
+            let first: u64 = machine_row.first_call;
+            let count: u64 = machine_row.call_count;
+            let exit_first: u64 = machine_row.first_exit_edge;
+            let exit_count: u64 = machine_row.exit_edge_count;
+            transition {
+                first > graph_sites.length || count > graph_sites.length - first -> false,
+                exit_first > graph.exit_edges.length || exit_count > graph.exit_edges.length - exit_first -> false,
+                owner == 0 || owner > invariants.length || (invariants[owner - 1].end != 0 && !machine_row.owns_obligations) -> false,
+                _ -> {
+                    checked_body_into_with_flow(
+                        bytes,
+                        qualifications,
+                        contracts,
+                        native_admission,
+                        storage,
+                        machine_row.decl,
+                        machine_row.decl.machine_start,
+                        @graph_sites[first..first + count],
+                        @graph.exit_edges[exit_first..exit_first + exit_count],
+                        identities,
+                        @mutable parameters[first_parameter..pc],
+                        @mutable operations[first_operation..oc],
+                        arguments,
+                        first_argument,
+                        @mutable summary.blocks,
+                        block_rows,
+                        block_params,
+                        block_literals,
+                        record_rows,
+                        rt_rows,
+                        rr_rows,
+                        domain_rows,
+                        selection_rows,
+                        route_rows,
+                        heads,
+                        policy_bindings,
+                        array_defs,
+                        local_places,
+                        block_defs,
+                        tail_edges,
+                        tail_callees,
+                        runtime_ids,
+                        block_transfers,
+                        flow_offsets,
+                        flow_targets,
+                        flow_order,
+                        flow_stack,
+                        flow_marks,
+                        flow_cursors,
+                        flow_reached,
+                        flow_parents,
+                        body
+                    );
+                    let needs_owner: bool8 = body.tail_count != 0 || body.call_obligation_count != 0 || body.reference_obligation_count != 0 || body.result_bound.present
+                        || body.has_data_obligations;
+                    let arrival_only: bool8 = machine_row.owns_obligations && !needs_owner && !body.has_safety_obligations && body.crash_exit_count == 0
+                        && !body.has_trapping_integer;
+                    let declared_invariant: bool8 = invariants[owner - 1].end != 0;
+                    transition {
+                        machine_row.entry_requires != (body.requirements.count != 0) -> false,
+                        !body.ok || body.next_offset != machine_row.decl.machine_end || body.parameter_count > pc - first_parameter || body.operation_count > oc - first_operation ->
+                            false,
+                        (native_admission && !|scalar|::supports_native_output(body, machine_row.owns_obligations)) || (!native_admission && !|scalar|::supports_scalar_output(body)) ->
+                            false,
+                        body.has_safety_obligations && !bind_operation_seals(section, keys, goals, work, owner, @mutable summary.blocks.proofs, proof_rows, @summary.blocks.runtime_indices, @rt_rows[..], @mutable operations[first_operation..first_operation + body.operation_count], 0) ->
+                            false,
+                        needs_owner && !machine_row.owns_obligations -> false,
+                        arrival_only && !declared_invariant && !body.has_runtime_arrival -> false,
+                        declared_invariant && !|scalar|::proves_dispatch_arrival_with_records(bytes, invariants, owner, @summary.blocks, @block_rows[..], @block_params[..], @record_rows[..], @rt_rows[..], local_places, body, @operations[first_operation..oc], arguments) ->
+                            false,
+                        !|retained|::retain_clauses(@mutable summary.layouts, @body.requirements, @mutable requirements) -> false,
+                        !|retained|::retain_clauses(@mutable summary.layouts, @body.result_bound.exit_conditions, @mutable exits) -> false,
+                        !|retained|::retain(@mutable summary.layouts, @body.layout, @mutable span) -> false,
+                        _ -> {
+                            machines[machine_index] = MachineSummary {
+                                recursive_group: 0,
+                                id: owner,
+                                callable_parameter: machine_row.decl.invoked_parameter,
+                                body: |retained|::compact_body(body, span, requirements, exits),
+                                first_parameter: first_parameter,
+                                first_operation: first_operation
+                            };
+                            match machine_index < wrappers.length {
+                                true -> {
+                                    wrappers[machine_index] = classify_pure_wrapper(
+                                        body,
+                                        @block_rows[..],
+                                        @parameters[first_parameter..first_parameter + body.parameter_count],
+                                        @operations[first_operation..first_operation + body.operation_count]
+                                    );
+                                },
+                                false -> {}
+                            };
+                            bodies_with_flow(
+                                bytes,
+                                qualifications,
+                                contracts,
+                                native_admission,
+                                section,
+                                keys,
+                                goals,
+                                work,
+                                storage,
+                                invariants,
+                                graph,
+                                graph_sites,
+                                identities,
+                                machines,
+                                parameters,
+                                operations,
+                                arguments,
+                                block_rows,
+                                block_params,
+                                block_literals,
+                                record_rows,
+                                proof_rows,
+                                rt_rows,
+                                rr_rows,
+                                summary,
+                                domain_rows,
+                                selection_rows,
+                                route_rows,
+                                heads,
+                                wrappers,
+                                policy_bindings,
+                                array_defs,
+                                local_places,
+                                block_defs,
+                                tail_edges,
+                                tail_callees,
+                                runtime_ids,
+                                block_transfers,
+                                flow_offsets,
+                                flow_targets,
+                                flow_order,
+                                flow_stack,
+                                flow_marks,
+                                flow_cursors,
+                                flow_reached,
+                                flow_parents,
+                                body,
+                                machine_index + 1,
+                                first_parameter + body.parameter_count,
+                                first_operation + body.operation_count,
+                                body.argument_end
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine checked_body_into_with_flow(
+    bytes: @[u8],
+    qualifications: @|prelude|::QualificationRows,
+    contracts: @[|callables|::CallableContractRow],
+    native_admission: bool8,
+    storage: @[|record_types|::StructuralRow],
+    decl: |scope|::ScalarDeclarationLayout,
+    start: u64,
+    sites: @[|scalar|::CallSite],
+    exit_edges: @[u64],
+    identities: @[|prefix|::IdentitySlot],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64],
+    first_argument: u64,
+    blocks: @mutable |scalar|::ScalarBlocks,
+    block_rows: @mutable [|scalar|::ScalarBlock],
+    block_params: @mutable [|scalar|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    domain_rows: @mutable [|obligations|::Obligation],
+    selection_rows: @mutable [|closed_cb|::Selection],
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
+    heads: @mutable [u64],
+    policy_bindings: @mutable |policies|::Bindings,
+    array_defs: @mutable |array_reads|::StorageDefinitions,
+    local_places: @mutable |local_records|::Locals,
+    block_defs: @mutable |value_checks|::BlockDefinitions,
+    tail_edges: @mutable [u64],
+    tail_callees: @mutable [u64],
+    runtime_ids: @mutable [u64],
+    block_transfers: @mutable [|inputs|::BlockInputs],
+    flow_offsets: @mutable [u64],
+    flow_targets: @mutable [u64],
+    flow_order: @mutable [u64],
+    flow_stack: @mutable [u64],
+    flow_marks: @mutable [u8],
+    flow_cursors: @mutable [u64],
+    flow_reached: @mutable [bool8],
+    flow_parents: @mutable [u64],
+    body: @mutable |scalar|::ScalarBodyResult
+) {
+    mutable types: [u32; 1024];
+    |scalar|::read_with_records_and_exits_reusing_with_scratch(
+        bytes,
+        qualifications,
+        identities,
+        start,
+        decl.machine,
+        decl.declaration_start,
+        decl.declaration_end,
+        @mutable types[..],
+        parameters,
+        operations,
+        sites,
+        exit_edges,
+        arguments,
+        first_argument,
+        blocks,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        rt_rows,
+        rr_rows,
+        domain_rows,
+        selection_rows,
+        route_rows,
+        heads,
+        native_admission,
+        storage,
+        decl.contract,
+        policy_bindings,
+        array_defs,
+        local_places,
+        block_defs,
+        tail_edges,
+        tail_callees,
+        runtime_ids,
+        block_transfers,
+        flow_offsets,
+        flow_targets,
+        flow_order,
+        flow_stack,
+        flow_marks,
+        flow_cursors,
+        flow_reached,
+        flow_parents,
+        body
+    );
+    let result: u64 = decl.result_type as u64;
+    let arity: u64 = body.parameter_count +| (body.layout.parameters.span.count as u64);
+    let result_matches: bool8 = body.record_result.storage != 0 || |scope|::signature_matches(bytes, identities, result, body.result.scalar_type);
+    body.ok = body.ok && valid_termination(body, decl) && arity == decl.parameter_count && body.parameter_count <= parameters.length && body.operation_count <= operations.length
+        && result_matches && matching_parameters(bytes, contracts, decl.invoked_parameter, @types[..], identities, parameters, body.parameter_count, 0);
 }
 
 machine matches_entry(
@@ -3401,7 +4061,7 @@ machine linked_heads_slices(
             let caller: MachineSummary = machines[owner];
             let base: u64 = caller.body.first_block;
             transition {
-                base >= |scalar|::MAX_BLOCKS || remaining > |scalar|::MAX_BLOCKS - base -> false,
+                base >= block_rows.length || remaining > block_rows.length - base -> false,
                 _ -> {
                     let slot: u64 = base + remaining - 1;
                     let id: u64 = match slot < heads.length {
@@ -3931,7 +4591,7 @@ machine link_result(
     }
 }
 
-data PureWrapper [copy] {
+public data PureWrapper [copy] {
     kind: u8;
     constant: u64;
     swapped: bool8;

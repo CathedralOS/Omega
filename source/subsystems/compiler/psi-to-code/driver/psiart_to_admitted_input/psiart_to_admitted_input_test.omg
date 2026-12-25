@@ -10,7 +10,10 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_machine_forms}/entry.omg as publication;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use lowering/zeroed_record_fields.omg as record_fields;
+use hosted_storage.omg as hosted;
 use psiart_to_admitted_input.omg as bridge;
 
 public data BridgeLookupTestBufs {
@@ -27,19 +30,20 @@ public data BridgeLookupTestBufs {
     proof_rows: [[u64; 4]; 16];
     rt_rows: [|scalar_body|::RuntimeIndex; 16];
     rr_rows: [|record_inputs|::RecordResult; 16];
-    ad_types: [u8; 65536];
-    ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    ad_args: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    ad_ev_idx: [u16; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    ad_ev_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::MAX_INTEGER_EVIDENCE];
-    ad_fns: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
-    ad_blks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::MAX_ABSTRACT_BLOCKS];
-    ad_ops: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_types: [u8; 512];
+    ad_bindings: [|abstract_ir|::ScalarBinding; 64];
+    ad_args: [u32; 64];
+    ad_ev_idx: [u16; 64];
+    ad_ev_rows: [|abstract_ir|::IntegerEvidence; 32];
+    ad_fns: [|abstract_ir|::AdmittedFunctionInput; 16];
+    ad_blks: [|abstract_ir|::AdmittedBlockInput; 32];
+    ad_ops: [|abstract_ir|::AdmittedOpInput; 64];
 }
 
-public data BridgeLookupTestFn = machine(bufs: @mutable BridgeLookupTestBufs) crashes? Trap;
+public data BridgeLookupTestFn = machine(bufs: @mutable BridgeLookupTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_bridge_lookup_bufs<const Test: BridgeLookupTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable bufs: BridgeLookupTestBufs;
     Test(@mutable bufs);
@@ -49,6 +53,7 @@ public trait PsiartToAdmittedInputTests {
     machine run(
         bufs: @mutable BridgeLookupTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -68,6 +73,7 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
     let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
@@ -289,6 +295,7 @@ public machine test_hoisted_scratch_isolates_consecutive_machines(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
     let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
@@ -420,6 +427,7 @@ public machine test_native_machine_summary_stream_reads_aligned_rows(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable enc: |de|::DomainDigestEncoder;
     mutable fp: [u8; 32];
@@ -480,6 +488,7 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
     let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
@@ -810,6 +819,7 @@ public machine test_field_runtime_index_record_array_write_and_read(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let u8_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
     let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
@@ -988,6 +998,7 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let i32_ty: |scalar_body|::ScalarType = |scalar_body|::signed_type(32u16);
     let f64_ty: |scalar_body|::ScalarType = |scalar_body|::float_type(64u16);
@@ -1204,6 +1215,7 @@ public machine test_move_fields_preserves_moved_record_field_bytes_twins(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let u32_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32u16);
     let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
@@ -1288,6 +1300,7 @@ public machine test_zeroed_record_fields_float_twins(
     bufs: @mutable BridgeLookupTestBufs
 )
     satisfies PsiartToAdmittedInputTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable locals: |record_fields|::LocalFields;
     locals.next_register = 10u64;
@@ -1371,4 +1384,114 @@ public machine test_zeroed_record_fields_float_twins(
         @mutable bufs.ad_ops[..]
     );
     require_ok(!bad_step.ok);
+}
+
+// Positive + negative twins: DynamicBuffer-backed lowering accepts byte literal
+// pools strictly exceeding the legacy 8 KiB `MAX_BYTE_LITERAL_POOL` ceiling and
+// arbitrary caller slice capacities, while failing closed when `ad_fns` is too
+// short for `program.count`.
+public machine test_dynamic_buffer_unbounded_slice_and_large_literal_pool_twins(
+    bufs: @mutable BridgeLookupTestBufs
+)
+    satisfies PsiartToAdmittedInputTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
+    let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+    bufs.program.identity.vocabulary_marker = 143u16;
+    bufs.program.identity.program_fingerprint[0u64] = 9u8;
+    bufs.program.entry = |semantic_prefix|::CallableEntry::Machine { id: 1u64 };
+    bufs.program.count = 1u64;
+    bufs.program.blocks.count = 1u64;
+    bufs.program.blocks.param_count = 0u64;
+    bufs.program.blocks.literal_count = 16384u64;
+    bufs.machines[0u64].id = 1u64;
+    bufs.machines[0u64].first_parameter = 0u64;
+    bufs.machines[0u64].first_operation = 0u64;
+    bufs.machines[0u64].body.ok = true;
+    bufs.machines[0u64].body.parameter_count = 0u64;
+    bufs.machines[0u64].body.operation_count = 0u64;
+    bufs.machines[0u64].body.argument_end = 0u64;
+    bufs.machines[0u64].body.entry_block = 1u64;
+    bufs.machines[0u64].body.first_block = 0u64;
+    bufs.machines[0u64].body.block_count = 1u64;
+    bufs.machines[0u64].body.result = |scalar_body|::ScalarValue { id: 0u64, scalar_type: unit_ty };
+    bufs.block_rows[0u64] = |scalar_body|::ScalarBlock {
+        id: 1u64,
+        first_param: 0u64,
+        param_count: 0u64,
+        first_op: 0u64,
+        op_count: 0u64,
+        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
+    };
+
+    // Allocate a 16 KiB byte-literal buffer (> 2x legacy MAX_BYTE_LITERAL_POOL = 8192)
+    // and dynamic function/block/op slices directly via `DynamicBuffer<T>`.
+    match |dyn|::allocate_zeroed::<u8>(16384u64) {
+        |dyn|::CreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_lits } -> {
+            mutable lit_buf: |dyn|::DynamicBuffer<u8> = move raw_lits;
+            let lit_slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable lit_buf);
+            require_ok(lit_slice.length == 16384u64);
+            lit_slice[16383u64] = 42u8;
+            let ok_status: |bridge|::BlockTranslationStatus = |hosted|::lower_input(
+                |target_profile_mod|::PROFILE_LINUX_X64,
+                @mutable bufs.program,
+                @bufs.machines[..],
+                imports,
+                @mutable bufs.parameters[..],
+                @mutable bufs.operations[..],
+                @mutable bufs.arguments[..],
+                @mutable bufs.block_rows[..],
+                @mutable bufs.block_params[..],
+                @lit_slice[..],
+                @bufs.record_rows[..],
+                @bufs.proof_rows[..],
+                @mutable bufs.rt_rows[..],
+                @bufs.rr_rows[..],
+                @mutable bufs.input_program,
+                @mutable bufs.ad_types[..],
+                @mutable bufs.ad_bindings[..],
+                @mutable bufs.ad_args[..],
+                @mutable bufs.ad_ev_idx[..],
+                @mutable bufs.ad_ev_rows[..],
+                @mutable bufs.ad_fns[..],
+                @mutable bufs.ad_blks[..],
+                @mutable bufs.ad_ops[..]
+            );
+            require_ok(ok_status.ok && bufs.input_program.function_count == 1u64);
+
+            // Negative twin: caller provides an `ad_fns` slice of length 0 for 1 machine.
+            let short_fns: |bridge|::BlockTranslationStatus = |hosted|::lower_input(
+                |target_profile_mod|::PROFILE_LINUX_X64,
+                @mutable bufs.program,
+                @bufs.machines[..],
+                imports,
+                @mutable bufs.parameters[..],
+                @mutable bufs.operations[..],
+                @mutable bufs.arguments[..],
+                @mutable bufs.block_rows[..],
+                @mutable bufs.block_params[..],
+                @lit_slice[..],
+                @bufs.record_rows[..],
+                @bufs.proof_rows[..],
+                @mutable bufs.rt_rows[..],
+                @bufs.rr_rows[..],
+                @mutable bufs.input_program,
+                @mutable bufs.ad_types[..],
+                @mutable bufs.ad_bindings[..],
+                @mutable bufs.ad_args[..],
+                @mutable bufs.ad_ev_idx[..],
+                @mutable bufs.ad_ev_rows[..],
+                @mutable bufs.ad_fns[..0u64],
+                @mutable bufs.ad_blks[..],
+                @mutable bufs.ad_ops[..]
+            );
+            require_ok(!short_fns.ok && short_fns.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
+            |dyn|::release::<u8>(move lit_buf);
+        }
+    }
 }

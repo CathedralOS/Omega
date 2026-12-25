@@ -88,7 +88,7 @@ public machine visible_type(
     ) -> |scalar|::ScalarType
         terminates by remaining {
         transition {
-            slot >= |scalar|::MAX_BLOCKS || slot >= block_rows.length || remaining == 0 -> |scalar|::unknown_type(),
+            slot >= block_rows.length || remaining == 0 -> |scalar|::unknown_type(),
             _ -> {
                 let row: |scalar|::ScalarBlock = block_rows[slot];
                 transition {
@@ -104,7 +104,7 @@ public machine visible_type(
                         );
                         let parent: u64 = row.parent;
                         transition {
-                            found.tag != 0 || parent >= |scalar|::MAX_BLOCKS || parent >= block_rows.length -> found,
+                            found.tag != 0 || parent >= block_rows.length -> found,
                             _ -> {
                                 let ancestor: |scalar|::ScalarBlock = block_rows[parent];
                                 let start: u64 = ancestor.first_op;
@@ -141,8 +141,7 @@ machine valid_arms(
             let arm: |cases|::Arm = table.cases.arms[first];
             let slot: u64 = |scalar|::block_index(block_rows, body, arm.target, body.block_count);
             transition {
-                slot >= |scalar|::MAX_BLOCKS || slot >= block_rows.length || block_rows[slot].has_transfer_parameters || block_rows[slot].param_count != arm.count ->
-                    false,
+                slot >= block_rows.length || block_rows[slot].has_transfer_parameters || block_rows[slot].param_count != arm.count -> false,
                 !bind(table, block_params, @body.layout, source, arm.first, block_rows[slot].first_param, arm.count) -> false,
                 _ -> valid_arms(table, block_rows, block_params, body, source, first + 1, remaining - 1)
             }
@@ -188,7 +187,7 @@ machine check_transfer(
 ) -> bool8 {
     let index: u64 = |scalar|::block_index(block_rows, body, successor.target, body.block_count);
     transition {
-        index >= |scalar|::MAX_BLOCKS || index >= block_rows.length || index < body.first_block || index - body.first_block >= transfers.length || successor.argument_start > arguments.length || successor.argument_count > arguments.length - successor.argument_start ->
+        index >= block_rows.length || index < body.first_block || index - body.first_block >= transfers.length || successor.argument_start > arguments.length || successor.argument_count > arguments.length - successor.argument_start ->
             false,
         _ -> {
             let target: |scalar|::ScalarBlock = block_rows[index];
@@ -444,8 +443,7 @@ machine check_values_loop(
     terminates by body.block_count - index {
     transition {
         index == body.block_count -> true,
-        body.first_block >= |scalar|::MAX_BLOCKS || index >= |scalar|::MAX_BLOCKS - body.first_block || body.first_block >= block_rows.length || index >= block_rows.length - body.first_block || index >= transfers.length ->
-            false,
+        body.first_block >= block_rows.length || index >= block_rows.length - body.first_block || index >= transfers.length -> false,
         _ -> {
             let block_slot: u64 = body.first_block + index;
             let row: |scalar|::ScalarBlock = block_rows[block_slot];
@@ -455,7 +453,7 @@ machine check_values_loop(
                 false -> false,
                 _ -> {
                     let at: u64 = start + size;
-                    let unique: bool8 = |scalar|::block_index(block_rows, body, row.id, index) == |scalar|::MAX_BLOCKS;
+                    let unique: bool8 = |scalar|::block_index(block_rows, body, row.id, index) == |scalar|::NO_BLOCK_SLOT;
                     let valid_rows: bool8 = valid_and_seed_parameters(
                         definitions,
                         block_rows,

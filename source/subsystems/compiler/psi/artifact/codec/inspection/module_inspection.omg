@@ -1400,6 +1400,107 @@ public machine read_summary_indexed(
     }
 }
 
+// Unbounded caller-supplied scratch variant eliminating stack caps for
+// `calling_signatures`, `declaration_envelopes`, and attached-publication scratch.
+public machine read_indexed_with_contracts_and_scratch(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    declaration_contracts: @mutable [|callable_contract|::MachineContractSummary],
+    machines: @mutable [|catalog|::MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
+    goals: @mutable [|evidence|::GoalLink],
+    calling_signatures_scratch: @mutable [|access_calling|::CallingSignatureRow],
+    declaration_envelopes_scratch: @mutable [|callable_contract|::DeclarationEnvelopeRow],
+    pub_entry: @mutable [u32],
+    pub_calling: @mutable [u32],
+    pub_known: @mutable [u64]
+) -> ModuleInspection {
+    let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(bytes, limits, identities, declaration_scratch, metadata, goals);
+    match inspection_records {
+        |records|::InspectionRecords::PendingModuleValidation { layout } -> {
+            let start: u64 = layout.sections.semantic_start;
+            let byte_length: u64 = layout.sections.semantic_len;
+            let count: u64 = layout.identity_count;
+            let capacity: u64 = identities.length;
+            transition {
+                start > bytes.length || byte_length > bytes.length - start -> ModuleInspection::RecordRefusal { reason: |records|::invalid_sections() },
+                layout.sections.has_debug -> ModuleInspection::UnsupportedDebugSection,
+                byte_length == 0u64 ->
+                    ModuleInspection::InvalidCatalog {
+                        status: |codec|::CODEC_ERR_UNEXPECTED_END,
+                        failed_section: |catalog|::SECTION_SEMANTIC_PREFIX,
+                        failed_offset: 0u64
+                    },
+                count > capacity -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                _ -> {
+                    let scratch_start: u64 = capacity - count;
+                    transition {
+                        count > scratch_start -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                        _ -> {
+                            let charged: |loading|::LoadChargeResult = |loading|::load_account_charge(layout.work, byte_length);
+                            let size: u64 = |evidence|::index_size(layout.seal_count, scratch_start);
+                            transition {
+                                charged.status != |loading|::LOAD_OK -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                (layout.seal_count != 0u64 && size == 0u64) || size > scratch_start - count || size > goals.length ->
+                                    ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                                _ ->
+                                    close_module_with_contracts_and_scratch(
+                                        bytes,
+                                        @bytes[start..start + byte_length],
+                                        goals,
+                                        layout,
+                                        charged.account,
+                                        identities,
+                                        count,
+                                        size,
+                                        scratch_start,
+                                        metadata,
+                                        tables,
+                                        scalar_invariants,
+                                        structural_types,
+                                        boundary_machines,
+                                        calling_abi_signatures,
+                                        calling_policy_requests,
+                                        unoptimized_behavior,
+                                        callable_contracts,
+                                        callable_descriptors,
+                                        machine_envelopes,
+                                        boundary_envelopes,
+                                        declaration_contracts,
+                                        machines,
+                                        descriptor_edges,
+                                        native_layouts,
+                                        calling_signatures_scratch,
+                                        declaration_envelopes_scratch,
+                                        pub_entry,
+                                        pub_calling,
+                                        pub_known
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+    }
+}
+
 // Body readers retain the matched goal links alongside the catalog,
 // using caller-provided declaration contract scratch sized to `machines`.
 public machine read_indexed_with_contracts(
@@ -1578,6 +1679,107 @@ public machine read_indexed(
             }
         },
         _ -> ModuleInspection::RecordRefusal { reason: inspection_records }
+    }
+}
+
+machine close_module_with_contracts_and_scratch(
+    artifact: @[u8],
+    semantic: @[u8],
+    goals: @mutable [|evidence|::GoalLink],
+    layout: |records|::RecordLayout,
+    work: |loading|::LoadAccount,
+    identities: @mutable [|prefix|::IdentitySlot],
+    count: u64,
+    size: u64,
+    scratch_start: u64,
+    metadata: @|publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    declaration_contracts: @mutable [|callable_contract|::MachineContractSummary],
+    machines: @mutable [|catalog|::MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
+    calling_signatures_scratch: @mutable [|access_calling|::CallingSignatureRow],
+    declaration_envelopes_scratch: @mutable [|callable_contract|::DeclarationEnvelopeRow],
+    pub_entry: @mutable [u32],
+    pub_calling: @mutable [u32],
+    pub_known: @mutable [u64]
+) -> ModuleInspection
+    requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    let keys_end: u64 = count + size;
+    mutable sites: |evidence|::SiteMatches;
+    sites.work = work;
+    let module: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog_with_sites_and_scratch(
+        semantic,
+        layout.next_semantic_table,
+        @mutable identities[scratch_start..],
+        tables,
+        scalar_invariants,
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        unoptimized_behavior,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        declaration_contracts,
+        machines,
+        descriptor_edges,
+        native_layouts,
+        @identities[count..keys_end],
+        @mutable sites,
+        goals,
+        calling_signatures_scratch,
+        declaration_envelopes_scratch
+    );
+    let live_identities: @[|prefix|::IdentitySlot] = @identities[..count];
+    transition {
+        module.status != |codec|::CODEC_OK ->
+            match |codec|::codec_error_is_resource_refusal(module.status) {
+                true -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+                false -> ModuleInspection::InvalidCatalog {
+                        status: module.status,
+                        failed_section: module.failed_section,
+                        failed_offset: module.failed_offset
+                    }
+            },
+        sites.exhausted -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
+        !|records|::valid_goals(artifact, layout, @sites, goals, size) ->
+            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
+        !|catalog|::valid_portable_entry(layout.entry, @module.counts, @machines[..]) ->
+            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidSemanticPrefix },
+        layout.sections.has_publication && !validate_attached_publication_with_scratch(metadata, @module.counts, tables, @calling_policy_requests[..], @machines[..], pub_entry, pub_calling, pub_known) ->
+            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
+        !validate_declaration_references(semantic, live_identities, @module.counts, tables, @structural_types[..], @boundary_machines[..], @callable_contracts[..], @callable_descriptors[..], @machine_envelopes[..], @machines[..]) ->
+            ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
+        _ ->
+            ModuleInspection::Module {
+                summary: ModuleSummary {
+                    identity: layout.semantic_identity,
+                    optimization_identity: layout.optimization_identity,
+                    sections: layout.sections,
+                    entry: layout.entry,
+                    identity_count: layout.identity_count,
+                    identity_start: layout.identity_start,
+                    next_semantic_table: layout.next_semantic_table,
+                    evidence_index_size: size,
+                    seal_count: layout.seal_count,
+                    matched_seal_count: sites.matched,
+                    counts: module.counts,
+                    work: sites.work
+                }
+            }
     }
 }
 

@@ -21,13 +21,61 @@ public machine admitted(
     declaration: u32,
     application: u32
 ) -> bool8 {
+    transition counts.calling_abi_signature_count <= 256u64 {
+        true -> {
+            mutable seen_small: [bool8; 256];
+            admitted_with_seen(
+                semantic,
+                counts,
+                tables,
+                calling_abi_signatures,
+                calling_policy_requests,
+                machine_rows,
+                names,
+                declaration,
+                application,
+                @mutable seen_small[..]
+            )
+        },
+        false -> {
+            mutable cold_frame_guard: [u64; 513];
+            cold_frame_guard[0] = counts.calling_abi_signature_count;
+            mutable seen_large: [bool8; |catalog|::MAX_MACHINES];
+            admitted_with_seen(
+                semantic,
+                counts,
+                tables,
+                calling_abi_signatures,
+                calling_policy_requests,
+                machine_rows,
+                names,
+                declaration,
+                application,
+                @mutable seen_large[..]
+            )
+        }
+    }
+}
+
+public machine admitted_with_seen(
+    semantic: @[u8],
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    calling_abi_signatures: @[|calls|::CallingAbiSignatureRow],
+    calling_policy_requests: @[|calls|::CallingPolicyRequestRow],
+    machine_rows: @[|catalog|::MachineEntryRow],
+    names: @[|prefix|::IdentitySlot],
+    declaration: u32,
+    application: u32,
+    seen: @mutable [bool8]
+) -> bool8 {
     let requests: u64 = counts.calling_policy_request_count;
     let signatures: u64 = counts.calling_abi_signature_count;
     let machines: u64 = counts.machine_count;
     mutable selected: |calls|::PolicyInstance = |calls|::PolicyInstance { .. };
     transition {
         declaration == 0 || application == 0 || requests > calling_policy_requests.length -> false,
-        signatures > calling_abi_signatures.length || machines > machine_rows.length -> false,
+        signatures > calling_abi_signatures.length || signatures > seen.length || machines > machine_rows.length -> false,
         !select(semantic, @calling_policy_requests[..requests], declaration, application, @mutable selected, 0) -> false,
         selected.declaration == 0 || selected.callable_kind != |calls|::CALLABLE_TARGET_MACHINE || selected.callable == 0 -> false,
         selected.declaration as u64 > counts.proof_declaration_count || !|scope|::owns_callable(semantic, tables.proof_callable_associations, counts.proof_callable_association_count, selected.declaration, selected.callable_kind, selected.callable) ->
@@ -38,18 +86,33 @@ public machine admitted(
             let machine_slot: u64 = |catalog|::retained_machine_index(@machine_rows[..machines], selected.callable);
             mutable ids: |wire|::WireReader = |wire|::WireReader { offset: selected.signatures_start };
             let requirements: Arrivals = resolve(@tables.service_schemas[..counts.service_schema_count], declaration, application, 0);
-            mutable seen: [bool8; |catalog|::MAX_MACHINES];
+            clear_seen(@mutable seen[..signatures], 0u64);
             machine_slot < machines && machine_slot < machine_rows.length && machine_rows[machine_slot].contract.has_declaration && signatures_present(
                 semantic,
                 @mutable ids,
                 @calling_abi_signatures[..signatures],
-                @mutable seen[..],
+                @mutable seen[..signatures],
                 names,
                 requirements,
                 false,
                 false,
                 selected.signature_count
             )
+        }
+    }
+
+    machine clear_seen(
+        buf: @mutable [bool8],
+        index: u64
+    )
+        requires index <= buf.length
+        terminates by buf.length - index {
+        transition index < buf.length {
+            true -> {
+                buf[index] = false;
+                clear_seen(buf, index + 1u64)
+            },
+            false -> {}
         }
     }
 }

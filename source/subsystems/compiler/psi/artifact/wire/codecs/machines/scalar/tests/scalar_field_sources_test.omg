@@ -1638,7 +1638,7 @@ public machine test_field_join_skips_only_a_proved_dead_call()
         ..
     };
     ops[2].kind = |body|::UNIT_CALL;
-    |fixtures|::require_true(|body|::unique_predecessor(@table, @table_rows[..], @caller, 3) == |body|::MAX_BLOCKS);
+    |fixtures|::require_true(|body|::unique_predecessor(@table, @table_rows[..], @caller, 3) == |body|::NO_BLOCK_SLOT);
     |fixtures|::require_true(|sources|::source(
         @table,
         @table_rows[..],

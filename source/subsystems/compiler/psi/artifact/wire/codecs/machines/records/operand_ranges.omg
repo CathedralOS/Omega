@@ -396,9 +396,9 @@ public machine reaching_predecessor(
 ) -> u64 {
     mutable none: [|scalar|::ScalarValue; 0];
     let single: u64 = |scalar|::unique_predecessor(table, block_rows, body, target);
-    transition single != |scalar|::MAX_BLOCKS || body.cyclic || target == body.entry_block {
+    transition single != |scalar|::NO_BLOCK_SLOT || body.cyclic || target == body.entry_block {
         true -> single,
-        false -> search(table, block_rows, body, @none[..], prior, target, body.block_count, |scalar|::MAX_BLOCKS)
+        false -> search(table, block_rows, body, @none[..], prior, target, body.block_count, |scalar|::NO_BLOCK_SLOT)
     }
 
     machine search(
@@ -415,14 +415,14 @@ public machine reaching_predecessor(
         let index: u64 = |scalar|::predecessor(table, block_rows, body, target, remaining);
         let next: u64 = index -| body.first_block;
         transition {
-            index == |scalar|::MAX_BLOCKS -> found,
-            index >= block_rows.length || next >= remaining -> |scalar|::MAX_BLOCKS,
+            index == |scalar|::NO_BLOCK_SLOT -> found,
+            index >= block_rows.length || next >= remaining -> |scalar|::NO_BLOCK_SLOT,
             _ -> {
                 let row: |scalar|::ScalarBlock = block_rows[index];
                 transition {
                     blocked(table, body, params, prior, row, target) || excluded(body, table, block_rows, params, prior, row.id, body.block_count) ->
                         search(table, block_rows, body, params, prior, target, next, found),
-                    found != |scalar|::MAX_BLOCKS -> |scalar|::MAX_BLOCKS,
+                    found != |scalar|::NO_BLOCK_SLOT -> |scalar|::NO_BLOCK_SLOT,
                     _ -> search(table, block_rows, body, params, prior, target, next, index)
                 }
             }
