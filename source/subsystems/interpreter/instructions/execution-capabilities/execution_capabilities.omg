@@ -328,108 +328,47 @@ public machine validate_assembly_return(
     }
 }
 
+machine capability_status(
+    supported: bool8
+) -> u32 {
+    match supported {
+        true -> CAP_OK,
+        false -> CAP_ERR_UNSUPPORTED_CAPABILITY
+    }
+}
+
 public machine validate_operation_capability(
     operation_kind: u32,
     flags: InstalledCapabilityFlags
 ) -> u32 {
-    match operation_kind == OP_KIND_OTHER || operation_kind == OP_KIND_PORT_WRITE_WITH_SERVICE || operation_kind == OP_KIND_CPU_PAUSE_OR_PREFETCH {
-        true -> CAP_OK,
-        false ->
-            match operation_kind == OP_KIND_BORROW_AT || operation_kind == OP_KIND_FX_STATE || operation_kind == OP_KIND_PRIVILEGE_EXIT {
-                true -> CAP_ERR_UNSUPPORTED_CAPABILITY,
-                false ->
-                    match operation_kind == OP_KIND_NATIVE_CODE_LAYOUT {
-                        true ->
-                            match flags.has_native_code_layout_for_machine {
-                                true -> CAP_OK,
-                                false -> CAP_ERR_UNSUPPORTED_CAPABILITY
-                            },
-                        false ->
-                            match operation_kind == OP_KIND_RFLAGS_ACCESS {
-                                true ->
-                                    match flags.has_x86_flags {
-                                        true -> CAP_OK,
-                                        false -> CAP_ERR_UNSUPPORTED_CAPABILITY
-                                    },
-                                false ->
-                                    match operation_kind == OP_KIND_MEMORY_FENCE {
-                                        true ->
-                                            match flags.memory_ordering_supports_fence {
-                                                true -> CAP_OK,
-                                                false -> CAP_ERR_UNSUPPORTED_CAPABILITY
-                                            },
-                                        false ->
-                                            match operation_kind == OP_KIND_SYSTEM_REG_READ {
-                                                true ->
-                                                    match flags.processor_supports_system_read {
-                                                        true -> CAP_OK,
-                                                        false -> CAP_ERR_UNSUPPORTED_CAPABILITY
-                                                    },
-                                                false ->
-                                                    match operation_kind == OP_KIND_SYSTEM_REG_WRITE {
-                                                        true ->
-                                                            match flags.processor_supports_system_write {
-                                                                true -> CAP_OK,
-                                                                false -> CAP_ERR_UNSUPPORTED_CAPABILITY
-                                                            },
-                                                        false ->
-                                                            match operation_kind == OP_KIND_INTERRUPT_CONTROL {
-                                                                true ->
-                                                                    match flags.has_x86_flags && flags.processor_supports_interrupt_control {
-                                                                        true -> CAP_OK,
-                                                                        false -> CAP_ERR_UNSUPPORTED_CAPABILITY
-                                                                    },
-                                                                false ->
-                                                                    match operation_kind == OP_KIND_MSR_ACCESS {
-                                                                        true ->
-                                                                            match flags.processor_supports_msrs {
-                                                                                true -> CAP_OK,
-                                                                                false -> CAP_ERR_UNSUPPORTED_CAPABILITY
-                                                                            },
-                                                                        false ->
-                                                                            match operation_kind == OP_KIND_PORT_READ {
-                                                                                true ->
-                                                                                    match flags.processor_supports_port_read {
-                                                                                        true -> CAP_OK,
-                                                                                        false -> CAP_ERR_UNSUPPORTED_CAPABILITY
-                                                                                    },
-                                                                                false ->
-                                                                                    match operation_kind == OP_KIND_ACTIVATE_TASK_REG || operation_kind == OP_KIND_RELOAD_SEGMENT_NON_CODE {
-                                                                                        true ->
-                                                                                            match flags.has_x86_flags && flags.processor_supports_descriptor_tables {
-                                                                                                true -> CAP_OK,
-                                                                                                false -> CAP_ERR_UNSUPPORTED_CAPABILITY
-                                                                                            },
-                                                                                        false ->
-                                                                                            match operation_kind == OP_KIND_RELOAD_SEGMENT_CODE {
-                                                                                                true ->
-                                                                                                    match flags.has_x86_flags && flags.processor_supports_descriptor_tables
-                                                                                                            && flags.processor_supports_cr4_read {
-                                                                                                        true -> CAP_OK,
-                                                                                                        false -> CAP_ERR_UNSUPPORTED_CAPABILITY
-                                                                                                    },
-                                                                                                false ->
-                                                                                                    match operation_kind == OP_KIND_READ_TASK_REG
-                                                                                                            || operation_kind == OP_KIND_READ_SEGMENT_SELECTOR
-                                                                                                            || operation_kind == OP_KIND_GLOBAL_DESCRIPTOR_TABLE {
-                                                                                                        true ->
-                                                                                                            match flags.processor_supports_descriptor_tables {
-                                                                                                                true -> CAP_OK,
-                                                                                                                false -> CAP_ERR_UNSUPPORTED_CAPABILITY
-                                                                                                            },
-                                                                                                        false -> CAP_ERR_UNSUPPORTED_CAPABILITY
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        operation_kind == OP_KIND_OTHER || operation_kind == OP_KIND_PORT_WRITE_WITH_SERVICE || operation_kind == OP_KIND_CPU_PAUSE_OR_PREFETCH -> CAP_OK,
+        operation_kind == OP_KIND_BORROW_AT || operation_kind == OP_KIND_FX_STATE || operation_kind == OP_KIND_PRIVILEGE_EXIT -> CAP_ERR_UNSUPPORTED_CAPABILITY,
+        operation_kind == OP_KIND_NATIVE_CODE_LAYOUT -> capability_status(flags.has_native_code_layout_for_machine),
+        operation_kind == OP_KIND_RFLAGS_ACCESS -> capability_status(flags.has_x86_flags),
+        operation_kind == OP_KIND_MEMORY_FENCE -> capability_status(flags.memory_ordering_supports_fence),
+        operation_kind == OP_KIND_SYSTEM_REG_READ -> capability_status(flags.processor_supports_system_read),
+        operation_kind == OP_KIND_SYSTEM_REG_WRITE -> capability_status(flags.processor_supports_system_write),
+        operation_kind == OP_KIND_INTERRUPT_CONTROL -> capability_status(flags.has_x86_flags && flags.processor_supports_interrupt_control),
+        operation_kind == OP_KIND_MSR_ACCESS -> capability_status(flags.processor_supports_msrs),
+        operation_kind == OP_KIND_PORT_READ -> capability_status(flags.processor_supports_port_read),
+        operation_kind == OP_KIND_ACTIVATE_TASK_REG || operation_kind == OP_KIND_RELOAD_SEGMENT_NON_CODE ->
+            capability_status(flags.has_x86_flags && flags.processor_supports_descriptor_tables),
+        operation_kind == OP_KIND_RELOAD_SEGMENT_CODE ->
+            capability_status(flags.has_x86_flags && flags.processor_supports_descriptor_tables && flags.processor_supports_cr4_read),
+        operation_kind == OP_KIND_READ_TASK_REG || operation_kind == OP_KIND_READ_SEGMENT_SELECTOR || operation_kind == OP_KIND_GLOBAL_DESCRIPTOR_TABLE ->
+            capability_status(flags.processor_supports_descriptor_tables),
+        _ -> CAP_ERR_UNSUPPORTED_CAPABILITY
+    }
+}
+
+machine boundary_call_route(
+    route_kind: u32,
+    record_access_candidate: bool8
+) -> BoundaryCallRouteOutcome {
+    BoundaryCallRouteOutcome {
+        route_kind: route_kind,
+        record_access_candidate: record_access_candidate
     }
 }
 
@@ -440,51 +379,15 @@ public machine classify_boundary_call_supply(
     service_reach_is_installation_bound: bool8,
     program_has_provider: bool8
 ) -> BoundaryCallRouteOutcome {
-    match interpreter_owns_execution {
-        true -> BoundaryCallRouteOutcome {
-                route_kind: BOUNDARY_ROUTE_SKIP,
-                record_access_candidate: false
-            },
-        false ->
-            match completion_is_external {
-                true -> BoundaryCallRouteOutcome {
-                        route_kind: BOUNDARY_ROUTE_RECORD_EXTERNAL_COMPLETION,
-                        record_access_candidate: false
-                    },
-                false ->
-                    match supply_kind == SUPPLY_EXTERNAL_COMPLETION {
-                        true -> BoundaryCallRouteOutcome {
-                                route_kind: BOUNDARY_ROUTE_MALFORMED,
-                                record_access_candidate: false
-                            },
-                        false ->
-                            match supply_kind == SUPPLY_CHECKED_PROVIDER {
-                                true -> BoundaryCallRouteOutcome {
-                                        route_kind: BOUNDARY_ROUTE_PUSH_CALLEE,
-                                        record_access_candidate: false
-                                    },
-                                false ->
-                                    match supply_kind == SUPPLY_HOST_IMPORT || supply_kind == SUPPLY_DEFERRED_COMPONENT || supply_kind == SUPPLY_COMPONENT_PROVIDER {
-                                        true -> BoundaryCallRouteOutcome {
-                                                route_kind: BOUNDARY_ROUTE_RECORD_IMPORT,
-                                                record_access_candidate: false
-                                            },
-                                        false ->
-                                            match service_reach_is_installation_bound || program_has_provider {
-                                                true ->
-                                                    BoundaryCallRouteOutcome {
-                                                        route_kind: BOUNDARY_ROUTE_RECORD_MISSING_PROVIDER,
-                                                        record_access_candidate: true
-                                                    },
-                                                false -> BoundaryCallRouteOutcome {
-                                                        route_kind: BOUNDARY_ROUTE_RECORD_IMPORT,
-                                                        record_access_candidate: true
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        interpreter_owns_execution -> boundary_call_route(BOUNDARY_ROUTE_SKIP, false),
+        completion_is_external -> boundary_call_route(BOUNDARY_ROUTE_RECORD_EXTERNAL_COMPLETION, false),
+        supply_kind == SUPPLY_EXTERNAL_COMPLETION -> boundary_call_route(BOUNDARY_ROUTE_MALFORMED, false),
+        supply_kind == SUPPLY_CHECKED_PROVIDER -> boundary_call_route(BOUNDARY_ROUTE_PUSH_CALLEE, false),
+        supply_kind == SUPPLY_HOST_IMPORT || supply_kind == SUPPLY_DEFERRED_COMPONENT || supply_kind == SUPPLY_COMPONENT_PROVIDER ->
+            boundary_call_route(BOUNDARY_ROUTE_RECORD_IMPORT, false),
+        service_reach_is_installation_bound || program_has_provider -> boundary_call_route(BOUNDARY_ROUTE_RECORD_MISSING_PROVIDER, true),
+        _ -> boundary_call_route(BOUNDARY_ROUTE_RECORD_IMPORT, true)
     }
 }
 
