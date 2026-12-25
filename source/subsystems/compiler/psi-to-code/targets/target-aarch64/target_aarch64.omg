@@ -145,3 +145,187 @@ public machine a64_carrier_is_signed(
 ) -> bool8 {
     |sat|::carrier_is_signed(carrier)
 }
+
+// --- PR 1 / PR 2 / PR 3 AArch64 target facade exports ---
+
+public machine aarch64_selected_system_call_effects(
+    target: |tp|::NativeTarget,
+    model_identity: @[u8; 32],
+    canonical_identity: @[u8; 32],
+    is_normalized_foreign_call: bool8,
+    alternative_variant: u32,
+    expected_alternative_variant: u32,
+    constraints: @[|cc|::RegisterInstructionConstraint],
+    operand_pool: @[|cc|::RegisterOperandConstraint],
+    operand_views: @[u16],
+    operand_accesses: @[u8],
+    number: i64,
+    bytes: @[u8]
+) -> |insp|::SelectedSystemCallEffects {
+    |insp|::selected_system_call_effects(
+        target,
+        model_identity,
+        canonical_identity,
+        is_normalized_foreign_call,
+        alternative_variant,
+        expected_alternative_variant,
+        constraints,
+        operand_pool,
+        operand_views,
+        operand_accesses,
+        number,
+        bytes
+    )
+}
+
+public machine aarch64_selected_table_call_effects(
+    target: |tp|::NativeTarget,
+    table_addr: |fe|::OptTableAddress,
+    alternative_variant: u32,
+    row: |cc|::RegisterInstructionConstraint,
+    operand_pool: @[|cc|::RegisterOperandConstraint],
+    views: @[u16],
+    accesses: @[u8],
+    bytes: @[u8]
+) -> |insp|::SelectedTableCallEffects {
+    |insp|::selected_table_call_effects(target, table_addr, alternative_variant, row, operand_pool, views, accesses, bytes)
+}
+
+public machine aarch64_hosted_write_byte_i32_byte_count(
+    target: |tp|::NativeTarget,
+    displacement: u32
+) -> |insp|::OptU64 {
+    |insp|::aarch64_hosted_write_byte_i32_byte_count(target, displacement)
+}
+
+public machine aarch64_register_encoding(
+    bank: u8,
+    model_identity: @[u8; 32],
+    canonical_identity: @[u8; 32],
+    views: @[|rv|::RegisterView],
+    view_id: u16
+) -> |pm|::OptRegEncoding {
+    |pm|::encoding(bank, model_identity, canonical_identity, views, view_id)
+}
+
+public machine aarch64_machine_register(
+    model_identity: @[u8; 32],
+    canonical_identity: @[u8; 32],
+    views: @[|rv|::RegisterView],
+    view_id: u16
+) -> |pm|::OptMachineRegister {
+    |pm|::aarch64_machine_register(model_identity, canonical_identity, views, view_id)
+}
+
+public machine aarch64_selected_constraint_keys(
+    target: |tp|::NativeTarget,
+    keys_out: @mutable [|cc|::RegisterConstraintKey]
+) -> |ck|::SelectedConstraintKeysResult {
+    |ck|::aarch64_selected_constraint_keys(target, keys_out)
+}
+
+public machine aarch64_required_register_constraints(
+    keys_out: @mutable [|cc|::RegisterConstraintKey]
+) -> |ck|::RequiredKeysResult {
+    |ck|::aarch64_required_register_constraints(keys_out)
+}
+
+public machine aarch64_register_constraint_catalog_for(
+    target: |tp|::NativeTarget,
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    required_out: @mutable [|cc|::RegisterConstraintKey]
+) -> |ce|::Aarch64CatalogBuildResult
+    ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_pool.length && result.row_len <= required_out.length {
+    |ce|::aarch64_register_constraint_catalog_for(target, rows, op_pool, unit_pool, required_out)
+}
+
+public machine aarch64_validate_register_constraint_catalog(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    scratch: @mutable [u8],
+    model_digest: [u8; 32],
+    canonical_digest: [u8; 32],
+    catalog_arch: u8,
+    model_arch: u8,
+    model_unit_count: u64,
+    model_views: @[|rv|::RegisterView],
+    model_classes: @[|rv|::RegisterClass],
+    model_view_pool: @[u16],
+    required: @[|cc|::RegisterConstraintKey],
+    constraints: @[|cc|::RegisterInstructionConstraint],
+    operand_pool: @[|cc|::RegisterOperandConstraint],
+    unit_pool: @[u16]
+) -> |ce|::Aarch64CatalogValidationResult {
+    |ce|::validate_aarch64_register_constraint_catalog(
+        enc,
+        scratch,
+        model_digest,
+        canonical_digest,
+        catalog_arch,
+        model_arch,
+        model_unit_count,
+        model_views,
+        model_classes,
+        model_view_pool,
+        required,
+        constraints,
+        operand_pool,
+        unit_pool
+    )
+}
+
+public machine aarch64_machine_effect_declaration(
+    sem: u16,
+    target: |tp|::NativeTarget,
+    constraint_variant: u32,
+    accessor_write: bool8,
+    accessor_bytes: u16
+) -> |ce|::MachineEffectDecl {
+    |ce|::aarch64_machine_effect_declaration(sem, target, constraint_variant, accessor_write, accessor_bytes)
+}
+
+public machine aarch64_atomic_machine_effect_declaration(
+    operation: u8,
+    width: u8,
+    target: |tp|::NativeTarget,
+    constraint_variant: u32
+) -> |ce|::MachineEffectDecl {
+    |ce|::aarch64_atomic_machine_effect_declaration(operation, width, target, constraint_variant)
+}
+
+public machine aarch64_saturating_machine_effect_declaration(
+    operation: u8,
+    carrier: u8,
+    target: |tp|::NativeTarget,
+    constraint_variant: u32
+) -> |ce|::MachineEffectDecl {
+    |ce|::aarch64_saturating_machine_effect_declaration(operation, carrier, target, constraint_variant)
+}
+
+public machine aarch64_trapping_machine_effect_declaration(
+    operation: u8,
+    source_signed: bool8,
+    carrier: u8,
+    target: |tp|::NativeTarget,
+    constraint_variant: u32
+) -> |ce|::MachineEffectDecl {
+    |ce|::aarch64_trapping_machine_effect_declaration(operation, source_signed, carrier, target, constraint_variant)
+}
+
+public machine aarch64_machine_effect_catalog(
+    target: |tp|::NativeTarget,
+    constraints_arch: u8,
+    decls_out: @mutable [|ce|::MachineEffectDecl]
+) -> |ce|::Aarch64EffectCatalogBuildResult
+    ensures result.decl_len <= decls_out.length {
+    |ce|::aarch64_machine_effect_catalog(target, constraints_arch, decls_out)
+}
+
+public machine aarch64_validate_machine_effect_catalog(
+    target: |tp|::NativeTarget,
+    constraints_arch: u8,
+    decls: @[|ce|::MachineEffectDecl]
+) -> |ce|::Aarch64EffectCatalogValidationResult {
+    |ce|::validate_aarch64_machine_effect_catalog(target, constraints_arch, decls)
+}

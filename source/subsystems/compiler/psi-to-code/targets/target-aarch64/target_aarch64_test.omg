@@ -872,7 +872,7 @@ public machine test_catalog_and_machine_effects(
         && pop64_decl.effects.clobbers.units[1u64] == 96u16);
     assert_true(pop32_decl.err == |ce|::EFF_ERR_NONE && pop32_decl.constraint_variant == 2000u32 && pop32_decl.size.minimum_bytes == 16u16 && pop32_decl.effects.clobbers.len == 2u8);
     // Reject the first semantic outside the target catalog.
-    let bad_sem: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(|ce|::MSEM_COUNT_ONES_U32 + 1u16, mac, 0u32, false, 0u16);
+    let bad_sem: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(|ce|::MSEM_MAX_SUPPORTED + 1u16, mac, 0u32, false, 0u16);
     assert_true(bad_sem.err == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH);
 
     // Core constraint rows built into flat pools in strictly sorted key order.
@@ -2095,4 +2095,292 @@ public machine test_pr2_constraint_keys_calling_emitters_and_catalog_validation(
             false -> false
         }
     }
+}
+
+public machine test_pr3_machine_effect_catalog_validator_and_facade_exports(
+    bufs: @mutable TargetAarch64Bufs
+)
+    satisfies TargetAarch64Tests::run
+    crashes? Trap {
+    let lin: |tp|::NativeTarget = |tp|::target_linux_arm64();
+    let mac: |tp|::NativeTarget = |tp|::target_macos_arm64();
+    let win: |tp|::NativeTarget = |tp|::target_windows_arm64();
+    let x86: |tp|::NativeTarget = |tp|::target_linux_x64();
+
+    // 1. VectorCopyBytes (176B), StreamingCopy (104B), and CpuFeatureProbe (352B).
+    let d_vcopy: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(
+        |ce|::MSEM_VECTOR_COPY_BYTES,
+        mac,
+        |ck|::AARCH64_VECTOR_COPY_BYTES,
+        false,
+        0u16
+    );
+    assert_true(d_vcopy.err == |ce|::EFF_ERR_NONE && d_vcopy.size.kind == |fe|::SIZE_EXACT && d_vcopy.size.minimum_bytes == 176u16);
+    assert_true(d_vcopy.memory == |ce|::MEM_COPY_BYTES && d_vcopy.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT);
+    assert_true(d_vcopy.effects.read_count == 3u8 && d_vcopy.effects.write_count == 2u8 && d_vcopy.effects.clobbers.len == 8u8);
+
+    let d_scopy: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_STREAMING_COPY, lin, 0u32, false, 0u16);
+    assert_true(d_scopy.err == |ce|::EFF_ERR_NONE && d_scopy.size.kind == |fe|::SIZE_EXACT && d_scopy.size.minimum_bytes == 104u16);
+    assert_true(d_scopy.memory == |ce|::MEM_COPY_BYTES && d_scopy.effects.clobbers.len == 1u8 && d_scopy.effects.clobbers.units[0u64] == |fe|::UNIT_NZCV);
+
+    let d_probe: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_CPU_FEATURE_PROBE, mac, 0u32, false, 0u16);
+    assert_true(d_probe.err == |ce|::EFF_ERR_NONE && d_probe.size.kind == |fe|::SIZE_EXACT && d_probe.size.minimum_bytes == 352u16);
+    assert_true(d_probe.memory == |fe|::MEM_TEMPORARY_STACK && d_probe.barrier == |fe|::BARRIER_EXTERNAL_EFFECT);
+    assert_true(d_probe.effects.uses.len == 1u8 && d_probe.effects.uses.units[0u64] == |fe|::UNIT_SP && d_probe.effects.memory_bytes == 688u16);
+
+    // 2. Atomic*, Saturating*, and Trapping* machine-effect families.
+    let d_aload: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_ATOMIC_LOAD, lin, 0u32, false, 0u16);
+    assert_true(d_aload.err == |ce|::EFF_ERR_NONE && d_aload.size.minimum_bytes == 4u16 && d_aload.memory == |fe|::MEM_ATOMIC_POINTER);
+    let d_afadd: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_ATOMIC_FETCH_ADD, lin, 0u32, false, 0u16);
+    assert_true(d_afadd.err == |ce|::EFF_ERR_NONE && d_afadd.size.minimum_bytes == 24u16 && d_afadd.effects.control == |fe|::CTRL_ATOMIC_RETRY_UNTIL_COMMIT);
+    let d_acas8: |ce|::MachineEffectDecl = |a64_ep|::aarch64_atomic_machine_effect_declaration(
+        |fe|::ATOMIC_OP_COMPARE_EXCHANGE,
+        |fe|::ATOMIC_WIDTH_8,
+        mac,
+        0u32
+    );
+    let d_acas64: |ce|::MachineEffectDecl = |a64_ep|::aarch64_atomic_machine_effect_declaration(
+        |fe|::ATOMIC_OP_COMPARE_EXCHANGE,
+        |fe|::ATOMIC_WIDTH_64,
+        mac,
+        0u32
+    );
+    assert_true(d_acas8.err == |ce|::EFF_ERR_NONE && d_acas8.size.minimum_bytes == 40u16 && d_acas64.size.minimum_bytes == 36u16);
+    assert_true(|a64_ep|::aarch64_atomic_machine_effect_declaration(99u8, |fe|::ATOMIC_WIDTH_64, mac, 0u32).err == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH);
+
+    let d_sat_u64: |ce|::MachineEffectDecl = |a64_ep|::aarch64_saturating_machine_effect_declaration(|sat|::SAT_OP_ADD, |sat|::SAT_CARRIER_U64, mac, 0u32);
+    let d_sat_i8: |ce|::MachineEffectDecl = |a64_ep|::aarch64_saturating_machine_effect_declaration(|sat|::SAT_OP_ADD, |sat|::SAT_CARRIER_I8, mac, 0u32);
+    assert_true(d_sat_u64.err == |ce|::EFF_ERR_NONE && d_sat_u64.semantic == |ce|::MSEM_SATURATING_ADD && d_sat_u64.size.minimum_bytes == 8u16);
+    assert_true(d_sat_u64.effects.defs.len == 1u8 && d_sat_u64.effects.defs.units[0u64] == |fe|::UNIT_NZCV);
+    assert_true(d_sat_i8.err == |ce|::EFF_ERR_NONE && d_sat_i8.size.minimum_bytes == 28u16);
+    assert_true(|a64_ep|::aarch64_saturating_machine_effect_declaration(99u8, |sat|::SAT_CARRIER_I64, mac, 0u32).err == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH);
+
+    let d_tr_add: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_TRAPPING_ADD, lin, 0u32, false, 0u16);
+    let d_tr_div: |ce|::MachineEffectDecl = |a64_ep|::aarch64_trapping_machine_effect_declaration(|fe|::TRAP_OP_DIVIDE, true, |sat|::SAT_CARRIER_I64, lin, 0u32);
+    let d_tr_shl: |ce|::MachineEffectDecl = |a64_ep|::aarch64_trapping_machine_effect_declaration(
+        |fe|::TRAP_OP_SHIFT_LEFT,
+        false,
+        |sat|::SAT_CARRIER_U64,
+        lin,
+        0u32
+    );
+    assert_true(d_tr_add.err == |ce|::EFF_ERR_NONE && d_tr_add.size.minimum_bytes == 12u16 && d_tr_add.trap == |fe|::TRAP_TRAPPING_INTEGER);
+    assert_true(d_tr_div.err == |ce|::EFF_ERR_NONE && d_tr_div.size.minimum_bytes == 28u16 && d_tr_div.effects.control == |fe|::CTRL_FALL_THROUGH_OR_TRAP);
+    assert_true(d_tr_shl.err == |ce|::EFF_ERR_NONE && d_tr_shl.size.minimum_bytes == 32u16);
+    assert_true(|a64_ep|::aarch64_trapping_machine_effect_declaration(99u8, true, |sat|::SAT_CARRIER_I64, lin, 0u32).err == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH);
+
+    // 3. Packed* NEON / DotProd machine-effect families.
+    let d_sdot_mac: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_PACKED_SDOT_ADD_I8X16, mac, 0u32, false, 0u16);
+    let d_sdot_lin: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_PACKED_SDOT_ADD_I8X16, lin, 0u32, false, 0u16);
+    assert_true(d_sdot_mac.err == |ce|::EFF_ERR_NONE && d_sdot_mac.alternative_variant == 0u32 && d_sdot_mac.size.minimum_bytes == 20u16);
+    assert_true(d_sdot_lin.err == |ce|::EFF_ERR_NONE && d_sdot_lin.alternative_variant == 1u32 && d_sdot_lin.size.minimum_bytes == 40u16);
+
+    let d_sdot_reg_mac: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_PACKED_SDOT_ADD_I8X16_REG, mac, 0u32, false, 0u16);
+    let d_sdot_reg_lin: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_PACKED_SDOT_ADD_I8X16_REG, lin, 0u32, false, 0u16);
+    assert_true(d_sdot_reg_mac.alternative_variant == 0u32 && d_sdot_reg_mac.size.kind == |fe|::SIZE_ENCODER_RESOLVED && d_sdot_reg_mac.size.maximum_bytes == 12u16);
+    assert_true(d_sdot_reg_lin.alternative_variant == 1u32 && d_sdot_reg_lin.size.kind == |fe|::SIZE_EXACT && d_sdot_reg_lin.size.minimum_bytes == 24u16);
+
+    let d_usdot: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_PACKED_USDOT_ADD_U8I8X16, mac, 0u32, false, 0u16);
+    let d_usdot_reg: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_PACKED_USDOT_ADD_U8I8X16_REG, mac, 0u32, false, 0u16);
+    let d_clmul: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_PACKED_CLMUL_STEP_U64X2, mac, 0u32, false, 0u16);
+    let d_clmul_reg: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_PACKED_CLMUL_STEP_U64X2_REG, mac, 0u32, false, 0u16);
+    let d_madd_sat: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_PACKED_MUL_ADD_BYTES_U8I8_SAT, mac, 0u32, false, 0u16);
+    let d_madd_sat_reg: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(
+        |ce|::MSEM_PACKED_MUL_ADD_BYTES_U8I8_SAT_REG,
+        mac,
+        0u32,
+        false,
+        0u16
+    );
+    let d_shuf_gen: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_PACKED_SHUFFLE_GENERAL_I16X8, mac, 0u32, false, 0u16);
+    let d_f32_add_reg: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_PACKED_ADD_F32X4_REG, mac, 0u32, false, 0u16);
+    let d_deint3: |ce|::MachineEffectDecl = |a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_PACKED_DEINTERLEAVE3_MEM_TO_REGS, mac, 0u32, false, 0u16);
+    assert_true(d_usdot.size.minimum_bytes == 56u16 && d_usdot_reg.size.minimum_bytes == 40u16);
+    assert_true(d_clmul.size.minimum_bytes == 24u16 && d_clmul_reg.size.minimum_bytes == 12u16 && d_clmul_reg.effects.clobbers.len == 8u8);
+    assert_true(d_madd_sat.size.minimum_bytes == 48u16 && d_madd_sat_reg.size.minimum_bytes == 36u16);
+    assert_true(d_shuf_gen.size.minimum_bytes == 44u16 && d_shuf_gen.effects.write_count == 1u8 && d_shuf_gen.effects.writes[0u64] == 3u16);
+    assert_true(d_f32_add_reg.size.minimum_bytes == 4u16 && d_f32_add_reg.effects.uses.len == 1u8 && d_f32_add_reg.effects.uses.units[0u64] == |fe|::UNIT_FPCR);
+    assert_true(d_deint3.size.kind == |fe|::SIZE_ENCODER_RESOLVED && d_deint3.size.maximum_bytes == 16u16 && d_deint3.effects.memory_bytes == 48u16);
+
+    // Hosted I/O succeeds on Linux/macOS and fails closed on Windows ARM64.
+    assert_true(|a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_HOSTED_EXIT_PROCESS_I32, lin, 0u32, false, 0u16).err == |ce|::EFF_ERR_NONE);
+    assert_true(|a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_HOSTED_WRITE_BYTE_I32, mac, 0u32, false, 0u16).err == |ce|::EFF_ERR_NONE);
+    assert_true(|a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_HOSTED_EXIT_PROCESS_I32, win, 0u32, false, 0u16).err == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH);
+    assert_true(|a64_ep|::aarch64_machine_effect_declaration(|ce|::MSEM_HOSTED_WRITE_BYTE_I32, win, 0u32, false, 0u16).err == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH);
+
+    // 4. Full catalog build & validate_aarch64_machine_effect_catalog (positive + fail-closed twins).
+    mutable decls: [|ce|::MachineEffectDecl; 170];
+    let cat_mac: |ce|::Aarch64EffectCatalogBuildResult = |a64_ep|::aarch64_machine_effect_catalog(mac, |tp|::ARCH_AARCH64, @mutable decls[..]);
+    assert_true(cat_mac.err == |ce|::EFF_ERR_NONE && cat_mac.abi == |ck|::ABI_DARWIN && cat_mac.decl_len == 163u64);
+    let val_mac: |ce|::Aarch64EffectCatalogValidationResult = |a64_ep|::aarch64_validate_machine_effect_catalog(
+        mac,
+        |tp|::ARCH_AARCH64,
+        @decls[0u64..cat_mac.decl_len]
+    );
+    assert_true(val_mac.err == |ce|::EFF_ERR_NONE);
+
+    // Cross-target DotProd mismatch: macOS catalog fails closed when validated against Linux target.
+    let val_cross: |ce|::Aarch64EffectCatalogValidationResult = |a64_ep|::aarch64_validate_machine_effect_catalog(
+        lin,
+        |tp|::ARCH_AARCH64,
+        @decls[0u64..cat_mac.decl_len]
+    );
+    assert_true(val_cross.err == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH);
+
+    let cat_lin: |ce|::Aarch64EffectCatalogBuildResult = |a64_ep|::aarch64_machine_effect_catalog(lin, |tp|::ARCH_AARCH64, @mutable decls[..]);
+    assert_true(cat_lin.err == |ce|::EFF_ERR_NONE && cat_lin.abi == |ck|::ABI_AAPCS64 && cat_lin.decl_len == 163u64);
+    assert_true(|a64_ep|::aarch64_validate_machine_effect_catalog(lin, |tp|::ARCH_AARCH64, @decls[0u64..cat_lin.decl_len]).err == |ce|::EFF_ERR_NONE);
+
+    let cat_win: |ce|::Aarch64EffectCatalogBuildResult = |a64_ep|::aarch64_machine_effect_catalog(win, |tp|::ARCH_AARCH64, @mutable decls[..]);
+    assert_true(cat_win.err == |ce|::EFF_ERR_NONE && cat_win.abi == |ck|::ABI_DARWIN && cat_win.decl_len == 161u64);
+    assert_true(|a64_ep|::aarch64_validate_machine_effect_catalog(win, |tp|::ARCH_AARCH64, @decls[0u64..cat_win.decl_len]).err == |ce|::EFF_ERR_NONE);
+
+    // Builder fail-closed twins: x86_64 target and too-small buffer.
+    assert_true(|a64_ep|::aarch64_machine_effect_catalog(x86, |tp|::ARCH_AARCH64, @mutable decls[..]).err == |ce|::EFF_ERR_ARCH_MISMATCH);
+    mutable tiny_decls: [|ce|::MachineEffectDecl; 8];
+    assert_true(|a64_ep|::aarch64_machine_effect_catalog(mac, |tp|::ARCH_AARCH64, @mutable tiny_decls[..]).err == |ce|::EFF_ERR_BUFFER_TOO_SMALL);
+
+    // Validator fail-closed twins on a small valid slice.
+    mutable sample: [|ce|::MachineEffectDecl; 3];
+    sample[0u64] = d_vcopy;
+    sample[1u64] = d_scopy;
+    sample[2u64] = d_probe;
+    assert_true(|a64_ep|::aarch64_validate_machine_effect_catalog(mac, |tp|::ARCH_AARCH64, @sample[..]).err == |ce|::EFF_ERR_NONE);
+
+    // Empty catalog and wrong architecture.
+    assert_true(|a64_ep|::aarch64_validate_machine_effect_catalog(mac, |tp|::ARCH_AARCH64, @sample[0u64..0u64]).err == |ce|::EFF_ERR_EMPTY_CATALOG);
+    assert_true(|a64_ep|::aarch64_validate_machine_effect_catalog(x86, |tp|::ARCH_AARCH64, @sample[..]).err == |ce|::EFF_ERR_ARCH_MISMATCH);
+    assert_true(|a64_ep|::aarch64_validate_machine_effect_catalog(mac, |tp|::ARCH_X86_64, @sample[..]).err == |ce|::EFF_ERR_ARCH_MISMATCH);
+
+    // Duplicate semantic kind fails closed.
+    sample[1u64] = d_vcopy;
+    let err_dup: |ce|::Aarch64EffectCatalogValidationResult = |a64_ep|::aarch64_validate_machine_effect_catalog(mac, |tp|::ARCH_AARCH64, @sample[..]);
+    assert_true(err_dup.err == |ce|::EFF_ERR_UNSORTED_OR_DUPLICATE && err_dup.bad_index == 1u64);
+
+    // Unsorted semantic kinds fail closed.
+    sample[0u64] = d_scopy;
+    sample[1u64] = d_vcopy;
+    let err_unsorted: |ce|::Aarch64EffectCatalogValidationResult = |a64_ep|::aarch64_validate_machine_effect_catalog(mac, |tp|::ARCH_AARCH64, @sample[..]);
+    assert_true(err_unsorted.err == |ce|::EFF_ERR_UNSORTED_OR_DUPLICATE && err_unsorted.bad_index == 1u64);
+    sample[0u64] = d_vcopy;
+    sample[1u64] = d_scopy;
+
+    // Invalid size bounds (unaligned 5B) fail closed.
+    sample[0u64] = |ce|::MachineEffectDecl {
+        err: |ce|::EFF_ERR_NONE,
+        semantic: d_vcopy.semantic,
+        constraint_variant: d_vcopy.constraint_variant,
+        memory: d_vcopy.memory,
+        trap: d_vcopy.trap,
+        barrier: d_vcopy.barrier,
+        call_effect: d_vcopy.call_effect,
+        alternative_variant: d_vcopy.alternative_variant,
+        size: |fe|::SizeKnowledge {
+            kind: |fe|::SIZE_EXACT,
+            minimum_bytes: 5u16,
+            has_maximum: true,
+            maximum_bytes: 5u16
+        },
+        effects: d_vcopy.effects
+    };
+    assert_true(|a64_ep|::aarch64_validate_machine_effect_catalog(mac, |tp|::ARCH_AARCH64, @sample[..]).err == |ce|::EFF_ERR_INVALID_SIZE_BOUNDS);
+
+    // Tampered canonical byte count (160B instead of 176B) fails closed.
+    sample[0u64] = |ce|::MachineEffectDecl {
+        err: |ce|::EFF_ERR_NONE,
+        semantic: d_vcopy.semantic,
+        constraint_variant: d_vcopy.constraint_variant,
+        memory: d_vcopy.memory,
+        trap: d_vcopy.trap,
+        barrier: d_vcopy.barrier,
+        call_effect: d_vcopy.call_effect,
+        alternative_variant: d_vcopy.alternative_variant,
+        size: |fe|::SizeKnowledge {
+            kind: |fe|::SIZE_EXACT,
+            minimum_bytes: 160u16,
+            has_maximum: true,
+            maximum_bytes: 160u16
+        },
+        effects: d_vcopy.effects
+    };
+    assert_true(|a64_ep|::aarch64_validate_machine_effect_catalog(mac, |tp|::ARCH_AARCH64, @sample[..]).err == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH);
+
+    // Memory/trap inconsistency (MEM_NONE outer with MEM_COPY_BYTES inner) fails closed.
+    sample[0u64] = |ce|::MachineEffectDecl {
+        err: |ce|::EFF_ERR_NONE,
+        semantic: d_vcopy.semantic,
+        constraint_variant: d_vcopy.constraint_variant,
+        memory: |fe|::MEM_NONE,
+        trap: d_vcopy.trap,
+        barrier: d_vcopy.barrier,
+        call_effect: d_vcopy.call_effect,
+        alternative_variant: d_vcopy.alternative_variant,
+        size: d_vcopy.size,
+        effects: d_vcopy.effects
+    };
+    assert_true(|a64_ep|::aarch64_validate_machine_effect_catalog(mac, |tp|::ARCH_AARCH64, @sample[..]).err == |ce|::EFF_ERR_EFFECT_INCONSISTENCY);
+
+    // 5. Smoke-check PR 1 & PR 2 facade exports from `target_aarch64.omg`.
+    assert_true(|a64_ep|::aarch64_hosted_write_byte_i32_byte_count(lin, 4095u32).value == 36u64);
+    assert_true(!|a64_ep|::aarch64_hosted_write_byte_i32_byte_count(win, 0u32).some);
+    mutable req_buf: [|cc|::RegisterConstraintKey; 396];
+    let req_out: |ck|::RequiredKeysResult = |a64_ep|::aarch64_required_register_constraints(@mutable req_buf[..]);
+    assert_true(req_out.ok && req_out.count == 396u64);
+    mutable sel_buf: [|cc|::RegisterConstraintKey; 1280];
+    let sel_out: |ck|::SelectedConstraintKeysResult = |a64_ep|::aarch64_selected_constraint_keys(mac, @mutable sel_buf[..]);
+    assert_true(sel_out.ok && sel_out.total_len == 1264u64);
+    mutable id_z: [u8; 32];
+    let empty_bytes: [u8; 0] = [];
+    let empty_views: [u16; 0] = [];
+    let empty_acc: [u8; 0] = [];
+    assert_true(!|a64_ep|::aarch64_selected_system_call_effects(
+        lin,
+        @id_z,
+        @id_z,
+        true,
+        0u32,
+        0u32,
+        @bufs.call_rows[0u64..0u64],
+        @bufs.call_ops[0u64..0u64],
+        @empty_views[..],
+        @empty_acc[..],
+        64i64,
+        @empty_bytes[..]
+    ).some);
+    let no_tbl: |fe|::OptTableAddress = |fe|::OptTableAddress { some: false, register: 0u8, byte_offset: 0u32 };
+    assert_true(!|a64_ep|::aarch64_selected_table_call_effects(
+        mac,
+        no_tbl,
+        0u32,
+        bufs.call_rows[0u64],
+        @bufs.call_ops[0u64..0u64],
+        @empty_views[..],
+        @empty_acc[..],
+        @empty_bytes[..]
+    ).some);
+    assert_true(!|a64_ep|::aarch64_register_encoding(|pm|::REG_BANK_X, @id_z, @id_z, @bufs.views[0u64..0u64], 0u16).some);
+    assert_true(!|a64_ep|::aarch64_machine_register(@id_z, @id_z, @bufs.views[0u64..0u64], 0u16).some);
+    assert_true(|a64_ep|::aarch64_validate_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        id_z,
+        id_z,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_AARCH64,
+        101u64,
+        @bufs.views[..],
+        @bufs.classes[..],
+        @bufs.view_pool[..],
+        @req_buf[..],
+        @bufs.call_rows[0u64..0u64],
+        @bufs.call_ops[0u64..0u64],
+        @bufs.call_units[0u64..0u64]
+    ).error == |ce|::CAT_ERR_ARCH_MISMATCH);
+    assert_true(!|a64_ep|::aarch64_register_constraint_catalog_for(
+        x86,
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        @mutable req_buf[..]
+    ).ok);
 }
