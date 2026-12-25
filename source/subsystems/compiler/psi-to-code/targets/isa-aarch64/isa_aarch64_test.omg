@@ -538,32 +538,106 @@ public machine test_selected_form_encoding_branches_plan_memory_and_calls(
     );
     assert_true(fl_aligned.ok && fl_aligned.next_len == 16u64);
 
-    // Single-pass normalized foreign-call callback encoding + fixup offsets.
+    // Single-pass normalized foreign-call callback encoding + fixup offsets with real `RecordField` placement emission.
+    let placements: [|sf|::LayoutPlacementReport; 2] = [
+        |sf|::placement_at(16u64),
+        |sf|::placement_bits(8u64, 32u64, 4u64, 0u64, 16u64)
+    ];
     let dests: [|sfe|::CallbackDest; 2] = [
         |sfe|::CallbackDest {
             is_record_field: false,
-            reg_idx: 2u8,
-            root_reg: 0u8,
-            extra_store_words: 0u8
+            register_index: 2u8,
+            root_register: 0u8,
+            placement_start: 0u64,
+            placement_count: 0u64
         },
         |sfe|::CallbackDest {
             is_record_field: true,
-            reg_idx: 0u8,
-            root_reg: 3u8,
-            extra_store_words: 2u8
+            register_index: 0u8,
+            root_register: 3u8,
+            placement_start: 0u64,
+            placement_count: 2u64
         }
     ];
-    let fc_res: |sfe|::ForeignCallResult = |sfe|::encode_normalized_foreign_call_bytes_and_fixups(
+    let fc_res: |sfe|::ForeignCallResult = |aarch64_entry|::aarch64_encode_normalized_foreign_call_bytes_and_fixups(
+        false,
         @dests[..],
+        @placements[..],
         @mutable bufs.buf_a[..],
         @mutable bufs.cb_fixups[..]
     );
-    // Callback 0: adrp+add (8B at off 0); Callback 1: adrp+add+2*str (16B at off 8); trailing bl #0 (4B at off 24) => 28B total.
-    assert_true(fc_res.ok && fc_res.next_len == 28u64 && fc_res.opcode_byte_offset == 24u16 && fc_res.callback_count == 2u64);
-    assert_true(bufs.cb_fixups[0u64].byte_offset == 0u16 && bufs.cb_fixups[0u64].byte_count == 8u16);
-    assert_true(bufs.cb_fixups[1u64].byte_offset == 8u16 && bufs.cb_fixups[1u64].byte_count == 16u16);
-    assert_true(word_at(@bufs.buf_a[0u64..28u64], 24u64) == |sfe|::BL_ZERO);
-    assert_true(!|sfe|::encode_normalized_foreign_call_bytes_and_fixups(@dests[..], @mutable bufs.buf_a[..], @mutable bufs.cb_fixups[0u64..1u64]).ok);
+    // Callback 0 (Register x2): adrp+add = 8B at off 0.
+    // Callback 1 (RecordField x3, 2 placements): adrp x16 + add x16 (8B) + whole 64b fragment (8B) + partial 32b fragment (16B) = 32B at off 8.
+    // Trailing bl #0 = 4B at off 40 => 44B total.
+    assert_true(fc_res.ok && fc_res.next_len == 44u64 && fc_res.opcode_byte_offset == 40u16 && fc_res.callback_count == 2u64);
+    assert_true(bufs.cb_fixups[0u64].byte_offset == 0u16 && bufs.cb_fixups[0u64].byte_count == 8u16 && bufs.cb_fixups[0u64].page_reloc_offset == 0u16
+        && bufs.cb_fixups[0u64].page_off_reloc_offset == 4u16);
+    assert_true(bufs.cb_fixups[1u64].byte_offset == 8u16 && bufs.cb_fixups[1u64].byte_count == 32u16 && bufs.cb_fixups[1u64].page_reloc_offset == 8u16
+        && bufs.cb_fixups[1u64].page_off_reloc_offset == 12u16);
+    // Verify exact emitted words for RecordField callback group:
+    // off 8: adrp x16, #0; off 12: add x16, x16, #0
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 8u64) == (0x90000000u32 | 16u32));
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 12u64) == |sfe|::word_rri12(|io|::ADD_IMMEDIATE, 16u8, 16u8, 0u16));
+    // off 16..24: whole 64b placement at offset 16 (UBFX x15, x16, #0, #64; STR x15, [x3, #16])
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 16u64) == (0xd3400000u32 | (63u32 << 10u32) | (16u32 << 5u32) | 15u32));
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 20u64) == (0xf9000000u32 | (2u32 << 10u32) | (3u32 << 5u32) | 15u32));
+    // off 24..40: partial 32b placement at offset 8 (LDR w17, [x3, #8]; UBFX x15, x16, #0, #16; BFI x17, x15, #4, #16; STR w17, [x3, #8])
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 24u64) == (0xb9400000u32 | (2u32 << 10u32) | (3u32 << 5u32) | 17u32));
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 28u64) == (0xd3400000u32 | (15u32 << 10u32) | (16u32 << 5u32) | 15u32));
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 32u64) == (0xb3400000u32 | (60u32 << 16u32) | (15u32 << 10u32) | (15u32 << 5u32) | 17u32));
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 36u64) == (0xb9000000u32 | (2u32 << 10u32) | (3u32 << 5u32) | 17u32));
+    assert_true(word_at(@bufs.buf_a[0u64..44u64], 40u64) == |sfe|::BL_ZERO);
+
+    // Fail-closed: fixed_activation && !destinations.is_empty() rejected, while fixed_activation && destinations.is_empty() succeeds (4B bl #0).
+    assert_true(!|aarch64_entry|::aarch64_encode_normalized_foreign_call_bytes_and_fixups(
+        true,
+        @dests[..],
+        @placements[..],
+        @mutable bufs.buf_a[..],
+        @mutable bufs.cb_fixups[..]
+    ).ok);
+    let fc_fixed_empty: |sfe|::ForeignCallResult = |aarch64_entry|::aarch64_encode_normalized_foreign_call_bytes_and_fixups(
+        true,
+        @dests[0u64..0u64],
+        @placements[..],
+        @mutable bufs.buf_a[..],
+        @mutable bufs.cb_fixups[..]
+    );
+    assert_true(fc_fixed_empty.ok && fc_fixed_empty.next_len == 4u64 && fc_fixed_empty.opcode_byte_offset == 0u16 && fc_fixed_empty.callback_count == 0u64);
+    assert_true(word_at(@bufs.buf_a[0u64..4u64], 0u64) == |sfe|::BL_ZERO);
+
+    // Fail-closed: fixups buffer too small, empty RecordField placement slice, out-of-bounds placement slice, scratch-register root collision (x15/x16/x17).
+    assert_true(!|aarch64_entry|::aarch64_encode_normalized_foreign_call_bytes_and_fixups(
+        false,
+        @dests[..],
+        @placements[..],
+        @mutable bufs.buf_a[..],
+        @mutable bufs.cb_fixups[0u64..1u64]
+    ).ok);
+    let empty_rf: [|sfe|::CallbackDest; 1] = [|sfe|::CallbackDest { is_record_field: true, register_index: 0u8, root_register: 3u8, placement_start: 0u64, placement_count: 0u64 }];
+    assert_true(!|aarch64_entry|::aarch64_encode_normalized_foreign_call_bytes_and_fixups(
+        false,
+        @empty_rf[..],
+        @placements[..],
+        @mutable bufs.buf_a[..],
+        @mutable bufs.cb_fixups[..]
+    ).ok);
+    let oob_rf: [|sfe|::CallbackDest; 1] = [|sfe|::CallbackDest { is_record_field: true, register_index: 0u8, root_register: 3u8, placement_start: 1u64, placement_count: 2u64 }];
+    assert_true(!|aarch64_entry|::aarch64_encode_normalized_foreign_call_bytes_and_fixups(
+        false,
+        @oob_rf[..],
+        @placements[..],
+        @mutable bufs.buf_a[..],
+        @mutable bufs.cb_fixups[..]
+    ).ok);
+    let scratch_rf: [|sfe|::CallbackDest; 1] = [|sfe|::CallbackDest { is_record_field: true, register_index: 0u8, root_register: 15u8, placement_start: 0u64, placement_count: 1u64 }];
+    assert_true(!|aarch64_entry|::aarch64_encode_normalized_foreign_call_bytes_and_fixups(
+        false,
+        @scratch_rf[..],
+        @placements[..],
+        @mutable bufs.buf_a[..],
+        @mutable bufs.cb_fixups[..]
+    ).ok);
 }
 
 public machine test_scalar_and_materialization_forms(
@@ -3311,4 +3385,59 @@ public machine test_bulk_byte_loops_and_fixed_length_specialization(
         @const_values[..],
         @mutable bufs.buf_b[..]
     ).matched);
+}
+
+public machine test_packed_neon_facade_exports(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap {
+    // Verify all Batch 3 & Batch 4 packed NEON facade exports through `isa_aarch64.omg`.
+    let diff: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_packed_difference_reg(
+        |pnro|::NeonDifferenceKind::AbsDiffU8x16,
+        1u8,
+        2u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(diff.ok && diff.next_len == 4u64);
+
+    let usdot: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_packed_usdot_add_reg(0u8, 1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(usdot.ok && usdot.next_len == 40u64);
+
+    let udot: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_packed_udot_u8x16_reg(1u8, 2u8, 0u8, @mutable bufs.buf_a[..]);
+    assert_true(udot.ok && udot.next_len == 8u64);
+
+    let widen_dup: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_packed_widen_dup_u8x4_reg(1u8, 0u8, @mutable bufs.buf_a[..]);
+    assert_true(widen_dup.ok && widen_dup.next_len == 8u64);
+
+    let idx64: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_packed_vector_indexed_mem_64(true, 8u8, 0u32, 0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(idx64.ok && idx64.next_len == 4u64);
+
+    let stnp: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_packed_128_pair_streaming(0u8, 1u8, 2u8, 32u32, @mutable bufs.buf_a[..]);
+    assert_true(stnp.ok && stnp.next_len == 4u64);
+
+    let align_reg: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_packed_align_right_bytes_reg(4u8, 1u8, 2u8, 0u8, @mutable bufs.buf_a[..]);
+    assert_true(align_reg.ok && align_reg.next_len == 4u64);
+
+    let bin_reg: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_packed_binary_neon_reg(
+        |pnro|::NEON_BIN_ADD_U8X16,
+        1u8,
+        2u8,
+        0u8,
+        @mutable bufs.buf_a[..]
+    );
+    assert_true(bin_reg.ok && bin_reg.next_len == 4u64);
+
+    let mul_hi_i16: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_packed_mul_high_i16x8_mem(0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(mul_hi_i16.ok && mul_hi_i16.next_len == 24u64);
+
+    let mul_hi_u16: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_packed_mul_high_u16x8_mem(0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(mul_hi_u16.ok && mul_hi_u16.next_len == 24u64);
+
+    let mul_add_w: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_packed_mul_add_words_to_i32x4_mem(0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(mul_add_w.ok && mul_add_w.next_len == 24u64);
+
+    let mul_add_b: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_packed_mul_add_bytes_u8_i8_sat_to_i16x8_mem(0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
+    assert_true(mul_add_b.ok && mul_add_b.next_len == 48u64);
 }

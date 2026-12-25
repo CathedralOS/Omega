@@ -7,6 +7,8 @@
 // `calls/normalized_foreign_call/normalized_foreign_call.rs`.
 
 use {wire}/codec_bytes.omg as cb;
+use {psi_layouts_geometry}/scalar_fragments.omg as sf;
+use encoding/callback_field_encoding.omg as cfe;
 use encoding/immediate_offset.omg as io;
 
 public const BRK_0: u32 = 3558866944u32; // 0xd420_0000
@@ -56,9 +58,10 @@ public data PlanStep [copy] {
 
 public data CallbackDest [copy] {
     is_record_field: bool8;
-    reg_idx: u8;
-    root_reg: u8;
-    extra_store_words: u8;
+    register_index: u8;
+    root_register: u8;
+    placement_start: u64;
+    placement_count: u64;
 }
 
 public data CallbackMatFixup [copy] {
@@ -627,110 +630,117 @@ public machine encode_frame_ldst_bytes(
 
 // Single-pass normalized foreign-call callback encoding + fixup derivation
 // mirroring `calls/normalized_foreign_call/normalized_foreign_call.rs`.
-machine push_extra_stores_word_loop(
-    out: @mutable [u8],
+machine append_callback_field_placements_loop(
+    output: @mutable [u8],
     position: u64,
-    store_w: u32,
-    remaining: u8
+    root_register: u8,
+    placements: @[|sf|::LayoutPlacementReport],
+    index: u64,
+    end_index: u64
 ) -> |io|::AppendBytesResult
-    requires position <= out.length
-    ensures result.next_len <= out.length
-    terminates by remaining {
-    transition remaining > 0u8 {
+    requires position <= output.length && index <= end_index && end_index <= placements.length
+    ensures result.next_len <= output.length
+    terminates by end_index - index {
+    transition index < end_index {
         true -> {
-            let range_value: |io|::AppendBytesResult = push_word_le(out, position, store_w);
-            match range_value.ok {
-                true -> push_extra_stores_word_loop(out, range_value.next_len, store_w, remaining - 1u8),
-                false -> range_value
+            // `x16` holds the materialized callback address, `x15` holds the
+            // extracted bit fragment, and `x17` holds the read-modify-write
+            // container word (caller-clobbered scratch outside `x0..=x7`).
+            let step: |io|::AppendBytesResult = |cfe|::append_aarch64_callback_field_fragment(
+                output,
+                position,
+                16u8,
+                root_register,
+                15u8,
+                17u8,
+                placements[index]
+            );
+            transition step.ok {
+                true -> append_callback_field_placements_loop(output, step.next_len, root_register, placements, index + 1u64, end_index),
+                false -> step
             }
         },
         false -> |io|::AppendBytesResult { ok: true, next_len: position }
     }
 }
 
-machine push_extra_stores_loop(
-    out: @mutable [u8],
+machine append_callback_group_bytes(
+    output: @mutable [u8],
     position: u64,
-    root_reg: u8,
-    remaining: u8
+    destination: CallbackDest,
+    placements: @[|sf|::LayoutPlacementReport]
 ) -> |io|::AppendBytesResult
-    requires position <= out.length && root_reg < 32u8
-    ensures result.next_len <= out.length {
-    match remaining == 0u8 {
-        true -> |io|::AppendBytesResult { ok: true, next_len: position },
-        false -> {
-            let store_w: u32 = word_ldst_imm(4177526784u32, 16u8, root_reg, 0u32); // str x16, [xroot]
-            push_extra_stores_word_loop(out, position, store_w, remaining)
+    requires position <= output.length
+    ensures result.next_len <= output.length {
+    let materialization_register: u8 = match destination.is_record_field {
+        true -> 16u8,
+        false -> destination.register_index
+    };
+    transition materialization_register <= 30u8 {
+        false -> |io|::AppendBytesResult { ok: false, next_len: position },
+        true -> {
+            let adrp_word: u32 = 2415919104u32 | (materialization_register as u32); // 0x9000_0000
+            let add_word: u32 = word_rri12(|io|::ADD_IMMEDIATE, materialization_register, materialization_register, 0u16);
+            let after_adrp: |io|::AppendBytesResult = push_word_le(output, position, adrp_word);
+            transition after_adrp.ok {
+                false -> after_adrp,
+                true -> {
+                    let after_add: |io|::AppendBytesResult = push_word_le(output, after_adrp.next_len, add_word);
+                    transition after_add.ok {
+                        false -> after_add,
+                        true ->
+                            match destination.is_record_field {
+                                false -> after_add,
+                                true -> {
+                                    let valid_range: bool8 = destination.root_register <= 30u8 && destination.placement_count > 0u64 && destination.placement_start <= placements.length
+                                        && destination.placement_count <= placements.length - destination.placement_start;
+                                    transition valid_range {
+                                        true ->
+                                            append_callback_field_placements_loop(
+                                                output,
+                                                after_add.next_len,
+                                                destination.root_register,
+                                                placements,
+                                                destination.placement_start,
+                                                destination.placement_start + destination.placement_count
+                                            ),
+                                        false -> |io|::AppendBytesResult { ok: false, next_len: position }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
         }
     }
 }
 
 machine encode_callbacks_loop(
-    dests: @[CallbackDest],
+    destinations: @[CallbackDest],
+    placements: @[|sf|::LayoutPlacementReport],
     index: u64,
     position: u64,
-    out: @mutable [u8],
+    output: @mutable [u8],
     fixups: @mutable [CallbackMatFixup]
 ) -> ForeignCallResult
-    requires index <= dests.length && dests.length <= fixups.length && position <= out.length && position <= 65000u64
-    ensures result.next_len <= out.length
-    terminates by dests.length - index {
-    transition index < dests.length {
+    requires index <= destinations.length && destinations.length <= fixups.length && position <= output.length && position <= 65535u64
+    ensures result.next_len <= output.length
+    terminates by destinations.length - index {
+    transition index < destinations.length {
         true -> {
-            let depth: CallbackDest = dests[index];
-            let entry_index: u8 = match depth.is_record_field {
-                true -> 16u8,
-                false -> depth.reg_idx
-            };
-            match entry_index <= 30u8 && (!depth.is_record_field || (depth.root_reg <= 30u8 && depth.extra_store_words > 0u8 && depth.extra_store_words <= 8u8)) {
+            let after_group: |io|::AppendBytesResult = append_callback_group_bytes(output, position, destinations[index], placements);
+            let valid_fixup: bool8 = after_group.ok && position <= 65531u64 && after_group.next_len >= position && after_group.next_len <= 65535u64;
+            transition valid_fixup {
                 true -> {
-                    let adrp: u32 = 2415919104u32 | (entry_index as u32); // 0x9000_0000
-                    let add0: u32 = word_rri12(|io|::ADD_IMMEDIATE, entry_index, entry_index, 0u16);
-                    let second_value: |io|::AppendBytesResult = push_word_le(out, position, adrp);
-                    match second_value.ok {
-                        true -> {
-                            let r2: |io|::AppendBytesResult = push_word_le(out, second_value.next_len, add0);
-                            match r2.ok {
-                                true -> {
-                                    let r3: |io|::AppendBytesResult = match depth.is_record_field {
-                                        true -> push_extra_stores_loop(out, r2.next_len, depth.root_reg, depth.extra_store_words),
-                                        false -> r2
-                                    };
-                                    match r3.ok && r3.next_len >= position && r3.next_len <= 65000u64 {
-                                        true -> {
-                                            let off16: u16 = position as u16;
-                                            let cnt16: u16 = (r3.next_len - position) as u16;
-                                            fixups[index] = CallbackMatFixup {
-                                                byte_offset: off16,
-                                                byte_count: cnt16,
-                                                page_reloc_offset: off16,
-                                                page_off_reloc_offset: off16 + 4u16
-                                            };
-                                            encode_callbacks_loop(dests, index + 1u64, r3.next_len, out, fixups)
-                                        },
-                                        false -> ForeignCallResult {
-                                                ok: false,
-                                                next_len: position,
-                                                opcode_byte_offset: 0u16,
-                                                callback_count: index
-                                            }
-                                    }
-                                },
-                                false -> ForeignCallResult {
-                                        ok: false,
-                                        next_len: position,
-                                        opcode_byte_offset: 0u16,
-                                        callback_count: index
-                                    }
-                            }
-                        },
-                        false -> ForeignCallResult {
-                                ok: false,
-                                next_len: position,
-                                opcode_byte_offset: 0u16,
-                                callback_count: index
-                            }
-                    }
+                    let offset_u16: u16 = position as u16;
+                    let count_u16: u16 = (after_group.next_len - position) as u16;
+                    fixups[index] = CallbackMatFixup {
+                        byte_offset: offset_u16,
+                        byte_count: count_u16,
+                        page_reloc_offset: offset_u16,
+                        page_off_reloc_offset: offset_u16 + 4u16
+                    };
+                    encode_callbacks_loop(destinations, placements, index + 1u64, after_group.next_len, output, fixups)
                 },
                 false -> ForeignCallResult {
                         ok: false,
@@ -741,25 +751,29 @@ machine encode_callbacks_loop(
             }
         },
         false -> {
-            let r_bl: |io|::AppendBytesResult = push_word_le(out, position, BL_ZERO);
+            let after_bl: |io|::AppendBytesResult = push_word_le(output, position, BL_ZERO);
             ForeignCallResult {
-                ok: r_bl.ok,
-                next_len: r_bl.next_len,
+                ok: after_bl.ok,
+                next_len: after_bl.next_len,
                 opcode_byte_offset: position as u16,
-                callback_count: dests.length
+                callback_count: destinations.length
             }
         }
     }
 }
 
 public machine encode_normalized_foreign_call_bytes_and_fixups(
-    dests: @[CallbackDest],
-    out: @mutable [u8],
+    fixed_activation: bool8,
+    destinations: @[CallbackDest],
+    placements: @[|sf|::LayoutPlacementReport],
+    output: @mutable [u8],
     fixups: @mutable [CallbackMatFixup]
 ) -> ForeignCallResult
-    ensures result.next_len <= out.length {
-    match dests.length <= fixups.length {
-        true -> encode_callbacks_loop(dests, 0u64, 0u64, out, fixups),
+    ensures result.next_len <= output.length {
+    // Fixed-activation calls cannot carry private callback materializations.
+    let valid_request: bool8 = (!fixed_activation || destinations.length == 0u64) && destinations.length <= fixups.length;
+    transition valid_request {
+        true -> encode_callbacks_loop(destinations, placements, 0u64, 0u64, output, fixups),
         false -> ForeignCallResult {
                 ok: false,
                 next_len: 0u64,
