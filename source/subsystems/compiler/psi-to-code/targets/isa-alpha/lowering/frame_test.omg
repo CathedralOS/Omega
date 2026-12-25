@@ -12220,3 +12220,330 @@ public machine test_element_view_ops_on_alpha_vm()
     require_true(!|element_views|::emit_element_view_read(@mutable bad_t, @mutable bad_code[..], 22u8, 18u8, 8u64, 3u8, false, 20u8, true));
     require_true(!|element_views|::emit_element_view_write(@mutable bad_t, @mutable bad_code[..], 22u8, 18u8, 8u64, 3u8, 19u8, true));
 }
+
+public machine test_core_resident_ops_on_alpha_vm()
+    satisfies AlphaFrameTests::run
+    crashes? Trap {
+    // Verify CoreResidentStore (Scalar 1/2/4/8, Structural with pointer chain,
+    // ZeroBytes, CopyBytes), CoreResidentLoad, CoreResidentProject
+    // (ScalarAddress, Slice, PinnedField, PlaceAddress), and fail-closed checks
+    // on the in-process Alpha VM.
+    mutable target: |tape|::Tape;
+    mutable code: [u8; 8192];
+    let stdin: [u8; 1] = [0u8];
+    let no_ptrs: [u64; 0] = [];
+    let one_ptr_offset_8: [u64; 1] = [8u64];
+    target.writing = true;
+
+    let res_buf: u64 = |tape|::FRAME_STACK_ORIGIN +% 64u64;
+    let src_buf: u64 = |tape|::FRAME_STACK_ORIGIN +% 128u64;
+    let ptr_holder: u64 = |tape|::FRAME_STACK_ORIGIN +% 192u64;
+    let dst_slot: u64 = |tape|::FRAME_STACK_ORIGIN +% 256u64;
+    let zero_buf: u64 = |tape|::FRAME_STACK_ORIGIN +% 320u64;
+    let copy_dst: u64 = |tape|::FRAME_STACK_ORIGIN +% 384u64;
+
+    // 1. CoreResidentStore::Scalar (1, 2, 4, 8 bytes) at res_buf..res_buf+16.
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, res_buf);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, 171u64); // 0xAB
+    require_true(|references|::emit_core_resident_store(
+        @mutable target,
+        @mutable code[..],
+        16u8,
+        |references|::ALPHA_CORE_RESIDENT_VALUE_SCALAR,
+        17u8,
+        0u8,
+        @no_ptrs[..],
+        0u64,
+        1u64
+    ));
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, res_buf +% 2u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, 48879u64); // 0xBEEF
+    require_true(|references|::emit_core_resident_store(
+        @mutable target,
+        @mutable code[..],
+        16u8,
+        |references|::ALPHA_CORE_RESIDENT_VALUE_SCALAR,
+        17u8,
+        0u8,
+        @no_ptrs[..],
+        0u64,
+        2u64
+    ));
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, res_buf +% 4u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, 305419896u64); // 0x1234_5678
+    require_true(|references|::emit_core_resident_store(
+        @mutable target,
+        @mutable code[..],
+        16u8,
+        |references|::ALPHA_CORE_RESIDENT_VALUE_SCALAR,
+        17u8,
+        0u8,
+        @no_ptrs[..],
+        0u64,
+        4u64
+    ));
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, res_buf +% 8u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, 81985529216486895u64); // 0x0123_4567_89ab_cdef
+    require_true(|references|::emit_core_resident_store(
+        @mutable target,
+        @mutable code[..],
+        16u8,
+        |references|::ALPHA_CORE_RESIDENT_VALUE_SCALAR,
+        17u8,
+        0u8,
+        @no_ptrs[..],
+        0u64,
+        8u64
+    ));
+    // Verify packed first word (0x1234_5678_BEEF_00AB = 1311768468066402475) and second word.
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, res_buf);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOAD, 20u8, 16u8);
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 20u8, 1311768468071055531u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, res_buf +% 8u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOAD, 20u8, 16u8);
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 20u8, 81985529216486895u64);
+
+    // 2. CoreResidentStore::Structural through pointer chain [8] + byte_offset 4, size 12 bytes.
+    // ptr_holder + 8 holds pointer to src_buf; src_buf + 4..16 holds 0x11223344_55667788 and 0x99AABBCC.
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, ptr_holder +% 8u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, src_buf);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::STORE, 16u8, 17u8);
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, src_buf +% 4u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, 1234605616436508552u64); // 0x1122_3344_5566_7788
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::STORE, 16u8, 17u8);
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, src_buf +% 12u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, 2578103244u64); // 0x99AA_BBCC
+    require_true(|memory|::store_le_from_reg(@mutable target, @mutable code[..], 16u8, 17u8, 4u8));
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, res_buf +% 16u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 19u8, ptr_holder);
+    require_true(|references|::emit_core_resident_store(
+        @mutable target,
+        @mutable code[..],
+        18u8,
+        |references|::ALPHA_CORE_RESIDENT_VALUE_STRUCTURAL,
+        19u8,
+        0u8,
+        @one_ptr_offset_8[..],
+        4u64,
+        12u64
+    ));
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOAD, 20u8, 18u8);
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 20u8, 1234605616436508552u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, res_buf +% 24u64);
+    require_true(|memory|::load_le_into_r11(@mutable target, @mutable code[..], 16u8, 4u8, false));
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 11u8, 2578103244u64);
+
+    // 3. CoreResidentStore::ZeroBytes: fill 24 bytes at zero_buf with 0xFF, zero middle 19 bytes (2 words + 3 tail),
+    // verify sentinel bytes at offset 0 (0xFF) and offset 20 (0xFF) survive while bytes 1..19 are 0.
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, zero_buf);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, 18446744073709551615u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::STORE, 16u8, 17u8);
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, zero_buf +% 8u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::STORE, 16u8, 17u8);
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, zero_buf +% 16u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::STORE, 16u8, 17u8);
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, zero_buf +% 1u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 19u8, 19u64);
+    require_true(|references|::emit_core_resident_store(
+        @mutable target,
+        @mutable code[..],
+        18u8,
+        |references|::ALPHA_CORE_RESIDENT_VALUE_ZERO_BYTES,
+        0u8,
+        19u8,
+        @no_ptrs[..],
+        0u64,
+        0u64
+    ));
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, zero_buf);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 20u8, 16u8);
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 20u8, 255u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, zero_buf +% 1u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOAD, 20u8, 16u8);
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 20u8, 0u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, zero_buf +% 19u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 20u8, 16u8);
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 20u8, 0u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, zero_buf +% 20u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 20u8, 16u8);
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 20u8, 255u64);
+
+    // 4. CoreResidentStore::CopyBytes: copy 19 bytes from res_buf to copy_dst (2 words + 3 tail).
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, copy_dst);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, res_buf);
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, 19u64);
+    require_true(|references|::emit_core_resident_store(
+        @mutable target,
+        @mutable code[..],
+        16u8,
+        |references|::ALPHA_CORE_RESIDENT_VALUE_COPY_BYTES,
+        17u8,
+        18u8,
+        @no_ptrs[..],
+        0u64,
+        0u64
+    ));
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOAD, 20u8, 16u8);
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 20u8, 1311768468071055531u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 19u8, copy_dst +% 8u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOAD, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 20u8, 81985529216486895u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 19u8, copy_dst +% 18u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOADB, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 20u8, 102u64); // byte 2 of 0x1122_3344_5566_7788 (0x66)
+
+    // 5. CoreResidentLoad: copy 12 bytes from res_buf + 16 into dst_slot + 8.
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, dst_slot);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, res_buf +% 16u64);
+    require_true(|references|::emit_core_resident_load(@mutable target, @mutable code[..], 16u8, 17u8, 8u64, 12u64));
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, dst_slot +% 8u64);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOAD, 20u8, 18u8);
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 20u8, 1234605616436508552u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, dst_slot +% 16u64);
+    require_true(|memory|::load_le_into_r11(@mutable target, @mutable code[..], 18u8, 4u8, false));
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 11u8, 2578103244u64);
+
+    // 6. CoreResidentProject: ScalarAddress with signed i16 codec, verified via emit_load_encoded_scalar.
+    // res_buf + 2 holds 0xBEEF == -16657i16 (18446744073709534959u64).
+    |tape|::immediate(@mutable target, @mutable code[..], 16u8, dst_slot);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, res_buf +% 2u64);
+    require_true(|references|::emit_core_resident_project(
+        @mutable target,
+        @mutable code[..],
+        16u8,
+        |references|::ALPHA_CORE_RESIDENT_ADDR_SCALAR,
+        17u8,
+        0u8,
+        @no_ptrs[..],
+        0u64,
+        0u64,
+        true,
+        2u8,
+        true
+    ));
+    require_true(|memory|::emit_load_encoded_scalar(@mutable target, @mutable code[..], 16u8, 20u8));
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 20u8, 18446744073709534959u64);
+
+    // 7. CoreResidentProject: Slice -> { base = res_buf, count = 7 }, verified via emit_element_view_length.
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, res_buf);
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, 7u64);
+    require_true(|references|::emit_core_resident_project(
+        @mutable target,
+        @mutable code[..],
+        16u8,
+        |references|::ALPHA_CORE_RESIDENT_ADDR_SLICE,
+        17u8,
+        18u8,
+        @no_ptrs[..],
+        0u64,
+        0u64,
+        false,
+        0u8,
+        false
+    ));
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOAD, 20u8, 16u8);
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 20u8, res_buf);
+    require_true(|element_views|::emit_element_view_length(@mutable target, @mutable code[..], 16u8, 20u8));
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 20u8, 7u64);
+
+    // 8. CoreResidentProject: PinnedField (ptr_holder -> +8 -> src_buf; +16 holds res_buf; +field_offset 4 -> res_buf + 4, u32 codec).
+    |tape|::immediate(@mutable target, @mutable code[..], 18u8, src_buf +% 16u64);
+    |tape|::immediate(@mutable target, @mutable code[..], 19u8, res_buf);
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::STORE, 18u8, 19u8);
+    |tape|::immediate(@mutable target, @mutable code[..], 17u8, ptr_holder);
+    require_true(|references|::emit_core_resident_project(
+        @mutable target,
+        @mutable code[..],
+        16u8,
+        |references|::ALPHA_CORE_RESIDENT_ADDR_PINNED_FIELD,
+        17u8,
+        0u8,
+        @one_ptr_offset_8[..],
+        16u64,
+        4u64,
+        true,
+        4u8,
+        false
+    ));
+    require_true(|memory|::emit_load_encoded_scalar(@mutable target, @mutable code[..], 16u8, 20u8));
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 20u8, 305419896u64);
+
+    // 9. CoreResidentProject: PlaceAddress (ptr_holder -> +8 -> src_buf; +byte_offset 12 -> src_buf + 12).
+    require_true(|references|::emit_core_resident_project(
+        @mutable target,
+        @mutable code[..],
+        16u8,
+        |references|::ALPHA_CORE_RESIDENT_ADDR_PLACE,
+        17u8,
+        0u8,
+        @one_ptr_offset_8[..],
+        12u64,
+        0u64,
+        false,
+        0u8,
+        false
+    ));
+    |tape|::pair(@mutable target, @mutable code[..], |tape|::LOAD, 20u8, 16u8);
+    emit_assert_reg_eq(@mutable target, @mutable code[..], 20u8, src_buf +% 12u64);
+
+    |tape|::immediate(@mutable target, @mutable code[..], 0u8, 0u64);
+    |tape|::byte(@mutable target, @mutable code[..], |tape|::HALT);
+    |tape|::byte(@mutable target, @mutable code[..], 0u8);
+    match target.length <= code.length {
+        true -> {
+            let ran: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], target.length, @stdin[..0]);
+            require_true(ran.halted && ran.exit_code == 0u64);
+        },
+        false -> require_true(false)
+    };
+
+    // 10. Fail-closed negative twins: bad kind, out-of-range reg, bad scalar width, Slice + scalar_codec conflict.
+    mutable bad_t: |tape|::Tape;
+    mutable bad_code: [u8; 16];
+    require_true(!|references|::emit_core_resident_store(@mutable bad_t, @mutable bad_code[..], 32u8, 0u8, 16u8, 0u8, @no_ptrs[..], 0u64, 8u64));
+    require_true(!|references|::emit_core_resident_store(@mutable bad_t, @mutable bad_code[..], 16u8, 0u8, 17u8, 0u8, @no_ptrs[..], 0u64, 3u64));
+    require_true(!|references|::emit_core_resident_store(@mutable bad_t, @mutable bad_code[..], 16u8, 9u8, 17u8, 0u8, @no_ptrs[..], 0u64, 8u64));
+    require_true(!|references|::emit_core_resident_load(@mutable bad_t, @mutable bad_code[..], 32u8, 16u8, 0u64, 8u64));
+    require_true(!|references|::emit_core_resident_project(
+        @mutable bad_t,
+        @mutable bad_code[..],
+        16u8,
+        |references|::ALPHA_CORE_RESIDENT_ADDR_SLICE,
+        17u8,
+        18u8,
+        @no_ptrs[..],
+        0u64,
+        0u64,
+        true,
+        4u8,
+        false
+    ));
+    require_true(!|references|::emit_core_resident_project(
+        @mutable bad_t,
+        @mutable bad_code[..],
+        16u8,
+        |references|::ALPHA_CORE_RESIDENT_ADDR_SCALAR,
+        17u8,
+        0u8,
+        @no_ptrs[..],
+        0u64,
+        0u64,
+        true,
+        3u8,
+        false
+    ));
+    require_true(!|references|::emit_core_resident_project(
+        @mutable bad_t,
+        @mutable bad_code[..],
+        16u8,
+        9u8,
+        17u8,
+        0u8,
+        @no_ptrs[..],
+        0u64,
+        0u64,
+        false,
+        0u8,
+        false
+    ));
+}

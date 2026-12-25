@@ -20,6 +20,7 @@ use lowering/frame.omg as fr;
 use selection/memory.omg as mem;
 use selection/operands.omg as opd;
 use selection/operations.omg as ops;
+use selection/references.omg as refs;
 use tape.omg;
 
 // 1. binding.omg
@@ -259,6 +260,61 @@ public machine alpha_select_core_resident_operation(
     op_kind: u8
 ) -> bool8 {
     |ops|::select_alpha_core_resident_operation(op_kind)
+}
+
+public machine alpha_emit_core_resident_store(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    address_reg: u8,
+    source_kind: u8,
+    value_or_src_reg: u8,
+    length_reg: u8,
+    pointer_offsets: @[u64],
+    byte_offset: u64,
+    byte_size: u64
+) -> bool8 {
+    |refs|::emit_core_resident_store(table, out, address_reg, source_kind, value_or_src_reg, length_reg, pointer_offsets, byte_offset, byte_size)
+}
+
+public machine alpha_emit_core_resident_load(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_slot_ptr_reg: u8,
+    address_reg: u8,
+    value_offset: u64,
+    value_byte_size: u64
+) -> bool8 {
+    |refs|::emit_core_resident_load(table, out, dst_slot_ptr_reg, address_reg, value_offset, value_byte_size)
+}
+
+public machine alpha_emit_core_resident_project(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_slot_ptr_reg: u8,
+    address_source_kind: u8,
+    src_reg: u8,
+    count_reg: u8,
+    pointer_offsets: @[u64],
+    addr_or_byte_offset: u64,
+    field_byte_offset: u64,
+    has_scalar_codec: bool8,
+    scalar_width_bytes: u8,
+    scalar_signed: bool8
+) -> bool8 {
+    |refs|::emit_core_resident_project(
+        table,
+        out,
+        dst_slot_ptr_reg,
+        address_source_kind,
+        src_reg,
+        count_reg,
+        pointer_offsets,
+        addr_or_byte_offset,
+        field_byte_offset,
+        has_scalar_codec,
+        scalar_width_bytes,
+        scalar_signed
+    )
 }
 
 // 6. tape.omg

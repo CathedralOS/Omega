@@ -568,3 +568,311 @@ public machine emit_accessor_structural_access(
             }
     }
 }
+
+// =========================================================================
+// Alpha `core::memory::resident` emitters (`CoreResidentStore`,
+// `CoreResidentLoad`, `CoreResidentProject`; mirrors PR #28363 in Rust
+// `isa-alpha/selection/dispatch/references.rs`).
+// =========================================================================
+
+public const ALPHA_CORE_RESIDENT_VALUE_SCALAR: u8 = 0u8;
+public const ALPHA_CORE_RESIDENT_VALUE_STRUCTURAL: u8 = 1u8;
+public const ALPHA_CORE_RESIDENT_VALUE_ZERO_BYTES: u8 = 2u8;
+public const ALPHA_CORE_RESIDENT_VALUE_COPY_BYTES: u8 = 3u8;
+
+public const ALPHA_CORE_RESIDENT_ADDR_SCALAR: u8 = 0u8;
+public const ALPHA_CORE_RESIDENT_ADDR_SLICE: u8 = 1u8;
+public const ALPHA_CORE_RESIDENT_ADDR_PINNED_FIELD: u8 = 2u8;
+public const ALPHA_CORE_RESIDENT_ADDR_PLACE: u8 = 3u8;
+
+machine emit_follow_resident_pointer_offsets_step(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    pointer_offsets: @[u64],
+    index: u64,
+    dst_ptr_reg: u8
+)
+    requires index <= pointer_offsets.length
+    terminates by pointer_offsets.length - index {
+    transition index == pointer_offsets.length {
+        true -> {},
+        false -> {
+            let offset: u64 = pointer_offsets[index];
+            match offset != 0u64 {
+                true -> {
+                    |tape|::immediate(table, out, 4u8, offset);
+                    |tape|::pair(table, out, |tape|::ADD, dst_ptr_reg, 4u8);
+                },
+                false -> {}
+            };
+            |tape|::pair(table, out, |tape|::LOAD, dst_ptr_reg, dst_ptr_reg);
+            emit_follow_resident_pointer_offsets_step(table, out, pointer_offsets, index + 1u64, dst_ptr_reg)
+        }
+    }
+}
+
+machine emit_follow_resident_pointer_offsets(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    base_ptr_reg: u8,
+    pointer_offsets: @[u64],
+    dst_ptr_reg: u8
+) {
+    |tape|::pair(table, out, |tape|::MOV, dst_ptr_reg, base_ptr_reg);
+    emit_follow_resident_pointer_offsets_step(table, out, pointer_offsets, 0u64, dst_ptr_reg);
+}
+
+// Mirrors Rust `isa-alpha/selection/dispatch/references.rs` `core_resident_store`:
+// lowers `Scalar` (1/2/4/8-byte LE store), `Structural` (pointer-chain follow +
+// `byte_offset` + static `byte_size` copy), `ZeroBytes` (dynamic length 8-byte
+// word + 1-byte tail zero loop), and `CopyBytes` (dynamic length 8-byte word +
+// 1-byte tail copy loop) into `address_reg`. Aliasing-safe across all registers
+// `< 32`. Clobbers `R3..R6`, `R11..R15`, `R32..R34`.
+public machine emit_core_resident_store(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    address_reg: u8,
+    source_kind: u8,
+    value_or_src_reg: u8,
+    length_reg: u8,
+    pointer_offsets: @[u64],
+    byte_offset: u64,
+    byte_size: u64
+) -> bool8 {
+    transition address_reg >= 32u8 {
+        true -> false,
+        false -> {
+            transition {
+                source_kind == ALPHA_CORE_RESIDENT_VALUE_SCALAR -> {
+                    let valid_width: bool8 = byte_size == 1u64 || byte_size == 2u64 || byte_size == 4u64 || byte_size == 8u64;
+                    transition value_or_src_reg >= 32u8 || !valid_width {
+                        true -> false,
+                        false -> {
+                            |tape|::pair(table, out, |tape|::MOV, 32u8, address_reg);
+                            |tape|::pair(table, out, |tape|::MOV, 33u8, value_or_src_reg);
+                            |tape|::pair(table, out, |tape|::MOV, 12u8, 32u8);
+                            |tape|::pair(table, out, |tape|::MOV, 13u8, 33u8);
+                            |mem|::store_le_from_reg(table, out, 12u8, 13u8, byte_size as u8)
+                        }
+                    }
+                },
+                source_kind == ALPHA_CORE_RESIDENT_VALUE_STRUCTURAL -> {
+                    transition value_or_src_reg >= 32u8 {
+                        true -> false,
+                        false -> {
+                            transition byte_size == 0u64 {
+                                true -> true,
+                                false -> {
+                                    |tape|::pair(table, out, |tape|::MOV, 32u8, address_reg);
+                                    |tape|::pair(table, out, |tape|::MOV, 33u8, value_or_src_reg);
+                                    |tape|::pair(table, out, |tape|::MOV, 15u8, 32u8);
+                                    emit_follow_resident_pointer_offsets(table, out, 33u8, pointer_offsets, 14u8);
+                                    match byte_offset != 0u64 {
+                                        true -> {
+                                            |tape|::immediate(table, out, 4u8, byte_offset);
+                                            |tape|::pair(table, out, |tape|::ADD, 14u8, 4u8);
+                                        },
+                                        false -> {}
+                                    };
+                                    |mem|::emit_copy_ptr_bytes(table, out, 15u8, 14u8, byte_size)
+                                }
+                            }
+                        }
+                    }
+                },
+                source_kind == ALPHA_CORE_RESIDENT_VALUE_ZERO_BYTES -> {
+                    transition length_reg >= 32u8 {
+                        true -> false,
+                        false -> {
+                            |tape|::pair(table, out, |tape|::MOV, 32u8, address_reg);
+                            |tape|::pair(table, out, |tape|::MOV, 33u8, length_reg);
+                            |tape|::pair(table, out, |tape|::MOV, 12u8, 32u8);
+                            |tape|::pair(table, out, |tape|::MOV, 13u8, 33u8);
+                            |tape|::immediate(table, out, 14u8, 0u64);
+                            |tape|::immediate(table, out, 4u8, 8u64);
+                            |tape|::immediate(table, out, 5u8, 1u64);
+                            let word_loop: u64 = table.length;
+                            |tape|::pair(table, out, |tape|::JLT, 13u8, 4u8);
+                            let byte_loop_patch: u64 = |tape|::forward(table, out);
+                            |tape|::pair(table, out, |tape|::STORE, 12u8, 14u8);
+                            |tape|::pair(table, out, |tape|::ADD, 12u8, 4u8);
+                            |tape|::pair(table, out, |tape|::SUB, 13u8, 4u8);
+                            |tape|::byte(table, out, |tape|::JMP);
+                            |tape|::word(table, out, word_loop);
+                            |tape|::resolve(table, out, byte_loop_patch);
+                            let byte_loop: u64 = table.length;
+                            |tape|::byte(table, out, |tape|::JZ);
+                            |tape|::byte(table, out, 13u8);
+                            let done_patch: u64 = |tape|::forward(table, out);
+                            |tape|::pair(table, out, |tape|::STOREB, 12u8, 14u8);
+                            |tape|::pair(table, out, |tape|::ADD, 12u8, 5u8);
+                            |tape|::pair(table, out, |tape|::SUB, 13u8, 5u8);
+                            |tape|::byte(table, out, |tape|::JMP);
+                            |tape|::word(table, out, byte_loop);
+                            |tape|::resolve(table, out, done_patch);
+                            true
+                        }
+                    }
+                },
+                source_kind == ALPHA_CORE_RESIDENT_VALUE_COPY_BYTES -> {
+                    transition value_or_src_reg >= 32u8 || length_reg >= 32u8 {
+                        true -> false,
+                        false -> {
+                            |tape|::pair(table, out, |tape|::MOV, 32u8, address_reg);
+                            |tape|::pair(table, out, |tape|::MOV, 33u8, value_or_src_reg);
+                            |tape|::pair(table, out, |tape|::MOV, 34u8, length_reg);
+                            |tape|::pair(table, out, |tape|::MOV, 12u8, 32u8);
+                            |tape|::pair(table, out, |tape|::MOV, 13u8, 33u8);
+                            |tape|::pair(table, out, |tape|::MOV, 14u8, 34u8);
+                            |tape|::immediate(table, out, 4u8, 8u64);
+                            |tape|::immediate(table, out, 5u8, 1u64);
+                            let word_loop: u64 = table.length;
+                            |tape|::pair(table, out, |tape|::JLT, 14u8, 4u8);
+                            let byte_loop_patch: u64 = |tape|::forward(table, out);
+                            |tape|::pair(table, out, |tape|::LOAD, 6u8, 13u8);
+                            |tape|::pair(table, out, |tape|::STORE, 12u8, 6u8);
+                            |tape|::pair(table, out, |tape|::ADD, 12u8, 4u8);
+                            |tape|::pair(table, out, |tape|::ADD, 13u8, 4u8);
+                            |tape|::pair(table, out, |tape|::SUB, 14u8, 4u8);
+                            |tape|::byte(table, out, |tape|::JMP);
+                            |tape|::word(table, out, word_loop);
+                            |tape|::resolve(table, out, byte_loop_patch);
+                            let byte_loop: u64 = table.length;
+                            |tape|::byte(table, out, |tape|::JZ);
+                            |tape|::byte(table, out, 14u8);
+                            let done_patch: u64 = |tape|::forward(table, out);
+                            |tape|::pair(table, out, |tape|::LOADB, 6u8, 13u8);
+                            |tape|::pair(table, out, |tape|::STOREB, 12u8, 6u8);
+                            |tape|::pair(table, out, |tape|::ADD, 12u8, 5u8);
+                            |tape|::pair(table, out, |tape|::ADD, 13u8, 5u8);
+                            |tape|::pair(table, out, |tape|::SUB, 14u8, 5u8);
+                            |tape|::byte(table, out, |tape|::JMP);
+                            |tape|::word(table, out, byte_loop);
+                            |tape|::resolve(table, out, done_patch);
+                            true
+                        }
+                    }
+                },
+                _ -> false
+            }
+        }
+    }
+}
+
+// Mirrors Rust `isa-alpha/selection/dispatch/references.rs` `core_resident_load`:
+// copies `value_byte_size` bytes from `address_reg` into
+// `dst_slot_ptr_reg + value_offset`. Aliasing-safe across all registers `< 32`.
+// Clobbers `R3..R5`, `R11`, `R12`, `R14`, `R15`, `R32`, `R33`.
+public machine emit_core_resident_load(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_slot_ptr_reg: u8,
+    address_reg: u8,
+    value_offset: u64,
+    value_byte_size: u64
+) -> bool8 {
+    transition dst_slot_ptr_reg >= 32u8 || address_reg >= 32u8 {
+        true -> false,
+        false -> {
+            transition value_byte_size == 0u64 {
+                true -> true,
+                false -> {
+                    |tape|::pair(table, out, |tape|::MOV, 32u8, dst_slot_ptr_reg);
+                    |tape|::pair(table, out, |tape|::MOV, 33u8, address_reg);
+                    |tape|::pair(table, out, |tape|::MOV, 14u8, 32u8);
+                    |tape|::pair(table, out, |tape|::MOV, 15u8, 33u8);
+                    match value_offset != 0u64 {
+                        true -> {
+                            |tape|::immediate(table, out, 4u8, value_offset);
+                            |tape|::pair(table, out, |tape|::ADD, 14u8, 4u8);
+                        },
+                        false -> {}
+                    };
+                    |mem|::emit_copy_ptr_bytes(table, out, 14u8, 15u8, value_byte_size)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Rust `isa-alpha/selection/dispatch/references.rs` `core_resident_project`:
+// projects a resident address from `ScalarAddress`, `Slice`, `PinnedField`, or
+// `PlaceAddress` into `dst_slot_ptr_reg` and optionally writes the second
+// descriptor word (slice `count` or scalar storage `codec`). Refuses invalid
+// kinds, registers, scalar widths, or combined slice+codec fail-closed.
+// Aliasing-safe across all registers `< 32`. Clobbers `R4`, `R5`, `R11`, `R14`,
+// `R32..R34`.
+public machine emit_core_resident_project(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_slot_ptr_reg: u8,
+    address_source_kind: u8,
+    src_reg: u8,
+    count_reg: u8,
+    pointer_offsets: @[u64],
+    addr_or_byte_offset: u64,
+    field_byte_offset: u64,
+    has_scalar_codec: bool8,
+    scalar_width_bytes: u8,
+    scalar_signed: bool8
+) -> bool8 {
+    let is_slice: bool8 = address_source_kind == ALPHA_CORE_RESIDENT_ADDR_SLICE;
+    let invalid_args: bool8 = dst_slot_ptr_reg >= 32u8 || src_reg >= 32u8 || address_source_kind > ALPHA_CORE_RESIDENT_ADDR_PLACE || (is_slice
+        && count_reg >= 32u8) || (is_slice && has_scalar_codec) || (has_scalar_codec && |mem|::atomic_width_bits(scalar_width_bytes) == 0u16);
+    transition invalid_args {
+        true -> false,
+        false -> {
+            |tape|::pair(table, out, |tape|::MOV, 32u8, dst_slot_ptr_reg);
+            |tape|::pair(table, out, |tape|::MOV, 33u8, src_reg);
+            match is_slice {
+                true -> |tape|::pair(table, out, |tape|::MOV, 34u8, count_reg),
+                false -> {}
+            };
+            match address_source_kind {
+                0u8 -> |tape|::pair(table, out, |tape|::MOV, 14u8, 33u8),
+                1u8 -> |tape|::pair(table, out, |tape|::MOV, 14u8, 33u8),
+                2u8 -> {
+                    emit_follow_resident_pointer_offsets(table, out, 33u8, pointer_offsets, 14u8);
+                    match addr_or_byte_offset != 0u64 {
+                        true -> {
+                            |tape|::immediate(table, out, 4u8, addr_or_byte_offset);
+                            |tape|::pair(table, out, |tape|::ADD, 14u8, 4u8);
+                        },
+                        false -> {}
+                    };
+                    |tape|::pair(table, out, |tape|::LOAD, 14u8, 14u8);
+                    match field_byte_offset != 0u64 {
+                        true -> {
+                            |tape|::immediate(table, out, 4u8, field_byte_offset);
+                            |tape|::pair(table, out, |tape|::ADD, 14u8, 4u8);
+                        },
+                        false -> {}
+                    };
+                },
+                _ -> {
+                    emit_follow_resident_pointer_offsets(table, out, 33u8, pointer_offsets, 14u8);
+                    match addr_or_byte_offset != 0u64 {
+                        true -> {
+                            |tape|::immediate(table, out, 4u8, addr_or_byte_offset);
+                            |tape|::pair(table, out, |tape|::ADD, 14u8, 4u8);
+                        },
+                        false -> {}
+                    };
+                }
+            };
+            |tape|::pair(table, out, |tape|::STORE, 32u8, 14u8);
+            match is_slice {
+                true -> emit_store_u64_at(table, out, 32u8, 8u64, 34u8),
+                false ->
+                    match has_scalar_codec {
+                        true -> {
+                            |tape|::immediate(table, out, 5u8, |mem|::encode_scalar_storage_codec(scalar_width_bytes, scalar_signed));
+                            emit_store_u64_at(table, out, 32u8, 8u64, 5u8);
+                        },
+                        false -> {}
+                    }
+            };
+            true
+        }
+    }
+}
