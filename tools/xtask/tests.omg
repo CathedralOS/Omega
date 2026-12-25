@@ -859,6 +859,7 @@ public machine test_branch_cleanup_hours_protection_and_classification()
     require_true(neg_bad);
 
     require_true(|branch_cleanup|::is_protected_branch_base("main", "main"));
+    require_true(|branch_cleanup|::is_protected_branch_base("release", "main"));
     require_true(|branch_cleanup|::is_protected_branch_base("gh-readonly-queue/pr-1", "main"));
     require_true(!|branch_cleanup|::is_protected_branch_base("feature/foo", "main"));
 

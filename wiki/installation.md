@@ -1,11 +1,35 @@
 # Install and upgrade Omega
 
-Omega's compiler is experimental. A working installation is not a claim that
-every language feature or every program in the repository is implemented.
+Omega is under active `0.x` development. **`main` is the daily development
+branch** — use the **`release`** branch (for source builds) or a tagged bundle
+from the [GitHub releases page](https://github.com/CathedralOS/Omega/releases)
+for a verified build. Prebuilt archives are unsigned.
 
-Use the [GitHub releases page](https://github.com/CathedralOS/Omega/releases)
-for published prereleases. Windows x64, Intel and Apple Silicon macOS, and Linux x64/ARM64
-bundles are available. These initial releases are unsigned and experimental.
+## Build the latest release from source (recommended)
+
+Requires Git and Rust (`rustup` selects the pinned toolchain in
+`rust-toolchain.toml` automatically).
+
+```sh
+git clone --branch release --depth 1 https://github.com/CathedralOS/Omega.git
+cd Omega
+cargo build --release -p omega
+./target/release/omega --version
+```
+
+To pin a specific release instead of tracking the latest `release` branch, pass
+its tag (for example `--branch v0.1.0`). When running `target/release/omega`
+from outside the repository root, export `OMEGA_LIBRARY_ROOT="$PWD/source/library"`
+pointing at the matching checkout's `source/library` directory so the compiler
+finds the bundled standard library.
+
+To upgrade a source checkout to the next release:
+
+```sh
+git fetch origin release --depth 1
+git checkout --detach FETCH_HEAD
+cargo build --release -p omega
+```
 
 ## Homebrew
 
@@ -49,7 +73,7 @@ winget upgrade CathedralOS.Omega
 winget uninstall CathedralOS.Omega
 ```
 
-WinGet catalog updates follow each GitHub Release once its `microsoft/winget-pkgs` submission merges. If you want a brand-new prerelease immediately before WinGet indexes it, download the `.zip` archive directly from the [GitHub releases page](https://github.com/CathedralOS/Omega/releases) using the steps below. Do not mix WinGet and manually extracted copies on PATH. These initial releases are unsigned and may produce Windows publisher warnings.
+WinGet catalog updates follow each GitHub Release once its `microsoft/winget-pkgs` submission merges. If you want a new release immediately before WinGet indexes it, build from the `release` branch or download the `.zip` archive directly from the [GitHub releases page](https://github.com/CathedralOS/Omega/releases) using the steps below. Do not mix WinGet and manually extracted copies on PATH. Prebuilt Windows archives are unsigned and may produce Windows publisher warnings.
 
 ## Install an archive
 
@@ -217,24 +241,39 @@ and its diagnostic. The [CLI reference](../source-rust/application/README.md#com
 documents the implemented command surface; the [language guide](language_guide/language_guide.md)
 describes the language, including features still ahead of the compiler.
 
-## Build a prerelease archive (maintainers)
+## Cut a release and build archives (maintainers)
 
-Use a clean, dedicated worker at the same commit on each host
-in the archive table. Install the [pinned build tools](development/testing.md)
-and use the native Rust host toolchain. The packager needs Git and tar
-(Windows ships bsdtar with ZIP support). Keep the default target directory.
-From the worker root, run the following commands for alpha.7.
+Releases use plain semantic versions (`0.1.0`, `0.1.1`, `0.2.0`, …) with
+matching `vX.Y.Z` tags and a single moving **`release`** branch that always
+points to the latest verified release.
 
-```sh
-omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg
-./target/release/xtask release-bundle 0.1.0-alpha.7
-```
+1. Pick a verified green commit on `main` (passing `./target/release/xtask sample-gate --canary` and targeted host checks).
+2. Advance the `release` branch and create the matching tag:
+
+   ```sh
+   git fetch origin main
+   git push origin <commit-sha>:refs/heads/release
+   git tag -a v0.1.0 <commit-sha> -m "Omega v0.1.0"
+   git push origin v0.1.0
+   ```
+
+   For a hotfix without pulling in newer `main` commits, cherry-pick onto
+   `release`, verify, and tag the next patch version (`v0.1.1`).
+
+3. To build prebuilt archives, use a clean, dedicated checkout at that exact
+   commit on each host in the archive table with Git, tar (Windows ships
+   bsdtar with ZIP support), and the native Rust toolchain (`cargo`):
+
+   ```sh
+   omega build --build-dir target/release/omega-xtask-build tools/xtask/build.omg
+   ./target/release/xtask release-bundle 0.1.0
+   ```
 
 Use `./target/release/xtask.exe` on Windows. The second command builds a
-stripped release compiler with the version, commit and bundled library
-identity embedded. It replaces the worker's ordinary release binary.
-Use the extracted compiler for local checks, since the release binary
-requires its matching library.
+stripped release compiler with `cargo build --locked --release -p omega` and
+embeds the version, commit, and bundled library identity. It replaces the
+checkout's ordinary release binary. Use the extracted compiler for local checks,
+since the release binary requires its matching library.
 
 The command prints its working directory under `target/`. It checks the
 extracted files against the manifest, checks the compiler identity and
