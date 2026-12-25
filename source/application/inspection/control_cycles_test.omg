@@ -1,4 +1,5 @@
 use control_cycles.omg as cycles;
+use {control_graph}/control_graph.omg as graph;
 
 public trait ControlCycleTests {
     machine run()
@@ -20,8 +21,28 @@ machine check(
 public machine test_cycles_keep_sorted_ids_and_original_block_slots()
     satisfies ControlCycleTests::run
     crashes? Trap {
-    mutable workspace: |cycles|::Workspace;
-    mutable regions: |cycles|::Regions;
+    mutable ws_ranges: [|graph|::MachineBlockIndexRange; 1];
+    mutable ws_index: [|graph|::MachineBlockIndexEntry; 16];
+    mutable ws_marks: [u8; 16];
+    mutable ws_leaders: [u64; 16];
+    mutable ws_cursors: [u64; 16];
+    mutable ws_incoming: [u64; 16];
+    mutable workspace: |cycles|::Workspace = |cycles|::Workspace {
+        ranges: @mutable ws_ranges[..],
+        index: @mutable ws_index[..],
+        marks: @mutable ws_marks[..],
+        leaders: @mutable ws_leaders[..],
+        cursors: @mutable ws_cursors[..],
+        incoming: @mutable ws_incoming[..]
+    };
+    mutable reg_offsets: [u64; 17];
+    mutable reg_members: [u64; 16];
+    mutable reg_slots: [u64; 16];
+    mutable regions: |cycles|::Regions = |cycles|::Regions {
+        offsets: @mutable reg_offsets[..],
+        members: @mutable reg_members[..],
+        slots: @mutable reg_slots[..]
+    };
     let blocks: [u64; 6] = [50, 70, 10, 20, 30, 90];
     let offsets: [u64; 7] = [0, 4, 5, 6, 7, 8, 9];
     mutable targets: [u64; 9] = [70, 10, 20, 90, 20, 10, 70, 90, 30];
@@ -47,8 +68,28 @@ public machine test_cycles_keep_sorted_ids_and_original_block_slots()
 public machine test_unreachable_predecessor_cannot_join_a_cycle()
     satisfies ControlCycleTests::run
     crashes? Trap {
-    mutable workspace: |cycles|::Workspace;
-    mutable regions: |cycles|::Regions;
+    mutable ws_ranges: [|graph|::MachineBlockIndexRange; 1];
+    mutable ws_index: [|graph|::MachineBlockIndexEntry; 16];
+    mutable ws_marks: [u8; 16];
+    mutable ws_leaders: [u64; 16];
+    mutable ws_cursors: [u64; 16];
+    mutable ws_incoming: [u64; 16];
+    mutable workspace: |cycles|::Workspace = |cycles|::Workspace {
+        ranges: @mutable ws_ranges[..],
+        index: @mutable ws_index[..],
+        marks: @mutable ws_marks[..],
+        leaders: @mutable ws_leaders[..],
+        cursors: @mutable ws_cursors[..],
+        incoming: @mutable ws_incoming[..]
+    };
+    mutable reg_offsets: [u64; 17];
+    mutable reg_members: [u64; 16];
+    mutable reg_slots: [u64; 16];
+    mutable regions: |cycles|::Regions = |cycles|::Regions {
+        offsets: @mutable reg_offsets[..],
+        members: @mutable reg_members[..],
+        slots: @mutable reg_slots[..]
+    };
     mutable blocks: [u64; 2] = [10, 20];
     let offsets: [u64; 3] = [0, 1, 2];
     mutable targets: [u64; 2] = [10, 10];
@@ -64,11 +105,31 @@ public machine test_unreachable_predecessor_cannot_join_a_cycle()
 public machine test_cycle_capacity_and_active_prefix()
     satisfies ControlCycleTests::run
     crashes? Trap {
-    mutable workspace: |cycles|::Workspace;
-    mutable regions: |cycles|::Regions;
-    mutable blocks: [u64; |cycles|::MAX_BLOCKS + 1];
+    mutable ws_ranges: [|graph|::MachineBlockIndexRange; 1];
+    mutable ws_index: [|graph|::MachineBlockIndexEntry; 2];
+    mutable ws_marks: [u8; 2];
+    mutable ws_leaders: [u64; 2];
+    mutable ws_cursors: [u64; 2];
+    mutable ws_incoming: [u64; 2];
+    mutable workspace: |cycles|::Workspace = |cycles|::Workspace {
+        ranges: @mutable ws_ranges[..],
+        index: @mutable ws_index[..],
+        marks: @mutable ws_marks[..],
+        leaders: @mutable ws_leaders[..],
+        cursors: @mutable ws_cursors[..],
+        incoming: @mutable ws_incoming[..]
+    };
+    mutable reg_offsets: [u64; 3];
+    mutable reg_members: [u64; 2];
+    mutable reg_slots: [u64; 2];
+    mutable regions: |cycles|::Regions = |cycles|::Regions {
+        offsets: @mutable reg_offsets[..],
+        members: @mutable reg_members[..],
+        slots: @mutable reg_slots[..]
+    };
+    mutable blocks: [u64; 3];
     let offsets: [u64; 2] = [0, 1];
-    mutable targets: [u64; |cycles|::MAX_EDGES + 1];
+    mutable targets: [u64; 3];
     blocks[0] = 11;
     targets[0] = 11;
     check(|cycles|::classify(@blocks[..], @offsets[..], @mutable targets[..1], 0, @mutable workspace, @mutable regions) in |cycles|::Outcome::Capacity);

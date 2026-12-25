@@ -1745,7 +1745,8 @@ machine compile_batch_with_subject(
                                         project,
                                         subject_bytes,
                                         workspace,
-                                        @mutable slabs.root
+                                        @mutable slabs.root,
+                                        buffers
                                     ),
                                 false -> false
                             },

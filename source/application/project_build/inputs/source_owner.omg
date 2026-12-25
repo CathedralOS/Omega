@@ -155,6 +155,7 @@ machine run_default_build_allocated(
 
 machine begin(
     library: @mutable |bundled|::Workspace,
+    library_buffers: @mutable |bundled|::WorkspaceBuffers,
     library_bytes: @mutable [u8],
     workspace: @mutable Workspace,
     revision_rows: @mutable [[u8; 32]],
@@ -165,12 +166,19 @@ machine begin(
     terminates? {
     workspace.snapshot.count = 0;
     $revision_count = 0;
-    let opened: |toolchain_snapshot|::Snapshot = blocks? |toolchain|::capture_host(|hosted|::HostTarget::profile(), "", library_bytes, @mutable library.audit);
+    let opened: |toolchain_snapshot|::Snapshot = blocks? |toolchain|::capture_host(
+        |hosted|::HostTarget::profile(),
+        "",
+        library_bytes,
+        @mutable library.audit,
+        @mutable library_buffers.audit
+    );
     transition opened {
         |toolchain_snapshot|::Snapshot::Verified { count, used,.. } -> {
+            let records_view: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@library_buffers.audit.records);
             transition {
-                used > library_bytes.length || count > library.audit.records.length -> false,
-                !core_entries(@library_bytes[..used], @library.audit.records[..count], @mutable workspace.snapshot, 0) -> false,
+                used > library_bytes.length || count > records_view.length -> false,
+                !core_entries(@library_bytes[..used], @records_view[..count], @mutable workspace.snapshot, 0) -> false,
                 workspace.snapshot.count > workspace.snapshot.rows.length -> false,
                 _ -> {
                     let rows: @[|tree|::TreeEntryRef] = @workspace.snapshot.rows[..workspace.snapshot.count];
@@ -350,10 +358,22 @@ machine direct_with_revisions(
     terminates? {
     mutable revision_rows: [[u8; 32]; 8];
     mutable revision_count: u64 = 0;
-    match {
-        used > inputs_pool.length -> Capture::Refused,
-        !blocks? begin(library, library_bytes, workspace, @mutable revision_rows[..], @mutable revision_count) -> Capture::Refused,
-        !add_members(inputs, @mutable workspace.snapshot, @inputs_pool[..used], 0, executable) -> Capture::Refused,
-        _ -> seal(@inputs_pool[..used], workspace, @revision_rows[..], revision_count)
+    match used > inputs_pool.length {
+        true -> Capture::Refused,
+        false ->
+            match |bundled|::allocate_workspace_buffers() {
+                |bundled|::WorkspaceBuffersOutcome::Failed -> Capture::Refused,
+                |bundled|::WorkspaceBuffersOutcome::Ok { buffers as owned_bufs } -> {
+                    mutable library_buffers: |bundled|::WorkspaceBuffers = move owned_bufs;
+                    let captured: Capture = match {
+                        !blocks? begin(library, @mutable library_buffers, library_bytes, workspace, @mutable revision_rows[..], @mutable revision_count) ->
+                            Capture::Refused,
+                        !add_members(inputs, @mutable workspace.snapshot, @inputs_pool[..used], 0, executable) -> Capture::Refused,
+                        _ -> seal(@inputs_pool[..used], workspace, @revision_rows[..], revision_count)
+                    };
+                    |bundled|::release_workspace_buffers(move library_buffers);
+                    captured
+                }
+            }
     }
 }

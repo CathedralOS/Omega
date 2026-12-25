@@ -6,9 +6,9 @@ use project_build/queries/query_pages.omg as pages;
 use commands/packages/toolchain_snapshot.omg as snapshot;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
-use {source_admission}/custody.omg;
-
+use {system}/virtual_memory/dynamic_buffer.omg as db;
 use {pm_bundled_build_store}/member.omg;
+use {source_admission}/custody.omg;
 
 // Hosted retries keep a borrow into the installed catalog. Captured Alpha
 // requests instead lend their checked inventory range directly to the core.
@@ -25,33 +25,34 @@ public data Pinned<'library> [copy] {
 
 public machine installed<'library>(
     workspace: @'library |bundled|::Workspace,
+    buffers: @'library |bundled|::WorkspaceBuffers,
     library_bytes: @'library [u8],
     index: u64,
     slot: u64
 ) -> Pinned<'library> {
     let count: u64 = workspace.batch.count;
     let end: u64 = workspace.batch.used;
+    let sources_view: @'library [|bundled|::Source] = |db|::as_slice::<|bundled|::Source>(@buffers.batch_sources);
+    let members_view: @'library [|member|::Entry] = |db|::as_slice::<|member|::Entry>(@buffers.batch_members);
+    let records_view: @'library [|member|::Entry] = |db|::as_slice::<|member|::Entry>(@buffers.audit.records);
     transition {
-        !workspace.opened || index >= count || count > workspace.batch.sources.length || end > workspace.batch.members.length -> Pinned::Unavailable,
+        !workspace.opened || index >= count || count > sources_view.length || end > members_view.length -> Pinned::Unavailable,
         _ -> {
-            let row: |bundled|::Source = workspace.batch.sources[index];
+            let row: |bundled|::Source = sources_view[index];
             let first: u64 = row.first;
             transition {
                 row.slot != slot || first > end || row.count == 0 || row.count > end - first -> Pinned::Unavailable,
                 _ ->
                     match workspace.library {
                         |snapshot|::Snapshot::Verified { count as entries, used, identity as digest } ->
-                            match row.directory < entries && entries <= workspace.audit.records.length && used != 0 && used <= library_bytes.length {
+                            match row.directory < entries && entries <= records_view.length && used != 0 && used <= library_bytes.length {
                                 false -> Pinned::Unavailable,
                                 true -> {
-                                    let receiver: |pages|::Receiver = |pages|::Receiver::Installed {
-                                        library: digest,
-                                        directory: workspace.audit.records[row.directory]
-                                    };
+                                    let receiver: |pages|::Receiver = |pages|::Receiver::Installed { library: digest, directory: records_view[row.directory] };
                                     Pinned::Verified {
                                         directory: Directory {
                                             bytes: @library_bytes[..used],
-                                            files: @workspace.batch.members[first..first + row.count],
+                                            files: @members_view[first..first + row.count],
                                             binding: |pages|::Directory {
                                                 owner: |provenance|::PackageKeyIdentity { digest: row.package_key },
                                                 receiver: receiver
@@ -69,6 +70,7 @@ public machine installed<'library>(
 
 public machine join(
     workspace: @|bundled|::Workspace,
+    buffers: @|bundled|::WorkspaceBuffers,
     library_bytes: @[u8],
     index: u64,
     slot: u64,
@@ -80,7 +82,7 @@ public machine join(
     pool: @mutable [u8],
     scratch: @mutable |local|::Captured
 ) -> |pages|::Pages {
-    transition installed(workspace, library_bytes, index, slot) {
+    transition installed(workspace, buffers, library_bytes, index, slot) {
         Pinned::Unavailable -> {
             scratch.used = 0;
             |pages|::Pages::Refused

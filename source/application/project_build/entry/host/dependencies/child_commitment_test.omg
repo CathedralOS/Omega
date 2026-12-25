@@ -26,7 +26,19 @@ public data TestFunction = machine(scratch: @mutable |child|::Scratch) crashes? 
 
 public machine with_scratch<const Test: TestFunction>()
     crashes? Trap {
-    mutable scratch: |child|::Scratch;
+    mutable files: [|custody|::SourceFile; |selected|::SRC_MAX_FILES];
+    mutable records: [|units|::ConsumedSourceUnitRow; |selected|::SRC_MAX_FILES];
+    mutable segments: [|units|::SegmentSpan; |units|::MAX_SOURCE_SEGMENTS];
+    mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
+    mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
+    mutable scratch: |child|::Scratch = |child|::Scratch {
+        files: @mutable files[..],
+        records: @mutable records[..],
+        segments: @mutable segments[..],
+        starts: @mutable starts[..],
+        lengths: @mutable lengths[..],
+        encoder: |dde|::DomainDigestEncoder { .. }
+    };
     check(scratch.files.length >= |selected|::SRC_MAX_FILES && scratch.records.length >= |selected|::SRC_MAX_FILES);
     check(scratch.segments.length >= |units|::MAX_SOURCE_SEGMENTS);
     check(scratch.starts.length >= |custody|::MAX_LOGICAL_PATH_SEGMENTS && scratch.lengths.length >= |custody|::MAX_LOGICAL_PATH_SEGMENTS);
@@ -124,7 +136,7 @@ machine test_returned_build_must_match_the_original_member(
             _ -> false
         }
     );
-    check(!files[0].has_package_identity && scratch.files[0].has_package_identity);
+    check(scratch.files.length >= 1u64 && !files[0].has_package_identity && scratch.files[0].has_package_identity);
     check(capture(scratch, 0, "wire", 8, true, @files[..], pool) in |child|::Result::Refused);
     check(capture(scratch, 1, "arch", 8, true, @files[..], pool) in |child|::Result::Refused);
     check(capture(scratch, 0, "arch", 7, true, @files[..], pool) in |child|::Result::Refused);
@@ -170,7 +182,7 @@ machine test_build_commitment_checks_installed_core_against_the_catalog(
             _ -> false
         }
     );
-    check(scratch.files[1].package_root.len == 13 && !scratch.files[1].has_package_identity);
+    check(scratch.files.length >= 2u64 && scratch.files[1].package_root.len == 13 && !scratch.files[1].has_package_identity);
     files[1].source.len = body.length -| 1;
     check(capture(scratch, 0, "arch", 8, true, @files[..], @pool[..]) in |child|::Result::Refused);
 }

@@ -1,14 +1,8 @@
 # Written by `./target/release/xtask check-rules --update-fixed-capacity-arrays`.
-2 source/application/commands/packages/build_edit.omg
-2 source/application/commands/run/run.omg
-7 source/application/inspection/control_cycles.omg
 2 source/application/project_build/entry/activation/returned_native.omg
 1 source/application/project_build/entry/activation/returned_providers.omg
-2 source/application/project_build/entry/host/dependencies/checked_paths.omg
-3 source/application/project_build/entry/host/dependencies/child_commitment.omg
 2 source/application/project_build/entry/host/dependencies/dependency_ceilings.omg
 7 source/application/project_build/entry/host/dependencies/dependency_requests.omg
-2 source/application/project_build/entry/host/dependencies/dependency_scope.omg
 5 source/application/project_build/entry/host/dependencies/package_closure.omg
 1 source/application/project_build/entry/host/dependencies/staged_children.omg
 1 source/application/project_build/entry/host/native/native_imports.omg
@@ -16,12 +10,7 @@
 1 source/application/project_build/entry/product/declarations/provider_declarations.omg
 5 source/application/project_build/entry/product/dependency_reach.omg
 2 source/application/project_build/inputs/build_sources.omg
-3 source/application/project_build/native/native_inputs.omg
-2 source/application/project_build/native/native_observation.omg
-1 source/application/project_build/planning/child_input.omg
 5 source/application/project_build/planning/child_selections.omg
-2 source/application/project_build/planning/product_usage.omg
-3 source/application/project_build/queries/bundled_input.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol/frame_protocol.omg
 1 source/subsystems/compiler/psi-to-code/targets/wasm/components/component_interface.omg
 2 source/subsystems/compiler/psi/artifact/codec/inspection/call_components.omg

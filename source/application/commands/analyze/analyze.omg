@@ -1166,11 +1166,219 @@ machine alloc_group_3(
     }
 }
 
+data AnalyzeCycleGroup [linear] {
+    ranges: |db|::DynamicBuffer<|control_cycles|::IndexRange>;
+    index: |db|::DynamicBuffer<|control_cycles|::IndexEntry>;
+    marks: |db|::DynamicBuffer<u8>;
+    leaders: |db|::DynamicBuffer<u64>;
+    cursors: |db|::DynamicBuffer<u64>;
+    incoming: |db|::DynamicBuffer<u64>;
+    offsets: |db|::DynamicBuffer<u64>;
+    members: |db|::DynamicBuffer<u64>;
+    slots: |db|::DynamicBuffer<u64>;
+}
+data AnalyzeCycleGroupOutcome {
+    case Ok(group: AnalyzeCycleGroup);
+    case Failed;
+}
+
+machine release_cycle_group(
+    g: AnalyzeCycleGroup
+)
+    reaches |vmem|::OsPageMemory {
+    let {
+        ranges,
+        index,
+        marks,
+        leaders,
+        cursors,
+        incoming,
+        offsets,
+        members,
+        slots
+    } = move g;
+    |db|::release::<u64>(move slots);
+    |db|::release::<u64>(move members);
+    |db|::release::<u64>(move offsets);
+    |db|::release::<u64>(move incoming);
+    |db|::release::<u64>(move cursors);
+    |db|::release::<u64>(move leaders);
+    |db|::release::<u8>(move marks);
+    |db|::release::<|control_cycles|::IndexEntry>(move index);
+    |db|::release::<|control_cycles|::IndexRange>(move ranges);
+}
+
+machine alloc_cycle_u64(
+    count: u64
+) -> |db|::CreateOutcome<u64>
+    reaches |vmem|::OsPageMemory {
+    transition |db|::allocate::<u64>(count) {
+        |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<u64>::Failed,
+        |db|::CreateOutcome::Ok { buffer } ->
+            match |db|::resize_zeroed::<u64>(move buffer, count) {
+                |db|::GrowOutcome::Ok { buffer as sized } -> |db|::CreateOutcome::<u64>::Ok { buffer: move sized },
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<u64>(move unchanged);
+                    |db|::CreateOutcome::<u64>::Failed
+                }
+            }
+    }
+}
+
+machine alloc_cycle_group_tail(
+    ranges: |db|::DynamicBuffer<|control_cycles|::IndexRange>,
+    index: |db|::DynamicBuffer<|control_cycles|::IndexEntry>,
+    marks: |db|::DynamicBuffer<u8>,
+    leaders: |db|::DynamicBuffer<u64>,
+    cursors: |db|::DynamicBuffer<u64>
+) -> AnalyzeCycleGroupOutcome
+    reaches |vmem|::OsPageMemory {
+    transition alloc_cycle_u64(MAX_EDGES) {
+        |db|::CreateOutcome::Failed -> {
+            |db|::release::<u64>(move cursors);
+            |db|::release::<u64>(move leaders);
+            |db|::release::<u8>(move marks);
+            |db|::release::<|control_cycles|::IndexEntry>(move index);
+            |db|::release::<|control_cycles|::IndexRange>(move ranges);
+            AnalyzeCycleGroupOutcome::Failed
+        },
+        |db|::CreateOutcome::Ok { buffer as incoming } ->
+            match alloc_cycle_u64(MAX_BLOCKS + 1u64) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u64>(move incoming);
+                    |db|::release::<u64>(move cursors);
+                    |db|::release::<u64>(move leaders);
+                    |db|::release::<u8>(move marks);
+                    |db|::release::<|control_cycles|::IndexEntry>(move index);
+                    |db|::release::<|control_cycles|::IndexRange>(move ranges);
+                    AnalyzeCycleGroupOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as offsets } ->
+                    match alloc_cycle_u64(MAX_BLOCKS) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<u64>(move offsets);
+                            |db|::release::<u64>(move incoming);
+                            |db|::release::<u64>(move cursors);
+                            |db|::release::<u64>(move leaders);
+                            |db|::release::<u8>(move marks);
+                            |db|::release::<|control_cycles|::IndexEntry>(move index);
+                            |db|::release::<|control_cycles|::IndexRange>(move ranges);
+                            AnalyzeCycleGroupOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as members } ->
+                            match alloc_cycle_u64(MAX_BLOCKS) {
+                                |db|::CreateOutcome::Failed -> {
+                                    |db|::release::<u64>(move members);
+                                    |db|::release::<u64>(move offsets);
+                                    |db|::release::<u64>(move incoming);
+                                    |db|::release::<u64>(move cursors);
+                                    |db|::release::<u64>(move leaders);
+                                    |db|::release::<u8>(move marks);
+                                    |db|::release::<|control_cycles|::IndexEntry>(move index);
+                                    |db|::release::<|control_cycles|::IndexRange>(move ranges);
+                                    AnalyzeCycleGroupOutcome::Failed
+                                },
+                                |db|::CreateOutcome::Ok { buffer as slots } ->
+                                    AnalyzeCycleGroupOutcome::Ok {
+                                        group: AnalyzeCycleGroup {
+                                            ranges: move ranges,
+                                            index: move index,
+                                            marks: move marks,
+                                            leaders: move leaders,
+                                            cursors: move cursors,
+                                            incoming: move incoming,
+                                            offsets: move offsets,
+                                            members: move members,
+                                            slots: move slots
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine alloc_cycle_group(
+) -> AnalyzeCycleGroupOutcome
+    reaches |vmem|::OsPageMemory {
+    transition |db|::allocate::<|control_cycles|::IndexRange>(1u64) {
+        |db|::CreateOutcome::Failed -> AnalyzeCycleGroupOutcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as raw_ranges } ->
+            match |db|::resize_zeroed::<|control_cycles|::IndexRange>(move raw_ranges, 1u64) {
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<|control_cycles|::IndexRange>(move unchanged);
+                    AnalyzeCycleGroupOutcome::Failed
+                },
+                |db|::GrowOutcome::Ok { buffer as ranges } ->
+                    match |db|::allocate::<|control_cycles|::IndexEntry>(MAX_BLOCKS) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|control_cycles|::IndexRange>(move ranges);
+                            AnalyzeCycleGroupOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as raw_index } ->
+                            match |db|::resize_zeroed::<|control_cycles|::IndexEntry>(move raw_index, MAX_BLOCKS) {
+                                |db|::GrowOutcome::Failed { buffer as unchanged_idx } -> {
+                                    |db|::release::<|control_cycles|::IndexEntry>(move unchanged_idx);
+                                    |db|::release::<|control_cycles|::IndexRange>(move ranges);
+                                    AnalyzeCycleGroupOutcome::Failed
+                                },
+                                |db|::GrowOutcome::Ok { buffer as index } ->
+                                    match |db|::allocate::<u8>(MAX_BLOCKS) {
+                                        |db|::CreateOutcome::Failed -> {
+                                            |db|::release::<|control_cycles|::IndexEntry>(move index);
+                                            |db|::release::<|control_cycles|::IndexRange>(move ranges);
+                                            AnalyzeCycleGroupOutcome::Failed
+                                        },
+                                        |db|::CreateOutcome::Ok { buffer as raw_marks } ->
+                                            match |db|::resize_zeroed::<u8>(move raw_marks, MAX_BLOCKS) {
+                                                |db|::GrowOutcome::Failed { buffer as unchanged_m } -> {
+                                                    |db|::release::<u8>(move unchanged_m);
+                                                    |db|::release::<|control_cycles|::IndexEntry>(move index);
+                                                    |db|::release::<|control_cycles|::IndexRange>(move ranges);
+                                                    AnalyzeCycleGroupOutcome::Failed
+                                                },
+                                                |db|::GrowOutcome::Ok { buffer as marks } -> alloc_cycle_group_leaders(move ranges, move index, move marks)
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine alloc_cycle_group_leaders(
+    ranges: |db|::DynamicBuffer<|control_cycles|::IndexRange>,
+    index: |db|::DynamicBuffer<|control_cycles|::IndexEntry>,
+    marks: |db|::DynamicBuffer<u8>
+) -> AnalyzeCycleGroupOutcome
+    reaches |vmem|::OsPageMemory {
+    transition alloc_cycle_u64(MAX_BLOCKS) {
+        |db|::CreateOutcome::Failed -> {
+            |db|::release::<u8>(move marks);
+            |db|::release::<|control_cycles|::IndexEntry>(move index);
+            |db|::release::<|control_cycles|::IndexRange>(move ranges);
+            AnalyzeCycleGroupOutcome::Failed
+        },
+        |db|::CreateOutcome::Ok { buffer as leaders } ->
+            match alloc_cycle_u64(MAX_BLOCKS) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<u64>(move leaders);
+                    |db|::release::<u8>(move marks);
+                    |db|::release::<|control_cycles|::IndexEntry>(move index);
+                    |db|::release::<|control_cycles|::IndexRange>(move ranges);
+                    AnalyzeCycleGroupOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as cursors } -> alloc_cycle_group_tail(move ranges, move index, move marks, move leaders, move cursors)
+            }
+    }
+}
+
 data AnalyzeExtraBuffers [linear] {
     layout: AnalyzeGroupLayout;
     graph: AnalyzeGroupGraph;
     rule_a: AnalyzeGroupRuleA;
     rule_b: AnalyzeGroupRuleB;
+    cycle: AnalyzeCycleGroup;
 }
 data AnalyzeExtraBuffersOutcome {
     case Ok(buffers: AnalyzeExtraBuffers);
@@ -1181,7 +1389,8 @@ machine release_analyze_extra(
     buffer: AnalyzeExtraBuffers
 )
     reaches |vmem|::OsPageMemory {
-    let { layout, graph, rule_a, rule_b } = move buffer;
+    let { layout, graph, rule_a, rule_b, cycle } = move buffer;
+    release_cycle_group(move cycle);
     release_group_3(move rule_b);
     release_group_2(move rule_a);
     release_group_1(move graph);
@@ -1208,13 +1417,24 @@ machine alloc_analyze_extra_tail(
                     AnalyzeExtraBuffersOutcome::Failed
                 },
                 AnalyzeGroupRuleBOutcome::Ok { group as rule_b } ->
-                    AnalyzeExtraBuffersOutcome::Ok {
-                        buffers: AnalyzeExtraBuffers {
-                            layout: move layout,
-                            graph: move graph,
-                            rule_a: move rule_a,
-                            rule_b: move rule_b
-                        }
+                    match alloc_cycle_group() {
+                        AnalyzeCycleGroupOutcome::Failed -> {
+                            release_group_3(move rule_b);
+                            release_group_2(move rule_a);
+                            release_group_1(move graph);
+                            release_group_0(move layout);
+                            AnalyzeExtraBuffersOutcome::Failed
+                        },
+                        AnalyzeCycleGroupOutcome::Ok { group as cycle } ->
+                            AnalyzeExtraBuffersOutcome::Ok {
+                                buffers: AnalyzeExtraBuffers {
+                                    layout: move layout,
+                                    graph: move graph,
+                                    rule_a: move rule_a,
+                                    rule_b: move rule_b,
+                                    cycle: move cycle
+                                }
+                            }
                     }
             }
         }
@@ -1275,6 +1495,8 @@ data AnalyzeViews<'buf> {
     acc_units: @'buf mutable [u64];
     acc_transfers: @'buf mutable [|ind_rule|::TransferEdge];
     acc_pending: @'buf mutable [|ind_rule|::PendingStep];
+    cycle_workspace: |control_cycles|::Workspace<'buf>;
+    regions: |control_cycles|::Regions<'buf>;
 }
 
 machine run_with_views_g3(
@@ -1307,7 +1529,8 @@ machine run_with_views_g3(
             transition views.acc_scalar_ops.length >= 1024u64 && views.acc_param_fwds.length >= 2048u64 && views.acc_direct.length >= 512u64 {
                 false -> 1i32,
                 true -> {
-                    transition views.acc_units.length >= 512u64 && views.acc_transfers.length >= 2048u64 && views.acc_pending.length >= 2048u64 {
+                    transition views.acc_units.length >= 512u64 && views.acc_transfers.length >= 2048u64 && views.acc_pending.length >= 2048u64
+                            && views.regions.offsets.length >= (MAX_BLOCKS + 1u64) && views.regions.members.length >= MAX_BLOCKS && views.regions.slots.length >= MAX_BLOCKS {
                         false -> 1i32,
                         true ->
                             blocks? run_analysis_on_module(
@@ -1522,6 +1745,20 @@ machine run_analysis_with_borrowed_views(
     let v_acc_units: @mutable [u64] = |db|::as_mut_slice::<u64>(@mutable g3.p2.acc_units);
     let v_acc_transfers: @mutable [|ind_rule|::TransferEdge] = |db|::as_mut_slice::<|ind_rule|::TransferEdge>(@mutable g3.p2.acc_transfers);
     let v_acc_pending: @mutable [|ind_rule|::PendingStep] = |db|::as_mut_slice::<|ind_rule|::PendingStep>(@mutable g3.p2.acc_pending);
+    let gc: @mutable AnalyzeCycleGroup = @mutable extra.cycle;
+    let v_cycle_ws: |control_cycles|::Workspace = |control_cycles|::Workspace {
+        ranges: |db|::as_mut_slice::<|control_cycles|::IndexRange>(@mutable gc.ranges),
+        index: |db|::as_mut_slice::<|control_cycles|::IndexEntry>(@mutable gc.index),
+        marks: |db|::as_mut_slice::<u8>(@mutable gc.marks),
+        leaders: |db|::as_mut_slice::<u64>(@mutable gc.leaders),
+        cursors: |db|::as_mut_slice::<u64>(@mutable gc.cursors),
+        incoming: |db|::as_mut_slice::<u64>(@mutable gc.incoming)
+    };
+    let v_regions: |control_cycles|::Regions = |control_cycles|::Regions {
+        offsets: |db|::as_mut_slice::<u64>(@mutable gc.offsets),
+        members: |db|::as_mut_slice::<u64>(@mutable gc.members),
+        slots: |db|::as_mut_slice::<u64>(@mutable gc.slots)
+    };
     mutable views: AnalyzeViews = AnalyzeViews {
         type_shapes: v_type_shapes,
         declarations: v_declarations,
@@ -1558,7 +1795,9 @@ machine run_analysis_with_borrowed_views(
         acc_direct: v_acc_direct,
         acc_units: v_acc_units,
         acc_transfers: v_acc_transfers,
-        acc_pending: v_acc_pending
+        acc_pending: v_acc_pending,
+        cycle_workspace: v_cycle_ws,
+        regions: v_regions
     };
     blocks? run_with_views_g0(trace, req, target_profile, has_source_lines, source_lines, summary, artifact_bytes, scratch, @mutable views, buffers)
 }
@@ -1566,8 +1805,6 @@ machine run_analysis_with_borrowed_views(
 public data AnalyzeScratch {
     metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
-    cycle_workspace: |control_cycles|::Workspace;
-    regions: |control_cycles|::Regions;
     path_buf: [u8; 4096];
     wire_path_buf: [u8; 4096];
 }
@@ -2970,6 +3207,7 @@ machine collect_cycle_allocations(
 ) -> |alloc_rule|::AllocationCollectOutcome
     requires views.blk_op_counts.length >= MAX_BLOCKS, views.blk_ops_starts.length >= MAX_BLOCKS, views.claims.length >= 512u64
     requires views.findings.length >= 512u64, views.site_literals.length >= 513u64
+    requires views.regions.slots.length >= MAX_BLOCKS, views.regions.members.length >= MAX_BLOCKS
     requires end <= MAX_BLOCKS, member <= end, block_count <= MAX_BLOCKS
     requires scan.machine_count <= 512, scan.boundary_count <= 512, scan.identity_count <= 16384, scan.identity_count <= identities.length
     requires scan.claim_count <= 512, !scan.cycle.checked_rankings
@@ -2977,7 +3215,7 @@ machine collect_cycle_allocations(
     transition member == end || (output.finding_count as u64) >= views.findings.length {
         true -> output,
         false -> {
-            let slot: u64 = scratch.regions.slots[member];
+            let slot: u64 = views.regions.slots[member];
             let next: |alloc_rule|::AllocationCollectOutcome = match slot < block_count {
                 true -> {
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: views.blk_ops_starts[slot] };
@@ -2985,7 +3223,7 @@ machine collect_cycle_allocations(
                         @mutable reader,
                         semantic,
                         views.blk_op_counts[slot],
-                        scratch.regions.members[member],
+                        views.regions.members[member],
                         slot,
                         scan,
                         output,
@@ -4464,7 +4702,7 @@ machine decode_sparse_successor_edge(
     transition acnt.status != |codec|::CODEC_OK {
         true -> EdgeSparseOutcome { ok: false, has_nonempty_transfer: true, next_pf: pf_used },
         false -> {
-            let tslot: u64 = |control_cycles|::block_slot(@scratch.cycle_workspace, bcount, tid.value);
+            let tslot: u64 = |control_cycles|::block_slot(@views.cycle_workspace, bcount, tid.value);
             let pstart: u64 = match tslot < bcount {
                 true -> views.blk_param_offsets[tslot],
                 false -> 0u64
@@ -4532,6 +4770,7 @@ machine extract_cycle_sparse_loop(
     requires views.blk_term_offsets.length >= MAX_BLOCKS, views.declarations.length >= MAX_TYPES, views.field_identities.length >= MAX_FIELDS
     requires views.field_specs.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS, views.place_ids.length >= 1024u64
     requires views.place_types.length >= 1024u64
+    requires views.regions.slots.length >= MAX_BLOCKS, views.regions.members.length >= MAX_BLOCKS
     requires end <= MAX_BLOCKS, member <= end, bcount <= MAX_BLOCKS, pcount <= 1024u64, tcount <= MAX_TYPES
     requires st.blk_count <= 256u64, st.op_count <= 1024u64, st.seg_count <= 2048u64
     requires st.scalar_op_count <= 1024u64, st.param_fwd_count <= 2048u64
@@ -4541,8 +4780,8 @@ machine extract_cycle_sparse_loop(
     transition member >= end || !st.ok {
         true -> st,
         false -> {
-            let blk_id: u64 = scratch.regions.members[member];
-            let slot: u64 = scratch.regions.slots[member];
+            let blk_id: u64 = views.regions.members[member];
+            let slot: u64 = views.regions.slots[member];
             transition slot >= bcount || st.blk_count >= 256u64 {
                 true ->
                     SparseExtractState {
@@ -4719,6 +4958,7 @@ machine analyze_cycle_regions(
     requires views.field_specs.length >= MAX_FIELDS, views.field_struct_types.length >= MAX_FIELDS, views.findings.length >= 512u64
     requires views.machine_names.length >= 512u64, views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64
     requires views.placements_scratch.length >= MAX_FIELDS, views.records_scratch.length >= MAX_TYPES, views.site_literals.length >= 513u64
+    requires views.regions.offsets.length >= (MAX_BLOCKS + 1u64), views.regions.members.length >= MAX_BLOCKS, views.regions.slots.length >= MAX_BLOCKS
     requires bcount <= MAX_BLOCKS, group <= count, count <= MAX_BLOCKS
     requires mcount <= 512u64, midx < mcount, boundary_count <= 512u64, id_count <= 16384u64, id_count <= identities.length
     requires claim_count <= 512u64, place_count <= 1024u64
@@ -4734,14 +4974,14 @@ machine analyze_cycle_regions(
                 ..
             },
         _ -> {
-            let start: u64 = scratch.regions.offsets[group];
-            let end: u64 = scratch.regions.offsets[group + 1];
+            let start: u64 = views.regions.offsets[group];
+            let end: u64 = views.regions.offsets[group + 1];
             transition start < end && end <= bcount {
                 false -> cycle_failure(scratch.tables.machines[midx].body.machine_id, |control_cycles|::Outcome::InvalidGraph),
                 true -> {
                     let member_count: u64 = end - start;
                     let cycle_count: u64 = state.cycles +| 1;
-                    let representative: u64 = scratch.regions.members[start];
+                    let representative: u64 = views.regions.members[start];
                     let machine_id: u64 = scratch.tables.machines[midx].body.machine_id;
                     let machine_name: |model|::TextSlice = views.machine_names[midx];
                     // 1. Sparse field access rule
@@ -4792,7 +5032,7 @@ machine analyze_cycle_regions(
                                         accesses.scalar_op_count,
                                         @views.acc_param_fwds[..],
                                         accesses.param_fwd_count,
-                                        @scratch.regions.members[start..end],
+                                        @views.regions.members[start..end],
                                         member_count,
                                         @views.declarations[..],
                                         lctx.type_count,
@@ -4926,6 +5166,7 @@ machine analyze_single_machine_cycles(
     requires views.field_struct_types.length >= MAX_FIELDS, views.findings.length >= 512u64, views.machine_names.length >= 512u64
     requires views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64, views.placements_scratch.length >= MAX_FIELDS
     requires views.records_scratch.length >= MAX_TYPES, views.site_literals.length >= 513u64
+    requires views.regions.offsets.length >= (MAX_BLOCKS + 1u64), views.regions.members.length >= MAX_BLOCKS, views.regions.slots.length >= MAX_BLOCKS
     requires mcount <= 512u64, midx < mcount, boundary_count <= 512u64, id_count <= 16384u64, id_count <= identities.length, claim_count <= 512u64
     requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
     reaches |time_host|::TimeHost
@@ -4948,8 +5189,8 @@ machine analyze_single_machine_cycles(
                 @views.edge_offsets[..block_count + 1],
                 @mutable views.edge_targets[..graph.edge_count],
                 graph.entry_index,
-                @mutable scratch.cycle_workspace,
-                @mutable scratch.regions
+                @mutable views.cycle_workspace,
+                @mutable views.regions
             );
             transition result {
                 |control_cycles|::Outcome::Ready { count } if count == 0 -> ps,
@@ -5021,6 +5262,7 @@ machine analyze_all_machine_cycles_loop(
     requires views.field_struct_types.length >= MAX_FIELDS, views.findings.length >= 512u64, views.machine_names.length >= 512u64
     requires views.place_ids.length >= 1024u64, views.place_types.length >= 1024u64, views.placements_scratch.length >= MAX_FIELDS
     requires views.records_scratch.length >= MAX_TYPES, views.site_literals.length >= 513u64
+    requires views.regions.offsets.length >= (MAX_BLOCKS + 1u64), views.regions.members.length >= MAX_BLOCKS, views.regions.slots.length >= MAX_BLOCKS
     requires mcount <= 512u64, index <= mcount, boundary_count <= 512u64, id_count <= 16384u64, id_count <= identities.length, claim_count <= 512u64
     requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
     reaches |time_host|::TimeHost
@@ -5556,6 +5798,7 @@ machine run_analysis_on_module(
     requires views.findings.length >= 512u64, views.machine_names.length >= 512u64, views.place_ids.length >= 1024u64
     requires views.place_types.length >= 1024u64, views.placements_scratch.length >= MAX_FIELDS, views.records_scratch.length >= MAX_TYPES
     requires views.site_literals.length >= 513u64, views.type_shapes.length >= MAX_TYPES, views.visited_scratch.length >= MAX_TYPES
+    requires views.regions.offsets.length >= (MAX_BLOCKS + 1u64), views.regions.members.length >= MAX_BLOCKS, views.regions.slots.length >= MAX_BLOCKS
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -6247,7 +6490,6 @@ machine analyze_build_with_slabs(
         ) {
         false -> 1i32,
         true -> {
-            |bundled|::reset(@mutable ws.children);
             transition allocate_bytes_buffer(|bundled|::LIBRARY_BYTES_CAPACITY) {
                 |db|::CreateOutcome::Failed -> 1i32,
                 |db|::CreateOutcome::Ok { buffer } -> {
@@ -6308,6 +6550,7 @@ machine analyze_build_with_library_bytes(
         },
         |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
             mutable build_buffers: |project|::BuildBuffers = move owned_buffers;
+            |bundled|::reset(@mutable ws.children, @mutable build_buffers.bundled_buffers);
             let outcome: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
                 plan,
                 logical_path,

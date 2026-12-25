@@ -31,8 +31,8 @@ use {wire}/record_views.omg as views;
 
 const MAX_EDIT_SOURCE_BYTES: u64 = 65536u64;
 const MAX_POOL_BYTES: u64 = 65536u64;
-const MAX_IMPORT_ALIASES: u64 = 64u64;
-const MAX_ROOT_GIT_EDGES: u64 = 16u64;
+const INITIAL_IMPORT_ALIASES: u64 = 64u64;
+const INITIAL_ROOT_GIT_EDGES: u64 = 16u64;
 const STATEMENT_SCRATCH_BYTES: u64 = 8192u64;
 const MANUAL_CURRENT_BYTES: u64 = 2048u64;
 const EDGES_POOL_BYTES: u64 = 8192u64;
@@ -62,7 +62,6 @@ data TranslatedBuild {
     arg_count: u64;
     stmts: [|projection|::StmtNode; 64];
     stmt_count: u64;
-    aliases: [|rendering|::AliasSpan; MAX_IMPORT_ALIASES];
     alias_count: u64;
     raw_rows: [|projection|::DependencyRow; 16];
     accepted_sources: [u64; 16];
@@ -79,7 +78,6 @@ data EditWorkspace {
     parsed: |syntax|::ParsedText;
     before: TranslatedBuild;
     after: TranslatedBuild;
-    edges: [|accepted_graph|::RootGitEdge; MAX_ROOT_GIT_EDGES];
 }
 
 data EditBuffers [linear] {
@@ -99,6 +97,9 @@ data EditBuffersOutcome {
 data EditPoolBuffers [linear] {
     before_pool: |db|::DynamicBuffer<u8>;
     after_pool: |db|::DynamicBuffer<u8>;
+    before_aliases: |db|::DynamicBuffer<|rendering|::AliasSpan>;
+    after_aliases: |db|::DynamicBuffer<|rendering|::AliasSpan>;
+    edges: |db|::DynamicBuffer<|accepted_graph|::RootGitEdge>;
 }
 
 data EditPoolBuffersOutcome {
@@ -110,9 +111,52 @@ machine release_edit_pool_buffers(
     pools: EditPoolBuffers
 )
     reaches |vm|::OsPageMemory {
-    let { before_pool, after_pool } = move pools;
+    let {
+        before_pool,
+        after_pool,
+        before_aliases,
+        after_aliases,
+        edges
+    } = move pools;
+    |db|::release::<|accepted_graph|::RootGitEdge>(move edges);
+    |db|::release::<|rendering|::AliasSpan>(move after_aliases);
+    |db|::release::<|rendering|::AliasSpan>(move before_aliases);
     |db|::release::<u8>(move after_pool);
     |db|::release::<u8>(move before_pool);
+}
+
+machine allocate_alias_buffer(
+    initial_length: u64
+) -> |db|::CreateOutcome<|rendering|::AliasSpan>
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate::<|rendering|::AliasSpan>(initial_length) {
+        |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<|rendering|::AliasSpan>::Failed,
+        |db|::CreateOutcome::Ok { buffer } ->
+            match |db|::resize_zeroed::<|rendering|::AliasSpan>(move buffer, initial_length) {
+                |db|::GrowOutcome::Ok { buffer as sized } -> |db|::CreateOutcome::<|rendering|::AliasSpan>::Ok { buffer: move sized },
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<|rendering|::AliasSpan>(move unchanged);
+                    |db|::CreateOutcome::<|rendering|::AliasSpan>::Failed
+                }
+            }
+    }
+}
+
+machine allocate_edge_buffer(
+    initial_length: u64
+) -> |db|::CreateOutcome<|accepted_graph|::RootGitEdge>
+    reaches |vm|::OsPageMemory {
+    transition |db|::allocate::<|accepted_graph|::RootGitEdge>(initial_length) {
+        |db|::CreateOutcome::Failed -> |db|::CreateOutcome::<|accepted_graph|::RootGitEdge>::Failed,
+        |db|::CreateOutcome::Ok { buffer } ->
+            match |db|::resize_zeroed::<|accepted_graph|::RootGitEdge>(move buffer, initial_length) {
+                |db|::GrowOutcome::Ok { buffer as sized } -> |db|::CreateOutcome::<|accepted_graph|::RootGitEdge>::Ok { buffer: move sized },
+                |db|::GrowOutcome::Failed { buffer as unchanged } -> {
+                    |db|::release::<|accepted_graph|::RootGitEdge>(move unchanged);
+                    |db|::CreateOutcome::<|accepted_graph|::RootGitEdge>::Failed
+                }
+            }
+    }
 }
 
 machine allocate_edit_pool_buffers(
@@ -126,10 +170,52 @@ machine allocate_edit_pool_buffers(
                     |db|::release::<u8>(move before_pool);
                     EditPoolBuffersOutcome::Failed
                 },
-                |db|::CreateOutcome::Ok { buffer as after_pool } ->
-                    EditPoolBuffersOutcome::Ok {
-                        pools: EditPoolBuffers { before_pool: move before_pool, after_pool: move after_pool }
+                |db|::CreateOutcome::Ok { buffer as after_pool } -> allocate_edit_pool_extras(move before_pool, move after_pool)
+            }
+        }
+    }
+}
+
+machine allocate_edit_pool_extras(
+    before_pool: |db|::DynamicBuffer<u8>,
+    after_pool: |db|::DynamicBuffer<u8>
+) -> EditPoolBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition allocate_alias_buffer(INITIAL_IMPORT_ALIASES) {
+        |db|::CreateOutcome::Failed -> {
+            |db|::release::<u8>(move after_pool);
+            |db|::release::<u8>(move before_pool);
+            EditPoolBuffersOutcome::Failed
+        },
+        |db|::CreateOutcome::Ok { buffer as before_aliases } -> {
+            transition allocate_alias_buffer(INITIAL_IMPORT_ALIASES) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|rendering|::AliasSpan>(move before_aliases);
+                    |db|::release::<u8>(move after_pool);
+                    |db|::release::<u8>(move before_pool);
+                    EditPoolBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as after_aliases } -> {
+                    transition allocate_edge_buffer(INITIAL_ROOT_GIT_EDGES) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|rendering|::AliasSpan>(move after_aliases);
+                            |db|::release::<|rendering|::AliasSpan>(move before_aliases);
+                            |db|::release::<u8>(move after_pool);
+                            |db|::release::<u8>(move before_pool);
+                            EditPoolBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as edges } ->
+                            EditPoolBuffersOutcome::Ok {
+                                pools: EditPoolBuffers {
+                                    before_pool: move before_pool,
+                                    after_pool: move after_pool,
+                                    before_aliases: move before_aliases,
+                                    after_aliases: move after_aliases,
+                                    edges: move edges
+                                }
+                            }
                     }
+                }
             }
         }
     }
@@ -796,6 +882,7 @@ machine translate_use_item(
     source: @[u8],
     parsed: @|syntax|::ParsedText,
     target: @mutable TranslatedBuild,
+    aliases: @mutable [|rendering|::AliasSpan],
     pool: @mutable [u8],
     import_index: u64
 ) -> |projection|::RootItem {
@@ -815,9 +902,9 @@ machine translate_use_item(
             );
             item.import_is_dependency_module = is_dep_module;
             item.import_alias = alias_span;
-            match target.alias_count < target.aliases.length {
+            match target.alias_count < aliases.length {
                 true -> {
-                    target.aliases[target.alias_count] = |rendering|::AliasSpan {
+                    aliases[target.alias_count] = |rendering|::AliasSpan {
                         start: alias_span.start,
                         len: alias_span.len,
                         is_dependency_import: is_dep_module
@@ -837,6 +924,7 @@ machine translate_roots_loop(
     source: @[u8],
     parsed: @|syntax|::ParsedText,
     target: @mutable TranslatedBuild,
+    aliases: @mutable [|rendering|::AliasSpan],
     pool: @mutable [u8],
     root_index: u64
 ) -> bool8
@@ -870,7 +958,7 @@ machine translate_roots_loop(
                     row.name = append_identifier(target, pool, source, @parsed.roots.tables.expressions.path_text, declaration.name);
                     row
                 },
-                |parser|::Root::Use { index } -> translate_use_item(source, parsed, target, pool, index),
+                |parser|::Root::Use { index } -> translate_use_item(source, parsed, target, aliases, pool, index),
                 |parser|::Root::Machine { declaration } -> translate_machine_item(source, parsed, target, pool, declaration),
                 _ -> |projection|::empty_item()
             };
@@ -883,7 +971,7 @@ machine translate_roots_loop(
                 false -> {
                     target.items[item_slot] = translated_item;
                     target.item_count = item_slot + 1u64;
-                    translate_roots_loop(source, parsed, target, pool, root_index + 1u64)
+                    translate_roots_loop(source, parsed, target, aliases, pool, root_index + 1u64)
                 }
             }
         }
@@ -897,6 +985,7 @@ machine parse_and_project(
     source: @[u8],
     parsed: @mutable |syntax|::ParsedText,
     target: @mutable TranslatedBuild,
+    aliases: @mutable [|rendering|::AliasSpan],
     pool: @mutable [u8]
 ) -> u8
     crashes? Trap {
@@ -911,7 +1000,7 @@ machine parse_and_project(
                     target.expr_count = expr_count;
                     let exprs_ok: bool8 = translate_all_exprs_loop(source, parsed, target, pool, expr_count, 0u64);
                     let roots_ok: bool8 = match exprs_ok {
-                        true -> translate_roots_loop(source, parsed, target, pool, 0u64),
+                        true -> translate_roots_loop(source, parsed, target, aliases, pool, 0u64),
                         false -> false
                     };
                     transition !roots_ok || target.overflowed {
@@ -1185,14 +1274,16 @@ machine finish_plan_install(
     crashes? Trap {
     let before_pool: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable pools.before_pool);
     let after_pool: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable pools.after_pool);
-    let proj_err: u8 = parse_and_project(source, @mutable work.parsed, @mutable work.before, before_pool);
+    let before_aliases: @mutable [|rendering|::AliasSpan] = |db|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.before_aliases);
+    let after_aliases: @mutable [|rendering|::AliasSpan] = |db|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.after_aliases);
+    let proj_err: u8 = parse_and_project(source, @mutable work.parsed, @mutable work.before, before_aliases, before_pool);
     transition {
         proj_err == 255u8 -> BuildEditResult::InvalidBuildSyntax,
         proj_err != |projection|::PROJ_OK -> BuildEditResult::InvalidBuild { error_code: proj_err },
         _ -> {
             let rstart: u64 = work.before.receiver_span.start;
             let rlen: u64 = work.before.receiver_span.len;
-            transition rstart <= before_pool.length && rlen <= before_pool.length - rstart && work.before.alias_count <= work.before.aliases.length {
+            transition rstart <= before_pool.length && rlen <= before_pool.length - rstart && work.before.alias_count <= before_aliases.length {
                 false -> BuildEditResult::Unavailable,
                 true -> {
                     let receiver: @[u8] = @before_pool[rstart..rstart + rlen];
@@ -1203,7 +1294,7 @@ machine finish_plan_install(
                         @work.before.projected_rows[..],
                         work.before.projected_count,
                         receiver,
-                        @work.before.aliases[0u64..work.before.alias_count],
+                        @before_aliases[0u64..work.before.alias_count],
                         @before_pool[..],
                         layout,
                         effective_req_bytes,
@@ -1239,6 +1330,7 @@ machine finish_plan_install(
                                         @replacement_mut[0u64..outcome.replacement_length],
                                         @mutable work.parsed,
                                         @mutable work.after,
+                                        after_aliases,
                                         after_pool
                                     );
                                     let roundtrip_ok: bool8 = after_err == |projection|::PROJ_OK && |edit|::verify_dependency_addition_roundtrip(
@@ -1295,7 +1387,6 @@ machine apply_root_git_edges_loop(
     manual_proposal_out: @mutable [u8],
     replacement_out: @mutable [u8]
 ) -> BuildEditResult
-    requires edge_count <= work.edges.length
     requires edge_index <= edge_count
     requires current_source_len <= MAX_EDIT_SOURCE_BYTES
     terminates by edge_count - edge_index
@@ -1303,7 +1394,8 @@ machine apply_root_git_edges_loop(
     let working_slice: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable bufs.working_source);
     let replacement_slice: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable bufs.replacement_buf);
     let edges_pool_slice: @[u8] = |db|::as_slice::<u8>(@bufs.edges_pool);
-    transition current_source_len <= working_slice.length {
+    let edges_slice: @[|accepted_graph|::RootGitEdge] = |db|::as_slice::<|accepted_graph|::RootGitEdge>(@pools.edges);
+    transition current_source_len <= working_slice.length && edge_count <= edges_slice.length {
         false -> BuildEditResult::Unavailable,
         true -> {
             transition edge_index < edge_count {
@@ -1321,7 +1413,7 @@ machine apply_root_git_edges_loop(
                     }
                 },
                 true -> {
-                    let edge: |accepted_graph|::RootGitEdge = work.edges[edge_index];
+                    let edge: |accepted_graph|::RootGitEdge = edges_slice[edge_index];
                     let accepted_req: |edit|::DependencyRequest = |edit|::DependencyRequest {
                         source_kind: |rendering|::SRC_GIT,
                         has_alias: edge.has_alias,
@@ -1336,7 +1428,13 @@ machine apply_root_git_edges_loop(
                     };
                     let before_pool: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable pools.before_pool);
                     let after_pool: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable pools.after_pool);
-                    let proj_err: u8 = parse_and_project(@working_slice[0u64..current_source_len], @mutable work.parsed, @mutable work.before, before_pool);
+                    let proj_err: u8 = parse_and_project(
+                        @working_slice[0u64..current_source_len],
+                        @mutable work.parsed,
+                        @mutable work.before,
+                        |db|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.before_aliases),
+                        before_pool
+                    );
                     transition {
                         proj_err == 255u8 -> BuildEditResult::InvalidBuildSyntax,
                         proj_err != |projection|::PROJ_OK -> BuildEditResult::InvalidBuild { error_code: proj_err },
@@ -1388,6 +1486,7 @@ machine apply_root_git_edges_loop(
                                                 @replacement_slice[0u64..outcome.replacement_length],
                                                 @mutable work.parsed,
                                                 @mutable work.after,
+                                                |db|::as_mut_slice::<|rendering|::AliasSpan>(@mutable pools.after_aliases),
                                                 after_pool
                                             );
                                             let roundtrip_ok: bool8 = after_err == |projection|::PROJ_OK && |edit|::verify_git_revision_roundtrip(
@@ -1461,13 +1560,13 @@ machine plan_update_revision_in_workspace(
                 selection_span,
                 argument_bytes,
                 edges_pool_slice,
-                @mutable work.edges[..]
+                |db|::as_mut_slice::<|accepted_graph|::RootGitEdge>(@mutable pools.edges)
             );
             transition {
                 extracted.capacity_exceeded -> BuildEditResult::Unavailable,
                 extracted.status in |accepted_graph|::UpdateSelectionStatus::RevisionNeedsOneSelection -> BuildEditResult::RevisionNeedsOneSelection,
                 extracted.status in |accepted_graph|::UpdateSelectionStatus::RevisionNeedsRootGitDependency -> BuildEditResult::RevisionNeedsRootGitDependency,
-                !(extracted.status in |accepted_graph|::UpdateSelectionStatus::Selected) || extracted.edge_count == 0u64 || extracted.edge_count > work.edges.length ->
+                !(extracted.status in |accepted_graph|::UpdateSelectionStatus::Selected) || extracted.edge_count == 0u64 || extracted.edge_count > |db|::len::<|accepted_graph|::RootGitEdge>(@pools.edges) ->
                     BuildEditResult::InvalidAcceptedGraph,
                 _ -> {
                     let initial_digest: [u8; 32] = |rendering|::source_digest(source);

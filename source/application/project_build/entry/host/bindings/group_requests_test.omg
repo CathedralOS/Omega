@@ -824,7 +824,16 @@ machine exercise_expectations(
     |fixtures|::set_byte(vm, 1, 255u8);
     vm.byte_arena_used = 2;
     |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(0));
-    check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
+    check(|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
+    check(
+        match |streams|::lookup_stdin(@act_bufs.streams, 0) {
+            |streams|::View::Present { start, length } -> {
+                let data: @[u8] = |streams|::bytes_slice(@act_bufs.streams);
+                length == 2 && start < data.length && start + 1u64 < data.length && data [start] == 0u8 && data [start + 1u64] == 255u8
+            },
+            _ -> false
+        }
+    );
     |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(3));
     check(!|adapter|::configure(host, act_bufs, invocation, setting, "", rows, vm));
     |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(1));

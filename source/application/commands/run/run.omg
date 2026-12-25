@@ -620,39 +620,104 @@ public machine run_artifact(
 
 // Process arguments are read literally, after Build has finished. Keep
 // their bytes separate from the Build section and the interpreter arena.
-data GuestArguments {
-    spans: [|views|::FieldSpan; |vmst|::MAX_BYTE_FIELDS];
-    bytes: [u8; |vmst|::MAX_BYTE_ARENA];
-    used: u64;
+data GuestArgumentsBuffers [linear] {
+    spans: |db|::DynamicBuffer<|views|::FieldSpan>;
+    bytes: |db|::DynamicBuffer<u8>;
+}
+
+data GuestArgumentsOutcome {
+    case Ok(buffers: GuestArgumentsBuffers);
+    case Failed;
+}
+
+machine release_guest_arguments(
+    buffers: GuestArgumentsBuffers
+)
+    reaches |vmem|::OsPageMemory {
+    let { spans, bytes } = move buffers;
+    |db|::release::<u8>(move bytes);
+    |db|::release::<|views|::FieldSpan>(move spans);
+}
+
+machine allocate_guest_arguments(
+) -> GuestArgumentsOutcome
+    reaches |vmem|::OsPageMemory {
+    transition |db|::allocate::<|views|::FieldSpan>(64u64) {
+        |db|::CreateOutcome::Failed -> GuestArgumentsOutcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as spans } ->
+            match allocate_bytes_buffer(4096u64) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|views|::FieldSpan>(move spans);
+                    GuestArgumentsOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as bytes } ->
+                    GuestArgumentsOutcome::Ok {
+                        buffers: GuestArgumentsBuffers { spans: move spans, bytes: move bytes }
+                    }
+            }
+    }
+}
+
+machine read_one_arg(
+    index: u64,
+    used: u64,
+    buf: @mutable [u8]
+) -> |argv|::ArgumentRead
+    reaches |process|::ProcessArguments {
+    match used <= buf.length {
+        true -> |argv|::ProcessArgumentReader::read_argument(index, @mutable buf[used..]),
+        false -> |argv|::ArgumentRead::Error
+    }
 }
 
 machine read_guest(
     first: u64,
     end: u64,
-    count: u64,
-    guest: @mutable GuestArguments
+    used: u64,
+    guest: @mutable GuestArgumentsBuffers
 ) -> bool8
-    reaches |process|::ProcessArguments
+    reaches |process|::ProcessArguments + |vmem|::OsPageMemory
     requires first <= end
-    terminates by end - first {
-    let start: u64 = guest.used;
-    transition {
-        first == end -> true,
-        count >= guest.spans.length || start > guest.bytes.length -> false,
-        _ -> {
-            let item: |argv|::ArgumentRead = |argv|::ProcessArgumentReader::read_argument(first, @mutable guest.bytes[start..]);
-            transition item {
-                |argv|::ArgumentRead::Ok { length } -> {
-                    transition length <= guest.bytes.length - start {
-                        false -> false,
-                        true -> {
-                            guest.spans[count] = |views|::FieldSpan { offset: start, length: length };
-                            guest.used = start + length;
-                            read_guest(first + 1, end, count + 1, guest)
-                        }
+    terminates? {
+    transition first == end {
+        true -> true,
+        false -> {
+            let current_len: u64 = |db|::len::<u8>(@guest.bytes);
+            let available: u64 = match used <= current_len {
+                true -> current_len - used,
+                false -> 0u64
+            };
+            transition available == 0u64 {
+                true -> {
+                    let target: u64 = used +| 4096u64;
+                    transition |db|::resize_zeroed_in_place::<u8>(@mutable guest.bytes, target) {
+                        true -> read_guest(first, end, used, guest),
+                        false -> false
                     }
                 },
-                _ -> false
+                false -> {
+                    let item: |argv|::ArgumentRead = read_one_arg(first, used, |db|::as_mut_slice::<u8>(@mutable guest.bytes));
+                    transition item {
+                        |argv|::ArgumentRead::InsufficientStorage { required } -> {
+                            let needed: u64 = used +| required;
+                            transition needed > current_len && |db|::resize_zeroed_in_place::<u8>(@mutable guest.bytes, needed) {
+                                true -> read_guest(first, end, used, guest),
+                                false -> false
+                            }
+                        },
+                        |argv|::ArgumentRead::Ok { length } -> {
+                            let next_used: u64 = used +| length;
+                            transition next_used >= used && next_used <= current_len && |db|::push_in_place::<|views|::FieldSpan>(
+                                    @mutable guest.spans,
+                                    |views|::FieldSpan { offset: used, length: length }
+                                ) {
+                                true -> read_guest(first + 1u64, end, next_used, guest),
+                                false -> false
+                            }
+                        },
+                        _ -> false
+                    }
+                }
             }
         }
     }
@@ -660,7 +725,6 @@ machine read_guest(
 
 data SourceRunScratch {
     children: |bundled|::Workspace;
-    guest: GuestArguments;
     bound: |bound|::Workspace;
     child: |project|::ChildWorkspace;
     build_inputs: |build_sources|::Workspace;
@@ -829,6 +893,57 @@ machine compile_and_run(
     }
 }
 
+data GuestRunOutcome [copy] {
+    case ArgsFailed;
+    case AllocFailed;
+    case Ran(event: |engine|::RunEvent);
+}
+
+machine run_cli_with_guest(
+    target: u8,
+    budget: u64,
+    first: u64,
+    end: u64,
+    published: |frontend|::ApplicationPublication,
+    scratch: @mutable SourceRunScratch,
+    dec_scratch: @mutable [u8],
+    artifact_bytes: @[u8],
+    guest: @mutable GuestArgumentsBuffers
+) -> GuestRunOutcome
+    reaches |process|::ProcessArguments + |vmem|::OsPageMemory
+    terminates?
+    crashes? Trap {
+    let count: u64 = end -| first;
+    let retained: bool8 = first <= end && read_guest(first, end, 0u64, guest);
+    transition retained && |db|::len::<|views|::FieldSpan>(@guest.spans) == count && published.written <= artifact_bytes.length {
+        false -> GuestRunOutcome::ArgsFailed,
+        true ->
+            match |storage|::create_interpreter_state() {
+                |storage|::CreateStateOutcome::Failed -> GuestRunOutcome::AllocFailed,
+                |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
+                    mutable vm: |storage|::InterpreterState = move live_vm;
+                    vm.cpu_observations = cpu_observations(target, false);
+                    let event: |engine|::RunEvent = |engine|::execute_linux_cli_compilation(
+                        @artifact_bytes[..published.written],
+                        published.fingerprint,
+                        published.entry_machine_id,
+                        |targets|::profile_target_name(target),
+                        |db|::as_slice::<|views|::FieldSpan>(@guest.spans),
+                        |db|::as_slice::<u8>(@guest.bytes),
+                        budget,
+                        @mutable scratch.execution.runtime.identities[..],
+                        dec_scratch,
+                        @mutable scratch.execution.runtime.metadata,
+                        @mutable scratch.execution.runtime.tables,
+                        @mutable vm
+                    );
+                    |storage|::release_interpreter_state(move vm);
+                    GuestRunOutcome::Ran { event: event }
+                }
+            }
+    }
+}
+
 machine run_cli_entry(
     target: u8,
     budget: u64,
@@ -845,7 +960,6 @@ machine run_cli_entry(
     let slot: |targets|::EntrySlotInfo = scratch.bound.slot;
     let first: u64 = options.guest_first;
     let end: u64 = options.guest_end;
-    scratch.guest.used = 0;
     transition {
         !slot.exists || slot.owner != target || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_ALTERNATE || slot.schema != |targets|::ENTRY_SCHEMA_LINUX_CLI_APP ->
             source_failure("invalid Linux CLI entry slot"),
@@ -868,42 +982,35 @@ machine run_cli_entry(
                 !published.ok || published.written == 0 || published.written > artifact_bytes.length || published.entry_machine_id != scratch.bound.machine_id ->
                     source_failure("could not compile the selected CLI entry to checked Psi"),
                 _ -> {
-                    let count: u64 = end -| first;
-                    let retained: bool8 = first <= end && count <= scratch.guest.spans.length && read_guest(first, end, 0, @mutable scratch.guest);
-                    // Read the final extent after the argument reader releases
-                    // the guest buffers. Only this prefix belongs to the call.
-                    let used: u64 = scratch.guest.used;
-                    transition {
-                        !retained || count > scratch.guest.spans.length || used > scratch.guest.bytes.length -> {
-                            |err|::ErrorConsole::write_line("Psi execution FAILED: could not retain process arguments");
+                    transition allocate_guest_arguments() {
+                        GuestArgumentsOutcome::Failed -> {
+                            |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
                             |run_policy|::RUN_FAILURE_EXIT
                         },
-                        _ -> {
-                            transition |storage|::create_interpreter_state() {
-                                |storage|::CreateStateOutcome::Failed -> {
+                        GuestArgumentsOutcome::Ok { buffers as owned_guest } -> {
+                            mutable guest: GuestArgumentsBuffers = move owned_guest;
+                            let run_outcome: GuestRunOutcome = run_cli_with_guest(
+                                target,
+                                budget,
+                                first,
+                                end,
+                                published,
+                                scratch,
+                                dec_scratch,
+                                artifact_bytes,
+                                @mutable guest
+                            );
+                            release_guest_arguments(move guest);
+                            transition run_outcome {
+                                GuestRunOutcome::ArgsFailed -> {
+                                    |err|::ErrorConsole::write_line("Psi execution FAILED: could not retain process arguments");
+                                    |run_policy|::RUN_FAILURE_EXIT
+                                },
+                                GuestRunOutcome::AllocFailed -> {
                                     |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
                                     |run_policy|::RUN_FAILURE_EXIT
                                 },
-                                |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
-                                    mutable vm: |storage|::InterpreterState = move live_vm;
-                                    vm.cpu_observations = cpu_observations(target, false);
-                                    let event: |engine|::RunEvent = |engine|::execute_linux_cli_compilation(
-                                        @artifact_bytes[..published.written],
-                                        published.fingerprint,
-                                        published.entry_machine_id,
-                                        |targets|::profile_target_name(target),
-                                        @scratch.guest.spans[..count],
-                                        @scratch.guest.bytes[..used],
-                                        budget,
-                                        @mutable scratch.execution.runtime.identities[..],
-                                        dec_scratch,
-                                        @mutable scratch.execution.runtime.metadata,
-                                        @mutable scratch.execution.runtime.tables,
-                                        @mutable vm
-                                    );
-                                    |storage|::release_interpreter_state(move vm);
-                                    blocks? present(event, target, options.outputs_arg_index)
-                                }
+                                GuestRunOutcome::Ran { event } -> blocks? present(event, target, options.outputs_arg_index)
                             }
                         }
                     }
@@ -1067,7 +1174,6 @@ machine run_build_with_slabs(
         ) {
         false -> |run_policy|::compile_failure_exit_status(true, false),
         true -> {
-            |bundled|::reset(@mutable scratch.children);
             transition allocate_bytes_buffer(|bundled|::LIBRARY_BYTES_CAPACITY) {
                 |db|::CreateOutcome::Failed -> |run_policy|::compile_failure_exit_status(true, false),
                 |db|::CreateOutcome::Ok { buffer } -> {
@@ -1125,6 +1231,7 @@ machine run_build_with_library_bytes(
         |project|::BuildBuffersOutcome::Failed -> |run_policy|::compile_failure_exit_status(true, false),
         |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
             mutable build_buffers: |project|::BuildBuffers = move owned_buffers;
+            |bundled|::reset(@mutable scratch.children, @mutable build_buffers.bundled_buffers);
             let outcome: |project_plan|::BuildInputResult = blocks? |project|::evaluate_build(
                 plan,
                 logical_path,

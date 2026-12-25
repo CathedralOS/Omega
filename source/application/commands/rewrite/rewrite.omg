@@ -940,7 +940,6 @@ machine build_and_rewrite_inner(
         ) {
         false -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
         true -> {
-            |bundled|::reset(@mutable ws.children);
             transition allocate_bytes_buffer(|bundled|::LIBRARY_BYTES_CAPACITY) {
                 |db|::CreateOutcome::Failed -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
                 |db|::CreateOutcome::Ok { buffer } -> {
@@ -1000,6 +999,7 @@ machine build_and_rewrite_with_library_bytes(
         |project|::BuildBuffersOutcome::Failed -> |cmd_policies|::rewrite_compiler_failure_exit(1i32),
         |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
             mutable build_buffers: |project|::BuildBuffers = move owned_buffers;
+            |bundled|::reset(@mutable ws.children, @mutable build_buffers.bundled_buffers);
             let code: i32 = blocks? rewrite_with_build_buffers(
                 command,
                 display_path,
@@ -1122,8 +1122,10 @@ machine rewrite_with_build_buffers(
                     );
                     transition {
                         !ready || ws.bound.primary != primary -> recheck_failed(),
-                        end > path.length || original_length > original_bytes.length || written_length > updated_bytes.length || edit_count > ws.edits.length ->
-                            report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                        end > path.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                        original_length > original_bytes.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                        written_length > updated_bytes.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
+                        edit_count > ws.edits.length -> report_analysis_failure(display_path, |analysis|::Refusal::Application),
                         _ ->
                             blocks? finish(
                                 @path[..end],
