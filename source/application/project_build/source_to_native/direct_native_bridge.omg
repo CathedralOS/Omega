@@ -4369,72 +4369,157 @@ public machine stage_direct_scalar_program(
         true -> DirectBridgeOutcome { ok: false, fail_step: 1u8, fail_machine: entry_machine_id },
         false -> {
             let has_struct: bool8 = program_has_structural_machine(input, 0u64);
-            let exit_cap: u64 = match has_struct {
-                true -> clamp_bridge_cap(input.external_exit_count, 256u64),
-                false -> 1u64
-            };
-            let type_cap: u64 = match input.structural_type_count == 0u64 {
-                true -> 1u64,
-                false -> input.structural_type_count
-            };
-            let domain_cap: u64 = match has_struct {
-                true -> clamp_bridge_cap(input.op_count, 1024u64),
-                false -> 1u64
-            };
-            let selection_cap: u64 = match has_struct {
-                true -> clamp_bridge_cap(input.op_count +| input.machine_count, 1024u64),
-                false -> 1u64
-            };
-            let sargs_cap: u64 = match has_struct {
-                true -> |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS,
-                false -> 1u64
-            };
-            let max_type_or_m: u64 = match type_cap >= input.machine_count {
-                true -> type_cap,
-                false -> input.machine_count
-            };
-            let need_u64: u64 = match has_struct && input.blocks.count > max_type_or_m {
-                true -> input.blocks.count,
-                false -> max_type_or_m
-            };
-            let shared_u64_cap: u64 = clamp_bridge_cap(need_u64, 65536u64);
-            match alloc_direct_bridge_slab(exit_cap, shared_u64_cap, max_synth_ids, type_cap, input.machine_count, domain_cap, selection_cap, sargs_cap) {
-                DirectBridgeSlabOutcome::Failed -> DirectBridgeOutcome { ok: false, fail_step: 24u8, fail_machine: entry_machine_id },
-                DirectBridgeSlabOutcome::Ready { slab as raw_slab } -> {
-                    mutable dslab: DirectBridgeSlab = move raw_slab;
-                    let outcome: DirectBridgeOutcome = stage_with_slab(
+            match !has_struct && input.machine_count <= 64u64 {
+                true ->
+                    stage_pure_scalar_stack(
                         input,
                         entry_machine_id,
                         target,
-                        imports,
-                        has_struct,
-                        max_synth_ids,
-                        buf,
                         machines,
                         parameters,
                         operations,
                         arguments,
                         block_rows,
                         block_params,
-                        block_literals,
-                        record_rows,
                         proof_rows,
-                        rt_rows,
-                        rr_rows,
-                        |page_slab|::as_mut_slice::<u64>(@mutable dslab.root.lo.a.u64s.tree.left),
-                        |page_slab|::as_mut_slice::<u64>(@mutable dslab.root.lo.a.u64s.tree.right),
-                        |page_slab|::as_chunk_mut_slice::<|prefix|::IdentitySlot>(@mutable dslab.root.lo.a.ids),
-                        |page_slab|::as_chunk_mut_slice::<|record_types|::StructuralRow>(@mutable dslab.root.lo.b.a),
-                        |page_slab|::as_chunk_mut_slice::<|components|::Visit>(@mutable dslab.root.lo.b.b),
-                        |page_slab|::as_chunk_mut_slice::<|obligations|::Obligation>(@mutable dslab.root.hi.lo.a),
-                        |page_slab|::as_chunk_mut_slice::<|closed_cb|::Selection>(@mutable dslab.root.hi.lo.b),
-                        |page_slab|::as_chunk_mut_slice::<|spwire|::StructuralArgument>(@mutable dslab.root.hi.hi.a),
                         scratch
-                    );
-                    release_direct_bridge_slab(move dslab);
-                    outcome
+                    ),
+                false -> {
+                    let exit_cap: u64 = match has_struct {
+                        true -> clamp_bridge_cap(input.external_exit_count, 256u64),
+                        false -> 1u64
+                    };
+                    let type_cap: u64 = match input.structural_type_count == 0u64 {
+                        true -> 1u64,
+                        false -> input.structural_type_count
+                    };
+                    let domain_cap: u64 = match has_struct {
+                        true -> clamp_bridge_cap(input.op_count, 1024u64),
+                        false -> 1u64
+                    };
+                    let selection_cap: u64 = match has_struct {
+                        true -> clamp_bridge_cap(input.op_count +| input.machine_count, 1024u64),
+                        false -> 1u64
+                    };
+                    let sargs_cap: u64 = match has_struct {
+                        true -> |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS,
+                        false -> 1u64
+                    };
+                    let max_type_or_m: u64 = match type_cap >= input.machine_count {
+                        true -> type_cap,
+                        false -> input.machine_count
+                    };
+                    let need_u64: u64 = match has_struct && input.blocks.count > max_type_or_m {
+                        true -> input.blocks.count,
+                        false -> max_type_or_m
+                    };
+                    let shared_u64_cap: u64 = clamp_bridge_cap(need_u64, 65536u64);
+                    match alloc_direct_bridge_slab(exit_cap, shared_u64_cap, max_synth_ids, type_cap, input.machine_count, domain_cap, selection_cap, sargs_cap) {
+                        DirectBridgeSlabOutcome::Failed -> DirectBridgeOutcome { ok: false, fail_step: 24u8, fail_machine: entry_machine_id },
+                        DirectBridgeSlabOutcome::Ready { slab as raw_slab } -> {
+                            mutable dslab: DirectBridgeSlab = move raw_slab;
+                            let outcome: DirectBridgeOutcome = stage_with_slab(
+                                input,
+                                entry_machine_id,
+                                target,
+                                imports,
+                                has_struct,
+                                max_synth_ids,
+                                buf,
+                                machines,
+                                parameters,
+                                operations,
+                                arguments,
+                                block_rows,
+                                block_params,
+                                block_literals,
+                                record_rows,
+                                proof_rows,
+                                rt_rows,
+                                rr_rows,
+                                |page_slab|::as_mut_slice::<u64>(@mutable dslab.root.lo.a.u64s.tree.left),
+                                |page_slab|::as_mut_slice::<u64>(@mutable dslab.root.lo.a.u64s.tree.right),
+                                |page_slab|::as_chunk_mut_slice::<|prefix|::IdentitySlot>(@mutable dslab.root.lo.a.ids),
+                                |page_slab|::as_chunk_mut_slice::<|record_types|::StructuralRow>(@mutable dslab.root.lo.b.a),
+                                |page_slab|::as_chunk_mut_slice::<|components|::Visit>(@mutable dslab.root.lo.b.b),
+                                |page_slab|::as_chunk_mut_slice::<|obligations|::Obligation>(@mutable dslab.root.hi.lo.a),
+                                |page_slab|::as_chunk_mut_slice::<|closed_cb|::Selection>(@mutable dslab.root.hi.lo.b),
+                                |page_slab|::as_chunk_mut_slice::<|spwire|::StructuralArgument>(@mutable dslab.root.hi.hi.a),
+                                scratch
+                            );
+                            release_direct_bridge_slab(move dslab);
+                            outcome
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    machine init_direct_summary(
+        input: @|canon|::CanonicalPublishInput,
+        entry_machine_id: u64,
+        target: u8,
+        scratch: @mutable |scalar_inspection|::InspectionWorkspace
+    ) {
+        scratch.tables.qualifications.field_count = 0u64;
+        scratch.tables.qualifications.domain_count = 0u64;
+        scratch.tables.qualifications.set_count = 0u64;
+        scratch.tables.qualifications.coercions_start = 0u64;
+        scratch.tables.qualifications.coercions_end = 0u64;
+        |scalar|::reset_blocks(@mutable scratch.summary.blocks);
+        |retained|::reset(@mutable scratch.summary.layouts);
+        scratch.summary.count = input.machine_count;
+        scratch.summary.entry = |prefix|::CallableEntry::Machine { id: entry_machine_id };
+        scratch.summary.contract = |providers|::ProgramEntryContractRow { .. };
+        mutable fp: [u8; 32];
+        fp[0] = 1u8;
+        fp[1] = target;
+        fp[2] = (entry_machine_id & 255u64) as u8;
+        fp[3] = (input.machine_count & 255u64) as u8;
+        fp[4] = (input.op_count & 255u64) as u8;
+        scratch.summary.identity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: fp };
+    }
+
+    machine stage_pure_scalar_stack(
+        input: @|canon|::CanonicalPublishInput,
+        entry_machine_id: u64,
+        target: u8,
+        machines: @mutable [|scalar_inspection|::MachineSummary],
+        parameters: @mutable [|scalar|::ScalarValue],
+        operations: @mutable [|scalar|::ScalarOperation],
+        arguments: @mutable [u64],
+        block_rows: @mutable [|scalar|::ScalarBlock],
+        block_params: @mutable [|scalar|::ScalarValue],
+        proof_rows: @mutable [[u64; 4]],
+        scratch: @mutable |scalar_inspection|::InspectionWorkspace
+    ) -> DirectBridgeOutcome
+        requires input.machine_count <= input.machines.length && input.machine_count <= 64u64 {
+        init_direct_summary(input, entry_machine_id, target, scratch);
+        mutable visits: [|components|::Visit; 64];
+        mutable shared_u64: [u64; 64];
+        let bridged: DirectBridgeOutcome = decode_pure_scalar_machines(
+            input,
+            machines,
+            parameters,
+            operations,
+            arguments,
+            block_rows,
+            block_params,
+            proof_rows,
+            @mutable scratch.summary,
+            0u64,
+            0u64,
+            0u64,
+            0u64
+        );
+        match bridged.ok {
+            false -> bridged,
+            true ->
+                match assign_direct_recursive_groups(scratch.summary.count, machines, @operations[..], @mutable visits[..], @mutable shared_u64[..]) {
+                    true -> bridged,
+                    false -> DirectBridgeOutcome { ok: false, fail_step: 20u8, fail_machine: entry_machine_id }
+                }
         }
     }
 
@@ -4469,23 +4554,7 @@ public machine stage_direct_scalar_program(
     ) -> DirectBridgeOutcome
         requires input.machine_count <= input.machines.length && max_synth_ids >= 4u64 && max_synth_ids <= 16384u64
         reaches |vm|::OsPageMemory {
-        scratch.tables.qualifications.field_count = 0u64;
-        scratch.tables.qualifications.domain_count = 0u64;
-        scratch.tables.qualifications.set_count = 0u64;
-        scratch.tables.qualifications.coercions_start = 0u64;
-        scratch.tables.qualifications.coercions_end = 0u64;
-        |scalar|::reset_blocks(@mutable scratch.summary.blocks);
-        |retained|::reset(@mutable scratch.summary.layouts);
-        scratch.summary.count = input.machine_count;
-        scratch.summary.entry = |prefix|::CallableEntry::Machine { id: entry_machine_id };
-        scratch.summary.contract = |providers|::ProgramEntryContractRow { .. };
-        mutable fp: [u8; 32];
-        fp[0] = 1u8;
-        fp[1] = target;
-        fp[2] = (entry_machine_id & 255u64) as u8;
-        fp[3] = (input.machine_count & 255u64) as u8;
-        fp[4] = (input.op_count & 255u64) as u8;
-        scratch.summary.identity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143u16, program_fingerprint: fp };
+        init_direct_summary(input, entry_machine_id, target, scratch);
         let bridged: DirectBridgeOutcome = match !has_struct {
             true ->
                 decode_pure_scalar_machines(
@@ -4573,58 +4642,226 @@ public machine stage_direct_scalar_program(
         let route_cap: u64 = clamp_bridge_cap(input.op_count +| input.blocks.count, 1024u64);
         match |vm_pages|::allocate_zeroed::<DirectBridgeScratch>(1u64) {
             |vm_pages|::ZeroedAllocation::Failed -> DirectBridgeOutcome { ok: false, fail_step: 6u8, fail_machine: 0u64 },
-            |vm_pages|::ZeroedAllocation::Ready { storage as b_raw } ->
-                match |dyn|::allocate_zeroed::<|scalar|::CallSite>(site_cap) {
+            |vm_pages|::ZeroedAllocation::Ready { storage as b_raw } -> {
+                mutable b_buf: |vm_pages|::PageBuffer<DirectBridgeScratch> = move b_raw;
+                let outcome: DirectBridgeOutcome = decode_structural_dispatch_sites(
+                    site_cap,
+                    route_cap,
+                    input,
+                    imports,
+                    types_end,
+                    type_count,
+                    structural_types,
+                    buf,
+                    machines,
+                    parameters,
+                    operations,
+                    arguments,
+                    block_rows,
+                    block_params,
+                    block_literals,
+                    record_rows,
+                    proof_rows,
+                    rt_rows,
+                    rr_rows,
+                    domain_rows,
+                    selection_rows,
+                    sargs,
+                    ids,
+                    exit_edges,
+                    header_scratch,
+                    |vm_pages|::as_mut_slice::<DirectBridgeScratch>(@mutable b_buf),
+                    scratch
+                );
+                |vm_pages|::release_plain::<DirectBridgeScratch>(move b_buf);
+                outcome
+            }
+        }
+    }
+
+    machine decode_structural_dispatch_sites(
+        site_cap: u64,
+        route_cap: u64,
+        input: @|canon|::CanonicalPublishInput,
+        imports: @|native|::ExternalImports,
+        types_end: u64,
+        type_count: u64,
+        structural_types: @[|record_types|::StructuralRow],
+        buf: @mutable [u8],
+        machines: @mutable [|scalar_inspection|::MachineSummary],
+        parameters: @mutable [|scalar|::ScalarValue],
+        operations: @mutable [|scalar|::ScalarOperation],
+        arguments: @mutable [u64],
+        block_rows: @mutable [|scalar|::ScalarBlock],
+        block_params: @mutable [|scalar|::ScalarValue],
+        block_literals: @mutable [u8],
+        record_rows: @mutable [|rinputs|::Input],
+        proof_rows: @mutable [[u64; 4]],
+        rt_rows: @mutable [|scalar|::RuntimeIndex],
+        rr_rows: @mutable [|rinputs|::RecordResult],
+        domain_rows: @mutable [|obligations|::Obligation],
+        selection_rows: @mutable [|closed_cb|::Selection],
+        sargs: @mutable [|spwire|::StructuralArgument],
+        ids: @[|prefix|::IdentitySlot],
+        exit_edges: @mutable [u64],
+        header_scratch: @mutable [u64],
+        bridge_slice: @mutable [DirectBridgeScratch],
+        scratch: @mutable |scalar_inspection|::InspectionWorkspace
+    ) -> DirectBridgeOutcome
+        requires site_cap >= 1u64
+            && site_cap <= 1024u64
+            && route_cap >= 1u64
+            && route_cap <= 1024u64
+            && input.machine_count <= input.machines.length
+            && type_count <= structural_types.length
+        reaches |vm|::OsPageMemory {
+        match site_cap <= 256u64 && route_cap <= 256u64 {
+            true -> {
+                mutable sites_stack: [|scalar|::CallSite; 256];
+                mutable routes_stack: [|crash_routes|::RoutePredicates; 256];
+                invoke_decode_all(
+                    input,
+                    imports,
+                    types_end,
+                    type_count,
+                    structural_types,
+                    buf,
+                    machines,
+                    parameters,
+                    operations,
+                    arguments,
+                    block_rows,
+                    block_params,
+                    block_literals,
+                    record_rows,
+                    proof_rows,
+                    rt_rows,
+                    rr_rows,
+                    domain_rows,
+                    selection_rows,
+                    @mutable routes_stack[..],
+                    sargs,
+                    ids,
+                    @mutable sites_stack[..],
+                    exit_edges,
+                    header_scratch,
+                    bridge_slice,
+                    scratch
+                )
+            },
+            false ->
+                decode_structural_dynamic_sites(
+                    site_cap,
+                    route_cap,
+                    input,
+                    imports,
+                    types_end,
+                    type_count,
+                    structural_types,
+                    buf,
+                    machines,
+                    parameters,
+                    operations,
+                    arguments,
+                    block_rows,
+                    block_params,
+                    block_literals,
+                    record_rows,
+                    proof_rows,
+                    rt_rows,
+                    rr_rows,
+                    domain_rows,
+                    selection_rows,
+                    sargs,
+                    ids,
+                    exit_edges,
+                    header_scratch,
+                    bridge_slice,
+                    scratch
+                )
+        }
+    }
+
+    machine decode_structural_dynamic_sites(
+        site_cap: u64,
+        route_cap: u64,
+        input: @|canon|::CanonicalPublishInput,
+        imports: @|native|::ExternalImports,
+        types_end: u64,
+        type_count: u64,
+        structural_types: @[|record_types|::StructuralRow],
+        buf: @mutable [u8],
+        machines: @mutable [|scalar_inspection|::MachineSummary],
+        parameters: @mutable [|scalar|::ScalarValue],
+        operations: @mutable [|scalar|::ScalarOperation],
+        arguments: @mutable [u64],
+        block_rows: @mutable [|scalar|::ScalarBlock],
+        block_params: @mutable [|scalar|::ScalarValue],
+        block_literals: @mutable [u8],
+        record_rows: @mutable [|rinputs|::Input],
+        proof_rows: @mutable [[u64; 4]],
+        rt_rows: @mutable [|scalar|::RuntimeIndex],
+        rr_rows: @mutable [|rinputs|::RecordResult],
+        domain_rows: @mutable [|obligations|::Obligation],
+        selection_rows: @mutable [|closed_cb|::Selection],
+        sargs: @mutable [|spwire|::StructuralArgument],
+        ids: @[|prefix|::IdentitySlot],
+        exit_edges: @mutable [u64],
+        header_scratch: @mutable [u64],
+        bridge_slice: @mutable [DirectBridgeScratch],
+        scratch: @mutable |scalar_inspection|::InspectionWorkspace
+    ) -> DirectBridgeOutcome
+        requires site_cap >= 1u64
+            && site_cap <= 1024u64
+            && route_cap >= 1u64
+            && route_cap <= 1024u64
+            && input.machine_count <= input.machines.length
+            && type_count <= structural_types.length
+        reaches |vm|::OsPageMemory {
+        match |dyn|::allocate_zeroed::<|scalar|::CallSite>(site_cap) {
+            |dyn|::CreateOutcome::Failed -> DirectBridgeOutcome { ok: false, fail_step: 7u8, fail_machine: 0u64 },
+            |dyn|::CreateOutcome::Ok { buffer as s_raw } ->
+                match |dyn|::allocate_zeroed::<|crash_routes|::RoutePredicates>(route_cap) {
                     |dyn|::CreateOutcome::Failed -> {
-                        |vm_pages|::release_plain::<DirectBridgeScratch>(move b_raw);
-                        DirectBridgeOutcome { ok: false, fail_step: 7u8, fail_machine: 0u64 }
+                        |dyn|::release::<|scalar|::CallSite>(move s_raw);
+                        DirectBridgeOutcome { ok: false, fail_step: 23u8, fail_machine: 0u64 }
                     },
-                    |dyn|::CreateOutcome::Ok { buffer as s_raw } ->
-                        match |dyn|::allocate_zeroed::<|crash_routes|::RoutePredicates>(route_cap) {
-                            |dyn|::CreateOutcome::Failed -> {
-                                |dyn|::release::<|scalar|::CallSite>(move s_raw);
-                                |vm_pages|::release_plain::<DirectBridgeScratch>(move b_raw);
-                                DirectBridgeOutcome { ok: false, fail_step: 23u8, fail_machine: 0u64 }
-                            },
-                            |dyn|::CreateOutcome::Ok { buffer as r_raw } -> {
-                                mutable b_buf: |vm_pages|::PageBuffer<DirectBridgeScratch> = move b_raw;
-                                mutable s_buf: |dyn|::DynamicBuffer<|scalar|::CallSite> = move s_raw;
-                                mutable r_buf: |dyn|::DynamicBuffer<|crash_routes|::RoutePredicates> = move r_raw;
-                                let outcome: DirectBridgeOutcome = invoke_decode_all(
-                                    input,
-                                    imports,
-                                    types_end,
-                                    type_count,
-                                    structural_types,
-                                    buf,
-                                    machines,
-                                    parameters,
-                                    operations,
-                                    arguments,
-                                    block_rows,
-                                    block_params,
-                                    block_literals,
-                                    record_rows,
-                                    proof_rows,
-                                    rt_rows,
-                                    rr_rows,
-                                    domain_rows,
-                                    selection_rows,
-                                    |dyn|::as_mut_slice::<|crash_routes|::RoutePredicates>(@mutable r_buf),
-                                    sargs,
-                                    ids,
-                                    |dyn|::as_mut_slice::<|scalar|::CallSite>(@mutable s_buf),
-                                    exit_edges,
-                                    header_scratch,
-                                    |vm_pages|::as_mut_slice::<DirectBridgeScratch>(@mutable b_buf),
-                                    scratch
-                                );
-                                |dyn|::release::<|crash_routes|::RoutePredicates>(move r_buf);
-                                |dyn|::release::<|scalar|::CallSite>(move s_buf);
-                                |vm_pages|::release_plain::<DirectBridgeScratch>(move b_buf);
-                                outcome
-                            }
-                        }
+                    |dyn|::CreateOutcome::Ok { buffer as r_raw } -> {
+                        mutable s_buf: |dyn|::DynamicBuffer<|scalar|::CallSite> = move s_raw;
+                        mutable r_buf: |dyn|::DynamicBuffer<|crash_routes|::RoutePredicates> = move r_raw;
+                        let outcome: DirectBridgeOutcome = invoke_decode_all(
+                            input,
+                            imports,
+                            types_end,
+                            type_count,
+                            structural_types,
+                            buf,
+                            machines,
+                            parameters,
+                            operations,
+                            arguments,
+                            block_rows,
+                            block_params,
+                            block_literals,
+                            record_rows,
+                            proof_rows,
+                            rt_rows,
+                            rr_rows,
+                            domain_rows,
+                            selection_rows,
+                            |dyn|::as_mut_slice::<|crash_routes|::RoutePredicates>(@mutable r_buf),
+                            sargs,
+                            ids,
+                            |dyn|::as_mut_slice::<|scalar|::CallSite>(@mutable s_buf),
+                            exit_edges,
+                            header_scratch,
+                            bridge_slice,
+                            scratch
+                        );
+                        |dyn|::release::<|crash_routes|::RoutePredicates>(move r_buf);
+                        |dyn|::release::<|scalar|::CallSite>(move s_buf);
+                        outcome
+                    }
                 }
         }
     }

@@ -3536,3 +3536,84 @@ public machine test_packed_neon_facade_exports(
     let mul_add_b: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_packed_mul_add_bytes_u8_i8_sat_to_i16x8_mem(0u8, 1u8, 2u8, @mutable bufs.buf_a[..]);
     assert_true(mul_add_b.ok && mul_add_b.next_len == 48u64);
 }
+
+public machine test_aapcs64_frame_protocol_above_64_slots(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap {
+    let id_ok: [u8; 32] = |af|::digest32_zero();
+    let probe0: |tfp|::Aarch64StackProbe = |tfp|::Aarch64StackProbe { interval_bytes: 4096u64, touches: 0u32 };
+    mutable slots: [|tfp|::Aarch64FrameSlot; 80];
+    fill_slots(@mutable slots[..], 0u64);
+    mutable pro_out: [u8; 1024];
+    mutable epi_out: [u8; 1024];
+    mutable p_steps: [|fu|::FrameProtocolStep; 128];
+    mutable e_steps: [|fu|::FrameProtocolStep; 128];
+    let fr: |fp|::EncodedFrameResult = |fp|::encode_aapcs64_frame_protocol(
+        @id_ok,
+        @id_ok,
+        640u64,
+        probe0,
+        @slots[..],
+        @mutable pro_out[..],
+        @mutable epi_out[..],
+        @mutable p_steps[..],
+        @mutable e_steps[..]
+    );
+    assert_true(fr.error == |fp|::ISA_FRAME_OK && fr.prologue_len > 0u64 && fr.epilogue_len > 0u64);
+    // 80 slots laid out as pairs of (x19, x20) within 504B + single slots above 504B.
+    match fr.prologue_step_count > 40u64 && fr.prologue_step_count <= 128u64 && fr.epilogue_step_count > 40u64 && fr.epilogue_step_count <= 128u64 {
+        false -> {
+            assert_true(false);
+        },
+        true -> {
+            // Verify prologue starts with sp adjust and epilogue ends with sp adjust.
+            assert_true(p_steps[0u64].effect.kind == |fu|::FRAME_EFF_ADJUST_STACK);
+            assert_true(e_steps[fr.epilogue_step_count - 1u64].effect.kind == |fu|::FRAME_EFF_ADJUST_STACK);
+            // Verify reverse order: first epilogue restore matches last prologue save register/offset.
+            let last_p: |fu|::FrameProtocolEffect = p_steps[fr.prologue_step_count - 1u64].effect;
+            let first_e: |fu|::FrameProtocolEffect = e_steps[0u64].effect;
+            assert_true(first_e.kind == last_p.kind && first_e.bytes_or_offset == last_p.bytes_or_offset && first_e.first.index == last_p.first.index);
+        }
+    };
+
+    // Negative twin: invalid view ID past slot 64 must fail closed.
+    slots[70u64] = |tfp|::Aarch64FrameSlot { view_id: 65535u16, offset_bytes: 560u64, size_bytes: 8u64 };
+    let bad: |fp|::EncodedFrameResult = |fp|::encode_aapcs64_frame_protocol(
+        @id_ok,
+        @id_ok,
+        640u64,
+        probe0,
+        @slots[..],
+        @mutable pro_out[..],
+        @mutable epi_out[..],
+        @mutable p_steps[..],
+        @mutable e_steps[..]
+    );
+    assert_true(bad.error == |fp|::ISA_FRAME_ERR_UNKNOWN_VIEW || bad.error == |fp|::ISA_FRAME_ERR_NON_CANONICAL_SLOTS);
+    assert_true(bufs.prologue.length == 512u64);
+
+    machine fill_slots(
+        out: @mutable [|tfp|::Aarch64FrameSlot],
+        index: u64
+    )
+        requires index <= out.length
+        terminates by out.length - index {
+        transition index < out.length {
+            false -> {},
+            true -> {
+                let reg_num: u8 = match (index & 1u64) == 0u64 {
+                    true -> 19u8,
+                    false -> 20u8
+                };
+                out[index] = |tfp|::Aarch64FrameSlot {
+                    view_id: |pm|::view_x(reg_num),
+                    offset_bytes: index *| 8u64,
+                    size_bytes: 8u64
+                };
+                fill_slots(out, index + 1u64)
+            }
+        }
+    }
+}

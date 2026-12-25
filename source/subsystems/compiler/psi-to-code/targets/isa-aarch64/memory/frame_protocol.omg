@@ -52,6 +52,12 @@ data PlanTransfersResult [copy] {
     count: u64;
 }
 
+data NextTransferResult [copy] {
+    error: u8;
+    next_index: u64;
+    transfer: SlotTransfer;
+}
+
 machine frame_err(
     failure: u8
 ) -> EncodedFrameResult {
@@ -439,93 +445,424 @@ public machine encode_aapcs64_frame_protocol(
     transition plan.error != |tfp|::FRAME_OK {
         true -> frame_err(plan.error),
         _ -> {
-            transition plan.split_lower_bytes > frame_size_bytes || slots.length > 64u64 || plan.scratch >= 32u8 {
+            transition plan.split_lower_bytes > frame_size_bytes || plan.scratch >= 32u8 {
                 true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
                 _ -> {
                     let lower_bytes: u64 = plan.split_lower_bytes;
                     let upper_bytes: u64 = frame_size_bytes - lower_bytes;
-                    mutable transfers: [SlotTransfer; 64];
-                    let planned: PlanTransfersResult = plan_transfers(slots, lower_bytes, 0u64, @mutable transfers[..], 0u64);
-                    transition planned.error != ISA_FRAME_OK || planned.count > 64u64 {
-                        true -> frame_err(planned.error),
-                        _ -> {
-                            let first_param: AppendStepResult = append_frame_allocation(prologue_out, 0u64, prologue_steps_out, 0u64, upper_bytes, probe);
-                            transition !first_param.ok {
-                                true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
-                                _ -> {
-                                    let second_param: AppendStepResult = emit_transfers_fwd(
-                                        @transfers[..],
-                                        planned.count,
-                                        0u64,
-                                        prologue_out,
-                                        first_param.next_len,
-                                        prologue_steps_out,
-                                        first_param.next_steps,
+                    let p0: AppendStepResult = append_frame_allocation(prologue_out, 0u64, prologue_steps_out, 0u64, upper_bytes, probe);
+                    transition !p0.ok {
+                        true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
+                        _ ->
+                            match slots.length <= 64u64 {
+                                true ->
+                                    encode_frame_buffered(
+                                        slots,
+                                        lower_bytes,
+                                        upper_bytes,
+                                        probe,
                                         plan.has_scratch,
-                                        plan.scratch
-                                    );
-                                    transition !second_param.ok {
-                                        true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
-                                        _ -> {
-                                            let p2: AppendStepResult = match lower_bytes != 0u64 {
-                                                true ->
-                                                    append_frame_allocation(
-                                                        prologue_out,
-                                                        second_param.next_len,
-                                                        prologue_steps_out,
-                                                        second_param.next_steps,
-                                                        lower_bytes,
-                                                        probe
-                                                    ),
-                                                _ -> second_param
-                                            };
-                                            let e0: AppendStepResult = match lower_bytes != 0u64 {
-                                                true -> append_stack_adjust(epilogue_out, 0u64, epilogue_steps_out, 0u64, lower_bytes, false),
-                                                _ -> AppendStepResult { ok: true, next_len: 0u64, next_steps: 0u64 }
-                                            };
-                                            transition !p2.ok || !e0.ok {
-                                                true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
-                                                _ -> {
-                                                    let e1: AppendStepResult = emit_transfers_rev(
-                                                        @transfers[..],
-                                                        planned.count,
-                                                        epilogue_out,
-                                                        e0.next_len,
-                                                        epilogue_steps_out,
-                                                        e0.next_steps,
-                                                        plan.has_scratch,
-                                                        plan.scratch
-                                                    );
-                                                    transition !e1.ok {
-                                                        true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
-                                                        _ -> {
-                                                            let e2: AppendStepResult = append_stack_adjust(
-                                                                epilogue_out,
-                                                                e1.next_len,
-                                                                epilogue_steps_out,
-                                                                e1.next_steps,
-                                                                upper_bytes,
-                                                                false
-                                                            );
-                                                            transition !e2.ok {
-                                                                true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
-                                                                _ ->
-                                                                    EncodedFrameResult {
-                                                                        error: ISA_FRAME_OK,
-                                                                        prologue_len: p2.next_len,
-                                                                        epilogue_len: e2.next_len,
-                                                                        prologue_step_count: p2.next_steps,
-                                                                        epilogue_step_count: e2.next_steps
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                        plan.scratch,
+                                        p0,
+                                        prologue_out,
+                                        epilogue_out,
+                                        prologue_steps_out,
+                                        epilogue_steps_out
+                                    ),
+                                false ->
+                                    encode_frame_streaming(
+                                        slots,
+                                        lower_bytes,
+                                        upper_bytes,
+                                        probe,
+                                        plan.has_scratch,
+                                        plan.scratch,
+                                        p0,
+                                        prologue_out,
+                                        epilogue_out,
+                                        prologue_steps_out,
+                                        epilogue_steps_out
+                                    )
                             }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_frame_buffered(
+        slots: @[|tfp|::Aarch64FrameSlot],
+        lower_bytes: u64,
+        upper_bytes: u64,
+        probe: |tfp|::Aarch64StackProbe,
+        has_scratch: bool8,
+        scratch: u8,
+        first_param: AppendStepResult,
+        prologue_out: @mutable [u8],
+        epilogue_out: @mutable [u8],
+        prologue_steps_out: @mutable [|fu|::FrameProtocolStep],
+        epilogue_steps_out: @mutable [|fu|::FrameProtocolStep]
+    ) -> EncodedFrameResult
+        requires slots.length <= 64u64 && scratch < 32u8 && first_param.next_len <= prologue_out.length && first_param.next_steps <= prologue_steps_out.length {
+        mutable transfers: [SlotTransfer; 64];
+        let planned: PlanTransfersResult = plan_transfers(slots, lower_bytes, 0u64, @mutable transfers[..], 0u64);
+        transition planned.error != ISA_FRAME_OK || planned.count > 64u64 {
+            true -> frame_err(planned.error),
+            _ -> {
+                let second_param: AppendStepResult = emit_transfers_fwd(
+                    @transfers[..],
+                    planned.count,
+                    0u64,
+                    prologue_out,
+                    first_param.next_len,
+                    prologue_steps_out,
+                    first_param.next_steps,
+                    has_scratch,
+                    scratch
+                );
+                transition !second_param.ok {
+                    true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
+                    _ -> {
+                        let p2: AppendStepResult = finish_prologue(second_param, lower_bytes, probe, prologue_out, prologue_steps_out);
+                        let e0: AppendStepResult = begin_epilogue(lower_bytes, epilogue_out, epilogue_steps_out);
+                        transition !p2.ok || !e0.ok {
+                            true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
+                            _ -> {
+                                let e1: AppendStepResult = emit_transfers_rev(
+                                    @transfers[..],
+                                    planned.count,
+                                    epilogue_out,
+                                    e0.next_len,
+                                    epilogue_steps_out,
+                                    e0.next_steps,
+                                    has_scratch,
+                                    scratch
+                                );
+                                finish_epilogue(p2, e1, upper_bytes, epilogue_out, epilogue_steps_out)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine encode_frame_streaming(
+        slots: @[|tfp|::Aarch64FrameSlot],
+        lower_bytes: u64,
+        upper_bytes: u64,
+        probe: |tfp|::Aarch64StackProbe,
+        has_scratch: bool8,
+        scratch: u8,
+        first_param: AppendStepResult,
+        prologue_out: @mutable [u8],
+        epilogue_out: @mutable [u8],
+        prologue_steps_out: @mutable [|fu|::FrameProtocolStep],
+        epilogue_steps_out: @mutable [|fu|::FrameProtocolStep]
+    ) -> EncodedFrameResult
+        requires scratch < 32u8 && first_param.next_len <= prologue_out.length && first_param.next_steps <= prologue_steps_out.length {
+        let counted: PlanTransfersResult = count_transfers_stream(slots, lower_bytes, 0u64, 0u64);
+        transition counted.error != ISA_FRAME_OK {
+            true -> frame_err(counted.error),
+            _ -> {
+                let second_param: AppendStepResult = emit_transfers_fwd_stream(
+                    slots,
+                    lower_bytes,
+                    0u64,
+                    prologue_out,
+                    first_param.next_len,
+                    prologue_steps_out,
+                    first_param.next_steps,
+                    has_scratch,
+                    scratch
+                );
+                transition !second_param.ok {
+                    true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
+                    _ -> {
+                        let p2: AppendStepResult = finish_prologue(second_param, lower_bytes, probe, prologue_out, prologue_steps_out);
+                        let e0: AppendStepResult = begin_epilogue(lower_bytes, epilogue_out, epilogue_steps_out);
+                        transition !p2.ok || !e0.ok {
+                            true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
+                            _ -> {
+                                let e1: AppendStepResult = emit_transfers_rev_windows(
+                                    slots,
+                                    lower_bytes,
+                                    counted.count,
+                                    epilogue_out,
+                                    e0.next_len,
+                                    epilogue_steps_out,
+                                    e0.next_steps,
+                                    has_scratch,
+                                    scratch
+                                );
+                                finish_epilogue(p2, e1, upper_bytes, epilogue_out, epilogue_steps_out)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_prologue(
+        second_param: AppendStepResult,
+        lower_bytes: u64,
+        probe: |tfp|::Aarch64StackProbe,
+        prologue_out: @mutable [u8],
+        prologue_steps_out: @mutable [|fu|::FrameProtocolStep]
+    ) -> AppendStepResult
+        requires second_param.next_len <= prologue_out.length && second_param.next_steps <= prologue_steps_out.length
+        ensures result.next_len <= prologue_out.length && result.next_steps <= prologue_steps_out.length {
+        match lower_bytes != 0u64 {
+            true -> append_frame_allocation(prologue_out, second_param.next_len, prologue_steps_out, second_param.next_steps, lower_bytes, probe),
+            _ -> second_param
+        }
+    }
+
+    machine begin_epilogue(
+        lower_bytes: u64,
+        epilogue_out: @mutable [u8],
+        epilogue_steps_out: @mutable [|fu|::FrameProtocolStep]
+    ) -> AppendStepResult
+        ensures result.next_len <= epilogue_out.length && result.next_steps <= epilogue_steps_out.length {
+        match lower_bytes != 0u64 {
+            true -> append_stack_adjust(epilogue_out, 0u64, epilogue_steps_out, 0u64, lower_bytes, false),
+            _ -> AppendStepResult { ok: true, next_len: 0u64, next_steps: 0u64 }
+        }
+    }
+
+    machine finish_epilogue(
+        p2: AppendStepResult,
+        e1: AppendStepResult,
+        upper_bytes: u64,
+        epilogue_out: @mutable [u8],
+        epilogue_steps_out: @mutable [|fu|::FrameProtocolStep]
+    ) -> EncodedFrameResult
+        requires e1.next_len <= epilogue_out.length && e1.next_steps <= epilogue_steps_out.length {
+        transition !e1.ok {
+            true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
+            _ -> {
+                let e2: AppendStepResult = append_stack_adjust(epilogue_out, e1.next_len, epilogue_steps_out, e1.next_steps, upper_bytes, false);
+                transition !e2.ok {
+                    true -> frame_err(ISA_FRAME_ERR_BUFFER_TOO_SMALL),
+                    _ ->
+                        EncodedFrameResult {
+                            error: ISA_FRAME_OK,
+                            prologue_len: p2.next_len,
+                            epilogue_len: e2.next_len,
+                            prologue_step_count: p2.next_steps,
+                            epilogue_step_count: e2.next_steps
+                        }
+                }
+            }
+        }
+    }
+
+    machine read_next_transfer(
+        slots: @[|tfp|::Aarch64FrameSlot],
+        lower_bytes: u64,
+        index: u64
+    ) -> NextTransferResult
+        requires index < slots.length
+        ensures result.next_index > index && result.next_index <= slots.length {
+        let s0: |tfp|::Aarch64FrameSlot = slots[index];
+        let d0: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(s0.view_id);
+        let empty: SlotTransfer = SlotTransfer {
+            is_pair: false,
+            first_kind: 0u8,
+            first_num: 0u8,
+            second_kind: 0u8,
+            second_num: 0u8,
+            offset_bytes: 0u64
+        };
+        transition d0.ok && d0.number < 32u8 && s0.offset_bytes >= lower_bytes {
+            false -> NextTransferResult {
+                    error: ISA_FRAME_ERR_UNKNOWN_VIEW,
+                    next_index: index + 1u64,
+                    transfer: empty
+                },
+            true -> {
+                let off0: u64 = s0.offset_bytes - lower_bytes;
+                let single: SlotTransfer = SlotTransfer {
+                    is_pair: false,
+                    first_kind: d0.kind,
+                    first_num: d0.number,
+                    second_kind: 0u8,
+                    second_num: 0u8,
+                    offset_bytes: off0
+                };
+                match off0 <= 504u64 && index + 1u64 < slots.length {
+                    false -> NextTransferResult {
+                            error: ISA_FRAME_OK,
+                            next_index: index + 1u64,
+                            transfer: single
+                        },
+                    true -> {
+                        let s1: |tfp|::Aarch64FrameSlot = slots[index + 1u64];
+                        let d1: |tfp|::Aarch64RegDecode = |tfp|::decode_canonical_frame_register(s1.view_id);
+                        match s1.offset_bytes >= lower_bytes && s1.offset_bytes - lower_bytes >= off0 && s1.offset_bytes - lower_bytes - off0 == 8u64
+                                && d1.ok && d1.number < 32u8 && pairable_registers(d0.kind, d0.number, d1.kind, d1.number) {
+                            true ->
+                                NextTransferResult {
+                                    error: ISA_FRAME_OK,
+                                    next_index: index + 2u64,
+                                    transfer: SlotTransfer {
+                                        is_pair: true,
+                                        first_kind: d0.kind,
+                                        first_num: d0.number,
+                                        second_kind: d1.kind,
+                                        second_num: d1.number,
+                                        offset_bytes: off0
+                                    }
+                                },
+                            _ -> NextTransferResult {
+                                    error: ISA_FRAME_OK,
+                                    next_index: index + 1u64,
+                                    transfer: single
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_transfers_stream(
+        slots: @[|tfp|::Aarch64FrameSlot],
+        lower_bytes: u64,
+        index: u64,
+        count: u64
+    ) -> PlanTransfersResult
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
+            false -> PlanTransfersResult { error: ISA_FRAME_OK, count: count },
+            true -> {
+                let next: NextTransferResult = read_next_transfer(slots, lower_bytes, index);
+                transition next.error != ISA_FRAME_OK {
+                    true -> PlanTransfersResult { error: next.error, count: count },
+                    _ -> count_transfers_stream(slots, lower_bytes, next.next_index, count +| 1u64)
+                }
+            }
+        }
+    }
+
+    machine emit_transfers_fwd_stream(
+        slots: @[|tfp|::Aarch64FrameSlot],
+        lower_bytes: u64,
+        index: u64,
+        out: @mutable [u8],
+        position: u64,
+        steps: @mutable [|fu|::FrameProtocolStep],
+        step_count: u64,
+        has_scratch: bool8,
+        scratch: u8
+    ) -> AppendStepResult
+        requires index <= slots.length && position <= out.length && step_count <= steps.length && scratch < 32u8
+        ensures result.next_len <= out.length && result.next_steps <= steps.length
+        terminates by slots.length - index {
+        transition index < slots.length {
+            false -> AppendStepResult { ok: true, next_len: position, next_steps: step_count },
+            true -> {
+                let next: NextTransferResult = read_next_transfer(slots, lower_bytes, index);
+                transition next.error != ISA_FRAME_OK {
+                    true -> AppendStepResult { ok: false, next_len: position, next_steps: step_count },
+                    _ -> {
+                        let step_res: AppendStepResult = emit_one_transfer(next.transfer, out, position, steps, step_count, has_scratch, scratch, false);
+                        transition step_res.ok {
+                            true ->
+                                emit_transfers_fwd_stream(
+                                    slots,
+                                    lower_bytes,
+                                    next.next_index,
+                                    out,
+                                    step_res.next_len,
+                                    steps,
+                                    step_res.next_steps,
+                                    has_scratch,
+                                    scratch
+                                ),
+                            _ -> step_res
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine fill_transfer_window(
+        slots: @[|tfp|::Aarch64FrameSlot],
+        lower_bytes: u64,
+        index: u64,
+        transfer_index: u64,
+        window_start: u64,
+        window_end: u64,
+        out: @mutable [SlotTransfer],
+        filled: u64
+    ) -> PlanTransfersResult
+        requires index <= slots.length && filled <= out.length
+        ensures result.count <= out.length
+        terminates by slots.length - index {
+        transition index < slots.length && transfer_index < window_end {
+            false -> PlanTransfersResult { error: ISA_FRAME_OK, count: filled },
+            true -> {
+                let next: NextTransferResult = read_next_transfer(slots, lower_bytes, index);
+                transition next.error != ISA_FRAME_OK {
+                    true -> PlanTransfersResult { error: next.error, count: filled },
+                    _ ->
+                        match transfer_index >= window_start && filled < out.length {
+                            true -> {
+                                out[filled] = next.transfer;
+                                fill_transfer_window(slots, lower_bytes, next.next_index, transfer_index +| 1u64, window_start, window_end, out, filled + 1u64)
+                            },
+                            _ -> fill_transfer_window(slots, lower_bytes, next.next_index, transfer_index +| 1u64, window_start, window_end, out, filled)
+                        }
+                }
+            }
+        }
+    }
+
+    machine emit_transfers_rev_windows(
+        slots: @[|tfp|::Aarch64FrameSlot],
+        lower_bytes: u64,
+        remaining_end: u64,
+        out: @mutable [u8],
+        position: u64,
+        steps: @mutable [|fu|::FrameProtocolStep],
+        step_count: u64,
+        has_scratch: bool8,
+        scratch: u8
+    ) -> AppendStepResult
+        requires position <= out.length && step_count <= steps.length && scratch < 32u8
+        ensures result.next_len <= out.length && result.next_steps <= steps.length
+        terminates by remaining_end {
+        transition remaining_end == 0u64 {
+            true -> AppendStepResult { ok: true, next_len: position, next_steps: step_count },
+            _ -> {
+                let window_start: u64 = match remaining_end > 64u64 {
+                    true -> remaining_end - 64u64,
+                    _ -> 0u64
+                };
+                mutable window: [SlotTransfer; 64];
+                let filled: PlanTransfersResult = fill_transfer_window(slots, lower_bytes, 0u64, 0u64, window_start, remaining_end, @mutable window[..], 0u64);
+                transition filled.error != ISA_FRAME_OK {
+                    true -> AppendStepResult { ok: false, next_len: position, next_steps: step_count },
+                    _ -> {
+                        let step_res: AppendStepResult = emit_transfers_rev(@window[..], filled.count, out, position, steps, step_count, has_scratch, scratch);
+                        transition step_res.ok {
+                            true ->
+                                emit_transfers_rev_windows(
+                                    slots,
+                                    lower_bytes,
+                                    window_start,
+                                    out,
+                                    step_res.next_len,
+                                    steps,
+                                    step_res.next_steps,
+                                    has_scratch,
+                                    scratch
+                                ),
+                            _ -> step_res
                         }
                     }
                 }
