@@ -157,6 +157,143 @@ machine is_full_def_barrier(
         || operation == |selected_ir|::SEL_OP_TRAPPING_INTEGER || operation == |selected_ir|::SEL_OP_SATURATING_INTEGER
 }
 
+machine sweep_step_store(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    cursor: u64,
+    left: u64,
+    right: u64,
+    is_store: bool8,
+    mem_off: u32,
+    mem_w: u8,
+    reg_cls: u8,
+    mem_barrier: bool8,
+    state: @mutable DeadStoreAndOverwriteState
+)
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    match is_store {
+        true -> {
+            let same_slot: bool8 = state.store_active && state.store_base == left && state.store_offset == mem_off && state.store_width == mem_w
+                && state.store_class == reg_cls;
+            match same_slot {
+                true ->
+                    match state.store_val_live && state.store_val == right {
+                        true -> {
+                            // Redundant identical store: drop the second store.
+                            si_instructions[cursor].opcode = |selected_ir|::SEL_OP_NOP;
+                            program.redundant_copies_removed = |ctrack|::saturating_inc_u64(program.redundant_copies_removed);
+                        },
+                        false -> {
+                            // Overwriting dead store: drop the earlier store.
+                            match state.store_cursor < cursor {
+                                true -> {
+                                    si_instructions[state.store_cursor].opcode = |selected_ir|::SEL_OP_NOP;
+                                    program.redundant_copies_removed = |ctrack|::saturating_inc_u64(program.redundant_copies_removed);
+                                },
+                                false -> {}
+                            };
+                            state.store_cursor = cursor;
+                            state.store_val = right;
+                            state.store_val_live = true;
+                        }
+                    },
+                false -> {
+                    state.store_active = true;
+                    state.store_val_live = true;
+                    state.store_cursor = cursor;
+                    state.store_base = left;
+                    state.store_val = right;
+                    state.store_offset = mem_off;
+                    state.store_width = mem_w;
+                    state.store_class = reg_cls;
+                }
+            };
+        },
+        false ->
+            match mem_barrier {
+                true -> {
+                    state.store_active = false;
+                    state.store_val_live = false;
+                },
+                false -> {}
+            }
+    }
+}
+
+machine sweep_step_destination(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    cursor: u64,
+    destination: u64,
+    high_dst: u64,
+    overwritable: bool8,
+    state: @mutable DeadStoreAndOverwriteState,
+    dso_last: @mutable [u32],
+    dso_dirty: @mutable [u16],
+    dso_is_dirty: @mutable [bool8]
+)
+    requires cursor < |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && destination < MAX_VREGS
+        && dso_last.length == MAX_VREGS
+        && dso_dirty.length == MAX_VREGS
+        && dso_is_dirty.length == MAX_VREGS
+        && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    match state.store_active && state.store_base == destination {
+        true -> {
+            state.store_active = false;
+            state.store_val_live = false;
+        },
+        false ->
+            match state.store_active && state.store_val == destination {
+                true -> {
+                    state.store_val_live = false;
+                },
+                false -> {}
+            }
+    };
+    match overwritable && high_dst == 0u64 {
+        true -> {
+            let prev_plus_one: u32 = dso_last[destination];
+            match prev_plus_one != 0u32 && ((prev_plus_one as u64) - 1u64) < cursor {
+                true -> {
+                    let prev_idx: u64 = (prev_plus_one as u64) - 1u64;
+                    match is_overwritable_row(@si_instructions[prev_idx]) {
+                        true -> {
+                            si_instructions[prev_idx].opcode = |selected_ir|::SEL_OP_NOP;
+                            program.redundant_copies_removed = |ctrack|::saturating_inc_u64(program.redundant_copies_removed);
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            record_def(state, dso_last, dso_dirty, dso_is_dirty, destination, cursor);
+        },
+        false -> {
+            dso_last[destination] = 0u32;
+            match high_dst != 0u64 && high_dst < MAX_VREGS {
+                true -> {
+                    dso_last[high_dst] = 0u32;
+                },
+                false -> {}
+            };
+        }
+    };
+    match state.store_active && high_dst != 0u64 && state.store_base == high_dst {
+        true -> {
+            state.store_active = false;
+            state.store_val_live = false;
+        },
+        false ->
+            match state.store_active && high_dst != 0u64 && state.store_val == high_dst {
+                true -> {
+                    state.store_val_live = false;
+                },
+                false -> {}
+            }
+    }
+}
+
 machine sweep_block_loop(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
@@ -239,115 +376,22 @@ machine sweep_block_loop(
                         }
                     };
                     // 2. Handle dead-store and redundant-store elimination.
-                    match is_store {
-                        true -> {
-                            let same_slot: bool8 = state.store_active && state.store_base == left && state.store_offset == mem_off && state.store_width == mem_w
-                                && state.store_class == reg_cls;
-                            match same_slot {
-                                true -> {
-                                    match state.store_val_live && state.store_val == right {
-                                        true -> {
-                                            // Redundant identical store: drop the second store.
-                                            si_instructions[cursor].opcode = |selected_ir|::SEL_OP_NOP;
-                                            program.redundant_copies_removed = |ctrack|::saturating_inc_u64(program.redundant_copies_removed);
-                                        },
-                                        false -> {
-                                            // Overwriting dead store: drop the earlier store.
-                                            match state.store_cursor < cursor {
-                                                true -> {
-                                                    si_instructions[state.store_cursor].opcode = |selected_ir|::SEL_OP_NOP;
-                                                    program.redundant_copies_removed = |ctrack|::saturating_inc_u64(program.redundant_copies_removed);
-                                                },
-                                                false -> {}
-                                            };
-                                            state.store_cursor = cursor;
-                                            state.store_val = right;
-                                            state.store_val_live = true;
-                                        }
-                                    };
-                                },
-                                false -> {
-                                    state.store_active = true;
-                                    state.store_val_live = true;
-                                    state.store_cursor = cursor;
-                                    state.store_base = left;
-                                    state.store_val = right;
-                                    state.store_offset = mem_off;
-                                    state.store_width = mem_w;
-                                    state.store_class = reg_cls;
-                                }
-                            };
-                        },
-                        false -> {
-                            match mem_barrier {
-                                true -> {
-                                    state.store_active = false;
-                                    state.store_val_live = false;
-                                },
-                                false -> {}
-                            };
-                        }
-                    };
+                    sweep_step_store(program, si_instructions, cursor, left, right, is_store, mem_off, mem_w, reg_cls, mem_barrier, state);
                     // 3. Handle destination definition: kill earlier overwritten pure def, and invalidate store base/value aliases.
                     match has_dst && destination < MAX_VREGS {
-                        true -> {
-                            match state.store_active && state.store_base == destination {
-                                true -> {
-                                    state.store_active = false;
-                                    state.store_val_live = false;
-                                },
-                                false -> {
-                                    match state.store_active && state.store_val == destination {
-                                        true -> {
-                                            state.store_val_live = false;
-                                        },
-                                        false -> {}
-                                    };
-                                }
-                            };
-                            match overwritable && high_dst == 0u64 {
-                                true -> {
-                                    let prev_plus_one: u32 = dso_last[destination];
-                                    match prev_plus_one != 0u32 && ((prev_plus_one as u64) - 1u64) < cursor {
-                                        true -> {
-                                            let prev_idx: u64 = (prev_plus_one as u64) - 1u64;
-                                            match is_overwritable_row(@si_instructions[prev_idx]) {
-                                                true -> {
-                                                    si_instructions[prev_idx].opcode = |selected_ir|::SEL_OP_NOP;
-                                                    program.redundant_copies_removed = |ctrack|::saturating_inc_u64(program.redundant_copies_removed);
-                                                },
-                                                false -> {}
-                                            };
-                                        },
-                                        false -> {}
-                                    };
-                                    record_def(state, dso_last, dso_dirty, dso_is_dirty, destination, cursor);
-                                },
-                                false -> {
-                                    dso_last[destination] = 0u32;
-                                    match high_dst != 0u64 && high_dst < MAX_VREGS {
-                                        true -> {
-                                            dso_last[high_dst] = 0u32;
-                                        },
-                                        false -> {}
-                                    };
-                                }
-                            };
-                            match state.store_active && high_dst != 0u64 && state.store_base == high_dst {
-                                true -> {
-                                    state.store_active = false;
-                                    state.store_val_live = false;
-                                },
-                                false -> {
-                                    match state.store_active && high_dst != 0u64 && state.store_val == high_dst {
-                                        true -> {
-                                            state.store_val_live = false;
-                                        },
-                                        false -> {}
-                                    };
-                                }
-                            };
-                        },
+                        true ->
+                            sweep_step_destination(
+                                program,
+                                si_instructions,
+                                cursor,
+                                destination,
+                                high_dst,
+                                overwritable,
+                                state,
+                                dso_last,
+                                dso_dirty,
+                                dso_is_dirty
+                            ),
                         false -> {}
                     };
                     sweep_block_loop(

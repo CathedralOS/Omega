@@ -1166,6 +1166,23 @@ machine copy_u64_prefix(
     }
 }
 
+machine validate_critical_audit_registration(
+    registration: CriticalAuditRegistration
+) -> u8 {
+    match !registration.is_root_activation {
+        true -> AUDIT_MERGE_ERR_NOT_ROOT,
+        false ->
+            match !registration.is_resolved || registration.service_identity_id == 0u64 {
+                true -> AUDIT_MERGE_ERR_UNRESOLVED,
+                false ->
+                    match !registration.is_boundary_trait {
+                        true -> AUDIT_MERGE_ERR_NOT_BOUNDARY_TRAIT,
+                        false -> AUDIT_MERGE_OK
+                    }
+            }
+    }
+}
+
 machine merge_audit_loop(
     incoming: @[CriticalAuditRegistration],
     out: @mutable [u64],
@@ -1178,43 +1195,24 @@ machine merge_audit_loop(
     transition index < incoming.length {
         false -> AuditMergeResult { status: AUDIT_MERGE_OK, count: written, failing_index: 0u64 },
         true -> {
-            let register: CriticalAuditRegistration = incoming[index];
-            match !register.is_root_activation {
-                true -> AuditMergeResult {
-                        status: AUDIT_MERGE_ERR_NOT_ROOT,
-                        count: 0u64,
-                        failing_index: index
-                    },
+            let registration: CriticalAuditRegistration = incoming[index];
+            let validation_status: u8 = validate_critical_audit_registration(registration);
+            match validation_status != AUDIT_MERGE_OK {
+                true -> AuditMergeResult { status: validation_status, count: 0u64, failing_index: index },
                 false ->
-                    match !register.is_resolved || register.service_identity_id == 0u64 {
-                        true -> AuditMergeResult {
-                                status: AUDIT_MERGE_ERR_UNRESOLVED,
-                                count: 0u64,
-                                failing_index: index
-                            },
+                    match u64_present(@out[0u64..written], written, registration.service_identity_id, 0u64) {
+                        true -> merge_audit_loop(incoming, out, index + 1u64, written),
                         false ->
-                            match !register.is_boundary_trait {
+                            match written == out.length {
                                 true -> AuditMergeResult {
-                                        status: AUDIT_MERGE_ERR_NOT_BOUNDARY_TRAIT,
+                                        status: AUDIT_MERGE_ERR_CAPACITY,
                                         count: 0u64,
                                         failing_index: index
                                     },
-                                false ->
-                                    match u64_present(@out[0u64..written], written, register.service_identity_id, 0u64) {
-                                        true -> merge_audit_loop(incoming, out, index + 1u64, written),
-                                        false ->
-                                            match written == out.length {
-                                                true -> AuditMergeResult {
-                                                        status: AUDIT_MERGE_ERR_CAPACITY,
-                                                        count: 0u64,
-                                                        failing_index: index
-                                                    },
-                                                false -> {
-                                                    out[written] = register.service_identity_id;
-                                                    merge_audit_loop(incoming, out, index + 1u64, written + 1u64)
-                                                }
-                                            }
-                                    }
+                                false -> {
+                                    out[written] = registration.service_identity_id;
+                                    merge_audit_loop(incoming, out, index + 1u64, written + 1u64)
+                                }
                             }
                     }
             }

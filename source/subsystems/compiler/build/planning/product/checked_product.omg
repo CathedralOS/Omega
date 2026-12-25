@@ -681,6 +681,42 @@ machine repr_dup_prior(
     }
 }
 
+machine validate_repr_selection_core(
+    selection: OpaqueRepresentationSelection,
+    active_activation_id: u64,
+    target_profile: u8
+) -> u8 {
+    match !selection.is_compiler_owned_trait {
+        true -> REPR_ERR_LOOKALIKE_TRAIT,
+        false ->
+            match selection.activation_id == 0u64 || selection.activation_id != active_activation_id {
+                true -> REPR_ERR_INVALID_ACTIVATION,
+                false ->
+                    match selection.target_profile != target_profile {
+                        true -> REPR_ERR_FOREIGN_TARGET,
+                        false -> REPR_OK
+                    }
+            }
+    }
+}
+
+machine validate_repr_selection_lifecycle(
+    selection: OpaqueRepresentationSelection
+) -> u8 {
+    match selection.lifecycle_role != LIFECYCLE_INERT {
+        true -> REPR_ERR_NON_INERT_LIFECYCLE,
+        false ->
+            match selection.carrier_has_cleanup {
+                true -> REPR_ERR_CARRIER_HAS_CLEANUP,
+                false ->
+                    match selection.opaque_is_copyable && !selection.carrier_is_copyable {
+                        true -> REPR_ERR_COPY_MISMATCH,
+                        false -> REPR_OK
+                    }
+            }
+    }
+}
+
 machine validate_repr_selections_loop(
     selections: @[OpaqueRepresentationSelection],
     active_activation_id: u64,
@@ -692,39 +728,20 @@ machine validate_repr_selections_loop(
     transition index < selections.length {
         false -> RepresentationValidationResult { status: REPR_OK, failing_index: 0u64 },
         true -> {
-            let sel: OpaqueRepresentationSelection = selections[index];
-            match !sel.is_compiler_owned_trait {
-                true -> RepresentationValidationResult { status: REPR_ERR_LOOKALIKE_TRAIT, failing_index: index },
+            let selection: OpaqueRepresentationSelection = selections[index];
+            let core_status: u8 = validate_repr_selection_core(selection, active_activation_id, target_profile);
+            match core_status != REPR_OK {
+                true -> RepresentationValidationResult { status: core_status, failing_index: index },
                 false ->
-                    match sel.activation_id == 0u64 || sel.activation_id != active_activation_id {
-                        true -> RepresentationValidationResult { status: REPR_ERR_INVALID_ACTIVATION, failing_index: index },
-                        false ->
-                            match sel.target_profile != target_profile {
-                                true -> RepresentationValidationResult { status: REPR_ERR_FOREIGN_TARGET, failing_index: index },
-                                false ->
-                                    match repr_dup_prior(selections, index, 0u64) {
-                                        true -> RepresentationValidationResult { status: REPR_ERR_DUPLICATE_SELECTION, failing_index: index },
-                                        false ->
-                                            match sel.lifecycle_role != LIFECYCLE_INERT {
-                                                true -> RepresentationValidationResult { status: REPR_ERR_NON_INERT_LIFECYCLE, failing_index: index },
-                                                false ->
-                                                    match sel.carrier_has_cleanup {
-                                                        true -> RepresentationValidationResult { status: REPR_ERR_CARRIER_HAS_CLEANUP, failing_index: index },
-                                                        false ->
-                                                            match sel.opaque_is_copyable && !sel.carrier_is_copyable {
-                                                                true -> RepresentationValidationResult { status: REPR_ERR_COPY_MISMATCH, failing_index: index },
-                                                                false ->
-                                                                    validate_repr_selections_loop(
-                                                                        selections,
-                                                                        active_activation_id,
-                                                                        target_profile,
-                                                                        index + 1u64
-                                                                    )
-                                                            }
-                                                    }
-                                            }
-                                    }
+                    match repr_dup_prior(selections, index, 0u64) {
+                        true -> RepresentationValidationResult { status: REPR_ERR_DUPLICATE_SELECTION, failing_index: index },
+                        false -> {
+                            let lifecycle_status: u8 = validate_repr_selection_lifecycle(selection);
+                            match lifecycle_status != REPR_OK {
+                                true -> RepresentationValidationResult { status: lifecycle_status, failing_index: index },
+                                false -> validate_repr_selections_loop(selections, active_activation_id, target_profile, index + 1u64)
                             }
+                        }
                     }
             }
         }
