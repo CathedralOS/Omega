@@ -2442,6 +2442,7 @@ machine encode_single_machine_body(
     decl_end: u64,
     sites: @[|scalar|::CallSite],
     exit_edges: @[u64],
+    sargs: @mutable [|spwire|::StructuralArgument],
     out: @mutable [u8],
     offset: u64
 ) -> BodyEncodeResult {
@@ -2487,7 +2488,7 @@ machine encode_single_machine_body(
     };
     let w10: |codec_bytes|::WriteResult = match w9.ok && spec.first_block <= input.blocks.count && spec.block_count <= input.blocks.count - spec.first_block
             && spec.first_block <= input.blocks.rows.length && spec.block_count <= input.blocks.rows.length - spec.first_block {
-        true -> write_blocks(input, spec, out, w9.next_pos, spec.first_block, spec.first_block + spec.block_count),
+        true -> write_blocks(input, spec, sargs, out, w9.next_pos, spec.first_block, spec.first_block + spec.block_count),
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
     };
     transition !w10.ok {
@@ -2609,6 +2610,7 @@ machine encode_single_machine_body(
     machine write_blocks(
         input: @|canon|::CanonicalPublishInput,
         spec: |canon|::PublishedMachineSpec,
+        sargs: @mutable [|spwire|::StructuralArgument],
         out: @mutable [u8],
         offset: u64,
         slot: u64,
@@ -2661,9 +2663,8 @@ machine encode_single_machine_body(
                             true -> |codec_bytes|::write_u32(out, wstrp.next_pos, oc as u32),
                             false -> wstrp
                         };
-                        mutable sargs: [|spwire|::StructuralArgument; |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS];
                         let wops: |codec_bytes|::WriteResult = match woc.ok && oc > 0u64 {
-                            true -> write_mixed_ops(input, out, woc.next_pos, fo, oc, 0u64, @mutable sargs[..]),
+                            true -> write_mixed_ops(input, out, woc.next_pos, fo, oc, 0u64, sargs),
                             false -> woc
                         };
                         let wterm: |codec_bytes|::WriteResult = match wops.ok {
@@ -2675,7 +2676,7 @@ machine encode_single_machine_body(
                             false -> wterm
                         };
                         match wend.ok {
-                            true -> write_blocks(input, spec, out, wend.next_pos, slot + 1u64, limit),
+                            true -> write_blocks(input, spec, sargs, out, wend.next_pos, slot + 1u64, limit),
                             false -> wend
                         }
                     }
@@ -3548,6 +3549,7 @@ machine decode_all_machines(
     domain_rows: @mutable [|obligations|::Obligation],
     selection_rows: @mutable [|closed_cb|::Selection],
     route_rows: @mutable [|crash_routes|::RoutePredicates],
+    sargs: @mutable [|spwire|::StructuralArgument],
     ids: @[|prefix|::IdentitySlot],
     sites: @mutable [|scalar|::CallSite],
     exit_edges: @mutable [u64],
@@ -3622,6 +3624,7 @@ machine decode_all_machines(
                                         domain_rows,
                                         selection_rows,
                                         route_rows,
+                                        sargs,
                                         ids,
                                         sites,
                                         exit_edges,
@@ -3660,6 +3663,7 @@ machine decode_all_machines(
                                 domain_rows,
                                 selection_rows,
                                 route_rows,
+                                sargs,
                                 ids,
                                 sites,
                                 exit_edges,
@@ -3700,6 +3704,7 @@ machine decode_all_machines(
         domain_rows: @mutable [|obligations|::Obligation],
         selection_rows: @mutable [|closed_cb|::Selection],
         route_rows: @mutable [|crash_routes|::RoutePredicates],
+        sargs: @mutable [|spwire|::StructuralArgument],
         ids: @[|prefix|::IdentitySlot],
         sites: @mutable [|scalar|::CallSite],
         exit_edges: @mutable [u64],
@@ -3727,6 +3732,7 @@ machine decode_all_machines(
                     decl_res.next_pos,
                     @sites[0u64..site_count],
                     @exit_edges[0u64..exit_count],
+                    sargs,
                     buf,
                     decl_res.next_pos
                 ),
@@ -3820,6 +3826,7 @@ machine decode_all_machines(
                             domain_rows,
                             selection_rows,
                             route_rows,
+                            sargs,
                             ids,
                             sites,
                             exit_edges,
@@ -4077,7 +4084,7 @@ data BridgeRoot [linear]
     base: address;
     byte_length: u64;
     lo: BridgeLo;
-    hi: |page_slab|::Chunk4<|obligations|::Obligation, |closed_cb|::Selection, u8, u8>;
+    hi: |page_slab|::Chunk4<|obligations|::Obligation, |closed_cb|::Selection, |spwire|::StructuralArgument, u8>;
 }
 
 data DirectBridgeSlab [linear]
@@ -4122,7 +4129,7 @@ machine retire_bridge_root(
     reaches none {
     let BridgeRoot { base as _, byte_length as _, lo, hi } = move root;
     let e0: |page_slab|::Extent = retire_bridge_lo(move lo);
-    let e1: |page_slab|::Extent = |page_slab|::retire_chunk4::<|obligations|::Obligation, |closed_cb|::Selection, u8, u8>(move hi);
+    let e1: |page_slab|::Extent = |page_slab|::retire_chunk4::<|obligations|::Obligation, |closed_cb|::Selection, |spwire|::StructuralArgument, u8>(move hi);
     |page_slab|::merge_extents(move e0, move e1)
 }
 
@@ -4136,14 +4143,32 @@ machine release_direct_bridge_slab(
     |page_slab|::deallocate_extent(move ticket, move whole);
 }
 
+machine clamp_bridge_cap(
+    value: u64,
+    limit: u64
+) -> u64
+    requires limit >= 1u64
+    ensures result >= 1u64, result <= limit {
+    match {
+        value == 0u64 -> 1u64,
+        value > limit -> limit,
+        _ -> value
+    }
+}
+
 machine alloc_direct_bridge_slab(
+    exit_cap: u64,
     shared_u64_cap: u64,
     max_synth_ids: u64,
     type_cap: u64,
     machine_cap: u64,
-    struct_cap: u64
+    domain_cap: u64,
+    selection_cap: u64,
+    sargs_cap: u64
 ) -> DirectBridgeSlabOutcome
-    requires shared_u64_cap > 0u64
+    requires exit_cap > 0u64
+        && exit_cap <= 256u64
+        && shared_u64_cap > 0u64
         && shared_u64_cap <= 65536u64
         && max_synth_ids > 0u64
         && max_synth_ids <= 16384u64
@@ -4151,25 +4176,29 @@ machine alloc_direct_bridge_slab(
         && type_cap <= 4096u64
         && machine_cap > 0u64
         && machine_cap <= 4096u64
-        && struct_cap > 0u64
-        && struct_cap <= 1024u64
+        && domain_cap > 0u64
+        && domain_cap <= 1024u64
+        && selection_cap > 0u64
+        && selection_cap <= 1024u64
+        && sargs_cap > 0u64
+        && sargs_cap <= 64u64
     reaches |vm|::OsPageMemory {
-    let u64_tot: u64 = 256u64 + shared_u64_cap;
-    match |page_slab|::alloc_hetero8::<u64, |prefix|::IdentitySlot, |record_types|::StructuralRow, |components|::Visit, |obligations|::Obligation, |closed_cb|::Selection, u8, u8>(
+    let u64_tot: u64 = exit_cap + shared_u64_cap;
+    match |page_slab|::alloc_hetero8::<u64, |prefix|::IdentitySlot, |record_types|::StructuralRow, |components|::Visit, |obligations|::Obligation, |closed_cb|::Selection, |spwire|::StructuralArgument, u8>(
             u64_tot,
             max_synth_ids,
             type_cap,
             machine_cap,
-            struct_cap,
-            struct_cap,
-            1u64,
+            domain_cap,
+            selection_cap,
+            sargs_cap,
             1u64
         ) {
         |page_slab|::PageHetero8Outcome::Failed -> DirectBridgeSlabOutcome::Failed,
         |page_slab|::PageHetero8Outcome::Ok { slab } -> {
             transition slab.tree.lo.lo.a.page_run.run.count == u64_tot {
                 false -> {
-                    |page_slab|::release_hetero8::<u64, |prefix|::IdentitySlot, |record_types|::StructuralRow, |components|::Visit, |obligations|::Obligation, |closed_cb|::Selection, u8, u8>(move slab);
+                    |page_slab|::release_hetero8::<u64, |prefix|::IdentitySlot, |record_types|::StructuralRow, |components|::Visit, |obligations|::Obligation, |closed_cb|::Selection, |spwire|::StructuralArgument, u8>(move slab);
                     DirectBridgeSlabOutcome::Failed
                 },
                 true -> {
@@ -4187,7 +4216,7 @@ machine alloc_direct_bridge_slab(
                         a as c_u64,
                         b as c_ids
                     } = move c_loa;
-                    let s_u64: |page_slab|::ChunkSplit2<u64> = |page_slab|::chunk_to_split2::<u64>(move c_u64, 256u64);
+                    let s_u64: |page_slab|::ChunkSplit2<u64> = |page_slab|::chunk_to_split2::<u64>(move c_u64, exit_cap);
                     DirectBridgeSlabOutcome::Ready {
                         slab: DirectBridgeSlab {
                             ticket: move ticket,
@@ -4340,23 +4369,36 @@ public machine stage_direct_scalar_program(
         true -> DirectBridgeOutcome { ok: false, fail_step: 1u8, fail_machine: entry_machine_id },
         false -> {
             let has_struct: bool8 = program_has_structural_machine(input, 0u64);
+            let exit_cap: u64 = match has_struct {
+                true -> clamp_bridge_cap(input.external_exit_count, 256u64),
+                false -> 1u64
+            };
             let type_cap: u64 = match input.structural_type_count == 0u64 {
                 true -> 1u64,
                 false -> input.structural_type_count
             };
-            let struct_cap: u64 = match has_struct {
-                true -> 1024u64,
+            let domain_cap: u64 = match has_struct {
+                true -> clamp_bridge_cap(input.op_count, 1024u64),
+                false -> 1u64
+            };
+            let selection_cap: u64 = match has_struct {
+                true -> clamp_bridge_cap(input.op_count +| input.machine_count, 1024u64),
+                false -> 1u64
+            };
+            let sargs_cap: u64 = match has_struct {
+                true -> |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS,
                 false -> 1u64
             };
             let max_type_or_m: u64 = match type_cap >= input.machine_count {
                 true -> type_cap,
                 false -> input.machine_count
             };
-            let shared_u64_cap: u64 = match has_struct && |scalar|::MAX_BLOCKS > max_type_or_m && |scalar|::MAX_BLOCKS <= 65536u64 {
-                true -> |scalar|::MAX_BLOCKS,
+            let need_u64: u64 = match has_struct && input.blocks.count > max_type_or_m {
+                true -> input.blocks.count,
                 false -> max_type_or_m
             };
-            match alloc_direct_bridge_slab(shared_u64_cap, max_synth_ids, type_cap, input.machine_count, struct_cap) {
+            let shared_u64_cap: u64 = clamp_bridge_cap(need_u64, 65536u64);
+            match alloc_direct_bridge_slab(exit_cap, shared_u64_cap, max_synth_ids, type_cap, input.machine_count, domain_cap, selection_cap, sargs_cap) {
                 DirectBridgeSlabOutcome::Failed -> DirectBridgeOutcome { ok: false, fail_step: 24u8, fail_machine: entry_machine_id },
                 DirectBridgeSlabOutcome::Ready { slab as raw_slab } -> {
                     mutable dslab: DirectBridgeSlab = move raw_slab;
@@ -4386,6 +4428,7 @@ public machine stage_direct_scalar_program(
                         |page_slab|::as_chunk_mut_slice::<|components|::Visit>(@mutable dslab.root.lo.b.b),
                         |page_slab|::as_chunk_mut_slice::<|obligations|::Obligation>(@mutable dslab.root.hi.lo.a),
                         |page_slab|::as_chunk_mut_slice::<|closed_cb|::Selection>(@mutable dslab.root.hi.lo.b),
+                        |page_slab|::as_chunk_mut_slice::<|spwire|::StructuralArgument>(@mutable dslab.root.hi.hi.a),
                         scratch
                     );
                     release_direct_bridge_slab(move dslab);
@@ -4421,6 +4464,7 @@ public machine stage_direct_scalar_program(
         visits: @mutable [|components|::Visit],
         domain_rows: @mutable [|obligations|::Obligation],
         selection_rows: @mutable [|closed_cb|::Selection],
+        sargs: @mutable [|spwire|::StructuralArgument],
         scratch: @mutable |scalar_inspection|::InspectionWorkspace
     ) -> DirectBridgeOutcome
         requires input.machine_count <= input.machines.length && max_synth_ids >= 4u64 && max_synth_ids <= 16384u64
@@ -4483,6 +4527,7 @@ public machine stage_direct_scalar_program(
                     structural_types,
                     domain_rows,
                     selection_rows,
+                    sargs,
                     scratch
                 )
         };
@@ -4516,6 +4561,7 @@ public machine stage_direct_scalar_program(
         rr_rows: @mutable [|rinputs|::RecordResult],
         domain_rows: @mutable [|obligations|::Obligation],
         selection_rows: @mutable [|closed_cb|::Selection],
+        sargs: @mutable [|spwire|::StructuralArgument],
         ids: @[|prefix|::IdentitySlot],
         exit_edges: @mutable [u64],
         header_scratch: @mutable [u64],
@@ -4523,16 +4569,18 @@ public machine stage_direct_scalar_program(
     ) -> DirectBridgeOutcome
         requires input.machine_count <= input.machines.length && type_count <= structural_types.length
         reaches |vm|::OsPageMemory {
+        let site_cap: u64 = clamp_bridge_cap(input.op_count, 1024u64);
+        let route_cap: u64 = clamp_bridge_cap(input.op_count +| input.blocks.count, 1024u64);
         match |vm_pages|::allocate_zeroed::<DirectBridgeScratch>(1u64) {
             |vm_pages|::ZeroedAllocation::Failed -> DirectBridgeOutcome { ok: false, fail_step: 6u8, fail_machine: 0u64 },
             |vm_pages|::ZeroedAllocation::Ready { storage as b_raw } ->
-                match |dyn|::allocate_zeroed::<|scalar|::CallSite>(1024u64) {
+                match |dyn|::allocate_zeroed::<|scalar|::CallSite>(site_cap) {
                     |dyn|::CreateOutcome::Failed -> {
                         |vm_pages|::release_plain::<DirectBridgeScratch>(move b_raw);
                         DirectBridgeOutcome { ok: false, fail_step: 7u8, fail_machine: 0u64 }
                     },
                     |dyn|::CreateOutcome::Ok { buffer as s_raw } ->
-                        match |dyn|::allocate_zeroed::<|crash_routes|::RoutePredicates>(1024u64) {
+                        match |dyn|::allocate_zeroed::<|crash_routes|::RoutePredicates>(route_cap) {
                             |dyn|::CreateOutcome::Failed -> {
                                 |dyn|::release::<|scalar|::CallSite>(move s_raw);
                                 |vm_pages|::release_plain::<DirectBridgeScratch>(move b_raw);
@@ -4563,6 +4611,7 @@ public machine stage_direct_scalar_program(
                                     domain_rows,
                                     selection_rows,
                                     |dyn|::as_mut_slice::<|crash_routes|::RoutePredicates>(@mutable r_buf),
+                                    sargs,
                                     ids,
                                     |dyn|::as_mut_slice::<|scalar|::CallSite>(@mutable s_buf),
                                     exit_edges,
@@ -4603,6 +4652,7 @@ public machine stage_direct_scalar_program(
         structural_types: @mutable [|record_types|::StructuralRow],
         domain_rows: @mutable [|obligations|::Obligation],
         selection_rows: @mutable [|closed_cb|::Selection],
+        sargs: @mutable [|spwire|::StructuralArgument],
         scratch: @mutable |scalar_inspection|::InspectionWorkspace
     ) -> DirectBridgeOutcome
         requires input.machine_count <= input.machines.length && max_synth_ids >= 4u64 && max_synth_ids <= 16384u64
@@ -4652,6 +4702,7 @@ public machine stage_direct_scalar_program(
                                     rr_rows,
                                     domain_rows,
                                     selection_rows,
+                                    sargs,
                                     @ids[0u64..max_synth_ids],
                                     exit_edges,
                                     shared_u64,
@@ -4686,6 +4737,7 @@ public machine stage_direct_scalar_program(
         domain_rows: @mutable [|obligations|::Obligation],
         selection_rows: @mutable [|closed_cb|::Selection],
         route_rows: @mutable [|crash_routes|::RoutePredicates],
+        sargs: @mutable [|spwire|::StructuralArgument],
         ids: @[|prefix|::IdentitySlot],
         sites: @mutable [|scalar|::CallSite],
         exit_edges: @mutable [u64],
@@ -4718,6 +4770,7 @@ public machine stage_direct_scalar_program(
                     domain_rows,
                     selection_rows,
                     route_rows,
+                    sargs,
                     ids,
                     sites,
                     exit_edges,
