@@ -43,6 +43,7 @@ public data Source [copy] {
 public data Workspace {
     opened: bool8;
     release: bool8;
+    lazy_dev: bool8;
     verified_ready: bool8;
     verified: |member|::VerifiedLibrary;
     retained_member_count: u64;
@@ -61,6 +62,7 @@ public data WorkspaceBuffers [linear] {
     audit: |packages|::PackageAuditBuffers;
     retained_members: |db|::DynamicBuffer<RetainedMember>;
     retained_names: |db|::DynamicBuffer<u8>;
+    library_root: |db|::DynamicBuffer<u8>;
     catalog: |db|::DynamicBuffer<|catalog|::Entry>;
     batch_members: |db|::DynamicBuffer<|member|::Entry>;
     batch_sources: |db|::DynamicBuffer<Source>;
@@ -131,15 +133,28 @@ machine allocate_workspace_buffers_tail(
                     WorkspaceBuffersOutcome::Failed
                 },
                 |db|::CreateOutcome::<Source>::Ok { buffer as batch_sources } ->
-                    WorkspaceBuffersOutcome::Ok {
-                        buffers: WorkspaceBuffers {
-                            audit: move audit,
-                            retained_members: move retained_members,
-                            retained_names: move retained_names,
-                            catalog: move catalog,
-                            batch_members: move batch_members,
-                            batch_sources: move batch_sources
-                        }
+                    match |db|::allocate::<u8>(256u64) {
+                        |db|::CreateOutcome::<u8>::Failed -> {
+                            |db|::release::<Source>(move batch_sources);
+                            |db|::release::<|member|::Entry>(move batch_members);
+                            |db|::release::<|catalog|::Entry>(move catalog);
+                            |db|::release::<u8>(move retained_names);
+                            |db|::release::<RetainedMember>(move retained_members);
+                            |packages|::release_audit_buffers(move audit);
+                            WorkspaceBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::<u8>::Ok { buffer as library_root } ->
+                            WorkspaceBuffersOutcome::Ok {
+                                buffers: WorkspaceBuffers {
+                                    audit: move audit,
+                                    retained_members: move retained_members,
+                                    retained_names: move retained_names,
+                                    library_root: move library_root,
+                                    catalog: move catalog,
+                                    batch_members: move batch_members,
+                                    batch_sources: move batch_sources
+                                }
+                            }
                     }
             }
     }
@@ -153,6 +168,7 @@ public machine release_workspace_buffers(
         audit,
         retained_members,
         retained_names,
+        library_root,
         catalog,
         batch_members,
         batch_sources
@@ -160,6 +176,7 @@ public machine release_workspace_buffers(
     |db|::release::<Source>(move batch_sources);
     |db|::release::<|member|::Entry>(move batch_members);
     |db|::release::<|catalog|::Entry>(move catalog);
+    |db|::release::<u8>(move library_root);
     |db|::release::<u8>(move retained_names);
     |db|::release::<RetainedMember>(move retained_members);
     |packages|::release_audit_buffers(move audit);
@@ -187,6 +204,7 @@ public machine reset(
     buffers: @mutable WorkspaceBuffers
 ) {
     workspace.opened = false;
+    workspace.lazy_dev = false;
     workspace.verified_ready = false;
     workspace.verified = |member|::VerifiedLibrary::InvalidLibrary;
     workspace.retained_member_count = 0u64;
@@ -196,6 +214,7 @@ public machine reset(
     workspace.batch.used = 0;
     |db|::clear::<RetainedMember>(@mutable buffers.retained_members);
     |db|::clear::<u8>(@mutable buffers.retained_names);
+    |db|::clear::<u8>(@mutable buffers.library_root);
     |db|::clear::<|catalog|::Entry>(@mutable buffers.catalog);
     |db|::clear::<|member|::Entry>(@mutable buffers.batch_members);
     |db|::clear::<Source>(@mutable buffers.batch_sources);
@@ -358,22 +377,278 @@ machine collect_range(
         _ -> {
             match workspace.opened {
                 false -> {
-                    let opened: |snapshot|::Snapshot = blocks? |toolchain|::capture_host(
-                        profile,
-                        expected,
-                        library_bytes,
-                        @mutable workspace.audit,
-                        @mutable buffers.audit
-                    );
+                    let is_release: bool8 = expected.length != 0;
+                    let opened: |snapshot|::Snapshot = match is_release {
+                        true -> blocks? |toolchain|::capture_host(profile, expected, library_bytes, @mutable workspace.audit, @mutable buffers.audit),
+                        false ->
+                            blocks? |toolchain|::capture_host_inventory(
+                                profile,
+                                @mutable buffers.library_root,
+                                library_bytes,
+                                @mutable workspace.audit,
+                                @mutable buffers.audit
+                            )
+                    };
                     workspace.library = opened;
-                    workspace.release = expected.length != 0;
+                    workspace.release = is_release;
+                    workspace.lazy_dev = !is_release;
                     workspace.opened = true;
                 },
                 true -> {}
             };
-            stage_from_opened(host, first, end, expected, workspace, buffers, library_bytes)
+            blocks? stage_from_opened(host, first, end, expected, workspace, buffers, library_bytes)
         }
     }
+}
+
+data DirectoryLookup [copy] {
+    case Skip;
+    case Invalid;
+    case Found(length: u64);
+}
+
+machine copy_dir_name(
+    dst: @mutable [u8],
+    src: @[u8],
+    idx: u64
+)
+    requires src.length <= dst.length && idx <= src.length
+    terminates by src.length - idx {
+    transition idx < src.length {
+        false -> {},
+        true -> {
+            dst[idx] = src[idx];
+            copy_dir_name(dst, src, idx + 1u64)
+        }
+    }
+}
+
+machine lookup_directory_in_catalog(
+    records_view: @[|member|::Entry],
+    catalog_view: @[|catalog|::Entry],
+    catalog_slot: u64,
+    catalog_count: u64,
+    entries: u64,
+    library_bytes: @[u8],
+    cur_used: u64,
+    req_name: @[u8],
+    dir_out: @mutable [u8]
+) -> DirectoryLookup {
+    transition {
+        entries > records_view.length || cur_used > library_bytes.length -> DirectoryLookup::Invalid,
+        catalog_slot >= entries || catalog_count == 0u64 || catalog_count > catalog_view.length -> DirectoryLookup::Invalid,
+        _ -> {
+            let cat_row: |member|::Entry = records_view[catalog_slot];
+            transition cat_row.body <= cat_row.limit && cat_row.limit <= cur_used {
+                false -> DirectoryLookup::Invalid,
+                true -> {
+                    let cat_text: @[u8] = @library_bytes[cat_row.body..cat_row.limit];
+                    let dir_span: |views|::FieldSpan = |catalog|::directory_for(cat_text, @catalog_view[..catalog_count], req_name);
+                    let dir_end: u64 = dir_span.offset +| dir_span.length;
+                    transition {
+                        // Let `stage` report MissingPackage cleanly.
+                        dir_span.length == 0u64 || dir_span.offset > dir_end || dir_end > cat_text.length || dir_end - dir_span.offset != dir_span.length ->
+                            DirectoryLookup::Skip,
+                        dir_span.length > dir_out.length -> DirectoryLookup::Invalid,
+                        _ -> {
+                            copy_dir_name(dir_out, @cat_text[dir_span.offset..dir_end], 0u64);
+                            DirectoryLookup::Found { length: dir_span.length }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lookup_requested_directory(
+    host: @|requests|::Host,
+    cursor: u64,
+    entries: u64,
+    workspace: @Workspace,
+    buffers: @WorkspaceBuffers,
+    library_bytes: @[u8],
+    cur_used: u64,
+    dir_out: @mutable [u8]
+) -> DirectoryLookup {
+    transition !(cursor < host.dependencies.length && host.used <= host.text.length) {
+        true -> DirectoryLookup::Skip,
+        false -> {
+            let span: |views|::FieldSpan = host.dependencies[cursor].locator;
+            transition !(span.length > 0u64 && span.offset <= host.used && span.length <= host.used - span.offset) {
+                true -> DirectoryLookup::Skip,
+                false -> {
+                    let req_name: @[u8] = @host.text[span.offset..span.offset + span.length];
+                    transition !(find_retained_member(workspace, buffers, req_name, 0u64) in |member|::VerifiedMember::Missing) {
+                        true -> DirectoryLookup::Skip,
+                        false ->
+                            match workspace.verified {
+                                |member|::VerifiedLibrary::Verified { catalog_slot, catalog_count,.. } ->
+                                    lookup_directory_in_catalog(
+                                        |db|::as_slice::<|member|::Entry>(@buffers.audit.records),
+                                        |db|::as_slice::<|catalog|::Entry>(@buffers.catalog),
+                                        catalog_slot,
+                                        catalog_count,
+                                        entries,
+                                        library_bytes,
+                                        cur_used,
+                                        req_name,
+                                        dir_out
+                                    ),
+                                _ -> DirectoryLookup::Skip
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine materialize_requested(
+    host: @|requests|::Host,
+    cursor: u64,
+    end: u64,
+    entries: u64,
+    workspace: @mutable Workspace,
+    buffers: @mutable WorkspaceBuffers,
+    library_bytes: @mutable [u8],
+    used: @mutable u64
+) -> bool8
+    reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    transition cursor >= end {
+        true -> true,
+        false -> {
+            mutable dir_copy: [u8; 256];
+            let found: DirectoryLookup = lookup_requested_directory(host, cursor, entries, workspace, buffers, @library_bytes[..], $used, @mutable dir_copy[..]);
+            transition found {
+                DirectoryLookup::Invalid -> false,
+                DirectoryLookup::Skip -> blocks? materialize_requested(host, cursor + 1u64, end, entries, workspace, buffers, library_bytes, used),
+                DirectoryLookup::Found { length } ->
+                    match length <= dir_copy.length {
+                        false -> false,
+                        true -> {
+                            let loaded: bool8 = blocks? |packages|::materialize_library_directory(
+                                |db|::as_slice::<u8>(@buffers.library_root),
+                                @dir_copy[..length],
+                                entries,
+                                library_bytes,
+                                used,
+                                @mutable buffers.audit
+                            );
+                            transition loaded {
+                                false -> false,
+                                true -> blocks? materialize_requested(host, cursor + 1u64, end, entries, workspace, buffers, library_bytes, used)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine ensure_library_verified(
+    entries: u64,
+    initial_used: u64,
+    identity: @[u8; 32],
+    workspace: @mutable Workspace,
+    buffers: @mutable WorkspaceBuffers,
+    library_bytes: @[u8]
+)
+    reaches |vm|::OsPageMemory
+    requires initial_used <= library_bytes.length {
+    transition workspace.verified_ready {
+        true -> {},
+        false -> {
+            match |db|::ensure_len_zeroed_in_place::<|catalog|::Entry>(@mutable buffers.catalog, MAX_MEMBERS) {
+                false -> {
+                    workspace.verified = |member|::VerifiedLibrary::InvalidLibrary;
+                },
+                true -> {
+                    let audit_records: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@buffers.audit.records);
+                    let catalog_mut: @mutable [|catalog|::Entry] = |db|::as_mut_slice::<|catalog|::Entry>(@mutable buffers.catalog);
+                    match entries <= audit_records.length {
+                        false -> {
+                            workspace.verified = |member|::VerifiedLibrary::InvalidLibrary;
+                        },
+                        true -> {
+                            workspace.verified = match workspace.lazy_dev {
+                                true -> |member|::index_captured_library(identity, @library_bytes[..initial_used], @audit_records[..entries], catalog_mut),
+                                false -> |member|::verify_library(identity, @library_bytes[..initial_used], @audit_records[..entries], catalog_mut)
+                            };
+                        }
+                    };
+                }
+            };
+            workspace.verified_ready = true;
+        }
+    }
+}
+
+machine stage_verified_batch(
+    host: @|requests|::Host,
+    first: u64,
+    end: u64,
+    entries: u64,
+    final_used: u64,
+    identity: @[u8; 32],
+    workspace: @mutable Workspace,
+    buffers: @mutable WorkspaceBuffers,
+    library_bytes: @[u8]
+) -> Result
+    reaches |vm|::OsPageMemory
+    requires first <= end && end <= host.dependencies.length && final_used <= library_bytes.length {
+    let verified: |member|::VerifiedLibrary = workspace.verified;
+    let staged: Result = match |db|::ensure_len_zeroed_in_place::<|member|::Entry>(@mutable buffers.batch_members, MAX_MEMBERS) {
+        false -> Result::Capacity,
+        true ->
+            match |db|::ensure_len_zeroed_in_place::<Source>(@mutable buffers.batch_sources, end - first) {
+                false -> Result::Capacity,
+                true -> {
+                    let retained_members_view: @[RetainedMember] = |db|::as_slice::<RetainedMember>(@buffers.retained_members);
+                    let retained_names_view: @[u8] = |db|::as_slice::<u8>(@buffers.retained_names);
+                    let audit_records_view: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@buffers.audit.records);
+                    let catalog_view: @[|catalog|::Entry] = |db|::as_slice::<|catalog|::Entry>(@buffers.catalog);
+                    let batch_members_mut: @mutable [|member|::Entry] = |db|::as_mut_slice::<|member|::Entry>(@mutable buffers.batch_members);
+                    let batch_sources_mut: @mutable [Source] = |db|::as_mut_slice::<Source>(@mutable buffers.batch_sources);
+                    let retained_count: u64 = match workspace.retained_member_count <= retained_members_view.length {
+                        true -> workspace.retained_member_count,
+                        false -> 0u64
+                    };
+                    let retained_used: u64 = match workspace.retained_name_used <= retained_names_view.length {
+                        true -> workspace.retained_name_used,
+                        false -> 0u64
+                    };
+                    transition entries <= audit_records_view.length {
+                        false -> Result::LibraryUnavailable,
+                        true ->
+                            stage(
+                                host,
+                                first,
+                                end - first,
+                                identity,
+                                @verified,
+                                @retained_members_view[..retained_count],
+                                @retained_names_view[..retained_used],
+                                @library_bytes[..final_used],
+                                @audit_records_view[..entries],
+                                catalog_view,
+                                @mutable workspace.batch,
+                                batch_members_mut,
+                                batch_sources_mut,
+                                0,
+                                0
+                            )
+                    }
+                }
+            }
+    };
+    match staged in Result::Captured {
+        true -> retain_batch(host, workspace, buffers, 0u64),
+        false -> {}
+    };
+    staged
 }
 
 machine stage_from_opened(
@@ -383,98 +658,40 @@ machine stage_from_opened(
     expected: @[u8],
     workspace: @mutable Workspace,
     buffers: @mutable WorkspaceBuffers,
-    library_bytes: @[u8]
+    library_bytes: @mutable [u8]
 ) -> Result
-    reaches |vm|::OsPageMemory
+    reaches |vm|::OsPageMemory + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
+    blocks?
+    terminates?
     requires first <= end && end <= host.dependencies.length {
-    transition workspace.library {
+    let opened_snapshot: |snapshot|::Snapshot = workspace.library;
+    transition opened_snapshot {
         |snapshot|::Snapshot::RelativeRoot -> Result::InvalidRoot,
         |snapshot|::Snapshot::MissingCore -> Result::MissingCore,
         |snapshot|::Snapshot::InvalidDigest -> Result::InvalidDigest,
-        |snapshot|::Snapshot::Verified { count as entries, used, identity } -> {
+        |snapshot|::Snapshot::Verified { count as entries, used as initial_used, identity } -> {
             transition {
                 workspace.release != (expected.length != 0) -> Result::InvalidDigest,
                 workspace.release && !|views|::view_bytes_equal(@identity[..], |views|::FieldSpan { offset: 0, length: 32 }, expected) -> Result::InvalidDigest,
-                entries > |db|::len::<|member|::Entry>(@buffers.audit.records) || used > library_bytes.length -> Result::LibraryUnavailable,
+                entries > |db|::len::<|member|::Entry>(@buffers.audit.records) || initial_used > library_bytes.length -> Result::LibraryUnavailable,
                 _ -> {
-                    match workspace.verified_ready {
-                        false -> {
-                            match |db|::ensure_len_zeroed_in_place::<|catalog|::Entry>(@mutable buffers.catalog, MAX_MEMBERS) {
-                                false -> {
-                                    workspace.verified = |member|::VerifiedLibrary::InvalidLibrary;
-                                },
-                                true -> {
-                                    let audit_records: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@buffers.audit.records);
-                                    let catalog_mut: @mutable [|catalog|::Entry] = |db|::as_mut_slice::<|catalog|::Entry>(@mutable buffers.catalog);
-                                    match entries <= audit_records.length {
-                                        true -> {
-                                            workspace.verified = |member|::verify_library(
-                                                @identity,
-                                                @library_bytes[..used],
-                                                @audit_records[..entries],
-                                                catalog_mut
-                                            );
-                                        },
-                                        false -> {
-                                            workspace.verified = |member|::VerifiedLibrary::InvalidLibrary;
-                                        }
-                                    };
-                                }
-                            };
-                            workspace.verified_ready = true;
+                    ensure_library_verified(entries, initial_used, @identity, workspace, buffers, @library_bytes[..]);
+                    mutable used: u64 = initial_used;
+                    let mat_ok: bool8 = match workspace.lazy_dev {
+                        false -> true,
+                        true -> blocks? materialize_requested(host, first, end, entries, workspace, buffers, library_bytes, @mutable used)
+                    };
+                    let final_used: u64 = used;
+                    match workspace.lazy_dev && mat_ok && final_used <= library_bytes.length {
+                        true -> {
+                            workspace.library = |snapshot|::Snapshot::Verified { count: entries, used: final_used, identity: identity };
                         },
-                        true -> {}
-                    };
-                    let verified: |member|::VerifiedLibrary = workspace.verified;
-                    let staged: Result = match |db|::ensure_len_zeroed_in_place::<|member|::Entry>(@mutable buffers.batch_members, MAX_MEMBERS) {
-                        false -> Result::Capacity,
-                        true ->
-                            match |db|::ensure_len_zeroed_in_place::<Source>(@mutable buffers.batch_sources, end - first) {
-                                false -> Result::Capacity,
-                                true -> {
-                                    let retained_members_view: @[RetainedMember] = |db|::as_slice::<RetainedMember>(@buffers.retained_members);
-                                    let retained_names_view: @[u8] = |db|::as_slice::<u8>(@buffers.retained_names);
-                                    let audit_records_view: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@buffers.audit.records);
-                                    let catalog_view: @[|catalog|::Entry] = |db|::as_slice::<|catalog|::Entry>(@buffers.catalog);
-                                    let batch_members_mut: @mutable [|member|::Entry] = |db|::as_mut_slice::<|member|::Entry>(@mutable buffers.batch_members);
-                                    let batch_sources_mut: @mutable [Source] = |db|::as_mut_slice::<Source>(@mutable buffers.batch_sources);
-                                    let retained_count: u64 = match workspace.retained_member_count <= retained_members_view.length {
-                                        true -> workspace.retained_member_count,
-                                        false -> 0u64
-                                    };
-                                    let retained_used: u64 = match workspace.retained_name_used <= retained_names_view.length {
-                                        true -> workspace.retained_name_used,
-                                        false -> 0u64
-                                    };
-                                    transition entries <= audit_records_view.length {
-                                        false -> Result::LibraryUnavailable,
-                                        true ->
-                                            stage(
-                                                host,
-                                                first,
-                                                end - first,
-                                                @identity,
-                                                @verified,
-                                                @retained_members_view[..retained_count],
-                                                @retained_names_view[..retained_used],
-                                                @library_bytes[..used],
-                                                @audit_records_view[..entries],
-                                                catalog_view,
-                                                @mutable workspace.batch,
-                                                batch_members_mut,
-                                                batch_sources_mut,
-                                                0,
-                                                0
-                                            )
-                                    }
-                                }
-                            }
-                    };
-                    match staged in Result::Captured {
-                        true -> retain_batch(host, workspace, buffers, 0u64),
                         false -> {}
                     };
-                    staged
+                    transition mat_ok && final_used <= library_bytes.length {
+                        false -> Result::LibraryUnavailable,
+                        true -> stage_verified_batch(host, first, end, entries, final_used, @identity, workspace, buffers, @library_bytes[..])
+                    }
                 }
             }
         },

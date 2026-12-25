@@ -532,6 +532,108 @@ public machine capture_host_filtered(
     }
 }
 
+machine verify_captured_inventory(
+    root: @[u8],
+    windows: bool8,
+    root_out: @mutable |db|::DynamicBuffer<u8>,
+    payload: @mutable [u8],
+    scratch: @mutable |capture|::PackageAuditScratch,
+    audit_buffers: @mutable |capture|::PackageAuditBuffers
+) -> |snapshot|::Snapshot
+    reaches |vm|::OsPageMemory + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates? {
+    transition !is_absolute_path(root, windows) {
+        true -> |snapshot|::Snapshot::RelativeRoot,
+        false -> {
+            let prefix: u64 = match windows {
+                true -> extended_drive_prefix_length(root),
+                false -> 0
+            };
+            let normalized: @[u8] = @root[prefix..root.length];
+            |db|::clear::<u8>(root_out);
+            transition !|db|::extend_from_slice_in_place::<u8>(root_out, normalized) {
+                true -> |snapshot|::Snapshot::Unavailable,
+                false -> {
+                    transition blocks? |capture|::capture_library_inventory(normalized, payload, scratch, audit_buffers) {
+                        |capture|::FrozenLibrary::Captured { count, used, identity } -> {
+                            let records_view: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@audit_buffers.records);
+                            transition {
+                                used > payload.length || count > records_view.length -> |snapshot|::Snapshot::Unavailable,
+                                !has_core(@payload[..used], @records_view[..count], 0) -> |snapshot|::Snapshot::MissingCore,
+                                _ -> |snapshot|::Snapshot::Verified { count: count, used: used, identity: identity }
+                            }
+                        },
+                        _ -> |snapshot|::Snapshot::Unavailable
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine capture_host_inventory(
+    profile: u8,
+    root_out: @mutable |db|::DynamicBuffer<u8>,
+    payload: @mutable [u8],
+    scratch: @mutable |capture|::PackageAuditScratch,
+    audit_buffers: @mutable |capture|::PackageAuditBuffers
+) -> |snapshot|::Snapshot
+    reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
+    blocks?
+    terminates? {
+    transition {
+        profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_LINUX_ARM64 -> {
+            mutable path: [u8; 4096];
+            let configured: Location = blocks? explicit_root("/proc/self/environ", @mutable path[..]);
+            let selected: Location = match configured {
+                Location::Missing -> blocks? installed("/proc/self/exe", true, @mutable path[..]),
+                _ -> configured
+            };
+            transition selected {
+                Location::Root { length } ->
+                    match length >= path.length {
+                        true -> |snapshot|::Snapshot::Unavailable,
+                        false -> blocks? verify_captured_inventory(@path[..length], false, root_out, payload, scratch, audit_buffers)
+                    },
+                _ -> |snapshot|::Snapshot::Unavailable
+            }
+        },
+        profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_WINDOWS_ARM64 || profile == |targets|::PROFILE_MACOS_X64 || profile == |targets|::PROFILE_MACOS_ARM64 -> {
+            let windows: bool8 = profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_WINDOWS_ARM64;
+            mutable path: [u8; 4096];
+            let configured: Location = match |argv|::ProcessEnvironmentReader::read_variable("OMEGA_LIBRARY_ROOT", @mutable path[..]) {
+                |argv|::EnvironmentRead::Ok { length } -> Location::Root { length: length },
+                |argv|::EnvironmentRead::Missing -> Location::Missing,
+                _ -> Location::Invalid
+            };
+            let selected: Location = match configured {
+                Location::Missing -> {
+                    mutable executable: [u8; 4096];
+                    match |argv|::ProcessEnvironmentReader::read_executable_path(@mutable executable[..]) {
+                        |argv|::EnvironmentRead::Ok { length } ->
+                            match length > 0 && length < executable.length {
+                                true -> blocks? installed_from_executable(@executable[..length], true, windows, @mutable path[..]),
+                                false -> Location::Invalid
+                            },
+                        _ -> Location::Invalid
+                    }
+                },
+                _ -> configured
+            };
+            transition selected {
+                Location::Root { length } ->
+                    match length >= path.length {
+                        true -> |snapshot|::Snapshot::Unavailable,
+                        false -> blocks? verify_captured_inventory(@path[..length], windows, root_out, payload, scratch, audit_buffers)
+                    },
+                _ -> |snapshot|::Snapshot::Unavailable
+            }
+        },
+        _ -> |snapshot|::Snapshot::Unavailable
+    }
+}
+
 public machine capture_host(
     profile: u8,
     expected: @[u8],
