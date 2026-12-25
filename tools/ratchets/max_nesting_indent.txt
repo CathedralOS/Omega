@@ -1326,7 +1326,6 @@
 72 source/subsystems/interpreter/host/storage-allocation/allocation_ledger.omg
 80 source/subsystems/interpreter/host/storage-allocation/borrowed_storage_and_vm.omg
 56 source/subsystems/interpreter/host/storage-allocation/clock_admission.omg
-112 source/subsystems/interpreter/instructions/execution-capabilities/execution_capabilities.omg
 64 source/subsystems/interpreter/instructions/execution-capabilities/startup_and_transformations.omg
 80 source/subsystems/interpreter/instructions/execution/activation-funding/activation_funding.omg
 56 source/subsystems/interpreter/instructions/execution/activation-funding/step_control_and_spills.omg
