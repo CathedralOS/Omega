@@ -1,5 +1,7 @@
 use {native_abstract_operations}/abstract_operation_program.omg as ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // Assign distinct IDs before branch fusion, even if both edges originally
 // named the same block. Admission has already numbered the original blocks.
@@ -146,32 +148,47 @@ public machine emit_slice(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
     let edges: |ir|::ScalarSuccessors = original.scalar_edges;
     transition edges.taken.count == 0 && edges.other.count == 0 {
         true -> true,
-        false -> {
-            mutable lr_buf: [u64; |selected|::MAX_SELECTED_VREGS];
-            mutable sv_buf: [u64; |selected|::MAX_SELECTED_VREGS];
-            emit_slice_with_scratch(
-                binding_rows,
-                binding_count,
-                original,
-                targets,
-                temp,
-                defined,
-                @mutable lr_buf[..],
-                @mutable sv_buf[..],
-                program,
-                si_functions,
-                si_blocks,
-                si_instructions,
-                si_terminators,
-                si_trapping,
-                si_arg_vregs,
-                si_arg_param_bits
-            )
-        }
+        false ->
+            match |dyn|::allocate_zeroed::<u64>(|selected|::MAX_SELECTED_VREGS) {
+                |dyn|::CreateOutcome::Failed -> false,
+                |dyn|::CreateOutcome::Ok { buffer as raw_lr } ->
+                    match |dyn|::allocate_zeroed::<u64>(|selected|::MAX_SELECTED_VREGS) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u64>(move raw_lr);
+                            false
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as raw_sv } -> {
+                            mutable lr_buf: |dyn|::DynamicBuffer<u64> = move raw_lr;
+                            mutable sv_buf: |dyn|::DynamicBuffer<u64> = move raw_sv;
+                            let ok: bool8 = emit_slice_with_scratch(
+                                binding_rows,
+                                binding_count,
+                                original,
+                                targets,
+                                temp,
+                                defined,
+                                |dyn|::as_mut_slice::<u64>(@mutable lr_buf),
+                                |dyn|::as_mut_slice::<u64>(@mutable sv_buf),
+                                program,
+                                si_functions,
+                                si_blocks,
+                                si_instructions,
+                                si_terminators,
+                                si_trapping,
+                                si_arg_vregs,
+                                si_arg_param_bits
+                            );
+                            |dyn|::release::<u64>(move sv_buf);
+                            |dyn|::release::<u64>(move lr_buf);
+                            ok
+                        }
+                    }
+            }
     }
 }
 
