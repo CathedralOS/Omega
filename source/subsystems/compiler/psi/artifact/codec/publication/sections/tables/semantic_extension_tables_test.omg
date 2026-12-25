@@ -1,0 +1,181 @@
+// Round-trip and fail-closed tests for `semantic_extension_tables.omg`
+// (`assembly_linear_disposals`, `packages.schemas`, `opaque_representations`,
+// `write_exports_and_opaque`, and `write_tail_extension_sections`).
+
+use publication/sections/tables/semantic_extension_tables.omg as ext;
+use {psi_wire_module_wire}/module_wire.omg as mod_wire;
+
+public trait SemanticExtensionTablesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine bytes_equal(
+    left: @[u8],
+    left_start: u64,
+    right: @[u8],
+    right_start: u64,
+    byte_len: u64,
+    index: u64
+) -> bool8
+    requires left_start <= left.length && byte_len <= left.length - left_start
+    requires right_start <= right.length && byte_len <= right.length - right_start
+    requires index <= byte_len
+    terminates by byte_len - index {
+    transition index >= byte_len {
+        true -> true,
+        false ->
+            match left[left_start + index] == right[right_start + index] {
+                true -> bytes_equal(left, left_start, right, right_start, byte_len, index + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine make_digest(
+    seed: u8
+) -> [u8; 32] {
+    mutable out: [u8; 32];
+    fill(@mutable out[..], seed, 0u64);
+    out
+
+    machine fill(
+        dst: @mutable [u8],
+        seed: u8,
+        index: u64
+    )
+        requires dst.length == 32u64 && index <= 32u64
+        terminates by 32u64 - index {
+        transition index >= 32u64 {
+            true -> {},
+            false -> {
+                dst[index] = seed +% (index as u8);
+                fill(dst, seed, index + 1u64)
+            }
+        }
+    }
+}
+
+machine digests_equal(
+    left: [u8; 32],
+    right: [u8; 32]
+) -> bool8 {
+    bytes_equal(@left[..], 0u64, @right[..], 0u64, 32u64, 0u64)
+}
+
+public machine test_disposals_and_package_schemas_roundtrip()
+    satisfies SemanticExtensionTablesTests::run
+    crashes? Trap {
+    mutable buf: [u8; 256];
+
+    // 1. assembly_linear_disposals round-trip + zero-ID / truncation refusals.
+    let disposals: [|mod_wire|::AssemblyLinearDisposalRow; 2] = [
+        |mod_wire|::AssemblyLinearDisposalRow { machine_id: 3u64, parameter_id: 11u64 },
+        |mod_wire|::AssemblyLinearDisposalRow { machine_id: 7u64, parameter_id: 19u64 }
+    ];
+    let enc_d: |ext|::ExtensionWriteStatus = |ext|::encode_assembly_linear_disposals_section(@mutable buf[..], 0u64, @disposals[..]);
+    require_true(enc_d.code == |ext|::EXT_OK && enc_d.next_pos == 36u64);
+
+    mutable dec_d_rows: [|mod_wire|::AssemblyLinearDisposalRow; 4];
+    let dec_d: |ext|::ExtensionDecodeStatus = |ext|::decode_assembly_linear_disposals_section(@buf[0u64..36u64], 0u64, @mutable dec_d_rows[..]);
+    require_true(dec_d.code == |ext|::EXT_OK && dec_d.count == 2u64 && dec_d.offset == 36u64 && dec_d_rows[0u64].machine_id == 3u64 && dec_d_rows[0u64].parameter_id == 11u64
+        && dec_d_rows[1u64].machine_id == 7u64 && dec_d_rows[1u64].parameter_id == 19u64);
+
+    require_true(|ext|::decode_assembly_linear_disposals_section(@buf[0u64..35u64], 0u64, @mutable dec_d_rows[..]).code == |ext|::EXT_ERR_TRAILING_OR_TRUNCATED);
+    let zero_disposal: [|mod_wire|::AssemblyLinearDisposalRow; 1] = [|mod_wire|::AssemblyLinearDisposalRow { machine_id: 0u64, parameter_id: 11u64 }];
+    require_true(|ext|::encode_assembly_linear_disposals_section(@mutable buf[..], 0u64, @zero_disposal[..]).code == |ext|::EXT_ERR_ZERO_IDENTITY);
+
+    // 2. packages.schemas preserves witness order and rejects zero IDs / invalid spans.
+    let schemas: [|ext|::PackageSchemaRow; 2] = [
+        |ext|::PackageSchemaRow { record_id: 10u64, witness_start: 0u64, witness_len: 2u64 },
+        |ext|::PackageSchemaRow { record_id: 20u64, witness_start: 2u64, witness_len: 0u64 }
+    ];
+    let witnesses: [u64; 2] = [9u64, 8u64];
+    let enc_s: |ext|::ExtensionWriteStatus = |ext|::encode_package_schemas_section(@mutable buf[..], 0u64, @schemas[..], @witnesses[..]);
+    require_true(enc_s.code == |ext|::EXT_OK && enc_s.next_pos == 44u64);
+
+    mutable dec_s_rows: [|ext|::PackageSchemaRow; 4];
+    mutable dec_wits: [u64; 4];
+    let dec_s: |ext|::ExtensionDecodeStatus = |ext|::decode_package_schemas_section(@buf[0u64..44u64], 0u64, @mutable dec_s_rows[..], @mutable dec_wits[..]);
+    require_true(dec_s.code == |ext|::EXT_OK && dec_s.count == 2u64 && dec_s.pool_used == 2u64 && dec_s.offset == 44u64 && dec_s_rows[0u64].record_id == 10u64
+        && dec_s_rows[0u64].witness_len == 2u64 && dec_wits[0u64] == 9u64 && dec_wits[1u64] == 8u64 && dec_s_rows[1u64].record_id == 20u64 && dec_s_rows[1u64].witness_len == 0u64);
+
+    require_true(|ext|::decode_package_schemas_section(@buf[0u64..43u64], 0u64, @mutable dec_s_rows[..], @mutable dec_wits[..]).code == |ext|::EXT_ERR_TRAILING_OR_TRUNCATED);
+    let bad_wit_span: [|ext|::PackageSchemaRow; 1] = [|ext|::PackageSchemaRow { record_id: 10u64, witness_start: 2u64, witness_len: 1u64 }];
+    require_true(|ext|::encode_package_schemas_section(@mutable buf[..], 0u64, @bad_wit_span[..], @witnesses[..]).code == |ext|::EXT_ERR_INVALID_SPAN);
+    let zero_wit: [u64; 1] = [0u64];
+    let one_schema: [|ext|::PackageSchemaRow; 1] = [|ext|::PackageSchemaRow { record_id: 10u64, witness_start: 0u64, witness_len: 1u64 }];
+    require_true(|ext|::encode_package_schemas_section(@mutable buf[..], 0u64, @one_schema[..], @zero_wit[..]).code == |ext|::EXT_ERR_ZERO_IDENTITY);
+}
+
+public machine test_opaque_and_tail_sections_roundtrip_and_fail_closed()
+    satisfies SemanticExtensionTablesTests::run
+    crashes? Trap {
+    mutable buf: [u8; 512];
+    let pool: [u8; 8] = [111u8, 112u8, 99u8, 97u8, 102u8, 103u8, 1u8, 2u8];
+    let d1: [u8; 32] = make_digest(10u8);
+    let d2: [u8; 32] = make_digest(40u8);
+    let rows: [|ext|::OpaqueRepresentationRow; 1] = [|ext|::OpaqueRepresentationRow { opaque_id: 5u64, carrier_id: 6u64, opaque_storage_identity: 11u32, carrier_storage_identity: 12u32, opaque_identity: |ext|::ExtensionByteSpan { start: 0u64, len: 2u64 }, carrier_identity: |ext|::ExtensionByteSpan { start: 2u64, len: 2u64 }, conformance_identity: |ext|::ExtensionByteSpan { start: 4u64, len: 2u64 }, application_report_fingerprint: 123456789u64, conformance_application_commitment: d1, identity_encoding: |ext|::ExtensionByteSpan { start: 6u64, len: 2u64 }, schema_version: 3u16, origin: |ext|::OPAQUE_ORIGIN_NAMED_CONFORMANCE, lifecycle: |ext|::OPAQUE_LIFECYCLE_INERT, copy_disposition: |ext|::OPAQUE_COPY_CHECKED_SEMANTIC, selected_application_commitment: d2 }];
+    let enc_o: |ext|::ExtensionWriteStatus = |ext|::encode_opaque_representations_section(@mutable buf[..], 0u64, @rows[..], @pool[..]);
+    require_true(enc_o.code == |ext|::EXT_OK && enc_o.next_pos == 129u64);
+
+    mutable dec_rows: [|ext|::OpaqueRepresentationRow; 2];
+    mutable dec_pool: [u8; 32];
+    let dec_o: |ext|::ExtensionDecodeStatus = |ext|::decode_opaque_representations_section(
+        @buf[0u64..129u64],
+        0u64,
+        @mutable dec_rows[..],
+        @mutable dec_pool[..]
+    );
+    require_true(dec_o.code == |ext|::EXT_OK && dec_o.count == 1u64 && dec_o.offset == 129u64 && dec_o.pool_used == 8u64 && dec_rows[0u64].opaque_id == 5u64
+        && dec_rows[0u64].carrier_id == 6u64 && dec_rows[0u64].opaque_storage_identity == 11u32 && dec_rows[0u64].carrier_storage_identity == 12u32
+        && dec_rows[0u64].application_report_fingerprint == 123456789u64 && dec_rows[0u64].schema_version == 3u16 && dec_rows[0u64].origin == |ext|::OPAQUE_ORIGIN_NAMED_CONFORMANCE
+        && dec_rows[0u64].lifecycle == |ext|::OPAQUE_LIFECYCLE_INERT && dec_rows[0u64].copy_disposition == |ext|::OPAQUE_COPY_CHECKED_SEMANTIC
+        && digests_equal(dec_rows[0u64].conformance_application_commitment, d1) && digests_equal(dec_rows[0u64].selected_application_commitment, d2)
+        && bytes_equal(@pool[..], 0u64, @dec_pool[..], 0u64, 8u64, 0u64));
+
+    // Negative twins: truncation, invalid copy tag, and zero opaque ID fail closed.
+    require_true(|ext|::decode_opaque_representations_section(@buf[0u64..128u64], 0u64, @mutable dec_rows[..], @mutable dec_pool[..]).code == |ext|::EXT_ERR_TRAILING_OR_TRUNCATED);
+    mutable bad_tag: [|ext|::OpaqueRepresentationRow; 1] = rows;
+    bad_tag[0u64].copy_disposition = 9u8;
+    require_true(|ext|::encode_opaque_representations_section(@mutable buf[..], 0u64, @bad_tag[..], @pool[..]).code == |ext|::EXT_ERR_INVALID_TAG);
+    mutable zero_opaque: [|ext|::OpaqueRepresentationRow; 1] = rows;
+    zero_opaque[0u64].opaque_id = 0u64;
+    require_true(|ext|::encode_opaque_representations_section(@mutable buf[..], 0u64, @zero_opaque[..], @pool[..]).code == |ext|::EXT_ERR_ZERO_IDENTITY);
+
+    // Tail wrapper emits real schemas + disposals in exact 9-slot order and rejects unsupported non-empty sections.
+    let schemas: [|ext|::PackageSchemaRow; 1] = [|ext|::PackageSchemaRow { record_id: 2u64, witness_start: 0u64, witness_len: 1u64 }];
+    let witnesses: [u64; 1] = [4u64];
+    let disposals: [|mod_wire|::AssemblyLinearDisposalRow; 1] = [|mod_wire|::AssemblyLinearDisposalRow { machine_id: 8u64, parameter_id: 9u64 }];
+    let ok_tail: |ext|::ExtensionWriteStatus = |ext|::write_tail_extension_sections(
+        @mutable buf[..],
+        0u64,
+        |ext|::zero_unsupported_counts(),
+        @schemas[..],
+        @witnesses[..],
+        @disposals[..]
+    );
+    // 5*4 (empty) + (4 + 8 + 4 + 8) (schema) + 2*4 (openings/sites) + (4 + 16) (disposal) = 72 bytes.
+    require_true(ok_tail.code == |ext|::EXT_OK && ok_tail.next_pos == 72u64);
+
+    mutable bad_counts: |ext|::SemanticUnsupportedCounts = |ext|::zero_unsupported_counts();
+    bad_counts.callback_applications = 1u64;
+    require_true(|ext|::write_tail_extension_sections(@mutable buf[..], 0u64, bad_counts, @schemas[..], @witnesses[..], @disposals[..]).code == |ext|::EXT_ERR_UNSUPPORTED_NONEMPTY);
+    mutable bad_export: |ext|::SemanticUnsupportedCounts = |ext|::zero_unsupported_counts();
+    bad_export.provider_exports = 1u64;
+    require_true(|ext|::write_exports_and_opaque(@mutable buf[..], 0u64, bad_export, @rows[..], @pool[..]).code == |ext|::EXT_ERR_UNSUPPORTED_NONEMPTY);
+    let ok_exp: |ext|::ExtensionWriteStatus = |ext|::write_exports_and_opaque(@mutable buf[..], 0u64, |ext|::zero_unsupported_counts(), @rows[..], @pool[..]);
+    require_true(ok_exp.code == |ext|::EXT_OK && ok_exp.next_pos == 133u64);
+}

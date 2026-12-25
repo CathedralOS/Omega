@@ -566,3 +566,283 @@ public machine scalar_return_origin_authorized(
         }
     }
 }
+
+// Body-selection validation mirroring `scalar_qualifications/bodies.rs::validate_bodies_into`
+// (`f63fbc25` / `#28520`): verifies machine presence for every coercion and return row
+// before skipping unselected bodies, then checks only selected machines' coercions,
+// returns, and successor edges.
+public const BODY_VALIDATE_OK: u8 = 0u8;
+public const BODY_ERR_MISSING_MACHINE: u8 = 1u8;
+public const BODY_ERR_INVALID_COERCION: u8 = 2u8;
+public const BODY_ERR_INVALID_RETURN: u8 = 3u8;
+public const BODY_ERR_INVALID_EDGE: u8 = 4u8;
+public const BODY_ERR_SCRATCH_TOO_SMALL: u8 = 5u8;
+
+public data CoercionBodyCheck [copy] {
+    machine_id: u64;
+    coercion_valid: bool8;
+}
+
+public data ReturnBodyCheck [copy] {
+    machine_id: u64;
+    origin: u8;
+    site: u8;
+    domain: ScalarDomainRow;
+    source_satisfies_closure: bool8;
+    edge_fact_holds: bool8;
+    route_authorized: bool8;
+}
+
+public data MachineEdgeBodyCheck [copy] {
+    machine_id: u64;
+    edges_valid: bool8;
+}
+
+machine u64_is_strictly_sorted(
+    items: @[u64],
+    index: u64
+) -> bool8
+    requires index <= items.length
+    terminates by items.length - index {
+    match items.length < 2u64 {
+        true -> true,
+        false ->
+            match index >= items.length - 1u64 {
+                true -> true,
+                false ->
+                    match items[index] < items[index + 1u64] {
+                        true -> u64_is_strictly_sorted(items, index + 1u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine insert_sorted_unique(
+    sorted: @mutable [u64],
+    filled: u64,
+    value: u64
+) -> u64
+    requires filled < sorted.length
+    ensures result <= filled + 1u64 {
+    insert_at(sorted, filled, value, 0u64)
+
+    machine insert_at(
+        sorted: @mutable [u64],
+        filled: u64,
+        value: u64,
+        cursor: u64
+    ) -> u64
+        requires filled < sorted.length
+        requires cursor <= filled
+        ensures result <= filled + 1u64
+        terminates by filled - cursor {
+        transition cursor >= filled {
+            true -> {
+                sorted[filled] = value;
+                filled + 1u64
+            },
+            false ->
+                match {
+                    sorted[cursor] == value -> filled,
+                    sorted[cursor] > value -> {
+                        shift_right(sorted, filled, cursor);
+                        sorted[cursor] = value;
+                        filled + 1u64
+                    },
+                    _ -> insert_at(sorted, filled, value, cursor + 1u64)
+                }
+        }
+    }
+
+    machine shift_right(
+        sorted: @mutable [u64],
+        remaining: u64,
+        stop_at: u64
+    )
+        requires remaining < sorted.length
+        requires stop_at <= remaining
+        terminates by remaining - stop_at {
+        transition remaining <= stop_at {
+            true -> {},
+            false -> {
+                sorted[remaining] = sorted[remaining - 1u64];
+                shift_right(sorted, remaining - 1u64, stop_at)
+            }
+        }
+    }
+}
+
+machine sort_dedup_into(
+    source: @[u64],
+    scratch: @mutable [u64],
+    index: u64,
+    filled: u64
+) -> u64
+    requires source.length <= scratch.length
+    requires index <= source.length
+    requires filled <= index
+    ensures result <= scratch.length
+    terminates by source.length - index {
+    transition index >= source.length {
+        true -> filled,
+        false -> {
+            let next_filled: u64 = insert_sorted_unique(scratch, filled, source[index]);
+            sort_dedup_into(source, scratch, index + 1u64, next_filled)
+        }
+    }
+}
+
+machine machine_id_exists(
+    machine_ids: @[u64],
+    target_id: u64,
+    index: u64
+) -> bool8
+    requires index <= machine_ids.length
+    terminates by machine_ids.length - index {
+    transition index >= machine_ids.length {
+        true -> false,
+        false ->
+            match machine_ids[index] == target_id {
+                true -> true,
+                false -> machine_id_exists(machine_ids, target_id, index + 1u64)
+            }
+    }
+}
+
+machine check_coercions_selected(
+    machine_ids: @[u64],
+    selected_sorted: @[u64],
+    selected_len: u64,
+    coercions: @[CoercionBodyCheck],
+    index: u64
+) -> u8
+    requires index <= coercions.length && selected_len <= selected_sorted.length
+    terminates by coercions.length - index {
+    transition index >= coercions.length {
+        true -> BODY_VALIDATE_OK,
+        false -> {
+            let row: CoercionBodyCheck = coercions[index];
+            match machine_id_exists(machine_ids, row.machine_id, 0u64) {
+                false -> BODY_ERR_MISSING_MACHINE,
+                true ->
+                    match u64_contains_sorted(selected_sorted, 0u64, selected_len, row.machine_id) {
+                        false -> check_coercions_selected(machine_ids, selected_sorted, selected_len, coercions, index + 1u64),
+                        true ->
+                            match row.coercion_valid {
+                                true -> check_coercions_selected(machine_ids, selected_sorted, selected_len, coercions, index + 1u64),
+                                false -> BODY_ERR_INVALID_COERCION
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine check_returns_selected(
+    machine_ids: @[u64],
+    selected_sorted: @[u64],
+    selected_len: u64,
+    returns: @[ReturnBodyCheck],
+    index: u64
+) -> u8
+    requires index <= returns.length && selected_len <= selected_sorted.length
+    terminates by returns.length - index {
+    transition index >= returns.length {
+        true -> BODY_VALIDATE_OK,
+        false -> {
+            let row: ReturnBodyCheck = returns[index];
+            match machine_id_exists(machine_ids, row.machine_id, 0u64) {
+                false -> BODY_ERR_MISSING_MACHINE,
+                true ->
+                    match u64_contains_sorted(selected_sorted, 0u64, selected_len, row.machine_id) {
+                        false -> check_returns_selected(machine_ids, selected_sorted, selected_len, returns, index + 1u64),
+                        true -> {
+                            let ok: bool8 = scalar_return_origin_authorized(
+                                row.origin,
+                                row.site,
+                                row.domain,
+                                row.source_satisfies_closure,
+                                row.edge_fact_holds,
+                                row.route_authorized
+                            );
+                            match ok {
+                                true -> check_returns_selected(machine_ids, selected_sorted, selected_len, returns, index + 1u64),
+                                false -> BODY_ERR_INVALID_RETURN
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine check_edges_selected(
+    selected_sorted: @[u64],
+    selected_len: u64,
+    machine_edges: @[MachineEdgeBodyCheck],
+    index: u64
+) -> u8
+    requires index <= machine_edges.length && selected_len <= selected_sorted.length
+    terminates by machine_edges.length - index {
+    transition index >= machine_edges.length {
+        true -> BODY_VALIDATE_OK,
+        false -> {
+            let row: MachineEdgeBodyCheck = machine_edges[index];
+            match u64_contains_sorted(selected_sorted, 0u64, selected_len, row.machine_id) {
+                false -> check_edges_selected(selected_sorted, selected_len, machine_edges, index + 1u64),
+                true ->
+                    match row.edges_valid {
+                        true -> check_edges_selected(selected_sorted, selected_len, machine_edges, index + 1u64),
+                        false -> BODY_ERR_INVALID_EDGE
+                    }
+            }
+        }
+    }
+}
+
+// Validates coercion, return, and successor-edge rows only for machines in `bodies`,
+// while still rejecting any coercion or return naming an absent machine.
+public machine validate_bodies_selected(
+    machine_ids: @[u64],
+    bodies: @[u64],
+    sorted_scratch: @mutable [u64],
+    coercions: @[CoercionBodyCheck],
+    returns: @[ReturnBodyCheck],
+    machine_edges: @[MachineEdgeBodyCheck]
+) -> u8 {
+    let already_sorted: bool8 = u64_is_strictly_sorted(bodies, 0u64);
+    match already_sorted {
+        true -> run_checks(machine_ids, bodies, bodies.length, coercions, returns, machine_edges),
+        false ->
+            match bodies.length > sorted_scratch.length {
+                true -> BODY_ERR_SCRATCH_TOO_SMALL,
+                false -> {
+                    let unique_len: u64 = sort_dedup_into(bodies, sorted_scratch, 0u64, 0u64);
+                    run_checks(machine_ids, @sorted_scratch[..], unique_len, coercions, returns, machine_edges)
+                }
+            }
+    }
+
+    machine run_checks(
+        machine_ids: @[u64],
+        selected_sorted: @[u64],
+        selected_len: u64,
+        coercions: @[CoercionBodyCheck],
+        returns: @[ReturnBodyCheck],
+        machine_edges: @[MachineEdgeBodyCheck]
+    ) -> u8
+        requires selected_len <= selected_sorted.length {
+        let c_status: u8 = check_coercions_selected(machine_ids, selected_sorted, selected_len, coercions, 0u64);
+        match c_status != BODY_VALIDATE_OK {
+            true -> c_status,
+            false -> {
+                let r_status: u8 = check_returns_selected(machine_ids, selected_sorted, selected_len, returns, 0u64);
+                match r_status != BODY_VALIDATE_OK {
+                    true -> r_status,
+                    false -> check_edges_selected(selected_sorted, selected_len, machine_edges, 0u64)
+                }
+            }
+        }
+    }
+}

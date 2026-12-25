@@ -276,3 +276,182 @@ public machine requirements_same_with_rebind(
         }
     }
 }
+
+// Clause remapping modes mirroring `PlaceFields` and `MemberFields` in
+// `supply/packages/requirements.rs` (`8b74ec37` / `#28542`).
+public const BINDINGS_PLACE_FIELDS: u8 = 0u8;
+public const BINDINGS_MEMBER_FIELDS: u8 = 1u8;
+
+public const CLAUSE_TERM_VALUE: u8 = 0u8;
+public const CLAUSE_TERM_STRUCTURAL_READ: u8 = 1u8;
+public const CLAUSE_TERM_VIEW_EXTENT: u8 = 2u8;
+public const CLAUSE_TERM_BYTE_PREDICATE: u8 = 3u8;
+public const CLAUSE_TERM_WHOLE_INPUT: u8 = 4u8;
+public const CLAUSE_TERM_IDENTITY_INPUT: u8 = 5u8;
+
+public const CLAUSE_SCALAR_BOOLEAN_BITS: u8 = 0u8;
+public const CLAUSE_SCALAR_INTEGER: u8 = 1u8;
+public const CLAUSE_SCALAR_FLOAT: u8 = 2u8;
+public const CLAUSE_SCALAR_CALLABLE: u8 = 3u8;
+
+public const REMAP_OK: u8 = 0u8;
+public const REMAP_ERR_INVALID_BINDINGS_KIND: u8 = 1u8;
+public const REMAP_ERR_INVALID_TERM_KIND: u8 = 2u8;
+public const REMAP_ERR_NONNUMERIC_STRUCTURAL_READ: u8 = 3u8;
+public const REMAP_ERR_UNKNOWN_SCALAR_TYPE: u8 = 4u8;
+public const REMAP_ERR_MISSING_FIELD_MAPPING: u8 = 5u8;
+public const REMAP_ERR_INVALID_PATH: u8 = 6u8;
+
+public data ContractClauseTerm [copy] {
+    term_kind: u8;
+    root_place: u64;
+    leading_field_id: u64;
+    path_tail_tag: u64;
+    scalar_kind: u8;
+    scalar_payload: u64;
+    predicate_tag: u64;
+}
+
+public data RemappedClauseTerm [copy] {
+    status: u8;
+    term: ContractClauseTerm;
+}
+
+machine remapped_term_error(
+    status: u8
+) -> RemappedClauseTerm {
+    RemappedClauseTerm {
+        status: status,
+        term: ContractClauseTerm {
+            term_kind: 0u8,
+            root_place: 0u64,
+            leading_field_id: 0u64,
+            path_tail_tag: 0u64,
+            scalar_kind: 0u8,
+            scalar_payload: 0u64,
+            predicate_tag: 0u64
+        }
+    }
+}
+
+machine resolve_clause_leading_field(
+    bindings_kind: u8,
+    root_place: u64,
+    leading_field_id: u64,
+    public_fields: @[u64],
+    supplied_fields: @[u64]
+) -> MappedClauseResult {
+    let fallback: ClauseFieldRef = ClauseFieldRef {
+        root_place: root_place,
+        first_field_id: leading_field_id,
+        clause_body_tag: 0u64
+    };
+    match {
+        bindings_kind == BINDINGS_PLACE_FIELDS ->
+            match leading_field_id == 0u64 {
+                true -> MappedClauseResult { ok: true, clause: fallback },
+                false -> {
+                    let position: u64 = find_field_index_loop(public_fields, leading_field_id, 0u64);
+                    match position < public_fields.length && position < supplied_fields.length {
+                        true ->
+                            MappedClauseResult {
+                                ok: true,
+                                clause: ClauseFieldRef {
+                                    root_place: root_place,
+                                    first_field_id: supplied_fields[position],
+                                    clause_body_tag: 0u64
+                                }
+                            },
+                        false -> MappedClauseResult { ok: false, clause: fallback }
+                    }
+                }
+            },
+        bindings_kind == BINDINGS_MEMBER_FIELDS ->
+            match root_place == 1u64 && leading_field_id != 0u64 {
+                false -> MappedClauseResult { ok: true, clause: fallback },
+                true -> rebind_clause(fallback, public_fields, supplied_fields)
+            },
+        _ -> MappedClauseResult { ok: false, clause: fallback }
+    }
+}
+
+// Mirrors `ClauseBindings` for `PlaceFields` and `MemberFields` (`requirements.rs`):
+// preserves `whole_input`, `identity_input`, `ViewExtent`, `ByteSequencePredicate`,
+// and `BooleanBits`/numeric structural reads while rejecting `Callable` reads and
+// unknown tags fail-closed.
+public machine remap_contract_clause_term(
+    bindings_kind: u8,
+    input: ContractClauseTerm,
+    public_fields: @[u64],
+    supplied_fields: @[u64]
+) -> RemappedClauseTerm {
+    match bindings_kind != BINDINGS_PLACE_FIELDS && bindings_kind != BINDINGS_MEMBER_FIELDS {
+        true -> remapped_term_error(REMAP_ERR_INVALID_BINDINGS_KIND),
+        false ->
+            match {
+                input.term_kind == CLAUSE_TERM_WHOLE_INPUT || input.term_kind == CLAUSE_TERM_VALUE -> RemappedClauseTerm { status: REMAP_OK, term: input },
+                input.term_kind == CLAUSE_TERM_IDENTITY_INPUT || input.term_kind == CLAUSE_TERM_VIEW_EXTENT || input.term_kind == CLAUSE_TERM_BYTE_PREDICATE ->
+                    remap_path_term(bindings_kind, input, public_fields, supplied_fields),
+                input.term_kind == CLAUSE_TERM_STRUCTURAL_READ -> remap_structural_read_term(bindings_kind, input, public_fields, supplied_fields),
+                _ -> remapped_term_error(REMAP_ERR_INVALID_TERM_KIND)
+            }
+    }
+
+    machine remap_path_term(
+        bindings_kind: u8,
+        input: ContractClauseTerm,
+        public_fields: @[u64],
+        supplied_fields: @[u64]
+    ) -> RemappedClauseTerm {
+        match input.root_place == 0u64 {
+            true -> remapped_term_error(REMAP_ERR_INVALID_PATH),
+            false -> {
+                let resolved: MappedClauseResult = resolve_clause_leading_field(
+                    bindings_kind,
+                    input.root_place,
+                    input.leading_field_id,
+                    public_fields,
+                    supplied_fields
+                );
+                match resolved.ok {
+                    false -> remapped_term_error(REMAP_ERR_MISSING_FIELD_MAPPING),
+                    true ->
+                        RemappedClauseTerm {
+                            status: REMAP_OK,
+                            term: ContractClauseTerm {
+                                term_kind: input.term_kind,
+                                root_place: input.root_place,
+                                leading_field_id: resolved.clause.first_field_id,
+                                path_tail_tag: input.path_tail_tag,
+                                scalar_kind: input.scalar_kind,
+                                scalar_payload: input.scalar_payload,
+                                predicate_tag: input.predicate_tag
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine remap_structural_read_term(
+        bindings_kind: u8,
+        input: ContractClauseTerm,
+        public_fields: @[u64],
+        supplied_fields: @[u64]
+    ) -> RemappedClauseTerm {
+        match {
+            input.scalar_kind == CLAUSE_SCALAR_CALLABLE -> remapped_term_error(REMAP_ERR_NONNUMERIC_STRUCTURAL_READ),
+            input.scalar_kind == CLAUSE_SCALAR_BOOLEAN_BITS || input.scalar_kind == CLAUSE_SCALAR_INTEGER || input.scalar_kind == CLAUSE_SCALAR_FLOAT ->
+                remap_path_term(bindings_kind, input, public_fields, supplied_fields),
+            _ -> remapped_term_error(REMAP_ERR_UNKNOWN_SCALAR_TYPE)
+        }
+    }
+}
+
+// Mirrors `ClauseBindings::validate_float_meaning_source` in `PlaceFields`/`MemberFields`.
+public machine validate_float_meaning_source(
+    source_term_kind: u8
+) -> bool8 {
+    source_term_kind == CLAUSE_TERM_VALUE || source_term_kind == CLAUSE_TERM_STRUCTURAL_READ || source_term_kind == CLAUSE_TERM_VIEW_EXTENT || source_term_kind == CLAUSE_TERM_BYTE_PREDICATE
+        || source_term_kind == CLAUSE_TERM_WHOLE_INPUT || source_term_kind == CLAUSE_TERM_IDENTITY_INPUT
+}
