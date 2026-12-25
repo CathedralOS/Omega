@@ -77,6 +77,18 @@ impl Default for CoreResidentStorage {
 }
 
 impl CoreResidentStorage {
+    pub(crate) fn retain_storage(
+        &self,
+        retained: &mut crate::storage::structural_storage::RetainedStorage,
+    ) {
+        for cell in &self.cells {
+            match &cell.payload {
+                CoreResidentPayload::Structural { value, .. } => retained.value(value),
+                CoreResidentPayload::Scalar { home, .. } => retained.place_ref(home),
+            }
+        }
+    }
+
     fn reserve_stack_base(&mut self, byte_length: u64) -> Option<u64> {
         let base = self.next_stack_base;
         let span = byte_length.max(16);
@@ -101,7 +113,7 @@ impl CoreResidentStorage {
         None
     }
 
-    fn insert_cell(
+    pub(crate) fn insert_cell(
         &mut self,
         address: u64,
         payload: CoreResidentPayload,
@@ -124,7 +136,7 @@ impl CoreResidentStorage {
         Some(self.cells.swap_remove(index))
     }
 
-    fn clear_cells_in_range(
+    pub(crate) fn clear_cells_in_range(
         &mut self,
         base: u64,
         byte_length: u64,

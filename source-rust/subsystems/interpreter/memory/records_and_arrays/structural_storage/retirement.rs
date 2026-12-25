@@ -674,7 +674,7 @@ impl RetainedStorage {
     }
 
     #[inline]
-    fn place_ref(&mut self, place: &StructuralRuntimePlace) {
+    pub(crate) fn place_ref(&mut self, place: &StructuralRuntimePlace) {
         let identity = place.opaque_identity;
         if self.whole_identities.contains(identity) {
             return;
@@ -984,6 +984,7 @@ impl TerminalExecution<'_> {
         }
         let mut retained = RetainedStorage::default();
         self.owned_activations.retain_storage(&mut retained);
+        self.core_residents.retain_storage(&mut retained);
         if let Some(control) = &self.owned_step {
             control.retain_storage(&mut retained);
         }
@@ -1446,5 +1447,55 @@ mod tests {
         });
         assert!(retained.retains_identity(303));
         assert!(retained.reference_is_retained(&storage_owner));
+    }
+
+    #[test]
+    fn core_resident_cells_retain_structural_and_scalar_identities() {
+        use crate::storage::provider_storage::core_resident::{
+            CoreResidentPayload, CoreResidentStorage,
+        };
+        use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, StructuralTypeId};
+
+        let mut core_residents = CoreResidentStorage::default();
+        let structural_val = TerminalStructuralValue {
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            opaque_identity: 501,
+            path: Vec::new(),
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+        };
+        let scalar_home = place(502, &[]);
+        core_residents
+            .insert_cell(
+                0x1000,
+                CoreResidentPayload::Structural {
+                    value: structural_val,
+                    structural_type: StructuralTypeId::new(1).unwrap(),
+                },
+            )
+            .unwrap();
+        core_residents
+            .insert_cell(
+                0x1040,
+                CoreResidentPayload::Scalar {
+                    home: scalar_home.clone(),
+                    scalar_type: ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
+                    ),
+                },
+            )
+            .unwrap();
+
+        let mut retained = RetainedStorage::default();
+        core_residents.retain_storage(&mut retained);
+        assert!(retained.retains_identity(501));
+        assert!(retained.retains_identity(502));
+        assert!(retained.reference_is_retained(&scalar_home));
+
+        core_residents.clear_cells_in_range(0x1000, 0x40).unwrap();
+        let mut retained_after_retire = RetainedStorage::default();
+        core_residents.retain_storage(&mut retained_after_retire);
+        assert!(!retained_after_retire.retains_identity(501));
+        assert!(retained_after_retire.retains_identity(502));
     }
 }

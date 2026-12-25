@@ -67,10 +67,7 @@ impl TerminalExecution<'_> {
         }
         if let OperationKind::StructuralLeafCopy { source, path } = &operation.kind
             && let [StructuralPathSegment::FixedIndex(index)] = path.as_slice()
-            && self
-                .element_view_values
-                .get(source)
-                .is_some_and(|view| view.is_representation())
+            && self.is_representation_element_view(*source)
         {
             return self.copy_representation_element(*source, *index, result);
         }
@@ -168,9 +165,9 @@ impl TerminalExecution<'_> {
         }
         let sites = self.program.package_sites()?;
         let opened = sites.projected_field(self.current_machine, operation.id);
-        let (leaf, source, copy_path) = match &operation.kind {
+        let (leaf, source, copy_path, byte_region) = match &operation.kind {
             OperationKind::StructuralLeafCopy { source, path } => {
-                let leaf = if let Some(field) = opened {
+                let (leaf, byte_region) = if let Some(field) = opened {
                     if sites
                         .field_type(self.current_machine, operation.id, field)
                         .and_then(terminal_psi::StructuralFieldType::as_structural)
@@ -188,16 +185,15 @@ impl TerminalExecution<'_> {
                     {
                         return Err(malformed());
                     }
-                    leaf
+                    (leaf, None)
                 } else {
                     self.resolve_live_leaf_copy(*source, path, result.structural_type)?
-                        .0
                 };
-                (leaf, *source, path.clone())
+                (leaf, *source, path.clone(), byte_region)
             }
             OperationKind::StructuralCaseLeafCopy { source, path } => {
                 let (leaf, projection) = self.case_payload_projection(*source, path)?;
-                (leaf, *source, projection)
+                (leaf, *source, projection, None)
             }
             OperationKind::CpuSupports { .. }
             | OperationKind::ActivateTaskRegister { .. }
@@ -381,6 +377,16 @@ impl TerminalExecution<'_> {
                 | StructuralTypeShape::TypeParameter => 0u8,
             })
             .unwrap_or(0u8);
+        if result_kind == 0
+            && let Some(region) = byte_region
+            && terminal_semantics::representation_element_layout(
+                self.program.catalogs.types.structural_types.iter(),
+                result.structural_type,
+            )
+            .is_some()
+        {
+            return self.copy_byte_region_value(source, &leaf, &region, result);
+        }
         if result_kind == 1 && !self.reference_referents.contains_key(&source_place) {
             return Err(malformed());
         }
@@ -497,6 +503,53 @@ impl TerminalExecution<'_> {
         Ok(OperationFlow::Advance)
     }
 
+    fn is_representation_element_view(&self, source: semantic_vocabulary::PlaceId) -> bool {
+        if let Some(view) = self.element_view_values.get(&source) {
+            return view.is_representation();
+        }
+        // `StoreStructuralField` moves a view local's descriptor from
+        // `element_view_values` into `structural_element_view_fields`, and
+        // borrowed descriptors can reside in a caller frame.
+        self.structural_values
+            .get(&source)
+            .filter(|descriptor| {
+                matches!(
+                    self.structural_types()
+                        .get(&descriptor.structural_type)
+                        .map(|row| &row.shape),
+                    Some(StructuralTypeShape::ElementView { .. })
+                )
+            })
+            .and_then(|descriptor| self.element_view_at_resolved_home(descriptor).ok())
+            .is_some_and(crate::storage::element_views::ElementView::is_representation)
+    }
+
+    // Decodes a copyable record or nested projection backed by a live
+    // `ReferenceByteRegion` (such as a projected field of a representation
+    // slice element or a borrow of one) into a fresh structural home.
+    fn copy_byte_region_value(
+        &mut self,
+        source: semantic_vocabulary::PlaceId,
+        leaf: &TerminalStructuralValue,
+        region: &crate::storage::reference::ReferenceByteRegion,
+        result: &terminal_psi::StructuralOperationResult,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        let layout = terminal_semantics::representation_element_layout(
+            self.program.catalogs.types.structural_types.iter(),
+            result.structural_type,
+        )
+        .ok_or(malformed())?;
+        let mut decoded = Vec::with_capacity(layout.leaves.len());
+        for leaf_spec in &layout.leaves {
+            let (storage, actual) =
+                self.captured_byte_region_access(leaf, region, &leaf_spec.path)?;
+            let scalar =
+                self.read_primitive_storage(source, storage, actual, leaf_spec.scalar_type, true)?;
+            decoded.push(Ok((leaf_spec.path.as_slice(), scalar)));
+        }
+        self.publish_decoded_representation_leaves(result, decoded, true)
+    }
+
     // A representation view has no structural subtree at the requested index.
     // Decode each leaf through the live window before publishing the new home.
     fn copy_representation_element(
@@ -535,14 +588,49 @@ impl TerminalExecution<'_> {
                 .publish_packed(result.place, packed)?;
             return Ok(OperationFlow::Advance);
         }
+        let decoded = leaves
+            .map(|leaf| leaf.map(|(path, scalar)| (path.to_vec(), scalar)))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.publish_decoded_representation_leaves(
+            result,
+            decoded
+                .iter()
+                .map(|(path, scalar)| Ok((path.as_slice(), scalar.clone()))),
+            false,
+        )
+    }
 
+    fn publish_decoded_representation_leaves<'a>(
+        &mut self,
+        result: &terminal_psi::StructuralOperationResult,
+        leaves: impl IntoIterator<
+            Item = Result<
+                (&'a [StructuralPathSegment], TerminalScalarValue),
+                TerminalInterpretError,
+            >,
+        >,
+        preserve_qualifications: bool,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        let types = self.structural_types();
         let mut cursor = self.local_structural_identities.cursor();
-        let copied = TerminalStructuralValue::minted(
-            self.local_structural_identities
-                .allocate_staged(&mut cursor)?,
-            result.structural_type,
-            Vec::new(),
-        );
+        let copied = if preserve_qualifications {
+            TerminalStructuralValue {
+                opaque_identity: self
+                    .local_structural_identities
+                    .allocate_staged(&mut cursor)?,
+                structural_type: result.structural_type,
+                qualifications: result.qualifications.clone(),
+                projected_qualifications: result.projected_qualifications.clone(),
+                path: Vec::new(),
+            }
+        } else {
+            TerminalStructuralValue::minted(
+                self.local_structural_identities
+                    .allocate_staged(&mut cursor)?,
+                result.structural_type,
+                Vec::new(),
+            )
+        };
         let mut storage = ConstructorStorage::new(self.account.as_ref());
         for leaf in leaves {
             let (path, scalar) = leaf?;
@@ -576,6 +664,9 @@ impl TerminalExecution<'_> {
         storage.publish(self)?;
         self.structural_values.append(&mut result_row)?;
         self.local_structural_identities.commit_cursor(cursor);
+        if preserve_qualifications {
+            self.track_affine_result(result);
+        }
         Ok(OperationFlow::Advance)
     }
 
@@ -598,5 +689,245 @@ impl TerminalExecution<'_> {
         copied.projected_qualifications = result.projected_qualifications.clone();
         self.scalar_array_values.publish(result.place, copied)?;
         Ok(OperationFlow::Advance)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::calls::frames::tests::empty_program;
+    use crate::storage::element_views::ElementView;
+    use crate::storage::element_views::representation::RepresentationView;
+    use crate::storage_providers::{ProviderStorageSlot, backing::ProviderBytes};
+    use semantic_vocabulary::{
+        IntegerSign, IntegerType, IntegerValue, OperationId, PlaceId, ScalarType, StructuralFieldId,
+    };
+    use std::sync::Arc;
+    use terminal_psi::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralOperationResult,
+        StructuralRecordStorage, StructuralTypeDeclaration, TerminalIdentityIndex,
+    };
+
+    fn ty(id: u64) -> StructuralTypeId {
+        StructuralTypeId::new(id).unwrap()
+    }
+
+    fn decl(id: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            requires: Vec::new(),
+            quotient_carrier: None,
+            id: ty(id),
+            identity: TerminalIdentityIndex(id as u32),
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+        }
+    }
+
+    fn field(id: u64, field_type: StructuralFieldType) -> StructuralFieldDeclaration {
+        StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            inline_carrier: None,
+            id: StructuralFieldId::new(id).unwrap(),
+            identity: TerminalIdentityIndex(id as u32),
+            relevance: BindingRelevance::Relevant,
+            field_type,
+            storage: None,
+        }
+    }
+
+    #[test]
+    fn representation_view_in_structural_fields_copies_whole_element_and_nested_projection() {
+        let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let u64_scalar = ScalarType::Integer(u64_ty);
+        let inner = ty(1);
+        let outer = ty(2);
+        let view_ty = ty(3);
+
+        let mut program = empty_program();
+        let module = Arc::get_mut(&mut program).unwrap().fixture_module_mut();
+        module.types.structural_types = vec![
+            decl(
+                1,
+                StructuralTypeShape::Record {
+                    fields: vec![
+                        field(1, StructuralFieldType::Scalar(u64_scalar)),
+                        field(2, StructuralFieldType::Scalar(u64_scalar)),
+                    ],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+            decl(
+                2,
+                StructuralTypeShape::Record {
+                    fields: vec![
+                        field(3, StructuralFieldType::Scalar(u64_scalar)),
+                        field(4, StructuralFieldType::Structural(inner)),
+                    ],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+            decl(
+                3,
+                StructuralTypeShape::ElementView {
+                    element: outer,
+                    access: Some(StructuralAccess::MutableBorrow),
+                },
+            ),
+        ];
+
+        let mut execution = TerminalExecution::start_with_program(
+            program,
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+
+        let layout = terminal_semantics::representation_element_layout(
+            execution.program.catalogs.types.structural_types.iter(),
+            outer,
+        )
+        .expect("outer record must have a representation layout");
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&11u64.to_le_bytes());
+        raw.extend_from_slice(&77u64.to_le_bytes());
+        raw.extend_from_slice(&99u64.to_le_bytes());
+        assert_eq!(raw.len(), usize::try_from(layout.size).unwrap());
+        let allocation =
+            execution
+                .provider_storage
+                .allocations
+                .insert(ProviderStorageSlot::CoreBacking {
+                    bytes: ProviderBytes::Owned(raw),
+                });
+        let rep = RepresentationView::of_provider_bytes(allocation, 0, 24, layout).unwrap();
+
+        let source_place = PlaceId::new(1).unwrap();
+        let source_id = execution.local_structural_identities.allocate().unwrap();
+        let descriptor = TerminalStructuralValue::minted(source_id, view_ty, Vec::new());
+        let view = ElementView::representation(
+            rep,
+            descriptor.clone(),
+            StructuralAccess::MutableBorrow,
+            source_place,
+        );
+        execution
+            .structural_values
+            .insert(source_place, descriptor.clone())
+            .unwrap();
+        execution
+            .live_affine_frontier
+            .insert(terminal_psi::StructuralAffineDiscard {
+                place: source_place,
+                path: Vec::new(),
+                structural_type: view_ty,
+            });
+        // Store the descriptor in `structural_element_view_fields` (as
+        // `StoreStructuralField` does for local view bindings), not in
+        // `element_view_values`.
+        execution
+            .structural_element_view_fields
+            .insert(StructuralRuntimePlace::from(&descriptor), view)
+            .unwrap();
+
+        // 1) Whole-element copy: `let row: Outer = view[0];`
+        let whole_place = PlaceId::new(2).unwrap();
+        let whole_op = terminal_psi::Operation::unsuspended(
+            OperationId::new(1).unwrap(),
+            terminal_psi::OperationResult::Structural(Box::new(StructuralOperationResult {
+                place: whole_place,
+                structural_type: outer,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            })),
+            OperationKind::StructuralLeafCopy {
+                source: source_place,
+                path: vec![StructuralPathSegment::FixedIndex(0)],
+            },
+        );
+        execution.execute_structural_leaf_copy(&whole_op).unwrap();
+        let whole_root =
+            StructuralRuntimePlace::from(execution.structural_value(whole_place).unwrap());
+        let assert_u64 = |home: StructuralRuntimePlace, field_id: u64, expected: u128| {
+            let cell = execution
+                .structural_scalar_fields
+                .get(&StructuralScalarRuntimeField::member(
+                    home,
+                    StructuralFieldId::new(field_id).unwrap(),
+                ))
+                .expect("decoded scalar field must be populated");
+            assert_eq!(
+                cell.read().unwrap(),
+                TerminalScalarValue::Integer {
+                    scalar_type: u64_ty,
+                    value: IntegerValue::Unsigned(expected),
+                }
+            );
+        };
+        assert_u64(whole_root.clone(), 3, 11);
+        let mut nested_root = whole_root;
+        nested_root
+            .path
+            .push(StructuralPathSegment::Field(TerminalIdentityIndex(4)));
+        assert_u64(nested_root.clone(), 1, 77);
+        assert_u64(nested_root, 2, 99);
+
+        // 2) Projected nested record copy: `let sub: Inner = view[0].inner;`
+        let projected_place = PlaceId::new(3).unwrap();
+        let projected_op = terminal_psi::Operation::unsuspended(
+            OperationId::new(2).unwrap(),
+            terminal_psi::OperationResult::Structural(Box::new(StructuralOperationResult {
+                place: projected_place,
+                structural_type: inner,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            })),
+            OperationKind::StructuralLeafCopy {
+                source: source_place,
+                path: vec![
+                    StructuralPathSegment::FixedIndex(0),
+                    StructuralPathSegment::Field(TerminalIdentityIndex(4)),
+                ],
+            },
+        );
+        execution
+            .execute_structural_leaf_copy(&projected_op)
+            .unwrap();
+        let projected_root =
+            StructuralRuntimePlace::from(execution.structural_value(projected_place).unwrap());
+        let assert_proj = |field_id: u64, expected: u128| {
+            let cell = execution
+                .structural_scalar_fields
+                .get(&StructuralScalarRuntimeField::member(
+                    projected_root.clone(),
+                    StructuralFieldId::new(field_id).unwrap(),
+                ))
+                .expect("projected byte-region field must be populated");
+            assert_eq!(
+                cell.read().unwrap(),
+                TerminalScalarValue::Integer {
+                    scalar_type: u64_ty,
+                    value: IntegerValue::Unsigned(expected),
+                }
+            );
+        };
+        assert_proj(1, 77);
+        assert_proj(2, 99);
     }
 }
