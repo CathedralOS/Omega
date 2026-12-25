@@ -2087,24 +2087,13 @@ machine translate_machines(
     }
 }
 
-machine alloc_zeroed_local<T [copy]>(
+machine nonzero_local_cap(
     count: u64
-) -> |dyn|::CreateOutcome<T>
-    reaches |vm|::OsPageMemory {
-    let cap: u64 = match count == 0u64 {
+) -> u64
+    reaches none {
+    match count == 0u64 {
         true -> 1u64,
         false -> count
-    };
-    match |dyn|::allocate::<T>(cap) {
-        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as raw } ->
-            match |dyn|::resize_zeroed::<T>(move raw, cap) {
-                |dyn|::GrowOutcome::Failed { buffer as kept } -> {
-                    |dyn|::release::<T>(move kept);
-                    |dyn|::CreateOutcome::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
-            }
     }
 }
 
@@ -2191,16 +2180,16 @@ machine fold_recursive_groups_attempt(
         && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
-    match alloc_zeroed_local::<|abstract_ir|::AdmittedFunctionInput>(fn_cap) {
+    match |dyn|::allocate_zeroed::<|abstract_ir|::AdmittedFunctionInput>(nonzero_local_cap(fn_cap)) {
         |dyn|::CreateOutcome::Failed -> |tail_transfers|::FOLD_INVALID,
         |dyn|::CreateOutcome::Ok { buffer as f_buf } ->
-            match alloc_zeroed_local::<|abstract_ir|::AdmittedBlockInput>(blk_cap) {
+            match |dyn|::allocate_zeroed::<|abstract_ir|::AdmittedBlockInput>(nonzero_local_cap(blk_cap)) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move f_buf);
                     |tail_transfers|::FOLD_INVALID
                 },
                 |dyn|::CreateOutcome::Ok { buffer as b_buf } ->
-                    match alloc_zeroed_local::<|abstract_ir|::AdmittedOpInput>(op_cap) {
+                    match |dyn|::allocate_zeroed::<|abstract_ir|::AdmittedOpInput>(nonzero_local_cap(op_cap)) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move b_buf);
                             |dyn|::release(move f_buf);
@@ -2252,7 +2241,7 @@ machine fold_recursive_groups(
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
     let fn_cap: u64 = input_program.function_count;
-    match alloc_zeroed_local::<|tail_transfers|::Member>(fn_cap) {
+    match |dyn|::allocate_zeroed::<|tail_transfers|::Member>(nonzero_local_cap(fn_cap)) {
         |dyn|::CreateOutcome::Failed -> false,
         |dyn|::CreateOutcome::Ok { buffer as r_buf_in } -> {
             mutable r_buf: |dyn|::DynamicBuffer<|tail_transfers|::Member> = move r_buf_in;
@@ -2369,7 +2358,7 @@ machine fold_recursive_groups_tail(
         && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
-    match alloc_zeroed_local::<u32>(arg_cap) {
+    match |dyn|::allocate_zeroed::<u32>(nonzero_local_cap(arg_cap)) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move o_buf_in);
             |dyn|::release(move b_buf_in);
@@ -2377,7 +2366,7 @@ machine fold_recursive_groups_tail(
             |tail_transfers|::FOLD_INVALID
         },
         |dyn|::CreateOutcome::Ok { buffer as a_buf } ->
-            match alloc_zeroed_local::<|abstract_ir|::ScalarBinding>(bind_cap) {
+            match |dyn|::allocate_zeroed::<|abstract_ir|::ScalarBinding>(nonzero_local_cap(bind_cap)) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move a_buf);
                     |dyn|::release(move o_buf_in);
@@ -2386,7 +2375,7 @@ machine fold_recursive_groups_tail(
                     |tail_transfers|::FOLD_INVALID
                 },
                 |dyn|::CreateOutcome::Ok { buffer as bi_buf } ->
-                    match alloc_zeroed_local::<u16>(op_cap) {
+                    match |dyn|::allocate_zeroed::<u16>(nonzero_local_cap(op_cap)) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move bi_buf);
                             |dyn|::release(move a_buf);
@@ -2396,7 +2385,7 @@ machine fold_recursive_groups_tail(
                             |tail_transfers|::FOLD_INVALID
                         },
                         |dyn|::CreateOutcome::Ok { buffer as ei_buf } ->
-                            match alloc_zeroed_local::<|abstract_ir|::IntegerEvidence>(ev_cap) {
+                            match |dyn|::allocate_zeroed::<|abstract_ir|::IntegerEvidence>(nonzero_local_cap(ev_cap)) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release(move ei_buf);
                                     |dyn|::release(move bi_buf);
@@ -2829,14 +2818,14 @@ machine run_translate_with_buffers(
         && machine_count <= program.machines.length
         && machine_count <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed_local::<|direct_probe|::DirectProbeSlotU64U32>(|dense_values|::REGISTER_PROBE_SLOTS) {
+    match |dyn|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(nonzero_local_cap(|dense_values|::REGISTER_PROBE_SLOTS)) {
         |dyn|::CreateOutcome::Failed -> BlockTranslationStatus {
                 error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE,
                 error_site: machine_count,
                 ..
             },
         |dyn|::CreateOutcome::Ok { buffer as reg_slots_ok } ->
-            match alloc_zeroed_local::<|scalar_body|::ScalarType>(|value_types|::MAX_VALUE_TYPE_ROWS) {
+            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarType>(nonzero_local_cap(|value_types|::MAX_VALUE_TYPE_ROWS)) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move reg_slots_ok);
                     BlockTranslationStatus {
@@ -2846,7 +2835,7 @@ machine run_translate_with_buffers(
                     }
                 },
                 |dyn|::CreateOutcome::Ok { buffer as types_ok } ->
-                    match alloc_zeroed_local::<u8>(|record_fields|::LOCAL_ZERO_EXT_CAPACITY) {
+                    match |dyn|::allocate_zeroed::<u8>(nonzero_local_cap(|record_fields|::LOCAL_ZERO_EXT_CAPACITY)) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move types_ok);
                             |dyn|::release(move reg_slots_ok);
@@ -2857,7 +2846,7 @@ machine run_translate_with_buffers(
                             }
                         },
                         |dyn|::CreateOutcome::Ok { buffer as zext_ok } ->
-                            match alloc_zeroed_local::<|record_fields|::FieldBytes>(|record_fields|::MAX_RECORD_FIELDS) {
+                            match |dyn|::allocate_zeroed::<|record_fields|::FieldBytes>(nonzero_local_cap(|record_fields|::MAX_RECORD_FIELDS)) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release(move zext_ok);
                                     |dyn|::release(move types_ok);
@@ -2869,7 +2858,7 @@ machine run_translate_with_buffers(
                                     }
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as fields_ok } ->
-                                    match alloc_zeroed_local::<|record_fields|::RecordHome>(|record_fields|::LOCAL_HOMES_CAPACITY) {
+                                    match |dyn|::allocate_zeroed::<|record_fields|::RecordHome>(nonzero_local_cap(|record_fields|::LOCAL_HOMES_CAPACITY)) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release(move fields_ok);
                                             |dyn|::release(move zext_ok);
@@ -2882,7 +2871,7 @@ machine run_translate_with_buffers(
                                             }
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as homes_ok } ->
-                                            match alloc_zeroed_local::<|record_fields|::ArrayHome>(|record_fields|::LOCAL_HOMES_CAPACITY) {
+                                            match |dyn|::allocate_zeroed::<|record_fields|::ArrayHome>(nonzero_local_cap(|record_fields|::LOCAL_HOMES_CAPACITY)) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release(move homes_ok);
                                                     |dyn|::release(move fields_ok);

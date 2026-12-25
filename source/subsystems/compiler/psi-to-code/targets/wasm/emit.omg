@@ -3820,23 +3820,6 @@ machine verify_program_shadow_stack_wcsu(
     }
 }
 
-machine alloc_zeroed<T [copy]>(
-    cap: u64
-) -> |dyn|::CreateOutcome<T>
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<T>(cap) {
-        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as raw } ->
-            match |dyn|::resize_zeroed::<T>(move raw, cap) {
-                |dyn|::GrowOutcome::Failed { buffer as kept } -> {
-                    |dyn|::release::<T>(move kept);
-                    |dyn|::CreateOutcome::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
-            }
-    }
-}
-
 data WasmCoreBuffers [linear] {
     func_types: |dyn|::DynamicBuffer<|module_codec|::WasmFuncTypeSpan>;
     val_type_pool: |dyn|::DynamicBuffer<u8>;
@@ -3926,25 +3909,25 @@ machine release_flow_buffers(
 machine alloc_core_buffers(
 ) -> CoreAllocOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<|module_codec|::WasmFuncTypeSpan>(MAX_FUNCTIONS + 2u64) {
+    match |dyn|::allocate_zeroed::<|module_codec|::WasmFuncTypeSpan>(MAX_FUNCTIONS + 2u64) {
         |dyn|::CreateOutcome::Failed -> {
             CoreAllocOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as func_types } ->
-            match alloc_zeroed::<u8>(MAX_VAL_TYPES) {
+            match |dyn|::allocate_zeroed::<u8>(MAX_VAL_TYPES) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
                     CoreAllocOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as val_type_pool } ->
-                    match alloc_zeroed::<|module_codec|::WasmFunctionMeta>(MAX_FUNCTIONS + 2u64) {
+                    match |dyn|::allocate_zeroed::<|module_codec|::WasmFunctionMeta>(MAX_FUNCTIONS + 2u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
                             |dyn|::release::<u8>(move val_type_pool);
                             CoreAllocOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as functions } ->
-                            match alloc_zeroed::<u8>(MAX_LOCALS_POOL) {
+                            match |dyn|::allocate_zeroed::<u8>(MAX_LOCALS_POOL) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
                                     |dyn|::release::<u8>(move val_type_pool);
@@ -3952,7 +3935,7 @@ machine alloc_core_buffers(
                                     CoreAllocOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as locals_pool } ->
-                                    match alloc_zeroed::<|atomics|::WasmOp>(MAX_OPS_POOL) {
+                                    match |dyn|::allocate_zeroed::<|atomics|::WasmOp>(MAX_OPS_POOL) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
                                             |dyn|::release::<u8>(move val_type_pool);
@@ -3961,7 +3944,7 @@ machine alloc_core_buffers(
                                             CoreAllocOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as ops_pool } ->
-                                            match alloc_zeroed::<u8>(256u64) {
+                                            match |dyn|::allocate_zeroed::<u8>(256u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
                                                     |dyn|::release::<u8>(move val_type_pool);
@@ -3971,7 +3954,7 @@ machine alloc_core_buffers(
                                                     CoreAllocOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as name_pool } ->
-                                                    match alloc_zeroed::<|stackifier|::CopyPair>(MAX_ARGUMENTS) {
+                                                    match |dyn|::allocate_zeroed::<|stackifier|::CopyPair>(MAX_ARGUMENTS) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
                                                             |dyn|::release::<u8>(move val_type_pool);
@@ -3982,7 +3965,7 @@ machine alloc_core_buffers(
                                                             CoreAllocOutcome::Failed
                                                         },
                                                         |dyn|::CreateOutcome::Ok { buffer as edge_copies } ->
-                                                            match alloc_zeroed::<u8>(MAX_ARGUMENTS) {
+                                                            match |dyn|::allocate_zeroed::<u8>(MAX_ARGUMENTS) {
                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                     |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
                                                                     |dyn|::release::<u8>(move val_type_pool);
@@ -3994,7 +3977,7 @@ machine alloc_core_buffers(
                                                                     CoreAllocOutcome::Failed
                                                                 },
                                                                 |dyn|::CreateOutcome::Ok { buffer as stack_vals } ->
-                                                                    match alloc_zeroed::<|validator|::ControlFrame>(MAX_OPS_POOL + 1u64) {
+                                                                    match |dyn|::allocate_zeroed::<|validator|::ControlFrame>(MAX_OPS_POOL + 1u64) {
                                                                         |dyn|::CreateOutcome::Failed -> {
                                                                             |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
                                                                             |dyn|::release::<u8>(move val_type_pool);
@@ -4007,7 +3990,7 @@ machine alloc_core_buffers(
                                                                             CoreAllocOutcome::Failed
                                                                         },
                                                                         |dyn|::CreateOutcome::Ok { buffer as ctrl_frames } ->
-                                                                            match alloc_zeroed::<u8>(4096u64) {
+                                                                            match |dyn|::allocate_zeroed::<u8>(4096u64) {
                                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                                     |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
                                                                                     |dyn|::release::<u8>(move val_type_pool);
@@ -4021,7 +4004,7 @@ machine alloc_core_buffers(
                                                                                     CoreAllocOutcome::Failed
                                                                                 },
                                                                                 |dyn|::CreateOutcome::Ok { buffer as section_scratch } ->
-                                                                                    match alloc_zeroed::<u8>(4096u64) {
+                                                                                    match |dyn|::allocate_zeroed::<u8>(4096u64) {
                                                                                         |dyn|::CreateOutcome::Failed -> {
                                                                                             |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
                                                                                             |dyn|::release::<u8>(move val_type_pool);
@@ -4069,25 +4052,25 @@ machine alloc_flow_buffers(
     reaches |vm|::OsPageMemory {
     let blks: u64 = |ir|::MAX_ABSTRACT_BLOCKS;
     let vregs: u64 = |ir|::MAX_ABSTRACT_VREGS;
-    match alloc_zeroed::<LocalBinding>(vregs) {
+    match |dyn|::allocate_zeroed::<LocalBinding>(vregs) {
         |dyn|::CreateOutcome::Failed -> {
             FlowAllocOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as bindings } ->
-            match alloc_zeroed::<u64>(blks) {
+            match |dyn|::allocate_zeroed::<u64>(blks) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<LocalBinding>(move bindings);
                     FlowAllocOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as flow_pos } ->
-                    match alloc_zeroed::<|structure|::Block>(blks) {
+                    match |dyn|::allocate_zeroed::<|structure|::Block>(blks) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<LocalBinding>(move bindings);
                             |dyn|::release::<u64>(move flow_pos);
                             FlowAllocOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as flow_rows } ->
-                            match alloc_zeroed::<|stackifier|::ScopeOpenEntry>(blks * 2u64) {
+                            match |dyn|::allocate_zeroed::<|stackifier|::ScopeOpenEntry>(blks * 2u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<LocalBinding>(move bindings);
                                     |dyn|::release::<u64>(move flow_pos);
@@ -4095,7 +4078,7 @@ machine alloc_flow_buffers(
                                     FlowAllocOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as flow_scopes } ->
-                                    match alloc_zeroed::<u64>(blks) {
+                                    match |dyn|::allocate_zeroed::<u64>(blks) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<LocalBinding>(move bindings);
                                             |dyn|::release::<u64>(move flow_pos);
@@ -4104,7 +4087,7 @@ machine alloc_flow_buffers(
                                             FlowAllocOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as ord_block } ->
-                                            match alloc_zeroed::<u64>(blks) {
+                                            match |dyn|::allocate_zeroed::<u64>(blks) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<LocalBinding>(move bindings);
                                                     |dyn|::release::<u64>(move flow_pos);
@@ -4114,7 +4097,7 @@ machine alloc_flow_buffers(
                                                     FlowAllocOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as ord_pos } ->
-                                                    match alloc_zeroed::<bool8>(blks) {
+                                                    match |dyn|::allocate_zeroed::<bool8>(blks) {
                                                         |dyn|::CreateOutcome::Failed -> {
                                                             |dyn|::release::<LocalBinding>(move bindings);
                                                             |dyn|::release::<u64>(move flow_pos);
@@ -4125,7 +4108,7 @@ machine alloc_flow_buffers(
                                                             FlowAllocOutcome::Failed
                                                         },
                                                         |dyn|::CreateOutcome::Ok { buffer as ord_cond } ->
-                                                            match alloc_zeroed::<|stackifier|::CfgEdgePair>(blks * 2u64) {
+                                                            match |dyn|::allocate_zeroed::<|stackifier|::CfgEdgePair>(blks * 2u64) {
                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                     |dyn|::release::<LocalBinding>(move bindings);
                                                                     |dyn|::release::<u64>(move flow_pos);
@@ -4137,7 +4120,7 @@ machine alloc_flow_buffers(
                                                                     FlowAllocOutcome::Failed
                                                                 },
                                                                 |dyn|::CreateOutcome::Ok { buffer as ord_edges } ->
-                                                                    match alloc_zeroed::<|graph|::Node>(blks) {
+                                                                    match |dyn|::allocate_zeroed::<|graph|::Node>(blks) {
                                                                         |dyn|::CreateOutcome::Failed -> {
                                                                             |dyn|::release::<LocalBinding>(move bindings);
                                                                             |dyn|::release::<u64>(move flow_pos);
@@ -4150,7 +4133,7 @@ machine alloc_flow_buffers(
                                                                             FlowAllocOutcome::Failed
                                                                         },
                                                                         |dyn|::CreateOutcome::Ok { buffer as g_nodes } ->
-                                                                            match alloc_zeroed::<|graph|::Visit>(blks) {
+                                                                            match |dyn|::allocate_zeroed::<|graph|::Visit>(blks) {
                                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                                     |dyn|::release::<LocalBinding>(move bindings);
                                                                                     |dyn|::release::<u64>(move flow_pos);
@@ -4164,7 +4147,7 @@ machine alloc_flow_buffers(
                                                                                     FlowAllocOutcome::Failed
                                                                                 },
                                                                                 |dyn|::CreateOutcome::Ok { buffer as g_frames } ->
-                                                                                    match alloc_zeroed::<bool8>(blks) {
+                                                                                    match |dyn|::allocate_zeroed::<bool8>(blks) {
                                                                                         |dyn|::CreateOutcome::Failed -> {
                                                                                             |dyn|::release::<LocalBinding>(move bindings);
                                                                                             |dyn|::release::<u64>(move flow_pos);
@@ -4179,7 +4162,7 @@ machine alloc_flow_buffers(
                                                                                             FlowAllocOutcome::Failed
                                                                                         },
                                                                                         |dyn|::CreateOutcome::Ok { buffer as g_reach } ->
-                                                                                            match alloc_zeroed::<u64>(blks) {
+                                                                                            match |dyn|::allocate_zeroed::<u64>(blks) {
                                                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                                                     |dyn|::release::<LocalBinding>(move bindings);
                                                                                                     |dyn|::release::<u64>(move flow_pos);
@@ -4195,7 +4178,7 @@ machine alloc_flow_buffers(
                                                                                                     FlowAllocOutcome::Failed
                                                                                                 },
                                                                                                 |dyn|::CreateOutcome::Ok { buffer as g_comp } ->
-                                                                                                    match alloc_zeroed::<u64>(blks) {
+                                                                                                    match |dyn|::allocate_zeroed::<u64>(blks) {
                                                                                                         |dyn|::CreateOutcome::Failed -> {
                                                                                                             |dyn|::release::<LocalBinding>(move bindings);
                                                                                                             |dyn|::release::<u64>(move flow_pos);
@@ -4212,7 +4195,7 @@ machine alloc_flow_buffers(
                                                                                                             FlowAllocOutcome::Failed
                                                                                                         },
                                                                                                         |dyn|::CreateOutcome::Ok { buffer as g_sizes } ->
-                                                                                                            match alloc_zeroed::<u64>(blks) {
+                                                                                                            match |dyn|::allocate_zeroed::<u64>(blks) {
                                                                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                                                                     |dyn|::release::<LocalBinding>(move bindings);
                                                                                                                     |dyn|::release::<u64>(move flow_pos);
@@ -4230,7 +4213,7 @@ machine alloc_flow_buffers(
                                                                                                                     FlowAllocOutcome::Failed
                                                                                                                 },
                                                                                                                 |dyn|::CreateOutcome::Ok { buffer as g_members } ->
-                                                                                                                    match alloc_zeroed::<u64>(blks + 1u64) {
+                                                                                                                    match |dyn|::allocate_zeroed::<u64>(blks + 1u64) {
                                                                                                                         |dyn|::CreateOutcome::Failed -> {
                                                                                                                             |dyn|::release::<LocalBinding>(move bindings);
                                                                                                                             |dyn|::release::<u64>(move flow_pos);
@@ -4249,7 +4232,7 @@ machine alloc_flow_buffers(
                                                                                                                             FlowAllocOutcome::Failed
                                                                                                                         },
                                                                                                                         |dyn|::CreateOutcome::Ok { buffer as a_offsets } ->
-                                                                                                                            match alloc_zeroed::<u64>(blks * 2u64) {
+                                                                                                                            match |dyn|::allocate_zeroed::<u64>(blks * 2u64) {
                                                                                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                                                                                     |dyn|::release::<LocalBinding>(move bindings);
                                                                                                                                     |dyn|::release::<u64>(move flow_pos);
@@ -4269,7 +4252,7 @@ machine alloc_flow_buffers(
                                                                                                                                     FlowAllocOutcome::Failed
                                                                                                                                 },
                                                                                                                                 |dyn|::CreateOutcome::Ok { buffer as a_preds } ->
-                                                                                                                                    match alloc_zeroed::<|stackifier|::ScopeSpan>(blks) {
+                                                                                                                                    match |dyn|::allocate_zeroed::<|stackifier|::ScopeSpan>(blks) {
                                                                                                                                         |dyn|::CreateOutcome::Failed -> {
                                                                                                                                             |dyn|::release::<LocalBinding>(move bindings);
                                                                                                                                             |dyn|::release::<u64>(move flow_pos);
@@ -4290,7 +4273,7 @@ machine alloc_flow_buffers(
                                                                                                                                             FlowAllocOutcome::Failed
                                                                                                                                         },
                                                                                                                                         |dyn|::CreateOutcome::Ok { buffer as a_loops } ->
-                                                                                                                                            match alloc_zeroed::<|stackifier|::ScopeSpan>(blks) {
+                                                                                                                                            match |dyn|::allocate_zeroed::<|stackifier|::ScopeSpan>(blks) {
                                                                                                                                                 |dyn|::CreateOutcome::Failed -> {
                                                                                                                                                     |dyn|::release::<LocalBinding>(move bindings);
                                                                                                                                                     |dyn|::release::<u64>(move flow_pos);
@@ -4955,7 +4938,7 @@ public machine emit_component(
                 core.wasm_byte_length > module.length -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
                 !|iface|::describe(surface, @core, @mutable signature) -> failed_component(WASM_COMPILE_ERR_UNSUPPORTED_SIGNATURE, |comp_val|::COMP_VAL_OK),
                 _ -> {
-                    match alloc_zeroed::<u8>(4096u64) {
+                    match |dyn|::allocate_zeroed::<u8>(4096u64) {
                         |dyn|::CreateOutcome::Failed -> failed_component(WASM_COMPILE_ERR_CAPACITY_EXCEEDED, |comp_val|::COMP_VAL_OK),
                         |dyn|::CreateOutcome::Ok { buffer as raw_sec } -> {
                             mutable section_buf: |dyn|::DynamicBuffer<u8> = move raw_sec;

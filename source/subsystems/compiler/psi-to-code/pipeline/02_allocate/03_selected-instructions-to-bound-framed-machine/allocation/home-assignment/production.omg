@@ -27,23 +27,6 @@ data PlacementBuffers [linear] {
     membership_epoch: |dyn|::DynamicBuffer<u64>;
 }
 
-machine alloc_zeroed<T [copy]>(
-    len: u64
-) -> |dyn|::CreateOutcome<T>
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<T>(len) {
-        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as raw } ->
-            match |dyn|::resize_zeroed::<T>(move raw, len) {
-                |dyn|::GrowOutcome::Failed { buffer as back } -> {
-                    |dyn|::release::<T>(move back);
-                    |dyn|::CreateOutcome::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
-            }
-    }
-}
-
 machine release_placement_buffers(
     bufs: PlacementBuffers
 )
@@ -80,7 +63,7 @@ machine with_placement_buffers(
     homes: @mutable [u64]
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<|recolor|::RecolorDomain>(DOMAIN_LIMIT) {
+    match |dyn|::allocate_zeroed::<|recolor|::RecolorDomain>(DOMAIN_LIMIT) {
         |dyn|::CreateOutcome::Failed -> false,
         |dyn|::CreateOutcome::Ok { buffer as d } -> alloc_rest_1(views, masks, interference, early, copies, use_incumbent, homes, move d)
     }
@@ -97,7 +80,7 @@ machine alloc_rest_1(
     d: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u32>(8192u64) {
+    match |dyn|::allocate_zeroed::<u32>(8192u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|recolor|::RecolorDomain>(move d);
             false
@@ -118,7 +101,7 @@ machine alloc_rest_2(
     n: |dyn|::DynamicBuffer<u32>
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<|recolor|::WeightedAffinity>(2048u64) {
+    match |dyn|::allocate_zeroed::<|recolor|::WeightedAffinity>(2048u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|recolor|::RecolorDomain>(move d);
             |dyn|::release::<u32>(move n);
@@ -141,7 +124,7 @@ machine alloc_rest_3(
     a: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u64>(192u64) {
+    match |dyn|::allocate_zeroed::<u64>(192u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|recolor|::RecolorDomain>(move d);
             |dyn|::release::<u32>(move n);
@@ -167,7 +150,7 @@ machine alloc_rest_4(
     al: |dyn|::DynamicBuffer<u64>
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u16>(DOMAIN_LIMIT) {
+    match |dyn|::allocate_zeroed::<u16>(DOMAIN_LIMIT) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|recolor|::RecolorDomain>(move d);
             |dyn|::release::<u32>(move n);
@@ -195,7 +178,7 @@ machine alloc_rest_5(
     hm: |dyn|::DynamicBuffer<u16>
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u16>(DOMAIN_LIMIT) {
+    match |dyn|::allocate_zeroed::<u16>(DOMAIN_LIMIT) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|recolor|::RecolorDomain>(move d);
             |dyn|::release::<u32>(move n);
@@ -225,7 +208,7 @@ machine alloc_rest_6(
     co: |dyn|::DynamicBuffer<u16>
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u64>(2048u64) {
+    match |dyn|::allocate_zeroed::<u64>(2048u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|recolor|::RecolorDomain>(move d);
             |dyn|::release::<u32>(move n);
@@ -257,7 +240,7 @@ machine alloc_rest_7(
     cd: |dyn|::DynamicBuffer<u64>
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u16>(2048u64) {
+    match |dyn|::allocate_zeroed::<u16>(2048u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|recolor|::RecolorDomain>(move d);
             |dyn|::release::<u32>(move n);
@@ -291,7 +274,7 @@ machine alloc_rest_8(
     cv: |dyn|::DynamicBuffer<u16>
 ) -> bool8
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u64>(DOMAIN_LIMIT) {
+    match |dyn|::allocate_zeroed::<u64>(DOMAIN_LIMIT) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|recolor|::RecolorDomain>(move d);
             |dyn|::release::<u32>(move n);

@@ -51,23 +51,6 @@ data AbiDriverBuffers [linear] {
     pres_names: |dyn|::DynamicBuffer<u8>;
 }
 
-machine alloc_zeroed<T [copy]>(
-    len: u64
-) -> |dyn|::CreateOutcome<T>
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<T>(len) {
-        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as raw } ->
-            match |dyn|::resize_zeroed::<T>(move raw, len) {
-                |dyn|::GrowOutcome::Failed { buffer as back } -> {
-                    |dyn|::release::<T>(move back);
-                    |dyn|::CreateOutcome::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
-            }
-    }
-}
-
 machine release_abi_buffers(
     bufs: AbiDriverBuffers
 )
@@ -110,7 +93,7 @@ data AbiDriverBuffersOutcome {
 machine alloc_abi_buffers(
 ) -> AbiDriverBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u8>(512u64) {
+    match |dyn|::allocate_zeroed::<u8>(512u64) {
         |dyn|::CreateOutcome::Failed -> AbiDriverBuffersOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as bs } -> a1(move bs)
     }
@@ -120,7 +103,7 @@ machine a1(
     bs: |dyn|::DynamicBuffer<u8>
 ) -> AbiDriverBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u8>(512u64) {
+    match |dyn|::allocate_zeroed::<u8>(512u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             AbiDriverBuffersOutcome::Failed
@@ -134,7 +117,7 @@ machine a2(
     br: |dyn|::DynamicBuffer<u8>
 ) -> AbiDriverBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u8>(128u64) {
+    match |dyn|::allocate_zeroed::<u8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -150,7 +133,7 @@ machine a3(
     pb: |dyn|::DynamicBuffer<u8>
 ) -> AbiDriverBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u8>(128u64) {
+    match |dyn|::allocate_zeroed::<u8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -168,7 +151,7 @@ machine a4(
     eb: |dyn|::DynamicBuffer<u8>
 ) -> AbiDriverBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u8>(16384u64) {
+    match |dyn|::allocate_zeroed::<u8>(16384u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -188,7 +171,7 @@ machine a5(
     dg: |dyn|::DynamicBuffer<u8>
 ) -> AbiDriverBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<bool8>(128u64) {
+    match |dyn|::allocate_zeroed::<bool8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -210,7 +193,7 @@ machine a6(
     fl: |dyn|::DynamicBuffer<bool8>
 ) -> AbiDriverBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<bool8>(128u64) {
+    match |dyn|::allocate_zeroed::<bool8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -234,7 +217,7 @@ machine a7(
     cv: |dyn|::DynamicBuffer<bool8>
 ) -> AbiDriverBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<|register_vocabulary|::RegisterUnit>(128u64) {
+    match |dyn|::allocate_zeroed::<|register_vocabulary|::RegisterUnit>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -260,7 +243,7 @@ machine a8(
     un: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterUnit>
 ) -> AbiDriverBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<|register_vocabulary|::RegisterView>(176u64) {
+    match |dyn|::allocate_zeroed::<|register_vocabulary|::RegisterView>(176u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -288,7 +271,7 @@ machine a9(
     vw: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterView>
 ) -> AbiDriverBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u8>(4096u64) {
+    match |dyn|::allocate_zeroed::<u8>(4096u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -318,7 +301,7 @@ machine a10(
     np: |dyn|::DynamicBuffer<u8>
 ) -> AbiDriverBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u16>(1536u64) {
+    match |dyn|::allocate_zeroed::<u16>(1536u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -350,7 +333,7 @@ machine a11(
     up: |dyn|::DynamicBuffer<u16>
 ) -> AbiDriverBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u16>(256u64) {
+    match |dyn|::allocate_zeroed::<u16>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -385,7 +368,7 @@ machine a12(
     vp: |dyn|::DynamicBuffer<u16>
 ) -> AbiDriverBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u8>(256u64) {
+    match |dyn|::allocate_zeroed::<u8>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);

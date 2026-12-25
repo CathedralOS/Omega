@@ -1994,23 +1994,6 @@ machine release_tier6b_emit_buffers(
     |dyn|::release::<u8>(move bufs.container_scratch);
 }
 
-machine t6b_alloc_zeroed<T [copy]>(
-    cap: u64
-) -> |dyn|::CreateOutcome<T>
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<T>(cap) {
-        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as raw } ->
-            match |dyn|::resize_zeroed::<T>(move raw, cap) {
-                |dyn|::GrowOutcome::Failed { buffer as kept } -> {
-                    |dyn|::release::<T>(move kept);
-                    |dyn|::CreateOutcome::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
-            }
-    }
-}
-
 data Tier6bEmitAllocOutcome {
     case Ok(buffers: Tier6bEmitBuffers);
     case Failed;
@@ -2022,23 +2005,23 @@ machine alloc_tier6b_emit_buffers(
     let fn_cap: u64 = |stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY;
     let cp_cap: u64 = |stage04_emit|::DEFAULT_CALL_PATCH_CAPACITY;
     let txt_cap: u64 = |stage04_emit|::DEFAULT_TEXT_BYTES_CAPACITY;
-    match t6b_alloc_zeroed::<|physical|::PhysicalStackFunction>(fn_cap) {
+    match |dyn|::allocate_zeroed::<|physical|::PhysicalStackFunction>(fn_cap) {
         |dyn|::CreateOutcome::Failed -> Tier6bEmitAllocOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as fns } ->
-            match t6b_alloc_zeroed::<|thk|::SlotCallSite>(cp_cap) {
+            match |dyn|::allocate_zeroed::<|thk|::SlotCallSite>(cp_cap) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move fns);
                     Tier6bEmitAllocOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as sc } ->
-                    match t6b_alloc_zeroed::<|physical|::PhysicalStackCall>(cp_cap) {
+                    match |dyn|::allocate_zeroed::<|physical|::PhysicalStackCall>(cp_cap) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move sc);
                             |dyn|::release(move fns);
                             Tier6bEmitAllocOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as calls } ->
-                            match t6b_alloc_zeroed::<|demand|::VisitNode>(fn_cap) {
+                            match |dyn|::allocate_zeroed::<|demand|::VisitNode>(fn_cap) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release(move calls);
                                     |dyn|::release(move sc);
@@ -2046,7 +2029,7 @@ machine alloc_tier6b_emit_buffers(
                                     Tier6bEmitAllocOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as nodes } ->
-                                    match t6b_alloc_zeroed::<|demand|::DfsFrame>(fn_cap) {
+                                    match |dyn|::allocate_zeroed::<|demand|::DfsFrame>(fn_cap) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release(move nodes);
                                             |dyn|::release(move calls);
@@ -2078,7 +2061,7 @@ machine alloc_tier6b_emit_buffers_tail_s1(
     reaches |vm|::OsPageMemory {
     let blk_cap: u64 = |stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY;
     let br_cap: u64 = |stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY;
-    match t6b_alloc_zeroed::<u64>(blk_cap) {
+    match |dyn|::allocate_zeroed::<u64>(blk_cap) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move call_patch_offsets);
             |dyn|::release(move function_offsets);
@@ -2093,7 +2076,7 @@ machine alloc_tier6b_emit_buffers_tail_s1(
             Tier6bEmitAllocOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as block_ids } ->
-            match t6b_alloc_zeroed::<u64>(blk_cap) {
+            match |dyn|::allocate_zeroed::<u64>(blk_cap) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move block_ids);
                     |dyn|::release(move call_patch_offsets);
@@ -2109,7 +2092,7 @@ machine alloc_tier6b_emit_buffers_tail_s1(
                     Tier6bEmitAllocOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as block_offsets } ->
-                    match t6b_alloc_zeroed::<u64>(br_cap) {
+                    match |dyn|::allocate_zeroed::<u64>(br_cap) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move block_offsets);
                             |dyn|::release(move block_ids);
@@ -2126,7 +2109,7 @@ machine alloc_tier6b_emit_buffers_tail_s1(
                             Tier6bEmitAllocOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as patch_text_offsets } ->
-                            match t6b_alloc_zeroed::<u64>(br_cap) {
+                            match |dyn|::allocate_zeroed::<u64>(br_cap) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release(move patch_text_offsets);
                                     |dyn|::release(move block_offsets);
@@ -2187,7 +2170,7 @@ machine alloc_tier6b_emit_buffers_tail_s2(
     let br_cap: u64 = |stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY;
     let sig_cap: u64 = |stage04_emit|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY;
     let cnt_cap: u64 = |stage04_emit|::DEFAULT_CONTAINER_SCRATCH_CAPACITY;
-    match t6b_alloc_zeroed::<u8>(br_cap) {
+    match |dyn|::allocate_zeroed::<u8>(br_cap) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move patch_target_blocks);
             |dyn|::release(move patch_text_offsets);
@@ -2206,7 +2189,7 @@ machine alloc_tier6b_emit_buffers_tail_s2(
             Tier6bEmitAllocOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as patch_kinds } ->
-            match t6b_alloc_zeroed::<u8>(br_cap) {
+            match |dyn|::allocate_zeroed::<u8>(br_cap) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move patch_kinds);
                     |dyn|::release(move patch_target_blocks);
@@ -2226,7 +2209,7 @@ machine alloc_tier6b_emit_buffers_tail_s2(
                     Tier6bEmitAllocOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as patch_cond_codes } ->
-                    match t6b_alloc_zeroed::<u8>(blk_cap) {
+                    match |dyn|::allocate_zeroed::<u8>(blk_cap) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move patch_cond_codes);
                             |dyn|::release(move patch_kinds);
@@ -2247,7 +2230,7 @@ machine alloc_tier6b_emit_buffers_tail_s2(
                             Tier6bEmitAllocOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as flags_dead_after_cache } ->
-                            match t6b_alloc_zeroed::<u8>(sig_cap) {
+                            match |dyn|::allocate_zeroed::<u8>(sig_cap) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release(move flags_dead_after_cache);
                                     |dyn|::release(move patch_cond_codes);
@@ -2269,7 +2252,7 @@ machine alloc_tier6b_emit_buffers_tail_s2(
                                     Tier6bEmitAllocOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as signature_scratch } ->
-                                    match t6b_alloc_zeroed::<u8>(cnt_cap) {
+                                    match |dyn|::allocate_zeroed::<u8>(cnt_cap) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release(move signature_scratch);
                                             |dyn|::release(move flags_dead_after_cache);
@@ -2333,7 +2316,7 @@ machine alloc_tier6b_emit_buffers_tail(
     st: |dyn|::DynamicBuffer<|demand|::DfsFrame>
 ) -> Tier6bEmitAllocOutcome
     reaches |vm|::OsPageMemory {
-    match t6b_alloc_zeroed::<u64>(fn_cap) {
+    match |dyn|::allocate_zeroed::<u64>(fn_cap) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move st);
             |dyn|::release(move nodes);
@@ -2343,7 +2326,7 @@ machine alloc_tier6b_emit_buffers_tail(
             Tier6bEmitAllocOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as path } ->
-            match t6b_alloc_zeroed::<u64>(fn_cap) {
+            match |dyn|::allocate_zeroed::<u64>(fn_cap) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move path);
                     |dyn|::release(move st);
@@ -2354,7 +2337,7 @@ machine alloc_tier6b_emit_buffers_tail(
                     Tier6bEmitAllocOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as contrib } ->
-                    match t6b_alloc_zeroed::<u8>(txt_cap) {
+                    match |dyn|::allocate_zeroed::<u8>(txt_cap) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move contrib);
                             |dyn|::release(move path);
@@ -2366,7 +2349,7 @@ machine alloc_tier6b_emit_buffers_tail(
                             Tier6bEmitAllocOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as text_bytes } ->
-                            match t6b_alloc_zeroed::<u32>(fn_cap) {
+                            match |dyn|::allocate_zeroed::<u32>(fn_cap) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release(move text_bytes);
                                     |dyn|::release(move contrib);
@@ -2379,7 +2362,7 @@ machine alloc_tier6b_emit_buffers_tail(
                                     Tier6bEmitAllocOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as function_offsets } ->
-                                    match t6b_alloc_zeroed::<u32>(cp_cap) {
+                                    match |dyn|::allocate_zeroed::<u32>(cp_cap) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release(move function_offsets);
                                             |dyn|::release(move text_bytes);

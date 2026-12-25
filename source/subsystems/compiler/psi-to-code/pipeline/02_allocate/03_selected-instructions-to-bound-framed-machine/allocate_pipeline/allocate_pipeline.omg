@@ -84,23 +84,6 @@ data AllocBuffersOutcome {
     case Failed;
 }
 
-machine alloc_zeroed<T [copy]>(
-    cap: u64
-) -> |dyn|::CreateOutcome<T>
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<T>(cap) {
-        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as raw } ->
-            match |dyn|::resize_zeroed::<T>(move raw, cap) {
-                |dyn|::GrowOutcome::Failed { buffer as kept } -> {
-                    |dyn|::release::<T>(move kept);
-                    |dyn|::CreateOutcome::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
-            }
-    }
-}
-
 machine release_alloc_buffers(
     bufs: AllocBuffers
 )
@@ -137,23 +120,23 @@ machine release_alloc_buffers(
 machine alloc_buffers_new(
 ) -> AllocBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u64>(MAX_DOMAINS) {
+    match |dyn|::allocate_zeroed::<u64>(MAX_DOMAINS) {
         |dyn|::CreateOutcome::Failed -> AllocBuffersOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as domain_masks } ->
-            match alloc_zeroed::<u64>(MAX_DOMAINS) {
+            match |dyn|::allocate_zeroed::<u64>(MAX_DOMAINS) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move domain_masks);
                     AllocBuffersOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as copy_peer } ->
-                    match alloc_zeroed::<|exact|::SolverEdge>(MAX_SOLVER_COPIES) {
+                    match |dyn|::allocate_zeroed::<|exact|::SolverEdge>(MAX_SOLVER_COPIES) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move copy_peer);
                             |dyn|::release(move domain_masks);
                             AllocBuffersOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as copies } ->
-                            match alloc_zeroed::<u32>(|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) {
+                            match |dyn|::allocate_zeroed::<u32>(|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release(move copies);
                                     |dyn|::release(move copy_peer);
@@ -161,7 +144,7 @@ machine alloc_buffers_new(
                                     AllocBuffersOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as predecessors } ->
-                                    match alloc_zeroed::<u32>(|selected_ir|::MAX_SELECTED_BLOCKS) {
+                                    match |dyn|::allocate_zeroed::<u32>(|selected_ir|::MAX_SELECTED_BLOCKS) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release(move predecessors);
                                             |dyn|::release(move copies);
@@ -186,7 +169,7 @@ machine alloc_buffers_p2(
     cursors: |dyn|::DynamicBuffer<u32>
 ) -> AllocBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u32>(MAX_FLOW_EDGES) {
+    match |dyn|::allocate_zeroed::<u32>(MAX_FLOW_EDGES) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move cursors);
             |dyn|::release(move predecessors);
@@ -196,7 +179,7 @@ machine alloc_buffers_p2(
             AllocBuffersOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as sources } ->
-            match alloc_zeroed::<bool8>(|selected_ir|::MAX_SELECTED_BLOCKS) {
+            match |dyn|::allocate_zeroed::<bool8>(|selected_ir|::MAX_SELECTED_BLOCKS) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move sources);
                     |dyn|::release(move cursors);
@@ -207,7 +190,7 @@ machine alloc_buffers_p2(
                     AllocBuffersOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as pending } ->
-                    match alloc_zeroed::<u32>(|selected_ir|::MAX_SELECTED_BLOCKS) {
+                    match |dyn|::allocate_zeroed::<u32>(|selected_ir|::MAX_SELECTED_BLOCKS) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move pending);
                             |dyn|::release(move sources);
@@ -219,7 +202,7 @@ machine alloc_buffers_p2(
                             AllocBuffersOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as stack } ->
-                            match alloc_zeroed::<u64>(MAX_DOMAINS) {
+                            match |dyn|::allocate_zeroed::<u64>(MAX_DOMAINS) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release(move stack);
                                     |dyn|::release(move pending);
@@ -232,7 +215,7 @@ machine alloc_buffers_p2(
                                     AllocBuffersOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as homes } ->
-                                    match alloc_zeroed::<u64>(MAX_TRACKED_VREGS) {
+                                    match |dyn|::allocate_zeroed::<u64>(MAX_TRACKED_VREGS) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release(move homes);
                                             |dyn|::release(move stack);
@@ -278,7 +261,7 @@ machine alloc_buffers_p3(
     domain_of: |dyn|::DynamicBuffer<u64>
 ) -> AllocBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u64>(MAX_DOMAINS) {
+    match |dyn|::allocate_zeroed::<u64>(MAX_DOMAINS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move domain_of);
             |dyn|::release(move homes);
@@ -293,7 +276,7 @@ machine alloc_buffers_p3(
             AllocBuffersOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as vregs } ->
-            match alloc_zeroed::<bool8>(MAX_TRACKED_VREGS) {
+            match |dyn|::allocate_zeroed::<bool8>(MAX_TRACKED_VREGS) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move vregs);
                     |dyn|::release(move domain_of);
@@ -309,7 +292,7 @@ machine alloc_buffers_p3(
                     AllocBuffersOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as defined } ->
-                    match alloc_zeroed::<u8>(MAX_TRACKED_VREGS) {
+                    match |dyn|::allocate_zeroed::<u8>(MAX_TRACKED_VREGS) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move defined);
                             |dyn|::release(move vregs);
@@ -326,7 +309,7 @@ machine alloc_buffers_p3(
                             AllocBuffersOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as assigned_preg } ->
-                            match alloc_zeroed::<u16>(MAX_TRACKED_VREGS) {
+                            match |dyn|::allocate_zeroed::<u16>(MAX_TRACKED_VREGS) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release(move assigned_preg);
                                     |dyn|::release(move defined);
@@ -344,7 +327,7 @@ machine alloc_buffers_p3(
                                     AllocBuffersOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as assigned_spill } ->
-                                    match alloc_zeroed::<|exact|::SolverEdge>(MAX_SOLVER_EDGES) {
+                                    match |dyn|::allocate_zeroed::<|exact|::SolverEdge>(MAX_SOLVER_EDGES) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release(move assigned_spill);
                                             |dyn|::release(move assigned_preg);
@@ -405,7 +388,7 @@ machine alloc_buffers_p4(
     edges: |dyn|::DynamicBuffer<|exact|::SolverEdge>
 ) -> AllocBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u64>(SLOT_MATRIX_WORDS) {
+    match |dyn|::allocate_zeroed::<u64>(SLOT_MATRIX_WORDS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move edges);
             |dyn|::release(move assigned_spill);
@@ -425,7 +408,7 @@ machine alloc_buffers_p4(
             AllocBuffersOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as occupants } ->
-            match alloc_zeroed::<u64>(SLOT_MATRIX_WORDS) {
+            match |dyn|::allocate_zeroed::<u64>(SLOT_MATRIX_WORDS) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move occupants);
                     |dyn|::release(move edges);
@@ -446,7 +429,7 @@ machine alloc_buffers_p4(
                     AllocBuffersOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as blocked } ->
-                    match alloc_zeroed::<u32>(|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) {
+                    match |dyn|::allocate_zeroed::<u32>(|selected_ir|::MAX_SELECTED_BLOCKS + 1u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move blocked);
                             |dyn|::release(move occupants);
@@ -468,7 +451,7 @@ machine alloc_buffers_p4(
                             AllocBuffersOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as offsets } ->
-                            match alloc_zeroed::<u32>(MAX_FLOW_EDGES) {
+                            match |dyn|::allocate_zeroed::<u32>(MAX_FLOW_EDGES) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release(move offsets);
                                     |dyn|::release(move blocked);
@@ -491,7 +474,7 @@ machine alloc_buffers_p4(
                                     AllocBuffersOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as targets } ->
-                                    match alloc_zeroed::<u32>(MAX_FLOW_EDGES + 1u64) {
+                                    match |dyn|::allocate_zeroed::<u32>(MAX_FLOW_EDGES + 1u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release(move targets);
                                             |dyn|::release(move offsets);
@@ -567,7 +550,7 @@ machine alloc_buffers_p5(
     sub_offsets: |dyn|::DynamicBuffer<u32>
 ) -> AllocBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u64>(|selected_ir|::MAX_SELECTED_BLOCKS) {
+    match |dyn|::allocate_zeroed::<u64>(|selected_ir|::MAX_SELECTED_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move sub_offsets);
             |dyn|::release(move targets);
@@ -592,7 +575,7 @@ machine alloc_buffers_p5(
             AllocBuffersOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as uses } ->
-            match alloc_zeroed::<u64>(|selected_ir|::MAX_SELECTED_BLOCKS) {
+            match |dyn|::allocate_zeroed::<u64>(|selected_ir|::MAX_SELECTED_BLOCKS) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move uses);
                     |dyn|::release(move sub_offsets);
@@ -618,7 +601,7 @@ machine alloc_buffers_p5(
                     AllocBuffersOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as kills } ->
-                    match alloc_zeroed::<u64>(|selected_ir|::MAX_SELECTED_BLOCKS) {
+                    match |dyn|::allocate_zeroed::<u64>(|selected_ir|::MAX_SELECTED_BLOCKS) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move kills);
                             |dyn|::release(move uses);
@@ -645,7 +628,7 @@ machine alloc_buffers_p5(
                             AllocBuffersOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as entries } ->
-                            match alloc_zeroed::<u64>(|selected_ir|::MAX_SELECTED_BLOCKS) {
+                            match |dyn|::allocate_zeroed::<u64>(|selected_ir|::MAX_SELECTED_BLOCKS) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release(move entries);
                                     |dyn|::release(move kills);
@@ -673,7 +656,7 @@ machine alloc_buffers_p5(
                                     AllocBuffersOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as exits } ->
-                                    match alloc_zeroed::<u64>(CONFLICT_MATRIX_WORDS) {
+                                    match |dyn|::allocate_zeroed::<u64>(CONFLICT_MATRIX_WORDS) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release(move exits);
                                             |dyn|::release(move entries);
@@ -764,7 +747,7 @@ machine alloc_buffers_p6(
     conflicts: |dyn|::DynamicBuffer<u64>
 ) -> AllocBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match alloc_zeroed::<u64>(DOMAIN_WORDS) {
+    match |dyn|::allocate_zeroed::<u64>(DOMAIN_WORDS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move conflicts);
             |dyn|::release(move exits);
@@ -794,7 +777,7 @@ machine alloc_buffers_p6(
             AllocBuffersOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as crossing } ->
-            match alloc_zeroed::<u64>(DOMAIN_WORDS) {
+            match |dyn|::allocate_zeroed::<u64>(DOMAIN_WORDS) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move crossing);
                     |dyn|::release(move conflicts);

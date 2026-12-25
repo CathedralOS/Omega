@@ -64,23 +64,6 @@ public data SelectionWorkspace {
     scratch: BlockFusionScratch;
 }
 
-machine sel_alloc_zeroed<T [copy]>(
-    cap: u64
-) -> |dyn|::CreateOutcome<T>
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<T>(cap) {
-        |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as raw } ->
-            match |dyn|::resize_zeroed::<T>(move raw, cap) {
-                |dyn|::GrowOutcome::Failed { buffer as kept } -> {
-                    |dyn|::release(move kept);
-                    |dyn|::CreateOutcome::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
-            }
-    }
-}
-
 data TerminatorSelectOutcome [copy] {
     status: u32;
     final_len: u64;
@@ -6064,23 +6047,23 @@ machine select_with_track_bufs(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |vm|::OsPageMemory {
-    match sel_alloc_zeroed::<u32>(MAX_TRACKED_VREGS) {
+    match |dyn|::allocate_zeroed::<u32>(MAX_TRACKED_VREGS) {
         |dyn|::CreateOutcome::Failed -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
         |dyn|::CreateOutcome::Ok { buffer as uo_ok } ->
-            match sel_alloc_zeroed::<bool8>(MAX_TRACKED_VREGS) {
+            match |dyn|::allocate_zeroed::<bool8>(MAX_TRACKED_VREGS) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move uo_ok);
                     |selected_ir|::SELECT_REFUSAL_CAPACITY
                 },
                 |dyn|::CreateOutcome::Ok { buffer as def_ok } ->
-                    match sel_alloc_zeroed::<u32>(MAX_TRACKED_VREGS) {
+                    match |dyn|::allocate_zeroed::<u32>(MAX_TRACKED_VREGS) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move def_ok);
                             |dyn|::release(move uo_ok);
                             |selected_ir|::SELECT_REFUSAL_CAPACITY
                         },
                         |dyn|::CreateOutcome::Ok { buffer as cb_ok } ->
-                            match sel_alloc_zeroed::<u64>(MAX_TRACKED_VREGS) {
+                            match |dyn|::allocate_zeroed::<u64>(MAX_TRACKED_VREGS) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release(move cb_ok);
                                     |dyn|::release(move def_ok);
@@ -6342,7 +6325,7 @@ machine select_with_tail_bufs(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    match sel_alloc_zeroed::<u64>(MAX_TRACKED_VREGS) {
+    match |dyn|::allocate_zeroed::<u64>(MAX_TRACKED_VREGS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move uc_ok);
             |dyn|::release(move cb_ok);
@@ -6351,7 +6334,7 @@ machine select_with_tail_bufs(
             |selected_ir|::SELECT_REFUSAL_CAPACITY
         },
         |dyn|::CreateOutcome::Ok { buffer as sd_ok } ->
-            match sel_alloc_zeroed::<u64>(MAX_TRACKED_VREGS) {
+            match |dyn|::allocate_zeroed::<u64>(MAX_TRACKED_VREGS) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move sd_ok);
                     |dyn|::release(move uc_ok);
@@ -6361,7 +6344,7 @@ machine select_with_tail_bufs(
                     |selected_ir|::SELECT_REFUSAL_CAPACITY
                 },
                 |dyn|::CreateOutcome::Ok { buffer as su_ok } ->
-                    match sel_alloc_zeroed::<bool8>(MAX_TRACKED_VREGS) {
+                    match |dyn|::allocate_zeroed::<bool8>(MAX_TRACKED_VREGS) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release(move su_ok);
                             |dyn|::release(move sd_ok);
@@ -6372,7 +6355,7 @@ machine select_with_tail_bufs(
                             |selected_ir|::SELECT_REFUSAL_CAPACITY
                         },
                         |dyn|::CreateOutcome::Ok { buffer as sp_ok } ->
-                            match sel_alloc_zeroed::<u64>(MAX_TRACKED_VREGS) {
+                            match |dyn|::allocate_zeroed::<u64>(MAX_TRACKED_VREGS) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release(move sp_ok);
                                     |dyn|::release(move su_ok);
@@ -6384,7 +6367,7 @@ machine select_with_tail_bufs(
                                     |selected_ir|::SELECT_REFUSAL_CAPACITY
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as se_ok } ->
-                                    match sel_alloc_zeroed::<u64>(MAX_TRACKED_VREGS) {
+                                    match |dyn|::allocate_zeroed::<u64>(MAX_TRACKED_VREGS) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release(move se_ok);
                                             |dyn|::release(move sp_ok);
@@ -6498,7 +6481,7 @@ machine select_with_fn_bufs(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    match sel_alloc_zeroed::<|sel_funcs|::FunctionPageMeta>(SELECT_FUNCTION_PAGE_COUNT) {
+    match |dyn|::allocate_zeroed::<|sel_funcs|::FunctionPageMeta>(SELECT_FUNCTION_PAGE_COUNT) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move sl_in);
             |dyn|::release(move se_in);
@@ -6512,7 +6495,7 @@ machine select_with_fn_bufs(
             |selected_ir|::SELECT_REFUSAL_CAPACITY
         },
         |dyn|::CreateOutcome::Ok { buffer as fp_in } ->
-            match sel_alloc_zeroed::<|sel_funcs|::FunctionSlotRef>(|selected_ir|::MAX_SELECTED_FUNCTIONS) {
+            match |dyn|::allocate_zeroed::<|sel_funcs|::FunctionSlotRef>(|selected_ir|::MAX_SELECTED_FUNCTIONS) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release(move fp_in);
                     |dyn|::release(move sl_in);
