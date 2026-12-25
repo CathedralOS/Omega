@@ -1199,6 +1199,7 @@ machine skip_ops_for_index(
     seen: @mutable u64,
     calls_ordered: bool8,
     ops_mut: @mutable [|st|::IndexedOp],
+    fast_ops_mut: @mutable [|st|::FastOp],
     op_slot: @mutable u64,
     remaining: u64
 ) -> u8
@@ -1221,20 +1222,16 @@ machine skip_ops_for_index(
                 !synthetic && !admitted_operation(site, semantic, machines) -> |codec|::CODEC_ERR_INVALID_TAG,
                 calls.length > 0 && synthetic && !index_request(semantic, machine_id, site, calls, seen, calls_ordered) ->
                     |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                cur_slot >= ops_mut.length || cur_slot >= 4294967295u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                cur_slot >= ops_mut.length || cur_slot >= fast_ops_mut.length || cur_slot >= 4294967295u64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 _ -> {
-                    let fast: |st|::FastOp = match synthetic {
+                    let fast: |st|::FastOp = match synthetic || site.identity == 0u64 {
                         true -> |st|::FastOp { kind: |st|::FAST_OP_NONE, .. },
                         false -> decode_fast_op(semantic, machines, @site)
                     };
-                    ops_mut[cur_slot] = |st|::IndexedOp {
-                        op_offset: op_start_off,
-                        next_offset: after_offset,
-                        op: site,
-                        fast: fast
-                    };
+                    ops_mut[cur_slot] = |st|::IndexedOp { op_offset: op_start_off, next_offset: after_offset, op: site };
+                    fast_ops_mut[cur_slot] = fast;
                     $op_slot = cur_slot + 1u64;
-                    skip_ops_for_index(reader, semantic, machines, machine_id, calls, seen, calls_ordered, ops_mut, op_slot, remaining - 1u64)
+                    skip_ops_for_index(reader, semantic, machines, machine_id, calls, seen, calls_ordered, ops_mut, fast_ops_mut, op_slot, remaining - 1u64)
                 }
             }
         }
@@ -1400,11 +1397,13 @@ machine index_machine_blocks_loop(
                             let op_start: u64 = vm.indexed_op_total;
                             let op_cnt: u64 = count.value as u64;
                             let ops_ready: bool8 = count.status == |codec|::CODEC_OK && op_start <= 4294967294u64 && op_cnt <= 4294967294u64 - op_start
-                                && (op_cnt == 0u64 || |dyn|::ensure_len_zeroed_in_place::<|st|::IndexedOp>(@mutable vm.indexed_ops, op_start + op_cnt));
+                                && (op_cnt == 0u64 || (|dyn|::ensure_len_zeroed_in_place::<|st|::IndexedOp>(@mutable vm.indexed_ops, op_start + op_cnt)
+                                && |dyn|::ensure_len_zeroed_in_place::<|st|::FastOp>(@mutable vm.fast_ops, op_start + op_cnt)));
                             let ops_status: u8 = match ops_ready {
                                 true -> {
                                     mutable op_cursor: u64 = op_start;
                                     let ops_mut: @mutable [|st|::IndexedOp] = |dyn|::as_mut_slice::<|st|::IndexedOp>(@mutable vm.indexed_ops);
+                                    let fast_ops_mut: @mutable [|st|::FastOp] = |dyn|::as_mut_slice::<|st|::FastOp>(@mutable vm.fast_ops);
                                     let st_ops: u8 = skip_ops_for_index(
                                         reader,
                                         semantic,
@@ -1414,6 +1413,7 @@ machine index_machine_blocks_loop(
                                         seen,
                                         calls_ordered,
                                         ops_mut,
+                                        fast_ops_mut,
                                         @mutable op_cursor,
                                         op_cnt
                                     );
@@ -1464,6 +1464,201 @@ machine index_machine_blocks_loop(
     }
 }
 
+machine resolve_term_slot_in_span(
+    blocks: @[|st|::IndexedBlock],
+    start: u64,
+    count: u64,
+    target_id: u64
+) -> u32
+    requires start <=
+    blocks.length && count <=
+    blocks.length - start {
+    let end: u64 = start + count;
+    transition target_id == 0u64 || count == 0u64 {
+        true -> 0u32,
+        false ->
+            match target_id <= count && blocks[start + (target_id - 1u64)].id == target_id && start + (target_id - 1u64) < 4294967294u64 {
+                true -> ((start + (target_id - 1u64)) + 1u64) as u32,
+                false -> scan_span(blocks, start, end, target_id)
+            }
+    }
+
+    machine scan_span(
+        blocks: @[|st|::IndexedBlock],
+        idx: u64,
+        end: u64,
+        target_id: u64
+    ) -> u32
+        requires idx <= end && end <=
+        blocks.length
+        terminates by end - idx {
+        transition idx >= end {
+            true -> 0u32,
+            false ->
+                match blocks[idx].id == target_id && idx < 4294967294u64 {
+                    true -> (idx + 1u64) as u32,
+                    false -> scan_span(blocks, idx + 1u64, end, target_id)
+                }
+        }
+    }
+}
+
+machine resolve_machine_term_slots(
+    blocks_mut: @mutable [|st|::IndexedBlock],
+    start: u64,
+    count: u64,
+    offset: u64
+)
+    requires start <= blocks_mut.length && count <= blocks_mut.length - start && offset <= count
+    terminates by count - offset {
+    transition offset >= count {
+        true -> {},
+        false -> {
+            let slot: u64 = start + offset;
+            let fk: u8 = blocks_mut[slot].meta.term_fast_kind;
+            let ta: u64 = blocks_mut[slot].meta.term_target_a;
+            let tb: u64 = blocks_mut[slot].meta.term_target_b;
+            match fk == |st|::TERM_FAST_JUMP || fk == |st|::TERM_FAST_CONDITIONAL {
+                true -> {
+                    let sa: u32 = resolve_term_slot_in_span(@blocks_mut[..], start, count, ta);
+                    blocks_mut[slot].meta.term_slot_a = sa;
+                },
+                false -> {}
+            };
+            match fk == |st|::TERM_FAST_CONDITIONAL {
+                true -> {
+                    let sb: u32 = resolve_term_slot_in_span(@blocks_mut[..], start, count, tb);
+                    blocks_mut[slot].meta.term_slot_b = sb;
+                },
+                false -> {}
+            };
+            resolve_machine_term_slots(blocks_mut, start, count, offset + 1u64)
+        }
+    }
+}
+
+machine finish_indexed_machine_blocks(
+    vm: @mutable |st|::InterpreterState,
+    start_slot: u64,
+    block_count: u64
+) {
+    let blks_mut: @mutable [|st|::IndexedBlock] = |dyn|::as_mut_slice::<|st|::IndexedBlock>(@mutable vm.blocks);
+    match start_slot <= blks_mut.length && block_count <= blks_mut.length - start_slot {
+        true -> resolve_machine_term_slots(blks_mut, start_slot, block_count, 0u64),
+        false -> {}
+    };
+}
+
+machine mark_machine_indexed(
+    vm: @mutable |st|::InterpreterState,
+    machine_idx: u64
+) -> u8 {
+    let spans_fin: @mutable [|st|::MachineBlockSpan] = |dyn|::as_mut_slice::<|st|::MachineBlockSpan>(@mutable vm.machine_blocks);
+    match machine_idx < spans_fin.length {
+        true -> {
+            spans_fin[machine_idx].indexed = true;
+            |eng|::INIT_OK
+        },
+        false -> |eng|::INIT_ERR_CAPACITY
+    }
+}
+
+machine index_single_machine_body(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    machine_idx: u64,
+    vm: @mutable |st|::InterpreterState
+) -> u8
+    requires machine_idx < machines.length {
+    let machine_entry: |catalog|::MachineEntryRow = machines[machine_idx];
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: machine_entry.body.blocks_start };
+    let bcnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
+    transition bcnt.status != |codec|::CODEC_OK {
+        true -> |eng|::INIT_ERR_MALFORMED,
+        false -> {
+            let start_slot: u64 = vm.block_total;
+            let block_count: u64 = bcnt.value as u64;
+            transition block_count > 18446744073709551615u64 - start_slot {
+                true -> |eng|::INIT_ERR_CAPACITY,
+                false -> {
+                    let needed_blocks: u64 = start_slot + block_count;
+                    transition !|dyn|::ensure_len_zeroed_in_place::<|st|::IndexedBlock>(@mutable vm.blocks, needed_blocks) {
+                        true -> |eng|::INIT_ERR_CAPACITY,
+                        false -> {
+                            let spans_mut: @mutable [|st|::MachineBlockSpan] = |dyn|::as_mut_slice::<|st|::MachineBlockSpan>(@mutable vm.machine_blocks);
+                            transition machine_idx < spans_mut.length {
+                                false -> |eng|::INIT_ERR_CAPACITY,
+                                true -> {
+                                    spans_mut[machine_idx].start = start_slot;
+                                    spans_mut[machine_idx].count = block_count;
+                                    spans_mut[machine_idx].indexed = false;
+                                    let empty_calls: [|requests|::Site; 0] = [];
+                                    mutable dummy_seen: u64 = 0u64;
+                                    let st_code: u8 = index_machine_blocks_loop(
+                                        @mutable reader,
+                                        semantic,
+                                        machines,
+                                        machine_entry.body.machine_id,
+                                        @empty_calls[..],
+                                        @mutable dummy_seen,
+                                        true,
+                                        machine_entry.body.entry_block,
+                                        vm,
+                                        block_count
+                                    );
+                                    match {
+                                        st_code != |eng|::INIT_OK -> st_code,
+                                        reader.offset != machine_entry.body.blocks_end -> |eng|::INIT_ERR_MALFORMED,
+                                        _ -> {
+                                            finish_indexed_machine_blocks(vm, start_slot, block_count);
+                                            mark_machine_indexed(vm, machine_idx)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine ensure_machine_indexed(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    machine_idx: u64,
+    vm: @mutable |st|::InterpreterState
+) -> u8 {
+    let spans_ro: @[|st|::MachineBlockSpan] = |dyn|::as_slice::<|st|::MachineBlockSpan>(@vm.machine_blocks);
+    transition machine_idx < spans_ro.length && spans_ro[machine_idx].indexed {
+        true -> |eng|::INIT_OK,
+        false -> {
+            transition machine_idx < machines.length {
+                false -> |eng|::INIT_ERR_MALFORMED,
+                true -> {
+                    transition !|dyn|::ensure_len_zeroed_in_place::<|st|::MachineBlockSpan>(@mutable vm.machine_blocks, machines.length) {
+                        true -> |eng|::INIT_ERR_CAPACITY,
+                        false -> index_single_machine_body(semantic, machines, machine_idx, vm)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine init_lazy_machine_index(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    entry_machine_idx: u64,
+    vm: @mutable |st|::InterpreterState
+) -> u8 {
+    transition !|dyn|::ensure_len_zeroed_in_place::<|st|::MachineBlockSpan>(@mutable vm.machine_blocks, machines.length) {
+        true -> |eng|::INIT_ERR_CAPACITY,
+        false -> ensure_machine_indexed(semantic, machines, entry_machine_idx, vm)
+    }
+}
+
 machine index_all_machines(
     semantic: @[u8],
     machines: @[|catalog|::MachineEntryRow],
@@ -1476,6 +1671,66 @@ machine index_all_machines(
     transition !|dyn|::ensure_len_zeroed_in_place::<|st|::MachineBlockSpan>(@mutable vm.machine_blocks, machines.length) {
         true -> |eng|::INIT_ERR_CAPACITY,
         false -> index_all_machines_step(semantic, machines, calls, seen, vm.calls_strictly_ordered, vm, index)
+    }
+}
+
+machine index_one_machine_with_calls(
+    semantic: @[u8],
+    machines: @[|catalog|::MachineEntryRow],
+    calls: @[|requests|::Site],
+    seen: @mutable u64,
+    calls_ordered: bool8,
+    vm: @mutable |st|::InterpreterState,
+    index: u64
+) -> u8
+    requires index < machines.length {
+    let machine_entry: |catalog|::MachineEntryRow = machines[index];
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: machine_entry.body.blocks_start };
+    let bcnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
+    transition bcnt.status != |codec|::CODEC_OK {
+        true -> |eng|::INIT_ERR_MALFORMED,
+        false -> {
+            let start_slot: u64 = vm.block_total;
+            let block_count: u64 = bcnt.value as u64;
+            transition block_count > 18446744073709551615u64 - start_slot {
+                true -> |eng|::INIT_ERR_CAPACITY,
+                false -> {
+                    let needed_blocks: u64 = start_slot + block_count;
+                    transition !|dyn|::ensure_len_zeroed_in_place::<|st|::IndexedBlock>(@mutable vm.blocks, needed_blocks) {
+                        true -> |eng|::INIT_ERR_CAPACITY,
+                        false -> {
+                            let spans_mut: @mutable [|st|::MachineBlockSpan] = |dyn|::as_mut_slice::<|st|::MachineBlockSpan>(@mutable vm.machine_blocks);
+                            transition index < spans_mut.length {
+                                false -> |eng|::INIT_ERR_CAPACITY,
+                                true -> {
+                                    spans_mut[index] = |st|::MachineBlockSpan { start: start_slot, count: block_count, indexed: true, .. };
+                                    let st_code: u8 = index_machine_blocks_loop(
+                                        @mutable reader,
+                                        semantic,
+                                        machines,
+                                        machine_entry.body.machine_id,
+                                        calls,
+                                        seen,
+                                        calls_ordered,
+                                        machine_entry.body.entry_block,
+                                        vm,
+                                        block_count
+                                    );
+                                    match {
+                                        st_code != |eng|::INIT_OK -> st_code,
+                                        reader.offset != machine_entry.body.blocks_end -> |eng|::INIT_ERR_MALFORMED,
+                                        _ -> {
+                                            finish_indexed_machine_blocks(vm, start_slot, block_count);
+                                            |eng|::INIT_OK
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1493,50 +1748,10 @@ machine index_all_machines_step(
     transition index >= machines.length {
         true -> |eng|::INIT_OK,
         false -> {
-            let machine_entry: |catalog|::MachineEntryRow = machines[index];
-            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: machine_entry.body.blocks_start };
-            let bcnt: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
-            match bcnt.status != |codec|::CODEC_OK {
-                true -> |eng|::INIT_ERR_MALFORMED,
-                false -> {
-                    let start_slot: u64 = vm.block_total;
-                    let block_count: u64 = bcnt.value as u64;
-                    transition block_count > 18446744073709551615u64 - start_slot {
-                        true -> |eng|::INIT_ERR_CAPACITY,
-                        false -> {
-                            let needed_blocks: u64 = start_slot + block_count;
-                            transition !|dyn|::ensure_len_zeroed_in_place::<|st|::IndexedBlock>(@mutable vm.blocks, needed_blocks) {
-                                true -> |eng|::INIT_ERR_CAPACITY,
-                                false -> {
-                                    let spans_mut: @mutable [|st|::MachineBlockSpan] = |dyn|::as_mut_slice::<|st|::MachineBlockSpan>(@mutable vm.machine_blocks);
-                                    transition index < spans_mut.length {
-                                        false -> |eng|::INIT_ERR_CAPACITY,
-                                        true -> {
-                                            spans_mut[index] = |st|::MachineBlockSpan { start: start_slot, count: block_count, .. };
-                                            let st_code: u8 = index_machine_blocks_loop(
-                                                @mutable reader,
-                                                semantic,
-                                                machines,
-                                                machine_entry.body.machine_id,
-                                                calls,
-                                                seen,
-                                                calls_ordered,
-                                                machine_entry.body.entry_block,
-                                                vm,
-                                                block_count
-                                            );
-                                            match {
-                                                st_code != |eng|::INIT_OK -> st_code,
-                                                reader.offset != machine_entry.body.blocks_end -> |eng|::INIT_ERR_MALFORMED,
-                                                _ -> index_all_machines_step(semantic, machines, calls, seen, calls_ordered, vm, index + 1u64)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let st_code: u8 = index_one_machine_with_calls(semantic, machines, calls, seen, calls_ordered, vm, index);
+            transition st_code == |eng|::INIT_OK {
+                false -> st_code,
+                true -> index_all_machines_step(semantic, machines, calls, seen, calls_ordered, vm, index + 1u64)
             }
         }
     }

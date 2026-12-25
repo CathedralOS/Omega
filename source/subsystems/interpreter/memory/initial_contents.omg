@@ -134,7 +134,7 @@ public machine stage_byte_sequence_field(
     reaches |vmem|::OsPageMemory {
     let position: u64 = argument_index as u64;
     let index: u64 = |st|::staged_field_index(vm, zeroed, position, |st|::empty_path(), field_id);
-    let tmp_places: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
+    let tmp_places: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
     let identities: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
     let meta: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
     transition {

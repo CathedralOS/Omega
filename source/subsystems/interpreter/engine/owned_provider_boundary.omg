@@ -239,7 +239,7 @@ public machine exec_load_provider_boundary(
     transition scalar_count == 0u64 && struct_count == 2u64 && !has_sres && has_pres && pres_id != 0u64 {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 109u8 }),
         true -> {
-            let tmp_pl_ro: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
+            let tmp_pl_ro: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
             transition tmp_pl_ro.length < 2u64 {
                 true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 109u8 }),
                 false -> {

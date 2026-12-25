@@ -322,7 +322,7 @@ machine eval_case_field_payloads_loop(
         true -> true,
         false -> {
             let fid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            transition fid.status == |codec|::CODEC_OK && |dyn|::ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, index + 1u64) {
+            transition fid.status == |codec|::CODEC_OK && |st|::opt_ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, index + 1u64) {
                 false -> false,
                 true -> {
                     let ident: u64 = |struct_ops|::resolve_case_field_identity(vm, owner_type, active_case, fid.value);
@@ -331,13 +331,9 @@ machine eval_case_field_payloads_loop(
                     transition cell.found && ident != 4294967296u64 && (base_path.len as u64) < |st|::MAX_PATH_DEPTH {
                         false -> false,
                         true -> {
-                            let tmp_sc: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable vm.tmp_scalars);
-                            transition index < tmp_sc.length {
+                            transition |st|::opt_set_at::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, index, cell.val) {
                                 false -> false,
-                                true -> {
-                                    tmp_sc[index] = cell.val;
-                                    eval_case_field_payloads_loop(reader, semantic, vm, root_id, base_path, owner_type, active_case, index + 1u64, total)
-                                }
+                                true -> eval_case_field_payloads_loop(reader, semantic, vm, root_id, base_path, owner_type, active_case, index + 1u64, total)
                             }
                         }
                     }

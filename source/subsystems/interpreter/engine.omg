@@ -221,7 +221,7 @@ machine bind_value_decl_params_loop(
         true -> true,
         false -> {
             let declaration: |callable|::ScalarDeclaration = |callable|::decode_value_declaration(reader, semantic);
-            let tmp_sc: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+            let tmp_sc: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
             transition declaration.status == |codec|::CODEC_OK && index < tmp_sc.length {
                 false -> false,
                 true -> {
@@ -324,7 +324,7 @@ machine bind_struct_param_rows_loop(
                 false -> s1
             };
             let add_end: u64 = reader.offset;
-            let tmp_pl: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
+            let tmp_pl: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
             let carried: |st|::PlaceQualificationSpans = match vm.has_place_quals {
                 false -> |st|::PlaceQualificationSpans { .. },
                 true -> {
@@ -344,22 +344,21 @@ machine bind_struct_param_rows_loop(
                     let proj_ok: bool8 = carried_qual_span_covers(semantic, proj_start, proj_end, carried.proj_qual_start, carried.proj_qual_end);
                     let add_ok: bool8 = carried_qual_span_covers(semantic, add_start, add_end, carried.proj_qual_start, carried.proj_qual_end);
                     let fresh_param_id: bool8 = !call || !|st|::frame_get_place_slot(vm, place_id.value).found;
-                    let matches: bool8 = (position.value as u64) == index && tmp_pl[index].access == accumulator.value && parameter_type_matches(
+                    let arg_binding: |st|::PlaceBinding = tmp_pl[index];
+                    let matches: bool8 = (position.value as u64) == index && arg_binding.access == accumulator.value && parameter_type_matches(
                         semantic,
                         vm,
                         stypes,
-                        @tmp_pl[index],
+                        @arg_binding,
                         ty_id.value
                     ) && |tags|::decode_multiplicity_tag(mult.value).status == |codec|::CODEC_OK && qual_ok && proj_ok && add_ok && fresh_param_id;
                     let bound: bool8 = match !matches {
                         true -> false,
-                        false -> {
-                            let right: |st|::PlaceBinding = tmp_pl[index];
+                        false ->
                             match call {
-                                true -> |st|::bind_argument_ref(vm, place_id.value, @right, mult.value),
-                                false -> |st|::frame_set_place_ref(vm, place_id.value, @right)
+                                true -> |st|::bind_argument_ref(vm, place_id.value, @arg_binding, mult.value),
+                                false -> |st|::frame_set_place_ref(vm, place_id.value, @arg_binding)
                             }
-                        }
                     };
                     let has_nonempty_quals: bool8 = (qual_end -| qual_start) > 4u64 || (proj_end -| proj_start) > 4u64;
                     let quals_recorded: bool8 = bound && match !has_nonempty_quals && !vm.has_place_quals {
@@ -557,97 +556,103 @@ machine push_call_frame(
     transition frames_ready {
         false -> false,
         true -> {
-            let machine_entry: |catalog|::MachineEntryRow = machines[found.index];
-            let dir_epoch: u32 = |st|::alloc_frame_dir_epoch(vm);
-            let frames_init: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
-            transition fidx < frames_init.length {
+            let idx_ok: bool8 = !vm.all_machines_indexed || |idx|::ensure_machine_indexed(semantic, machines, found.index, vm) == INIT_OK;
+            transition idx_ok {
                 false -> false,
                 true -> {
-                    frames_init[fidx].machine_idx = found.index;
-                    frames_init[fidx].machine_id = machine_entry.body.machine_id;
-                    frames_init[fidx].blocks_start = machine_entry.body.blocks_start;
-                    frames_init[fidx].blocks_end = machine_entry.body.blocks_end;
-                    frames_init[fidx].block_id = machine_entry.body.entry_block;
-                    frames_init[fidx].block_offset = 0u64;
-                    frames_init[fidx].block_slot = 0u32;
-                    frames_init[fidx].op_offset = 0u64;
-                    frames_init[fidx].op_index = 0u64;
-                    frames_init[fidx].ops_remaining = 0u64;
-                    frames_init[fidx].term_tag = 0u8;
-                    frames_init[fidx].no_normal = no_normal;
-                    frames_init[fidx].has_scalar_result = false;
-                    frames_init[fidx].result_value_id = 0u64;
-                    frames_init[fidx].has_struct_result = false;
-                    frames_init[fidx].result_place_id = 0u64;
-                    frames_init[fidx].root_base = vm.next_root_id;
-                    frames_init[fidx].cell_base = vm.cell_count;
-                    frames_init[fidx].case_base = vm.case_count;
-                    frames_init[fidx].byte_field_base = vm.byte_field_count;
-                    frames_init[fidx].cell_epoch = vm.cell_compaction_epoch;
-                    frames_init[fidx].case_epoch = vm.case_compaction_epoch;
-                    frames_init[fidx].byte_field_epoch = vm.byte_field_compaction_epoch;
-                    frames_init[fidx].byte_field_mutation_epoch = vm.byte_field_mutation_epoch;
-                    frames_init[fidx].scalar_base = vm.scalar_top;
-                    frames_init[fidx].scalar_count = 0u64;
-                    frames_init[fidx].max_scalar_id = 0u64;
-                    frames_init[fidx].place_base = vm.place_top;
-                    frames_init[fidx].place_count = 0u64;
-                    frames_init[fidx].max_place_id = 0u64;
-                    frames_init[fidx].dir_epoch = dir_epoch;
-                    frames_init[fidx].cleanup_mode = |st|::CLEANUP_NONE;
-                    frames_init[fidx].cleanup_offset = 0u64;
-                    frames_init[fidx].cleanup_remaining = 0u64;
-                    frames_init[fidx].cleanup_invoked_owned = false;
-                    vm.frame_depth = fidx + 1u64;
-                    // Copies append only to fresh roots. A later refusal can roll
-                    // back the whole argument list without changing caller storage.
-                    let root: u64 = vm.next_root_id;
-                    let cells: u64 = vm.cell_count;
-                    let cases: u64 = vm.case_count;
-                    let fields: u64 = vm.byte_field_count;
-                    let bound: bool8 = bind_arguments(semantic, stypes, vm, @machines[found.index], in_scalars, in_structs);
-                    // A refused call must not leave a partially bound callee active.
-                    match bound {
-                        true -> true,
-                        false -> {
-                            vm.next_root_id = root;
-                            vm.cell_count = cells;
-                            match vm.root_cell_bounds_valid {
-                                true -> {
-                                    vm.root_cell_tracked_count = cells;
-                                },
-                                false -> {}
-                            };
-                            vm.cell_indexed_count = 0u64;
-                            vm.cell_index_dirty = true;
-                            vm.case_count = cases;
-                            match vm.root_case_bounds_valid {
-                                true -> {
-                                    vm.root_case_tracked_count = cases;
-                                },
-                                false -> {}
-                            };
-                            vm.case_indexed_count = 0u64;
-                            vm.case_index_dirty = true;
-                            vm.byte_field_count = fields;
-                            match vm.root_view_bounds_valid {
-                                true -> {
-                                    vm.root_view_tracked_count = fields;
-                                },
-                                false -> {}
-                            };
-                            vm.byte_field_indexed_count = 0u64;
-                            vm.byte_field_index_dirty = true;
-                            let frames_rb: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
-                            match fidx < frames_rb.length {
-                                true -> {
-                                    vm.scalar_top = frames_rb[fidx].scalar_base;
-                                    vm.place_top = frames_rb[fidx].place_base;
-                                },
-                                false -> {}
-                            };
-                            vm.frame_depth = fidx;
-                            false
+                    let machine_entry: |catalog|::MachineEntryRow = machines[found.index];
+                    let dir_epoch: u32 = |st|::alloc_frame_dir_epoch(vm);
+                    let frames_init: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
+                    transition fidx < frames_init.length {
+                        false -> false,
+                        true -> {
+                            frames_init[fidx].machine_idx = found.index;
+                            frames_init[fidx].machine_id = machine_entry.body.machine_id;
+                            frames_init[fidx].blocks_start = machine_entry.body.blocks_start;
+                            frames_init[fidx].blocks_end = machine_entry.body.blocks_end;
+                            frames_init[fidx].block_id = machine_entry.body.entry_block;
+                            frames_init[fidx].block_offset = 0u64;
+                            frames_init[fidx].block_slot = 0u32;
+                            frames_init[fidx].op_offset = 0u64;
+                            frames_init[fidx].op_index = 0u64;
+                            frames_init[fidx].ops_remaining = 0u64;
+                            frames_init[fidx].term_tag = 0u8;
+                            frames_init[fidx].no_normal = no_normal;
+                            frames_init[fidx].has_scalar_result = false;
+                            frames_init[fidx].result_value_id = 0u64;
+                            frames_init[fidx].has_struct_result = false;
+                            frames_init[fidx].result_place_id = 0u64;
+                            frames_init[fidx].root_base = vm.next_root_id;
+                            frames_init[fidx].cell_base = vm.cell_count;
+                            frames_init[fidx].case_base = vm.case_count;
+                            frames_init[fidx].byte_field_base = vm.byte_field_count;
+                            frames_init[fidx].cell_epoch = vm.cell_compaction_epoch;
+                            frames_init[fidx].case_epoch = vm.case_compaction_epoch;
+                            frames_init[fidx].byte_field_epoch = vm.byte_field_compaction_epoch;
+                            frames_init[fidx].byte_field_mutation_epoch = vm.byte_field_mutation_epoch;
+                            frames_init[fidx].scalar_base = vm.scalar_top;
+                            frames_init[fidx].scalar_count = 0u64;
+                            frames_init[fidx].max_scalar_id = 0u64;
+                            frames_init[fidx].place_base = vm.place_top;
+                            frames_init[fidx].place_count = 0u64;
+                            frames_init[fidx].max_place_id = 0u64;
+                            frames_init[fidx].dir_epoch = dir_epoch;
+                            frames_init[fidx].cleanup_mode = |st|::CLEANUP_NONE;
+                            frames_init[fidx].cleanup_offset = 0u64;
+                            frames_init[fidx].cleanup_remaining = 0u64;
+                            frames_init[fidx].cleanup_invoked_owned = false;
+                            vm.frame_depth = fidx + 1u64;
+                            // Copies append only to fresh roots. A later refusal can roll
+                            // back the whole argument list without changing caller storage.
+                            let root: u64 = vm.next_root_id;
+                            let cells: u64 = vm.cell_count;
+                            let cases: u64 = vm.case_count;
+                            let fields: u64 = vm.byte_field_count;
+                            let bound: bool8 = bind_arguments(semantic, stypes, vm, @machines[found.index], in_scalars, in_structs);
+                            // A refused call must not leave a partially bound callee active.
+                            match bound {
+                                true -> true,
+                                false -> {
+                                    vm.next_root_id = root;
+                                    vm.cell_count = cells;
+                                    match vm.root_cell_bounds_valid {
+                                        true -> {
+                                            vm.root_cell_tracked_count = cells;
+                                        },
+                                        false -> {}
+                                    };
+                                    vm.cell_indexed_count = 0u64;
+                                    vm.cell_index_dirty = true;
+                                    vm.case_count = cases;
+                                    match vm.root_case_bounds_valid {
+                                        true -> {
+                                            vm.root_case_tracked_count = cases;
+                                        },
+                                        false -> {}
+                                    };
+                                    vm.case_indexed_count = 0u64;
+                                    vm.case_index_dirty = true;
+                                    vm.byte_field_count = fields;
+                                    match vm.root_view_bounds_valid {
+                                        true -> {
+                                            vm.root_view_tracked_count = fields;
+                                        },
+                                        false -> {}
+                                    };
+                                    vm.byte_field_indexed_count = 0u64;
+                                    vm.byte_field_index_dirty = true;
+                                    let frames_rb: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+                                    match fidx < frames_rb.length {
+                                        true -> {
+                                            vm.scalar_top = frames_rb[fidx].scalar_base;
+                                            vm.place_top = frames_rb[fidx].place_base;
+                                        },
+                                        false -> {}
+                                    };
+                                    vm.frame_depth = fidx;
+                                    false
+                                }
+                            }
                         }
                     }
                 }
@@ -1238,16 +1243,19 @@ machine index_entry(
                                                 },
                                                 false -> |st|::rebuild_struct_row_slots(vm, stypes.length)
                                             };
-                                            match vm.field_id_index_dirty || vm.field_id_indexed_count != vm.field_map_count {
+                                            match vm.field_map_count > 256u64 && (vm.field_id_index_dirty || vm.field_id_indexed_count != vm.field_map_count) {
                                                 true -> |st|::rebuild_field_id_slots_all(vm),
                                                 false -> {}
                                             };
-                                            match vm.field_target_index_dirty || vm.field_target_indexed_count != vm.field_map_count {
+                                            match vm.field_map_count > 256u64 && (vm.field_target_index_dirty || vm.field_target_indexed_count != vm.field_map_count) {
                                                 true -> |st|::rebuild_field_target_slots(vm),
                                                 false -> {}
                                             };
                                             mutable seen: u64 = 0;
-                                            let idx_status: u8 = |idx|::index_all_machines(semantic, machines, calls, @mutable seen, vm, 0u64);
+                                            let idx_status: u8 = match calls.length == 0u64 {
+                                                true -> |idx|::init_lazy_machine_index(semantic, machines, found.index, vm),
+                                                false -> |idx|::index_all_machines(semantic, machines, calls, @mutable seen, vm, 0u64)
+                                            };
                                             transition idx_status == INIT_OK {
                                                 false -> idx_status,
                                                 true ->
@@ -1733,9 +1741,9 @@ machine exec_boundary_call_op(
                         false -> {
                             let slot: |st|::IndexLookupResult = |st|::find_host_boundary_slot(vm, bid.value);
                             let adapters_ro: @[|st|::HostAdapterSlot] = |st|::opt_as_slice::<|st|::HostAdapterSlot>(@vm.host_adapters);
-                            let tmp_pl_ro: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
+                            let tmp_pl_ro: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
                             let tmp_id_ro: @[u64] = |st|::opt_as_slice::<u64>(@vm.tmp_ids);
-                            let tmp_sc_ro: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+                            let tmp_sc_ro: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
                             transition {
                                 !slot.found || slot.index >= adapters_ro.length -> yield_op(RunEvent::Unavailable),
                                 vm.contained && !adapters_ro[slot.index].contained_ok -> yield_op(RunEvent::SynchronizationRefused),
@@ -2047,16 +2055,21 @@ machine spill_opt_scalars(
     transition in_scalars == 0u64 {
         true -> true,
         false -> {
-            let src_sc: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
-            transition @mutable vm.cleanup_scalars.inner {
+            transition @vm.tmp_scalars.inner {
                 |st|::OptionalBufferInner::Empty -> false,
-                |st|::OptionalBufferInner::Live { buffer } -> {
-                    let dst_sc: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable buffer);
-                    transition sc_base <= dst_sc.length && in_scalars <= dst_sc.length - sc_base && in_scalars <= src_sc.length {
-                        false -> false,
-                        true -> {
-                            spill_cleanup_scalars_loop(dst_sc, src_sc, sc_base, 0u64, in_scalars);
-                            true
+                |st|::OptionalBufferInner::Live { buffer as src_buf } -> {
+                    let src_sc: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(src_buf);
+                    transition @mutable vm.cleanup_scalars.inner {
+                        |st|::OptionalBufferInner::Empty -> false,
+                        |st|::OptionalBufferInner::Live { buffer } -> {
+                            let dst_sc: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable buffer);
+                            transition sc_base <= dst_sc.length && in_scalars <= dst_sc.length - sc_base && in_scalars <= src_sc.length {
+                                false -> false,
+                                true -> {
+                                    spill_cleanup_scalars_loop(dst_sc, src_sc, sc_base, 0u64, in_scalars);
+                                    true
+                                }
+                            }
                         }
                     }
                 }
@@ -2110,26 +2123,31 @@ machine spill_opt_places(
     transition in_structs == 0u64 {
         true -> true,
         false -> {
-            let src_pl: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
-            transition @mutable vm.cleanup_places.inner {
+            transition @vm.tmp_places.inner {
                 |st|::OptionalBufferInner::Empty -> false,
-                |st|::OptionalBufferInner::Live { buffer as pl_buf } -> {
-                    let dst_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable pl_buf);
-                    transition @vm.tmp_place_quals.inner {
-                        |st|::OptionalBufferInner::Empty -> {
-                            let empty_sq: [|st|::PlaceQualificationSpans; 0] = [];
-                            spill_opt_places_with_q(dst_pl, @mutable vm.cleanup_place_quals, src_pl, @empty_sq[..], has_quals, pl_base, in_structs)
-                        },
-                        |st|::OptionalBufferInner::Live { buffer as sq_buf } ->
-                            spill_opt_places_with_q(
-                                dst_pl,
-                                @mutable vm.cleanup_place_quals,
-                                src_pl,
-                                |dyn|::as_slice::<|st|::PlaceQualificationSpans>(sq_buf),
-                                has_quals,
-                                pl_base,
-                                in_structs
-                            )
+                |st|::OptionalBufferInner::Live { buffer as src_buf } -> {
+                    let src_pl: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(src_buf);
+                    transition @mutable vm.cleanup_places.inner {
+                        |st|::OptionalBufferInner::Empty -> false,
+                        |st|::OptionalBufferInner::Live { buffer as pl_buf } -> {
+                            let dst_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable pl_buf);
+                            transition @vm.tmp_place_quals.inner {
+                                |st|::OptionalBufferInner::Empty -> {
+                                    let empty_sq: [|st|::PlaceQualificationSpans; 0] = [];
+                                    spill_opt_places_with_q(dst_pl, @mutable vm.cleanup_place_quals, src_pl, @empty_sq[..], has_quals, pl_base, in_structs)
+                                },
+                                |st|::OptionalBufferInner::Live { buffer as sq_buf } ->
+                                    spill_opt_places_with_q(
+                                        dst_pl,
+                                        @mutable vm.cleanup_place_quals,
+                                        src_pl,
+                                        |dyn|::as_slice::<|st|::PlaceQualificationSpans>(sq_buf),
+                                        has_quals,
+                                        pl_base,
+                                        in_structs
+                                    )
+                            }
+                        }
                     }
                 }
             }
@@ -2182,26 +2200,31 @@ machine restore_opt_places(
     transition pl_cnt == 0u64 {
         true -> true,
         false -> {
-            let dst_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
-            transition @vm.cleanup_places.inner {
+            transition @mutable vm.tmp_places.inner {
                 |st|::OptionalBufferInner::Empty -> false,
-                |st|::OptionalBufferInner::Live { buffer as spl_buf } -> {
-                    let src_pl: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(spl_buf);
-                    transition @vm.cleanup_place_quals.inner {
-                        |st|::OptionalBufferInner::Empty -> {
-                            let empty_sq: [|st|::PlaceQualificationSpans; 0] = [];
-                            restore_opt_places_with_q(src_pl, @empty_sq[..], dst_pl, @mutable vm.tmp_place_quals, has_quals, pl_base, pl_cnt)
-                        },
-                        |st|::OptionalBufferInner::Live { buffer as sq_buf } ->
-                            restore_opt_places_with_q(
-                                src_pl,
-                                |dyn|::as_slice::<|st|::PlaceQualificationSpans>(sq_buf),
-                                dst_pl,
-                                @mutable vm.tmp_place_quals,
-                                has_quals,
-                                pl_base,
-                                pl_cnt
-                            )
+                |st|::OptionalBufferInner::Live { buffer as dst_buf } -> {
+                    let dst_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable dst_buf);
+                    transition @vm.cleanup_places.inner {
+                        |st|::OptionalBufferInner::Empty -> false,
+                        |st|::OptionalBufferInner::Live { buffer as spl_buf } -> {
+                            let src_pl: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(spl_buf);
+                            transition @vm.cleanup_place_quals.inner {
+                                |st|::OptionalBufferInner::Empty -> {
+                                    let empty_sq: [|st|::PlaceQualificationSpans; 0] = [];
+                                    restore_opt_places_with_q(src_pl, @empty_sq[..], dst_pl, @mutable vm.tmp_place_quals, has_quals, pl_base, pl_cnt)
+                                },
+                                |st|::OptionalBufferInner::Live { buffer as sq_buf } ->
+                                    restore_opt_places_with_q(
+                                        src_pl,
+                                        |dyn|::as_slice::<|st|::PlaceQualificationSpans>(sq_buf),
+                                        dst_pl,
+                                        @mutable vm.tmp_place_quals,
+                                        has_quals,
+                                        pl_base,
+                                        pl_cnt
+                                    )
+                            }
+                        }
                     }
                 }
             }
@@ -2217,16 +2240,21 @@ machine restore_opt_scalars(
     transition sc_cnt == 0u64 {
         true -> true,
         false -> {
-            let dst_sc: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable vm.tmp_scalars);
-            transition @vm.cleanup_scalars.inner {
+            transition @mutable vm.tmp_scalars.inner {
                 |st|::OptionalBufferInner::Empty -> false,
-                |st|::OptionalBufferInner::Live { buffer as sc_buf } -> {
-                    let src_sc: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(sc_buf);
-                    transition sc_base > src_sc.length || sc_cnt > src_sc.length - sc_base || sc_cnt > dst_sc.length {
-                        true -> false,
-                        false -> {
-                            restore_cleanup_scalars_loop(src_sc, dst_sc, sc_base, 0u64, sc_cnt);
-                            true
+                |st|::OptionalBufferInner::Live { buffer as dst_buf } -> {
+                    let dst_sc: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable dst_buf);
+                    transition @vm.cleanup_scalars.inner {
+                        |st|::OptionalBufferInner::Empty -> false,
+                        |st|::OptionalBufferInner::Live { buffer as sc_buf } -> {
+                            let src_sc: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(sc_buf);
+                            transition sc_base > src_sc.length || sc_cnt > src_sc.length - sc_base || sc_cnt > dst_sc.length {
+                                true -> false,
+                                false -> {
+                                    restore_cleanup_scalars_loop(src_sc, dst_sc, sc_base, 0u64, sc_cnt);
+                                    true
+                                }
+                            }
                         }
                     }
                 }

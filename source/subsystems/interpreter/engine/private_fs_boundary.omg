@@ -21,7 +21,7 @@ machine scalar_lo(
     index: u64
 ) -> u64
     reaches none {
-    let items: @[|vals|::ScalarVal] = |dyn|::as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+    let items: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
     match index < items.length {
         true -> items[index].lo,
         false -> 0u64
@@ -63,7 +63,7 @@ machine place_at(
     index: u64
 ) -> |st|::PlaceBinding
     reaches none {
-    let items: @[|st|::PlaceBinding] = |dyn|::as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
+    let items: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
     match index < items.length {
         true -> items[index],
         false -> |st|::empty_place()

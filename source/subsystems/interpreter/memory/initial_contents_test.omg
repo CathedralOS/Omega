@@ -191,7 +191,7 @@ public machine test_direct_list_checks_the_entire_buffer_before_binding(
     check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @spans[..], "abc"));
     check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @spans[..], "a"));
     check(!|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @spans[..0], "a"));
-    check(bufs.vm.tmp_places.length == 0 && bufs.vm.next_root_id == 0);
+    check(|st|::opt_len::<|st|::PlaceBinding>(@bufs.vm.tmp_places) == 0 && bufs.vm.next_root_id == 0);
     check(bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0);
     mutable empty: [|views|::FieldSpan; |st|::MAX_BYTE_FIELDS + 1];
     check(|contents|::stage_byte_sequence(@mutable bufs.vm, 2, 0, none, @empty[..], ""));
