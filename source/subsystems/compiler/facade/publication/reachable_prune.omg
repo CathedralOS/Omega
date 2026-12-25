@@ -830,6 +830,88 @@ machine prune_with_large_buffers(
     }
 }
 
+const PRUNE_TINY: u64 = 64u64;
+const PRUNE_SMALL: u64 = 256u64;
+const PRUNE_MEDIUM: u64 = 1024u64;
+
+machine prune_with_tiny_buffers(
+    input: @mutable |canon|::CanonicalPublishInput,
+    entry_machine_id: u64,
+    old_count: u64
+) -> u64
+    requires old_count > 1u64
+        && entry_machine_id > 0u64
+        && entry_machine_id <= old_count
+        && old_count <= input.machines.length
+        && old_count <= PRUNE_TINY
+        && input.candidate_count <= input.candidates.length
+        && input.external_exit_count <= input.external_exits.length
+        && input.evidence_seal_count <= input.evidence_seals.length {
+    mutable kept: [u8; PRUNE_TINY];
+    mutable queue_or_remap: [u32; PRUNE_TINY];
+    mutable comp_remap: [u32; PRUNE_TINY];
+    prune_with_buffers(
+        input,
+        entry_machine_id,
+        old_count,
+        @mutable kept[0u64..old_count],
+        @mutable queue_or_remap[0u64..old_count],
+        @mutable comp_remap[0u64..old_count]
+    )
+}
+
+machine prune_with_small_buffers(
+    input: @mutable |canon|::CanonicalPublishInput,
+    entry_machine_id: u64,
+    old_count: u64
+) -> u64
+    requires old_count > 1u64
+        && entry_machine_id > 0u64
+        && entry_machine_id <= old_count
+        && old_count <= input.machines.length
+        && old_count <= PRUNE_SMALL
+        && input.candidate_count <= input.candidates.length
+        && input.external_exit_count <= input.external_exits.length
+        && input.evidence_seal_count <= input.evidence_seals.length {
+    mutable kept: [u8; PRUNE_SMALL];
+    mutable queue_or_remap: [u32; PRUNE_SMALL];
+    mutable comp_remap: [u32; PRUNE_SMALL];
+    prune_with_buffers(
+        input,
+        entry_machine_id,
+        old_count,
+        @mutable kept[0u64..old_count],
+        @mutable queue_or_remap[0u64..old_count],
+        @mutable comp_remap[0u64..old_count]
+    )
+}
+
+machine prune_with_medium_buffers(
+    input: @mutable |canon|::CanonicalPublishInput,
+    entry_machine_id: u64,
+    old_count: u64
+) -> u64
+    requires old_count > 1u64
+        && entry_machine_id > 0u64
+        && entry_machine_id <= old_count
+        && old_count <= input.machines.length
+        && old_count <= PRUNE_MEDIUM
+        && input.candidate_count <= input.candidates.length
+        && input.external_exit_count <= input.external_exits.length
+        && input.evidence_seal_count <= input.evidence_seals.length {
+    mutable kept: [u8; PRUNE_MEDIUM];
+    mutable queue_or_remap: [u32; PRUNE_MEDIUM];
+    mutable comp_remap: [u32; PRUNE_MEDIUM];
+    prune_with_buffers(
+        input,
+        entry_machine_id,
+        old_count,
+        @mutable kept[0u64..old_count],
+        @mutable queue_or_remap[0u64..old_count],
+        @mutable comp_remap[0u64..old_count]
+    )
+}
+
 public machine prune_reachable_machines(
     input: @mutable |canon|::CanonicalPublishInput,
     entry_machine_id: u64
@@ -841,27 +923,12 @@ public machine prune_reachable_machines(
         |prefix|::CallableEntry::None -> false,
         |prefix|::CallableEntry::Boundary { .. } -> false
     };
-    transition !entry_matches || old_count <= 1u64 || old_count > input.machines.length || entry_machine_id == 0u64 || entry_machine_id > old_count
-            || input.candidate_count > input.candidates.length || input.interfaces.entry_count > 1u64 || input.interfaces.calling.instance_count != input.interfaces.entry_count
-            || input.external_exit_count > input.external_exits.length || input.evidence_seal_count > input.evidence_seals.length || input.cleanup_action_count > input.cleanup_actions.length
-            || has_cleanup_machines(input, 0u64, input.cleanup_action_count) || !machines_are_dense(input, 0u64, old_count) {
-        true -> entry_machine_id,
-        false ->
-            match old_count <= 256u64 {
-                true -> {
-                    mutable kept: [u8; 256];
-                    mutable queue_or_remap: [u32; 256];
-                    mutable comp_remap: [u32; 256];
-                    prune_with_buffers(
-                        input,
-                        entry_machine_id,
-                        old_count,
-                        @mutable kept[0u64..old_count],
-                        @mutable queue_or_remap[0u64..old_count],
-                        @mutable comp_remap[0u64..old_count]
-                    )
-                },
-                false -> prune_with_large_buffers(input, entry_machine_id, old_count)
-            }
+    transition {
+        !entry_matches || old_count <= 1u64 || old_count > input.machines.length || entry_machine_id == 0u64 || entry_machine_id > old_count || input.candidate_count > input.candidates.length || input.interfaces.entry_count > 1u64 || input.interfaces.calling.instance_count != input.interfaces.entry_count || input.external_exit_count > input.external_exits.length || input.evidence_seal_count > input.evidence_seals.length || input.cleanup_action_count > input.cleanup_actions.length || has_cleanup_machines(input, 0u64, input.cleanup_action_count) || !machines_are_dense(input, 0u64, old_count) ->
+            entry_machine_id,
+        old_count <= PRUNE_TINY -> prune_with_tiny_buffers(input, entry_machine_id, old_count),
+        old_count <= PRUNE_SMALL -> prune_with_small_buffers(input, entry_machine_id, old_count),
+        old_count <= PRUNE_MEDIUM -> prune_with_medium_buffers(input, entry_machine_id, old_count),
+        _ -> prune_with_large_buffers(input, entry_machine_id, old_count)
     }
 }

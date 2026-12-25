@@ -44,7 +44,60 @@ public machine count_with_scratch(
     }
 }
 
-public machine count(
+const COUNT_ROOTS_SMALL: u64 = 48u64;
+const COUNT_EDGES_SMALL: u64 = 256u64;
+const COUNT_ROOTS_MEDIUM: u64 = 320u64;
+const COUNT_EDGES_MEDIUM: u64 = 1024u64;
+
+machine count_small(
+    implicit: bool8,
+    build_files: u64,
+    product_files: u64,
+    imports: @|catalog|::EntryImports,
+    selected: @|contracts|::EntryContractSelection
+) -> u64 {
+    mutable roots: [|catalog|::Occurrence; COUNT_ROOTS_SMALL];
+    mutable active: [bool8; |catalog|::FILE_COUNT];
+    mutable expanded: [bool8; |catalog|::FILE_COUNT];
+    mutable edges: [|catalog|::Occurrence; COUNT_EDGES_SMALL];
+    count_with_scratch(
+        implicit,
+        build_files,
+        product_files,
+        imports,
+        selected,
+        @mutable roots[..],
+        @mutable active[..],
+        @mutable expanded[..],
+        @mutable edges[..]
+    )
+}
+
+machine count_medium(
+    implicit: bool8,
+    build_files: u64,
+    product_files: u64,
+    imports: @|catalog|::EntryImports,
+    selected: @|contracts|::EntryContractSelection
+) -> u64 {
+    mutable roots: [|catalog|::Occurrence; COUNT_ROOTS_MEDIUM];
+    mutable active: [bool8; |catalog|::FILE_COUNT];
+    mutable expanded: [bool8; |catalog|::FILE_COUNT];
+    mutable edges: [|catalog|::Occurrence; COUNT_EDGES_MEDIUM];
+    count_with_scratch(
+        implicit,
+        build_files,
+        product_files,
+        imports,
+        selected,
+        @mutable roots[..],
+        @mutable active[..],
+        @mutable expanded[..],
+        @mutable edges[..]
+    )
+}
+
+machine count_large(
     implicit: bool8,
     build_files: u64,
     product_files: u64,
@@ -66,6 +119,34 @@ public machine count(
         @mutable expanded[..],
         @mutable edges[..]
     )
+}
+
+public machine count(
+    implicit: bool8,
+    build_files: u64,
+    product_files: u64,
+    imports: @|catalog|::EntryImports,
+    selected: @|contracts|::EntryContractSelection
+) -> u64 {
+    transition {
+        build_files == 0 && !implicit -> 0,
+        product_files == 0 || imports.count > imports.edges.length -> 0,
+        imports.count <= 32u64 -> {
+            let small: u64 = count_small(implicit, build_files, product_files, imports, selected);
+            match small != 0u64 {
+                true -> small,
+                false -> count_large(implicit, build_files, product_files, imports, selected)
+            }
+        },
+        imports.count <= 256u64 -> {
+            let medium: u64 = count_medium(implicit, build_files, product_files, imports, selected);
+            match medium != 0u64 {
+                true -> medium,
+                false -> count_large(implicit, build_files, product_files, imports, selected)
+            }
+        },
+        _ -> count_large(implicit, build_files, product_files, imports, selected)
+    }
 }
 
 // The physical entry imports calling.omg (and entry_shapes.omg for hosted
