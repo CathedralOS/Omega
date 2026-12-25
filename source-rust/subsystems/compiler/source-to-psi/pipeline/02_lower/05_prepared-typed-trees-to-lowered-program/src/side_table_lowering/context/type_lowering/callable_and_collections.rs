@@ -524,11 +524,11 @@ impl<'a> SideTableContext<'a> {
             .find_map(|&(slot, value)| (slot == index).then_some(EvaluatedConstArg::U64(value)))
     }
 
-    pub(super) fn layout_extent_application_for_const(
+    pub(super) fn layout_extent_for_const(
         &mut self,
         machine_id: MachineId,
         symbol_slot: u32,
-    ) -> Checked<Option<semantic_vocabulary::ScalarApplicationId>> {
+    ) -> Checked<Option<terminal_psi::ArrayExtent>> {
         use language_core::data_layout_queries::DataLayoutQueryKind;
         use symbol_resolved_trees::side_table::CallRouteKind;
         use syntax_trees::expression::ExpressionNode;
@@ -602,7 +602,11 @@ impl<'a> SideTableContext<'a> {
             return Ok(None);
         };
         let Some(lowered_value_type) = lowered_value_type else {
-            return Ok(None);
+            let unit_bytes = match measurement {
+                LayoutMeasurement::Size => 0,
+                LayoutMeasurement::Alignment => 1,
+            };
+            return Ok(Some(terminal_psi::ArrayExtent::Literal(unit_bytes)));
         };
         let subject = match lowered_value_type {
             ValueType::Record(record_id, _, _) => record_id,
@@ -611,8 +615,11 @@ impl<'a> SideTableContext<'a> {
             }
             ValueType::Rigid(_) => return Ok(None),
         };
+        if let Some(bytes) = self.closed_layout_query_bytes(subject, measurement) {
+            return Ok(Some(terminal_psi::ArrayExtent::Literal(bytes)));
+        }
         let app_id = self.intern_layout_observation(machine_id, subject, measurement)?;
-        Ok(Some(app_id))
+        Ok(Some(terminal_psi::ArrayExtent::Application(app_id)))
     }
 
     // A canonical array TypeId omits the element's authored arithmetic policy.
@@ -664,10 +671,8 @@ impl<'a> SideTableContext<'a> {
             match self.typed.type_pool.array_extent(type_id) {
                 FixedArrayExtent::Literal(length) => terminal_psi::ArrayExtent::Literal(length),
                 FixedArrayExtent::ConstParameter { symbol_slot } => {
-                    if let Some(app_id) =
-                        self.layout_extent_application_for_const(machine_id, symbol_slot)?
-                    {
-                        terminal_psi::ArrayExtent::Application(app_id)
+                    if let Some(extent) = self.layout_extent_for_const(machine_id, symbol_slot)? {
+                        extent
                     } else {
                         let resolved_const = SymbolId::new(symbol_slot).and_then(|symbol| {
                             self.extent_for_symbol(machine_id, symbol, spec_type_args)

@@ -1,7 +1,7 @@
 // The array's length is a constant computed by a call. `second` requires two
 // bytes, so the program is valid only while `extent` returns 2.
 const N: u64 = extent();
-machine extent() -> u64 { 3u64 }
+public machine extent() -> u64 { 3u64 }
 
 machine second(values: @[u8; 2]) -> u8 { values[1u64] }
 
