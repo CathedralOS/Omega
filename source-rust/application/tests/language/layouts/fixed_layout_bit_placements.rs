@@ -53,7 +53,7 @@ fn split_bits_share_a_byte_and_preserve_their_neighbors_in_native_and_saved_psi(
                 .map(move |(target_index, layout)| (application_index, target_index, layout))
         })
         .filter(|(_, _, realization)| {
-            realization.target == target
+            realization.target.as_ref() == target
                 && realization
                     .fields
                     .iter()

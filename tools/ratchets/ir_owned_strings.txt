@@ -62,7 +62,6 @@
 3 source-rust/subsystems/compiler/psi/artifact/wire/src/verification/identity_formations.rs
 1 source-rust/subsystems/compiler/psi/execution-inputs/providers/dependency_reach/call_paths.rs
 2 source-rust/subsystems/compiler/psi/execution-inputs/providers/providers.rs
-2 source-rust/subsystems/compiler/psi/execution/reach/roots.rs
 9 source-rust/subsystems/compiler/psi/identities/applications/src/callback_declarations.rs
 17 source-rust/subsystems/compiler/psi/identities/applications/src/conformance_identity.rs
 14 source-rust/subsystems/compiler/psi/identities/applications/src/const_value.rs
@@ -83,11 +82,7 @@
 1 source-rust/subsystems/compiler/psi/layouts/geometry/layout.rs
 6 source-rust/subsystems/compiler/psi/layouts/geometry/layout_reports.rs
 6 source-rust/subsystems/compiler/psi/layouts/geometry/materialization_records.rs
-2 source-rust/subsystems/compiler/psi/layouts/target_layouts.rs
-2 source-rust/subsystems/compiler/psi/proofs/evidence/contracts.rs
 9 source-rust/subsystems/compiler/psi/proofs/evidence/declarations.rs
-1 source-rust/subsystems/compiler/psi/proofs/evidence/outputs.rs
-1 source-rust/subsystems/compiler/psi/proofs/evidence/recursion.rs
 4 source-rust/subsystems/compiler/psi/proofs/proof_application_scope.rs
 3 source-rust/subsystems/compiler/psi/semantics/proofs/bounded/mismatch.rs
 2 source-rust/subsystems/compiler/psi/semantics/src/descriptors/dataflow/dataflow.rs

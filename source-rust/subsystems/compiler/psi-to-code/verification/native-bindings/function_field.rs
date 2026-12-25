@@ -1131,7 +1131,7 @@ fn admits_view_extent_wrapper_machine(
         if !plan
             .target
             .as_ref()
-            .is_none_or(|target| target.target == profile.target_name())
+            .is_none_or(|target| target.target.as_ref() == profile.target_name())
             || !view_lifecycle_produces_carrier(module, plan, carrier, index)
         {
             continue;
@@ -1484,7 +1484,7 @@ fn admits_access_view_table(
         if !plan
             .target
             .as_ref()
-            .is_none_or(|target| target.target == profile.target_name())
+            .is_none_or(|target| target.target.as_ref() == profile.target_name())
             || !view_lifecycle_produces_carrier(module, plan, carrier, index)
         {
             continue;
@@ -1553,7 +1553,7 @@ fn admits_view_extent_route(
             && plan
                 .target
                 .as_ref()
-                .is_none_or(|target| target.target == profile.target_name())
+                .is_none_or(|target| target.target.as_ref() == profile.target_name())
             && view_lifecycle_produces_carrier(module, plan, carrier, index)
             && admits_view_extent_plan(module, retained, profile, issuer, plan, visited, index)
     })

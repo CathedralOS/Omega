@@ -59,7 +59,7 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
     for (position, plan) in module.access.access_lifecycle_plans.iter().enumerate() {
         let key = (
             plan.boundary,
-            plan.target.as_ref().map(|target| target.target.as_str()),
+            plan.target.as_ref().map(|target| target.target.as_ref()),
         );
         if previous.is_some_and(|previous| previous >= key) {
             return Err("access lifecycle boundary/target pairs are not unique and ordered");
@@ -67,7 +67,7 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
         previous = Some(key);
         if let Some(target) = &plan.target {
             layout_plans::LayoutTargetFacts {
-                profile: target.target.clone(),
+                profile: target.target.to_string(),
                 pointer_size: target.pointer_size,
                 pointer_alignment: target.pointer_alignment,
                 case_tag_size: target.case_tag_size,
@@ -243,8 +243,8 @@ pub fn validate_access_lifecycle_plans(module: &TerminalModule) -> Result<(), &'
             .filter(|earlier| {
                 earlier.policy_identity == plan.policy_identity
                     && earlier.schema_identity == plan.schema_identity
-                    && earlier.target.as_ref().map(|target| target.target.as_str())
-                        == plan.target.as_ref().map(|target| target.target.as_str())
+                    && earlier.target.as_ref().map(|target| target.target.as_ref())
+                        == plan.target.as_ref().map(|target| target.target.as_ref())
             })
         {
             if earlier.schema != plan.schema

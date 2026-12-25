@@ -158,7 +158,7 @@ fn tagged_storage_preserves_cases_and_overlapping_payloads_in_saved_psi() {
         .flat_map(|application| {
             application.realizations.iter().filter_map(move |layout| {
                 let tags = layout.tagged.as_ref()?;
-                (layout.target == target).then_some((application, layout, tags))
+                (layout.target.as_ref() == target).then_some((application, layout, tags))
             })
         });
     let (application, layout, tags) = layouts.next().expect("Reading has a saved layout");
@@ -1053,7 +1053,7 @@ fn untagged_integer_views_observe_each_others_writes() {
         .target_layout_applications
         .iter_mut()
         .flat_map(|application| &mut application.realizations)
-        .find(|layout| layout.target == target && !layout.overlay_members.is_empty())
+        .find(|layout| layout.target.as_ref() == target && !layout.overlay_members.is_empty())
         .unwrap();
     let [first, second] = layout.overlay_members.as_mut_slice() else {
         panic!("two overlay members")

@@ -879,7 +879,7 @@ fn validate_machine_order(
                 (
                     binding.guard,
                     binding.position,
-                    binding.output_field.as_str(),
+                    binding.output_field.as_ref(),
                     binding.output,
                 )
             })) || selected_evidence.iter().any(|binding| {
@@ -1205,7 +1205,7 @@ mod content_identity_tests {
             position,
             callee_obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
             callee_term: semantic_vocabulary::EvidenceTermId::new(1).unwrap(),
-            output_field: String::new(),
+            output_field: "".into(),
             callee_proposition: semantic_vocabulary::PropositionId::new(1).unwrap(),
             instantiated_proposition: semantic_vocabulary::PropositionId::new(1).unwrap(),
             output: semantic_vocabulary::EvidenceTermId::new(1).unwrap(),

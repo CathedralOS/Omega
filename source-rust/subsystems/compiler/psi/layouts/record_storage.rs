@@ -71,7 +71,7 @@ pub fn foreign_record_storage<'module>(
             let mut row_matches = application
                 .realizations
                 .iter()
-                .filter(|row| row.target == target);
+                .filter(|row| row.target.as_ref() == target);
             let row = row_matches
                 .next()
                 .ok_or("boundary record has no layout for its selected target")?;

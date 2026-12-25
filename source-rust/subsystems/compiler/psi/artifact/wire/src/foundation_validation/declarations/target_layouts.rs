@@ -157,7 +157,7 @@ pub(crate) fn validate(
                 application
                     .target_inputs
                     .iter()
-                    .map(|input| input.target.as_str()),
+                    .map(|input| input.target.as_ref()),
             )
         {
             return malformed(

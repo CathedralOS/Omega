@@ -79,7 +79,7 @@ pub struct ProofOutputRuntimeCall {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ProofOutput {
     pub output_position: u32,
-    pub output_field: String,
+    pub output_field: std::sync::Arc<str>,
     pub callee_proposition: PropositionId,
     pub callee_output: Option<EvidenceTermId>,
     pub instantiated_proposition: PropositionId,

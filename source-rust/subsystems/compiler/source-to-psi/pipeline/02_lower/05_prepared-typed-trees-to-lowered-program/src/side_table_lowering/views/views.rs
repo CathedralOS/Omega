@@ -1343,7 +1343,7 @@ fn publish_access_lifecycles(
                     plans.push(TerminalAccessLifecyclePlan {
                         boundary: lifecycle.boundary,
                         target: Some(terminal_psi::TargetLayoutInput {
-                            target: layout_entry.target_name.clone(),
+                            target: layout_entry.target_name.as_str().into(),
                             pointer_size: layout_entry.pointer_size,
                             pointer_alignment: layout_entry.pointer_alignment,
                             case_tag_size: layout_entry.case_tag_size,
@@ -1379,11 +1379,11 @@ fn publish_access_lifecycles(
         plans.sort_by(|left, right| {
             (
                 left.boundary,
-                left.target.as_ref().map(|target| target.target.as_str()),
+                left.target.as_ref().map(|target| target.target.as_ref()),
             )
                 .cmp(&(
                     right.boundary,
-                    right.target.as_ref().map(|target| target.target.as_str()),
+                    right.target.as_ref().map(|target| target.target.as_ref()),
                 ))
         });
         module.access.access_lifecycle_plans = plans;

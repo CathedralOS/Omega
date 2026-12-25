@@ -458,7 +458,7 @@ fn validate_output_roster(
         let declared = tables.term(lane.term)?;
         if lane.position as usize != position
             || output.output_position != lane.position
-            || lane.output_field.as_deref() != Some(output.output_field.as_str())
+            || lane.output_field.as_deref() != Some(output.output_field.as_ref())
             || output.callee_proposition != declared.proposition
         {
             return Err("ordinary evidence output changed its exact declaration lane");
@@ -849,7 +849,7 @@ fn source_arguments<'a>(
         .copied()
         .filter(|lane| {
             lane.position == output.output_position
-                && lane.output_field.as_deref() == Some(output.output_field.as_str())
+                && lane.output_field.as_deref() == Some(output.output_field.as_ref())
         });
     let lane = lanes
         .next()
