@@ -1,6 +1,5 @@
 use {alpha_native_pipeline}/alpha_native_pipeline.omg as native_driver;
 use {compiler_source_to_psi}/driver/source_batch/multi_file_compile.omg as multi_file;
-use {system}/virtual_memory/dynamic_buffer.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data SourceFile = |multi_file|::MultiFileEntry;
@@ -8,67 +7,15 @@ public data ProductEdge = |multi_file|::MultiFileProductEdge;
 public const MAX_TAPE_BYTES: u64 = |native_driver|::MAX_TAPE_BYTES;
 public const ARTIFACT_CAPACITY: u64 = |native_driver|::MAX_ARTIFACT_BYTES;
 
-public data Workspace [linear] {
+public data Workspace {
     frontend: |multi_file|::MultiFileCompileWorkspace;
-    artifact: |dynamic_buffer|::DynamicBuffer<u8>;
     backend: |native_driver|::AlphaNativeWorkspace;
-}
-
-public data WorkspaceOutcome {
-    case Ok(workspace: Workspace);
-    case Failed;
-}
-
-public machine allocate_workspace(
-    initial_artifact_capacity: u64
-) -> WorkspaceOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dynamic_buffer|::allocate::<u8>(initial_artifact_capacity) {
-        |dynamic_buffer|::CreateOutcome::Failed -> WorkspaceOutcome::Failed,
-        |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
-            WorkspaceOutcome::Ok {
-                workspace: Workspace {
-                    frontend: |multi_file|::MultiFileCompileWorkspace { .. },
-                    artifact: move buffer,
-                    backend: |native_driver|::AlphaNativeWorkspace { .. }
-                }
-            }
-    }
-}
-
-public machine release_workspace(
-    workspace: Workspace
-)
-    reaches |vm|::OsPageMemory {
-    let { frontend as _, artifact, backend as _ } = move workspace;
-    |dynamic_buffer|::release::<u8>(move artifact);
-}
-
-public machine ensure_artifact_capacity(
-    workspace: @mutable Workspace,
-    required_bytes: u64
-) -> bool8
-    reaches |vm|::OsPageMemory {
-    |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable workspace.artifact, required_bytes)
-}
-
-public machine artifact_slice(
-    workspace: @Workspace
-) -> @[u8]
-    reaches none {
-    |dynamic_buffer|::as_slice::<u8>(@workspace.artifact)
-}
-
-public machine artifact_mut_slice(
-    workspace: @mutable Workspace
-) -> @mutable [u8]
-    reaches none {
-    |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.artifact)
 }
 
 public data Outcome [copy] {
     case SyntaxRefused;
     case CheckRefused;
+    case InvalidPublication;
     case Incomplete;
     case TapeCapacity(site: u64, required: u64);
     case Complete(written: u64);
@@ -85,40 +32,36 @@ public machine compile(
 ) -> Outcome
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition ensure_artifact_capacity(workspace, ARTIFACT_CAPACITY) {
-        false -> Outcome::Incomplete,
-        true -> {
-            let publication: |multi_file|::MultiFileCompileResult = |multi_file|::compile_multi_file(
-                source,
-                files,
-                keys,
-                edges,
-                entry,
-                @mutable workspace.frontend,
-                |dynamic_buffer|::as_mut_slice::<u8>(@mutable workspace.artifact)
-            );
-            transition {
-                publication.status == |multi_file|::MULTI_FILE_ERR_PARSE -> Outcome::SyntaxRefused,
-                publication.status == |multi_file|::MULTI_FILE_ERR_IMPORT || publication.status == |multi_file|::MULTI_FILE_ERR_CHECK -> Outcome::CheckRefused,
-                publication.status != |multi_file|::MULTI_FILE_OK || publication.written == 0u64 -> Outcome::Incomplete,
-                _ -> emit_from_artifact(@workspace.artifact, publication.written, @mutable workspace.backend, output)
-            }
-        }
+    // Only the published prefix crosses into the backend. Nothing escapes this call.
+    mutable artifact: [u8; ARTIFACT_CAPACITY];
+    let publication: |multi_file|::MultiFileCompileResult = |multi_file|::compile_multi_file(
+        source,
+        files,
+        keys,
+        edges,
+        entry,
+        @mutable workspace.frontend,
+        @mutable artifact[..]
+    );
+    transition {
+        publication.status == |multi_file|::MULTI_FILE_ERR_PARSE -> Outcome::SyntaxRefused,
+        publication.status == |multi_file|::MULTI_FILE_ERR_IMPORT || publication.status == |multi_file|::MULTI_FILE_ERR_CHECK -> Outcome::CheckRefused,
+        publication.status != |multi_file|::MULTI_FILE_OK -> Outcome::Incomplete,
+        _ -> emit_from_artifact(@artifact[..], publication.written, @mutable workspace.backend, output)
     }
 }
 
 public machine emit_from_artifact(
-    artifact: @|dynamic_buffer|::DynamicBuffer<u8>,
+    artifact: @[u8],
     written: u64,
     backend: @mutable Backend,
     output: @mutable [u8]
 ) -> Outcome
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    let artifact_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(artifact);
-    transition written == 0u64 || written > artifact_view.length {
-        true -> Outcome::Incomplete,
-        false -> emit(@artifact_view[..written], backend, output)
+    transition written == 0u64 || written > ARTIFACT_CAPACITY || written > artifact.length {
+        true -> Outcome::InvalidPublication,
+        false -> emit(@artifact[..written], backend, output)
     }
 }
 

@@ -32,22 +32,10 @@ machine compile_request(
     crashes? Trap
     crashes? Abort
     terminates? {
-    transition |alpha_entry|::allocate_compile_workspace() {
-        |alpha_entry|::AlphaCompileWorkspaceOutcome::Failed -> |alpha_entry|::unsupported_request(response),
-        |alpha_entry|::AlphaCompileWorkspaceOutcome::Ok { workspace as allocated } -> {
-            mutable workspace: |alpha_entry|::AlphaCompileWorkspace = move allocated;
-            transition |alpha_entry|::dispatch(request, truncated, @mutable workspace, response) {
-                |alpha_entry|::Dispatch::Respond { outcome as ready } -> {
-                    |alpha_entry|::release_compile_workspace(move workspace);
-                    ready
-                },
-                |alpha_entry|::Dispatch::Activate { subject } -> {
-                    let outcome: |alpha_entry|::StandaloneDispatchOutcome = activate_workspace(request, subject, @mutable workspace, response);
-                    |alpha_entry|::release_compile_workspace(move workspace);
-                    outcome
-                }
-            }
-        }
+    mutable workspace: |alpha_entry|::AlphaCompileWorkspace;
+    transition |alpha_entry|::dispatch(request, truncated, @mutable workspace, response) {
+        |alpha_entry|::Dispatch::Respond { outcome } -> outcome,
+        |alpha_entry|::Dispatch::Activate { subject } -> activate_workspace(request, subject, @mutable workspace, response)
     }
 }
 
@@ -62,20 +50,10 @@ machine activate_workspace(
     crashes? Trap
     crashes? Abort
     terminates? {
-    transition |alpha_entry|::prepare_publication_buffer(@mutable workspace.compilation) {
-        false -> |alpha_entry|::unsupported_request(response),
-        true -> {
-            transition |standalone|::activate(
-                    request,
-                    subject,
-                    @workspace.builds,
-                    @workspace.activation_order[..],
-                    |alpha_entry|::publication_buffer(@mutable workspace.compilation)
-                ) {
-                |standalone|::Result::MissingEntry -> |alpha_entry|::missing_entry(response),
-                |standalone|::Result::Published { written } -> |alpha_entry|::emit_published(written, @mutable workspace.compilation, response),
-                |standalone|::Result::Incomplete -> |alpha_entry|::unsupported_request(response)
-            }
-        }
+    mutable artifact: [u8; |alpha_entry|::ALPHA_PSIART_CAPACITY];
+    transition |standalone|::activate(request, subject, @workspace.builds, @workspace.activation_order[..], @mutable artifact[..]) {
+        |standalone|::Result::MissingEntry -> |alpha_entry|::missing_entry(response),
+        |standalone|::Result::Published { written } -> |alpha_entry|::emit_published(@artifact[..], written, @mutable workspace.compilation, response),
+        |standalone|::Result::Incomplete -> |alpha_entry|::unsupported_request(response)
     }
 }
