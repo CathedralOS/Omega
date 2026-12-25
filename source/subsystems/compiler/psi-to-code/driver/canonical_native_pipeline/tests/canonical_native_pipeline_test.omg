@@ -2,6 +2,8 @@
 // canonical Omega-written `psi-to-code` pipeline (Stages 00 -> 01 -> 02 -> 03 -> 04)
 // across Linux ELF64 (x86-64 + ARM64), Windows PE64 (x86-64), and signed macOS Mach-O (ARM64).
 
+use {system}/virtual_memory/pages.omg as vm_pages;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {compiler_foundation}/optimization-selections/catalog.omg;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {function_identity}/function_identity.omg as fi;
@@ -43,18 +45,37 @@ public data CanonicalNativeTestBufs {
     image_output: [u8; 131072];
 }
 
-public data CanonicalNativeTestFn = machine(bufs: @mutable CanonicalNativeTestBufs) crashes? Trap;
+public data CanonicalNativeTestFn = machine(bufs: @mutable CanonicalNativeTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_canonical_native_bufs<const Test: CanonicalNativeTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable bufs: CanonicalNativeTestBufs;
-    Test(@mutable bufs);
+    match |vm_pages|::allocate_zeroed::<CanonicalNativeTestBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
+            mutable bufs_page: |vm_pages|::PageBuffer<CanonicalNativeTestBufs> = move raw_bufs;
+            let bufs_slice: @mutable [CanonicalNativeTestBufs] = |vm_pages|::as_mut_slice::<CanonicalNativeTestBufs>(@mutable bufs_page);
+            match bufs_slice.length >= 1u64 {
+                true -> {
+                    Test(@mutable bufs_slice[0u64]);
+                    |vm_pages|::release_plain::<CanonicalNativeTestBufs>(move bufs_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<CanonicalNativeTestBufs>(move bufs_page);
+                    crash Trap;
+                }
+            }
+        }
+    }
 }
 
 public trait CanonicalNativePipelineTests {
     machine run(
         bufs: @mutable CanonicalNativeTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -288,6 +309,7 @@ public machine test_local_addresses_have_distinct_slots_above_call_storage(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     check(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_LINUX_X64, 0);
     check(bufs, |abstract_ir|::TARGET_ARCH_X86_64, |target_profile_mod|::PROFILE_WINDOWS_X64, 32);
@@ -351,6 +373,7 @@ public machine test_block_span_64(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     check_span(bufs, 64u64);
 }
@@ -359,6 +382,7 @@ public machine test_block_span_128(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     check_span(bufs, 128u64);
 }
@@ -367,6 +391,7 @@ public machine test_block_span_256(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     check_span(bufs, 256u64);
 }
@@ -375,6 +400,7 @@ public machine test_block_span_512(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     check_span(bufs, 512u64);
 }
@@ -383,6 +409,7 @@ public machine test_full_operation_span_and_capacity_refusal(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Two stores in the first `count - blocks` blocks and one store in the
     // remaining blocks fill both tables without exhausting the per-function
@@ -514,6 +541,7 @@ public machine test_full_block_span_and_capacity_refusal(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let count: u64 = |abstract_ir|::MAX_ABSTRACT_BLOCKS;
     require_ok(count >= 2048u64);
@@ -608,6 +636,7 @@ public machine test_linux_dying_copy_adds_no_code(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     seed_constant_add_input(
         @mutable bufs.bridge_workspace.input_program,
@@ -678,6 +707,7 @@ public machine test_full_five_stage_pipeline_x86_64_elf_and_pe(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     seed_constant_add_input(
         @mutable bufs.bridge_workspace.input_program,
@@ -756,6 +786,7 @@ public machine test_full_five_stage_pipeline_aarch64_elf_and_macho(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     seed_constant_add_input(
         @mutable bufs.bridge_workspace.input_program,
@@ -827,6 +858,7 @@ public machine test_full_five_stage_pipeline_refuses_profile_mismatch(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     seed_constant_add_input(
         @mutable bufs.bridge_workspace.input_program,
@@ -1034,6 +1066,7 @@ public machine test_program_offsets_are_independent_of_machine_value_ids(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let count: u64 = |abstract_ir|::MAX_ABSTRACT_VREGS - 1;
     let full: |driver|::CanonicalNativeResult = compile_sum_with_helper(bufs, count);
@@ -1048,6 +1081,7 @@ public machine test_emit_from_the_selected_program_after_releasing_the_artifact(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     seed_published_sum(bufs);
     let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
@@ -1215,6 +1249,7 @@ public machine test_sealed_psiart_v4_through_five_stage_canonical_native_pipelin
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     seed_published_sum(bufs);
 
@@ -1307,6 +1342,7 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Publish a 3-block branching sealed PSIART v4 artifact:
     //   block 1: v1 = 10u64; v2 = 20u64; v3 = (v1 < v2); branch v3 ? block 2 : block 3
@@ -1486,6 +1522,7 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Publish a minimal unit-returning hosted entry `root::main() -> ()`.
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
@@ -1598,6 +1635,7 @@ public machine test_alpha_pipeline_predicate_and_output_custody(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_ok(|admission|::arch_for_profile(|target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP) == |abstract_ir|::TARGET_ARCH_ALPHA);
     seed_constant_add_input(
@@ -1698,6 +1736,7 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable table: [|scalar_body|::ScalarType; |abstract_ir|::MAX_ABSTRACT_VREGS];
     mutable fields: [|scalar_body|::ScalarType; 1];
@@ -1942,6 +1981,7 @@ public machine test_canonical_scalar_float_golden_ratio_x64_and_a64(
     bufs: @mutable CanonicalNativeTestBufs
 )
     satisfies CanonicalNativePipelineTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // Positive 1: Linux ELF64 x86-64.
     seed_golden_float_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
