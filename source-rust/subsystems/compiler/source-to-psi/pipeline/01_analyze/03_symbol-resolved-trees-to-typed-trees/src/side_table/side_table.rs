@@ -76,7 +76,7 @@ mod bodies;
 mod build_prelude;
 pub use build_prelude::BuildTypeDeclarations;
 use build_prelude::{DeclarationNames, DeclarationTable};
-#[path = "expressions/calls.rs"]
+#[path = "expressions/calls/calls.rs"]
 mod calls;
 #[path = "declarations/conformance_checks.rs"]
 mod conformance_checks;

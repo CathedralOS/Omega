@@ -222,94 +222,25 @@ machine infer_const_from_array_equation(
                     false -> |types|::TYPE_NONE
                 },
             false -> {
-                transition tables.expressions.nodes[index] {
-                    |exprs|::ExpressionNode::Binary { expression } -> {
-                        transition expression.operator in |exprs|::BinaryOperator::Equal {
-                            false ->
-                                scan_equations(
-                                    tables,
-                                    resolved,
-                                    owner,
-                                    parameters,
-                                    start,
-                                    inferred_count,
-                                    const_binder,
-                                    typed,
-                                    index + 1,
-                                    limit,
-                                    has_value,
-                                    found_value
-                                ),
-                            true -> {
-                                let forward: |types|::FixedArrayLength = match_pair(
-                                    tables,
-                                    resolved,
-                                    owner,
-                                    parameters,
-                                    start,
-                                    inferred_count,
-                                    const_binder,
-                                    typed,
-                                    expression.left,
-                                    expression.right
-                                );
-                                let matched: |types|::FixedArrayLength = match forward in |types|::FixedArrayLength::Literal {
-                                    true -> forward,
-                                    false ->
-                                        match_pair(
-                                            tables,
-                                            resolved,
-                                            owner,
-                                            parameters,
-                                            start,
-                                            inferred_count,
-                                            const_binder,
-                                            typed,
-                                            expression.right,
-                                            expression.left
-                                        )
-                                };
-                                transition matched {
-                                    |types|::FixedArrayLength::Literal { value } -> {
-                                        transition has_value && found_value != value {
-                                            true -> |types|::TYPE_NONE,
-                                            false ->
-                                                scan_equations(
-                                                    tables,
-                                                    resolved,
-                                                    owner,
-                                                    parameters,
-                                                    start,
-                                                    inferred_count,
-                                                    const_binder,
-                                                    typed,
-                                                    index + 1,
-                                                    limit,
-                                                    true,
-                                                    value
-                                                )
-                                        }
-                                    },
-                                    _ ->
-                                        scan_equations(
-                                            tables,
-                                            resolved,
-                                            owner,
-                                            parameters,
-                                            start,
-                                            inferred_count,
-                                            const_binder,
-                                            typed,
-                                            index + 1,
-                                            limit,
-                                            has_value,
-                                            found_value
-                                        )
-                                }
-                            }
-                        }
-                    },
-                    _ ->
+                let matched: |types|::FixedArrayLength = match_equation_literal(
+                    tables,
+                    resolved,
+                    owner,
+                    parameters,
+                    start,
+                    inferred_count,
+                    const_binder,
+                    typed,
+                    tables.expressions.nodes[index]
+                );
+                let is_literal: bool8 = matched in |types|::FixedArrayLength::Literal;
+                let literal_value: u64 = match matched {
+                    |types|::FixedArrayLength::Literal { value } -> value,
+                    _ -> found_value
+                };
+                transition is_literal && has_value && found_value != literal_value {
+                    true -> |types|::TYPE_NONE,
+                    false ->
                         scan_equations(
                             tables,
                             resolved,
@@ -321,11 +252,51 @@ machine infer_const_from_array_equation(
                             typed,
                             index + 1,
                             limit,
-                            has_value,
-                            found_value
+                            has_value || is_literal,
+                            literal_value
                         )
                 }
             }
+        }
+    }
+
+    machine match_equation_literal(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        owner: u32,
+        parameters: |rel|::PageHandleSpan,
+        start: u32,
+        inferred_count: u32,
+        const_binder: u32,
+        typed: @mutable |types|::TypedSyntaxSideTable,
+        node: |exprs|::ExpressionNode
+    ) -> |types|::FixedArrayLength {
+        transition node {
+            |exprs|::ExpressionNode::Binary { expression } -> {
+                transition expression.operator in |exprs|::BinaryOperator::Equal {
+                    false -> |types|::FixedArrayLength::Missing,
+                    true -> {
+                        let forward: |types|::FixedArrayLength = match_pair(
+                            tables,
+                            resolved,
+                            owner,
+                            parameters,
+                            start,
+                            inferred_count,
+                            const_binder,
+                            typed,
+                            expression.left,
+                            expression.right
+                        );
+                        match forward in |types|::FixedArrayLength::Literal {
+                            true -> forward,
+                            false ->
+                                match_pair(tables, resolved, owner, parameters, start, inferred_count, const_binder, typed, expression.right, expression.left)
+                        }
+                    }
+                }
+            },
+            _ -> |types|::FixedArrayLength::Missing
         }
     }
 }
