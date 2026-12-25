@@ -201,57 +201,51 @@ machine step_pattern_roster(
         false -> false,
         true -> {
             let row: RosterFieldSpec = input.roster[current];
-            match row.component_is_fields {
-                false -> {
+            match {
+                !row.component_is_fields -> {
                     $status = pat_err_binds_case();
                     false
                 },
-                true ->
-                    match row.symbol_valid {
-                        false -> {
-                            $status = pat_err_missing_symbol();
-                            false
-                        },
-                        true -> {
-                            let e_pos: u64 = match input.erased_count > 0u64 && row.is_waive {
-                                true -> find_u64_4_loop(@input.erased_symbols[..], input.erased_count, row.symbol_id, 0u64),
-                                false -> erased_seen.length
-                            };
-                            match e_pos < erased_seen.length {
-                                true ->
-                                    match erased_seen[e_pos] {
-                                        true -> {
-                                            $status = pat_err_duplicate_field();
-                                            false
-                                        },
-                                        false -> {
-                                            erased_seen[e_pos] = true;
-                                            true
-                                        }
-                                    },
+                !row.symbol_valid -> {
+                    $status = pat_err_missing_symbol();
+                    false
+                },
+                true -> {
+                    let e_pos: u64 = match input.erased_count > 0u64 && row.is_waive {
+                        true -> find_u64_4_loop(@input.erased_symbols[..], input.erased_count, row.symbol_id, 0u64),
+                        false -> erased_seen.length
+                    };
+                    match e_pos < erased_seen.length {
+                        true ->
+                            match erased_seen[e_pos] {
+                                true -> {
+                                    $status = pat_err_duplicate_field();
+                                    false
+                                },
                                 false -> {
-                                    let f_pos: u64 = find_u64_4_loop(@input.field_symbols[..], input.field_count, row.symbol_id, 0u64);
-                                    match f_pos < seen.length {
-                                        false -> {
-                                            $status = pat_err_unknown_field();
-                                            false
-                                        },
-                                        true ->
-                                            match seen[f_pos] {
-                                                true -> {
-                                                    $status = pat_err_duplicate_field();
-                                                    false
-                                                },
-                                                false -> {
-                                                    seen[f_pos] = true;
-                                                    true
-                                                }
-                                            }
-                                    }
+                                    erased_seen[e_pos] = true;
+                                    true
+                                }
+                            },
+                        false -> {
+                            let f_pos: u64 = find_u64_4_loop(@input.field_symbols[..], input.field_count, row.symbol_id, 0u64);
+                            match {
+                                f_pos >= seen.length -> {
+                                    $status = pat_err_unknown_field();
+                                    false
+                                },
+                                seen[f_pos] -> {
+                                    $status = pat_err_duplicate_field();
+                                    false
+                                },
+                                true -> {
+                                    seen[f_pos] = true;
+                                    true
                                 }
                             }
                         }
                     }
+                }
             }
         }
     }
@@ -276,97 +270,47 @@ machine pattern_roster_loop(
     }
 }
 
+machine pat_res(
+    status: u64,
+    emits_prove_case: bool8,
+    emits_decompose: bool8,
+    skipped_erased_scan: bool8
+) -> RecordPatternResult {
+    RecordPatternResult {
+        status: status,
+        emits_prove_case: emits_prove_case,
+        emits_decompose: emits_decompose,
+        skipped_erased_scan: skipped_erased_scan
+    }
+}
+
 // Mirrors `record_pattern`, skipping erased-field lookups when `erased_count == 0`.
 public machine lower_record_pattern(
     input: @RecordPatternInput
 ) -> RecordPatternResult {
     let skipped_erased: bool8 = input.erased_count == 0u64;
     let should_decompose: bool8 = input.is_owned && (input.is_nominal_cleanup || !input.is_copyable);
-    match input.subject_valid {
-        false -> RecordPatternResult {
-                status: pat_err_invalid_subject(),
-                emits_prove_case: false,
-                emits_decompose: false,
-                skipped_erased_scan: skipped_erased
-            },
-        true ->
-            match input.subject_is_place {
-                false ->
-                    RecordPatternResult {
-                        status: pat_err_not_place(),
-                        emits_prove_case: false,
-                        emits_decompose: false,
-                        skipped_erased_scan: skipped_erased
-                    },
-                true ->
-                    match input.is_record {
-                        false ->
-                            RecordPatternResult {
-                                status: pat_err_not_record(),
-                                emits_prove_case: false,
-                                emits_decompose: false,
-                                skipped_erased_scan: skipped_erased
-                            },
-                        true -> {
-                            let is_case_pat: bool8 = input.declaration_symbol != input.pattern_subject;
-                            match is_case_pat && !input.matching_case_found {
-                                true ->
-                                    RecordPatternResult {
-                                        status: pat_err_wrong_record(),
-                                        emits_prove_case: false,
-                                        emits_decompose: false,
-                                        skipped_erased_scan: skipped_erased
-                                    },
-                                false ->
-                                    match !is_case_pat && input.is_sum {
-                                        true ->
-                                            RecordPatternResult {
-                                                status: pat_err_sum_in_record_pattern(),
-                                                emits_prove_case: false,
-                                                emits_decompose: false,
-                                                skipped_erased_scan: skipped_erased
-                                            },
-                                        false -> {
-                                            mutable seen: [bool8; 4];
-                                            mutable erased_seen: [bool8; 4];
-                                            mutable status: u64 = pat_ok();
-                                            _ = pattern_roster_loop(input, @mutable seen[..], @mutable erased_seen[..], @mutable status, 0u64);
-                                            match status == pat_ok() {
-                                                false ->
-                                                    RecordPatternResult {
-                                                        status: status,
-                                                        emits_prove_case: false,
-                                                        emits_decompose: false,
-                                                        skipped_erased_scan: skipped_erased
-                                                    },
-                                                true ->
-                                                    match any_false_4_loop(@seen[..], input.field_count, 0u64) || any_false_4_loop(
-                                                            @erased_seen[..],
-                                                            input.erased_count,
-                                                            0u64
-                                                        ) {
-                                                        true ->
-                                                            RecordPatternResult {
-                                                                status: pat_err_missing_field(),
-                                                                emits_prove_case: false,
-                                                                emits_decompose: false,
-                                                                skipped_erased_scan: skipped_erased
-                                                            },
-                                                        false ->
-                                                            RecordPatternResult {
-                                                                status: pat_ok(),
-                                                                emits_prove_case: is_case_pat,
-                                                                emits_decompose: should_decompose,
-                                                                skipped_erased_scan: skipped_erased
-                                                            }
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
-                    }
+    let is_case_pat: bool8 = input.declaration_symbol != input.pattern_subject;
+    match {
+        !input.subject_valid -> pat_res(pat_err_invalid_subject(), false, false, skipped_erased),
+        !input.subject_is_place -> pat_res(pat_err_not_place(), false, false, skipped_erased),
+        !input.is_record -> pat_res(pat_err_not_record(), false, false, skipped_erased),
+        is_case_pat && !input.matching_case_found -> pat_res(pat_err_wrong_record(), false, false, skipped_erased),
+        !is_case_pat && input.is_sum -> pat_res(pat_err_sum_in_record_pattern(), false, false, skipped_erased),
+        input.roster_count > 4u64 -> pat_res(pat_err_unknown_field(), false, false, skipped_erased),
+        input.field_count > 4u64 || input.erased_count > 4u64 -> pat_res(pat_err_missing_field(), false, false, skipped_erased),
+        true -> {
+            mutable seen: [bool8; 4];
+            mutable erased_seen: [bool8; 4];
+            mutable status: u64 = pat_ok();
+            _ = pattern_roster_loop(input, @mutable seen[..], @mutable erased_seen[..], @mutable status, 0u64);
+            match {
+                status != pat_ok() -> pat_res(status, false, false, skipped_erased),
+                any_false_4_loop(@seen[..], input.field_count, 0u64) || any_false_4_loop(@erased_seen[..], input.erased_count, 0u64) ->
+                    pat_res(pat_err_missing_field(), false, false, skipped_erased),
+                true -> pat_res(pat_ok(), is_case_pat, should_decompose, skipped_erased)
             }
+        }
     }
 }
 
@@ -378,62 +322,50 @@ machine step_literal_authored(
     written: @mutable u64,
     status: @mutable u64
 ) -> bool8 {
-    match current < 4u64 {
-        false -> false,
-        true ->
-            match input.authored_symbol_valid[current] {
-                false -> {
-                    $status = pat_err_missing_symbol();
-                    false
-                },
-                true -> {
-                    let sym: u64 = input.authored_symbols[current];
-                    let e_pos: u64 = match input.erased_count > 0u64 {
-                        true -> find_u64_4_loop(@input.erased_symbols[..], input.erased_count, sym, 0u64),
-                        false -> erased_seen.length
-                    };
-                    match e_pos < erased_seen.length {
-                        true ->
-                            match erased_seen[e_pos] {
-                                true -> {
-                                    $status = pat_err_duplicate_field();
-                                    false
-                                },
-                                false -> {
-                                    erased_seen[e_pos] = true;
-                                    true
-                                }
-                            },
+    match {
+        current >= 4u64 -> false,
+        !input.authored_symbol_valid[current] -> {
+            $status = pat_err_missing_symbol();
+            false
+        },
+        true -> {
+            let sym: u64 = input.authored_symbols[current];
+            let e_pos: u64 = match input.erased_count > 0u64 {
+                true -> find_u64_4_loop(@input.erased_symbols[..], input.erased_count, sym, 0u64),
+                false -> erased_seen.length
+            };
+            match e_pos < erased_seen.length {
+                true ->
+                    match erased_seen[e_pos] {
+                        true -> {
+                            $status = pat_err_duplicate_field();
+                            false
+                        },
                         false -> {
-                            let f_pos: u64 = find_u64_4_loop(@input.field_symbols[..], input.field_count, sym, 0u64);
-                            match f_pos < seen.length {
-                                false -> {
-                                    $status = pat_err_unknown_field();
-                                    false
-                                },
-                                true ->
-                                    match seen[f_pos] {
-                                        true -> {
-                                            $status = pat_err_duplicate_field();
-                                            false
-                                        },
-                                        false -> {
-                                            seen[f_pos] = true;
-                                            let width: u64 = $written;
-                                            match width < 100u64 {
-                                                true -> {
-                                                    $written = width + 1u64;
-                                                },
-                                                false -> {}
-                                            };
-                                            true
-                                        }
-                                    }
-                            }
+                            erased_seen[e_pos] = true;
+                            true
+                        }
+                    },
+                false -> {
+                    let f_pos: u64 = find_u64_4_loop(@input.field_symbols[..], input.field_count, sym, 0u64);
+                    match {
+                        f_pos >= seen.length -> {
+                            $status = pat_err_unknown_field();
+                            false
+                        },
+                        seen[f_pos] -> {
+                            $status = pat_err_duplicate_field();
+                            false
+                        },
+                        true -> {
+                            seen[f_pos] = true;
+                            $written = $written +| 1u64;
+                            true
                         }
                     }
                 }
             }
+        }
     }
 }
 
@@ -492,13 +424,31 @@ machine count_omitted_zero_loop(
     match index < field_count && index < seen.length && index < has_zero.length {
         true -> {
             let add_one: bool8 = !seen[index] && (!mutable_omission || has_zero[index]);
-            let next_acc: u64 = match add_one && accumulator < 100u64 {
-                true -> accumulator + 1u64,
+            let next_acc: u64 = match add_one {
+                true -> accumulator +| 1u64,
                 false -> accumulator
             };
             count_omitted_zero_loop(seen, has_zero, field_count, mutable_omission, index + 1u64, next_acc)
         },
         false -> accumulator
+    }
+}
+
+machine lit_res(
+    status: u64,
+    runtime_fields_written: u64,
+    omitted_zero_fields: u64,
+    skipped_name_clone: bool8,
+    skipped_sibling_scan: bool8,
+    skipped_sub_alloc: bool8
+) -> RecordLiteralResult {
+    RecordLiteralResult {
+        status: status,
+        runtime_fields_written: runtime_fields_written,
+        omitted_zero_fields: omitted_zero_fields,
+        skipped_name_clone: skipped_name_clone,
+        skipped_sibling_scan: skipped_sibling_scan,
+        skipped_sub_alloc: skipped_sub_alloc
     }
 }
 
@@ -512,125 +462,53 @@ public machine validate_record_literal(
     let skipped_sibling: bool8 = input.erased_count == 0u64;
     let skipped_sub: bool8 = input.substitution_count == 0u64;
     let bad_case_sym: bool8 = (input.has_case_symbol && !input.case_symbol_valid) || (!input.has_case_symbol && input.case_name_present);
-    match !input.type_symbol_valid || bad_case_sym {
-        true ->
-            RecordLiteralResult {
-                status: pat_err_missing_symbol(),
-                runtime_fields_written: 0u64,
-                omitted_zero_fields: 0u64,
-                skipped_name_clone: true,
-                skipped_sibling_scan: skipped_sibling,
-                skipped_sub_alloc: skipped_sub
-            },
-        false ->
-            match !input.has_case_symbol && input.is_sum {
-                true ->
-                    RecordLiteralResult {
-                        status: pat_err_sum_literal_no_case(),
-                        runtime_fields_written: 0u64,
-                        omitted_zero_fields: 0u64,
-                        skipped_name_clone: true,
-                        skipped_sibling_scan: skipped_sibling,
-                        skipped_sub_alloc: skipped_sub
-                    },
+    match {
+        !input.type_symbol_valid || bad_case_sym -> lit_res(pat_err_missing_symbol(), 0u64, 0u64, true, skipped_sibling, skipped_sub),
+        !input.has_case_symbol && input.is_sum -> lit_res(pat_err_sum_literal_no_case(), 0u64, 0u64, true, skipped_sibling, skipped_sub),
+        input.authored_count > 4u64 -> lit_res(pat_err_unknown_field(), 0u64, 0u64, true, skipped_sibling, skipped_sub),
+        input.erased_count > 4u64 -> lit_res(pat_err_erased_omitted(), 0u64, 0u64, true, skipped_sibling, skipped_sub),
+        input.field_count > 4u64 -> lit_res(pat_err_missing_field(), 0u64, 0u64, true, skipped_sibling, skipped_sub),
+        true -> {
+            mutable seen: [bool8; 4];
+            mutable erased_seen: [bool8; 4];
+            mutable written: u64 = 0u64;
+            mutable status: u64 = pat_ok();
+            _ = literal_authored_loop(input, @mutable seen[..], @mutable erased_seen[..], @mutable written, @mutable status, 0u64);
+            match status != pat_ok() {
+                true -> lit_res(status, 0u64, 0u64, true, skipped_sibling, skipped_sub),
                 false -> {
-                    mutable seen: [bool8; 4];
-                    mutable erased_seen: [bool8; 4];
-                    mutable written: u64 = 0u64;
-                    mutable status: u64 = pat_ok();
-                    _ = literal_authored_loop(input, @mutable seen[..], @mutable erased_seen[..], @mutable written, @mutable status, 0u64);
-                    match status == pat_ok() {
-                        false ->
-                            RecordLiteralResult {
-                                status: status,
-                                runtime_fields_written: 0u64,
-                                omitted_zero_fields: 0u64,
-                                skipped_name_clone: true,
-                                skipped_sibling_scan: skipped_sibling,
-                                skipped_sub_alloc: skipped_sub
-                            },
+                    _ = fill_determined_erased_loop(@input.erased_determined[..], input.erased_count, @mutable erased_seen[..], 0u64);
+                    match {
+                        any_false_4_loop(@erased_seen[..], input.erased_count, 0u64) ->
+                            lit_res(pat_err_erased_omitted(), 0u64, 0u64, true, skipped_sibling, skipped_sub),
+                        !any_false_4_loop(@seen[..], input.field_count, 0u64) -> lit_res(pat_ok(), written, 0u64, true, skipped_sibling, skipped_sub),
+                        !input.zero_omitted_fields -> lit_res(pat_err_missing_field(), written, 0u64, false, skipped_sibling, skipped_sub),
                         true -> {
-                            _ = fill_determined_erased_loop(@input.erased_determined[..], input.erased_count, @mutable erased_seen[..], 0u64);
-                            match any_false_4_loop(@erased_seen[..], input.erased_count, 0u64) {
-                                true ->
-                                    RecordLiteralResult {
-                                        status: pat_err_erased_omitted(),
-                                        runtime_fields_written: 0u64,
-                                        omitted_zero_fields: 0u64,
-                                        skipped_name_clone: true,
-                                        skipped_sibling_scan: skipped_sibling,
-                                        skipped_sub_alloc: skipped_sub
-                                    },
-                                false -> {
-                                    let has_omissions: bool8 = any_false_4_loop(@seen[..], input.field_count, 0u64);
-                                    match has_omissions {
-                                        false ->
-                                            RecordLiteralResult {
-                                                status: pat_ok(),
-                                                runtime_fields_written: written,
-                                                omitted_zero_fields: 0u64,
-                                                skipped_name_clone: true,
-                                                skipped_sibling_scan: skipped_sibling,
-                                                skipped_sub_alloc: skipped_sub
-                                            },
-                                        true ->
-                                            match input.zero_omitted_fields {
-                                                false ->
-                                                    RecordLiteralResult {
-                                                        status: pat_err_missing_field(),
-                                                        runtime_fields_written: written,
-                                                        omitted_zero_fields: 0u64,
-                                                        skipped_name_clone: false,
-                                                        skipped_sibling_scan: skipped_sibling,
-                                                        skipped_sub_alloc: skipped_sub
-                                                    },
-                                                true -> {
-                                                    let mut_omission: bool8 = input.mutable_destination;
-                                                    let zeros: u64 = count_omitted_zero_loop(
-                                                        @seen[..],
-                                                        @input.field_has_zero[..],
-                                                        input.field_count,
-                                                        mut_omission,
-                                                        0u64,
-                                                        0u64
-                                                    );
-                                                    RecordLiteralResult {
-                                                        status: pat_ok(),
-                                                        runtime_fields_written: written,
-                                                        omitted_zero_fields: zeros,
-                                                        skipped_name_clone: false,
-                                                        skipped_sibling_scan: skipped_sibling,
-                                                        skipped_sub_alloc: skipped_sub
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
-                            }
+                            let zeros: u64 = count_omitted_zero_loop(
+                                @seen[..],
+                                @input.field_has_zero[..],
+                                input.field_count,
+                                input.mutable_destination,
+                                0u64,
+                                0u64
+                            );
+                            lit_res(pat_ok(), written, zeros, false, skipped_sibling, skipped_sub)
                         }
                     }
                 }
             }
+        }
     }
 }
 
 public machine validate_scalar_domain_arm(
     input: @ScalarDomainArmInput
 ) -> u64 {
-    match input.has_proof_selectors {
-        true -> pat_err_proof_selectors(),
-        false ->
-            match input.has_destructure_fields {
-                true -> pat_err_destructure_on_scalar(),
-                false ->
-                    match input.has_condition {
-                        false -> pat_err_missing_condition(),
-                        true ->
-                            match input.condition_is_bool {
-                                true -> pat_ok(),
-                                false -> pat_err_non_bool_condition()
-                            }
-                    }
-            }
+    match {
+        input.has_proof_selectors -> pat_err_proof_selectors(),
+        input.has_destructure_fields -> pat_err_destructure_on_scalar(),
+        !input.has_condition -> pat_err_missing_condition(),
+        input.condition_is_bool -> pat_ok(),
+        true -> pat_err_non_bool_condition()
     }
 }

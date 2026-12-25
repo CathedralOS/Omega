@@ -33,6 +33,18 @@ machine active_contains(
     }
 }
 
+machine reach_res(
+    error_code: u64,
+    service_id: u64,
+    allocated_active_set: bool8
+) -> FiniteReachResult {
+    FiniteReachResult {
+        error_code: error_code,
+        service_id: service_id,
+        allocated_active_set: allocated_active_set
+    }
+}
+
 machine finite_reach_loop(
     rows: @[ServiceReachRowSpec],
     row_count: u64,
@@ -43,61 +55,26 @@ machine finite_reach_loop(
 ) -> FiniteReachResult
     requires steps <= 16u64
     terminates by 16u64 - steps {
-    match steps < 16u64 {
-        false -> FiniteReachResult {
-                error_code: 2u64,
-                service_id: 0u64,
-                allocated_active_set: $active_len > 0u64
-            },
-        true ->
-            match cur_row == 0u64 {
-                true -> FiniteReachResult {
-                        error_code: 3u64,
-                        service_id: 0u64,
-                        allocated_active_set: $active_len > 0u64
-                    },
-                false ->
-                    match (cur_row > row_count) || (cur_row > rows.length) {
-                        true -> FiniteReachResult {
-                                error_code: 2u64,
-                                service_id: 0u64,
-                                allocated_active_set: $active_len > 0u64
-                            },
-                        false -> {
-                            let spec: ServiceReachRowSpec = rows[cur_row - 1u64];
-                            // Fast path: concrete row returns immediately without touching active_set!
-                            match !spec.has_abstract_bound {
-                                true -> FiniteReachResult {
-                                        error_code: 0u64,
-                                        service_id: spec.concrete_service_id,
-                                        allocated_active_set: $active_len > 0u64
-                                    },
-                                false ->
-                                    match active_contains(@active[..], $active_len, cur_row, 0u64) {
-                                        true -> FiniteReachResult {
-                                                error_code: 2u64,
-                                                service_id: 0u64,
-                                                allocated_active_set: true
-                                            },
-                                        false ->
-                                            match $active_len < active.length {
-                                                false -> FiniteReachResult {
-                                                        error_code: 2u64,
-                                                        service_id: 0u64,
-                                                        allocated_active_set: true
-                                                    },
-                                                true -> {
-                                                    let position: u64 = $active_len;
-                                                    active[position] = cur_row;
-                                                    $active_len = position + 1u64;
-                                                    finite_reach_loop(rows, row_count, spec.abstract_bound_row, active, active_len, steps + 1u64)
-                                                }
-                                            }
-                                    }
-                            }
-                        }
-                    }
+    let has_active: bool8 = $active_len > 0u64;
+    match {
+        steps >= 16u64 -> reach_res(2u64, 0u64, has_active),
+        cur_row == 0u64 -> reach_res(3u64, 0u64, has_active),
+        cur_row > row_count || cur_row > rows.length -> reach_res(2u64, 0u64, has_active),
+        true -> {
+            let spec: ServiceReachRowSpec = rows[cur_row - 1u64];
+            // Fast path: concrete row returns immediately without touching active_set!
+            match {
+                !spec.has_abstract_bound -> reach_res(0u64, spec.concrete_service_id, has_active),
+                active_contains(@active[..], $active_len, cur_row, 0u64) -> reach_res(2u64, 0u64, true),
+                $active_len >= active.length -> reach_res(2u64, 0u64, true),
+                true -> {
+                    let position: u64 = $active_len;
+                    active[position] = cur_row;
+                    $active_len = position + 1u64;
+                    finite_reach_loop(rows, row_count, spec.abstract_bound_row, active, active_len, steps + 1u64)
+                }
             }
+        }
     }
 }
 
@@ -144,8 +121,8 @@ machine count_relevant_before(
     match (index < limit) && (index < params.length) {
         false -> accumulator,
         true -> {
-            let next_acc: u64 = match params[index].is_relevant && (accumulator < 100u64) {
-                true -> accumulator + 1u64,
+            let next_acc: u64 = match params[index].is_relevant {
+                true -> accumulator +| 1u64,
                 false -> accumulator
             };
             count_relevant_before(params, limit, index + 1u64, next_acc)
@@ -241,26 +218,22 @@ machine lower_invocations_loop(
             match inv.kind {
                 1u64 -> {
                     let ord: u64 = inv.ordinal_or_id;
-                    match (inv.symbol != 0u64) && (ord < param_len) && (ord < params.length) && (params[ord].symbol == inv.symbol) {
-                        false -> 2u64,
-                        true ->
-                            match !params[ord].is_relevant {
+                    match {
+                        inv.symbol == 0u64 || ord >= param_len || ord >= params.length -> 2u64,
+                        params[ord].symbol != inv.symbol || !params[ord].is_relevant -> 2u64,
+                        $out_len >= out.length -> 2u64,
+                        true -> {
+                            let runtime: u64 = count_relevant_before(params, ord, 0u64, 0u64);
+                            match runtime >= 1000u64 {
                                 true -> 2u64,
-                                false ->
-                                    match $out_len < out.length {
-                                        false -> 2u64,
-                                        true -> {
-                                            let runtime: u64 = count_relevant_before(params, ord, 0u64, 0u64);
-                                            let position: u64 = $out_len;
-                                            out[position] = match runtime <= 100u64 {
-                                                true -> 1000u64 + runtime,
-                                                false -> 1000u64
-                                            };
-                                            $out_len = position + 1u64;
-                                            lower_invocations_loop(authored, authored_len, params, param_len, out, out_len, index + 1u64)
-                                        }
-                                    }
+                                false -> {
+                                    let position: u64 = $out_len;
+                                    out[position] = 1000u64 + runtime;
+                                    $out_len = position + 1u64;
+                                    lower_invocations_loop(authored, authored_len, params, param_len, out, out_len, index + 1u64)
+                                }
                             }
+                        }
                     }
                 },
                 2u64 ->
@@ -298,14 +271,20 @@ public machine lower_invocations(
     param_len: u64
 ) -> InvocationsResult {
     mutable targets: [u64; 8];
-    match authored_len == 0u64 {
-        true -> InvocationsResult {
+    match {
+        authored_len > authored.length || param_len > params.length -> InvocationsResult {
+                error_code: 2u64,
+                count: 0u64,
+                targets: targets,
+                sorted: false
+            },
+        authored_len == 0u64 -> InvocationsResult {
                 error_code: 0u64,
                 count: 0u64,
                 targets: targets,
                 sorted: false
             },
-        false -> {
+        true -> {
             mutable out_len: u64 = 0u64;
             let error: u64 = lower_invocations_loop(authored, authored_len, params, param_len, @mutable targets[..], @mutable out_len, 0u64);
             match error != 0u64 {
@@ -369,11 +348,7 @@ machine scan_crash_causes_loop(
             let count: u64 = causes[index];
             let next_trap: bool8 = trap || (count == 1u64);
             let next_abort: bool8 = abort || (count == 2u64);
-            let next_scanned: u64 = match scanned < 100u64 {
-                true -> scanned + 1u64,
-                false -> scanned
-            };
-            scan_crash_causes_loop(causes, byte_length, index + 1u64, next_trap, next_abort, next_scanned, terminates)
+            scan_crash_causes_loop(causes, byte_length, index + 1u64, next_trap, next_abort, scanned +| 1u64, terminates)
         }
     }
 }
