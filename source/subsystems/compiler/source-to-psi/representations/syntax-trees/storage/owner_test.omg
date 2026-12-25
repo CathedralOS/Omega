@@ -289,3 +289,61 @@ public machine test_string_pool_epoch_clear_and_wraparound(
         }
     }
 }
+
+public machine test_single_source_inline_lookup_and_stale_overflow_twins(
+    _bufs: @mutable OwnerTestBufs
+)
+    satisfies OwnerTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    match |own|::owner_create() {
+        |own|::SyntaxTextOwnerCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |own|::SyntaxTextOwnerCreateOutcome::Ok { owner as created } -> {
+            mutable text_owner: |own|::SyntaxTextOwner = move created;
+            // Positive twin 1: restored single-source inline slot resolves even when overflow is empty.
+            text_owner.count = 1u64;
+            text_owner.sources[0u64] = |own|::RetainedSourceEntry { generation: 42u32, text_offset: 12u32, text_len: 99u32 };
+            let handle_ok: |own|::RetainedSourceHandle = |own|::RetainedSourceHandle {
+                arena_index: |own|::RETAINED_SOURCE_ARENA_INDEX,
+                generation: 42u32
+            };
+            let found: |own|::RetainedSourceEntry = |own|::owner_lookup(@text_owner, handle_ok);
+            require_true(found.generation == 42u32 && found.text_offset == 12u32 && found.text_len == 99u32);
+            let at0: |own|::RetainedSourceEntry = |own|::owner_entry_at(@text_owner, 0u64);
+            require_true(at0.generation == 42u32 && at0.text_len == 99u32);
+
+            // Negative twins: mismatched generation, zero generation, invalid arena, out-of-range index, or count == 0 fail closed.
+            let wrong_gen: |own|::RetainedSourceEntry = |own|::owner_lookup(
+                @text_owner,
+                |own|::RetainedSourceHandle {
+                    arena_index: |own|::RETAINED_SOURCE_ARENA_INDEX,
+                    generation: 43u32
+                }
+            );
+            require_true(wrong_gen.generation == 0u32);
+            let zero_gen: |own|::RetainedSourceEntry = |own|::owner_lookup(
+                @text_owner,
+                |own|::RetainedSourceHandle {
+                    arena_index: |own|::RETAINED_SOURCE_ARENA_INDEX,
+                    generation: 0u32
+                }
+            );
+            require_true(zero_gen.generation == 0u32);
+            let bad_arena: |own|::RetainedSourceEntry = |own|::owner_lookup(@text_owner, |own|::RetainedSourceHandle { arena_index: 99u32, generation: 42u32 });
+            require_true(bad_arena.generation == 0u32);
+            require_true(|own|::owner_entry_at(@text_owner, 1u64).generation == 0u32);
+            |own|::owner_init(@mutable text_owner);
+            require_true(|own|::owner_lookup(@text_owner, handle_ok).generation == 0u32);
+            require_true(|own|::owner_entry_at(@text_owner, 0u64).generation == 0u32);
+
+            // Positive twin 2: owner_retain populates both inline slot 0 and overflow cleanly after reset.
+            let retained: |own|::RetainedSourceHandle = |own|::owner_retain(@mutable text_owner, 77u32, 0u32, 256u32);
+            require_true(retained.arena_index == |own|::RETAINED_SOURCE_ARENA_INDEX && retained.generation == 77u32);
+            let found2: |own|::RetainedSourceEntry = |own|::owner_lookup(@text_owner, retained);
+            require_true(found2.generation == 77u32 && found2.text_len == 256u32);
+            |own|::owner_release(move text_owner);
+        }
+    }
+}
