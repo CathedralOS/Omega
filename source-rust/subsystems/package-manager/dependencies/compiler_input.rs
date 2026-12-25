@@ -96,8 +96,8 @@ impl<'closure> PackageCompilationScope<'closure> {
                 custody.bind_captured_source(binding).map_err(|reason| {
                     vec![PackageCompilationInputError::InvalidSourceRoot {
                         identity: custody.key().identity(),
-                        path: custody.snapshot_root().to_path_buf(),
-                        reason,
+                        path: Box::from(custody.snapshot_root()),
+                        reason: reason.into_boxed_str(),
                     }]
                 })?
             } else {
@@ -145,7 +145,7 @@ impl<'closure> PackageCompilationScope<'closure> {
         let invalid = |reason: String| {
             vec![PackageCompilationInputError::InvalidDependencyAcquisition {
                 root: root.identity(),
-                reason,
+                reason: reason.into_boxed_str(),
             }]
         };
         let custody = closure
@@ -186,8 +186,8 @@ fn binding_with_canonical_source_metadata(
 ) -> Result<PackageSourceBinding, PackageCompilationInputError> {
     let invalid = |reason: String| PackageCompilationInputError::InvalidSourceRoot {
         identity: custody.key().identity(),
-        path: custody.snapshot_root().to_path_buf(),
-        reason: format!("invalid canonical build-source metadata: {reason}"),
+        path: Box::from(custody.snapshot_root()),
+        reason: format!("invalid canonical build-source metadata: {reason}").into_boxed_str(),
     };
     if custody.captured_source().is_some() {
         return custody.bind_captured_source(binding).map_err(invalid);

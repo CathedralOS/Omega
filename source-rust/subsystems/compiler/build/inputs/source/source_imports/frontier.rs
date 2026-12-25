@@ -1560,12 +1560,13 @@ impl SourceStorage {
         let roots = &mut self.package_roots;
         roots.reserve(graph.source_owners().size_hint().0);
         for (identity, source) in graph.source_owners() {
-            let root = &source.source_root;
-            let owner =
-                match lookup_sorted_by(&existing, |&index| roots[index as usize].root.cmp(root)) {
-                    Some(slot) => &mut roots[existing[slot] as usize],
-                    None => roots.push_mut(RegisteredPackageRoot::new(root)),
-                };
+            let root = source.source_root.as_ref();
+            let owner = match lookup_sorted_by(&existing, |&index| {
+                roots[index as usize].root.as_path().cmp(root)
+            }) {
+                Some(slot) => &mut roots[existing[slot] as usize],
+                None => roots.push_mut(RegisteredPackageRoot::new(root)),
+            };
             owner.identity = owner.identity.or(Some(*identity));
             owner.extend_build_files(source.build_entries.filenames().map(|file| root.join(file)));
             if let Some(lineage) = &source.local_lineage {
