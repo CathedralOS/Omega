@@ -43,11 +43,32 @@ self-hosted compiler closure:
 
 The [hosted application](../../source/application/) is the bootstrap goal.
 Its Alpha bootstrap entry (`source/application/alpha_main.omg`) and its
-transitive closure must stay within this subset rather than pulling hosted-only
-full-Omega facilities (such as OS `PageStorage`, `PageBuffer<T>`, generic
-declarations, or host filesystem/process providers) into the Omega-in-Epsilon closure.
-Keep hosted-only full-Omega code in separate modules that `alpha_main.omg` does
-not import.
+real transitive closure across `source/` (excluding `source/library/`,
+`*_test.omg`, and hosted-only providers isolated behind `Build::select_provider`)
+must stay within this subset rather than pulling hosted-only full-Omega
+facilities (such as native SIMD `asm machine`, parallel execution, OS `mmap`
+syscalls, or host filesystem/process providers) into the Omega-in-Epsilon
+closure. Keep hosted-only full-Omega code in separate modules that
+`alpha_main.omg` does not import.
+
+**Owner-approved bounded widening (check-light concrete generics & Alpha
+linear-memory `|vm|::OsPageMemory`):** By explicit owner ruling, the
+Omega-in-Epsilon bootstrap compiler supports:
+1. **Check-light concrete monomorphization** of `data<T, ...>` (records and
+   sums) and `machine<T, ...>` with explicit concrete type arguments (layout
+   and stride substitution plus monomorphized lowering, with zero static
+   proof/borrow/lifetime/trait-bound checking; unsupported generic forms such
+   as `const` generics outside legacy array templates, trait-bounded type
+   parameters, wrong arity, non-copy arguments for `[copy]` parameters,
+   recursive generic data, or uninstantiated uses fail closed as `Incomplete`).
+2. **Alpha linear-memory `|vm|::OsPageMemory` provider:** a bump/arena
+   allocator over Alpha's flat linear address space (no OS syscalls) lowering
+   page-backed buffers (`|pages|::PageBuffer<T>`, `DynamicBuffer<T>`) so the
+   self-hosted compiler closure executes directly on Alpha without duplicating
+   or rewriting `source/` around fixed-capacity arrays.
+3. **Transitive `alpha_main.omg` closure enforcement** in
+   `./target/release/xtask check-rules` so no unapproved construct can enter
+   the Alpha bootstrap closure silently.
 
 Bundled libraries under [`source/library/`](../../source/library/) (`core`,
 `allocation`, `system`, and others) remain full Omega for ordinary users, but
@@ -94,13 +115,13 @@ the Epsilon bootstrap compiler implements.
 | Fixed arrays `[Element; COUNT]` & borrowed views `@[Element]`, `@mutable [Element]` | [ownership.md](../../wiki/spec/language/ownership.md), [byte_views.md](../../wiki/spec/terminal-psi/byte_views.md) | **Yes** (fixed arrays, shared/exclusive whole & field borrows `@Value`, `@mutable Value`, `$param`, slices) | Implemented for scalar/byte/record slices & arrays; broader borrowing **Open** |
 | Expressions, `let`/`mutable`, `move`, destructuring, `transition`, `match`, `return` | [expressions.md](../../wiki/spec/language/expressions.md), [patterns.md](../../wiki/spec/language/patterns.md) | **Yes** (short-circuit `&&`/`||`, `move`, record destructuring, subjectless/Bool/int/case `transition` & `match`) | Implemented for admitted scalar, copy, affine, and linear record/sum forms and payload bindings |
 | Entry/exit contracts (`requires`, `ensures`) & `terminates`/`terminates?` | [state_contracts.md](../../wiki/spec/language/state_contracts.md), [termination.md](../../wiki/spec/language/termination.md) | **Yes** (authored in `source/` and enforced in full by Omega-in-Omega and the Rust comparator) | **Check-light in Omega-in-Epsilon:** parsed and accepted without static proof/ranking discharge; enforced by Omega-in-Omega self-compilation and negative suites |
-| Service reach & operational ceilings (`reaches`, `blocks?`) | [effects.md](../../wiki/spec/language/effects.md), [process_exit.md](../../wiki/spec/language/process_exit.md) | **Yes** (for `StandardInput`, `StandardOutput`, `ProcessExit` on construction entries) | Alpha lowers `Console::read_byte` (with `blocks?`), `Console::write_byte` and `ProcessExit::exit_process` for installed providers. Each operation requires its own service reach. |
+| Service reach & operational ceilings (`reaches`, `blocks?`) | [effects.md](../../wiki/spec/language/effects.md), [process_exit.md](../../wiki/spec/language/process_exit.md) | **Yes** (for `StandardInput`, `StandardOutput`, `ProcessExit`, and `|vm|::OsPageMemory` on Alpha bootstrap entries) | Alpha lowers `Console::read_byte` (with `blocks?`), `Console::write_byte`, `ProcessExit::exit_process`, and `|vm|::OsPageMemory` (flat linear-memory 4 KiB bump allocator backing `|pages|::PageBuffer<T>` and `DynamicBuffer<T>`, with no OS syscalls). |
 | Ground `build.omg` & dependency registration | [declarations.md](../../wiki/spec/build/declarations.md), [provider_selection.md](../../wiki/spec/build/provider_selection.md) | **Yes** (`BuildProduct`, `Build::dependency`, `|dependency|::add`, `Build::service`, `Build::bind`) | Implemented for direct path/bundled deps; transitive edges & grants **Open** |
 | `trait` & `boundary trait` declarations | [conformances.md](../../wiki/spec/language/conformances.md), [effects.md](../../wiki/spec/language/effects.md) | **No** (consumed only from demanded `core`/`system` declarations; never declared in self-host closure) | Parser retains boundary-trait headers for demanded core/system files; general traits **Out -> `Incomplete`** |
 | `conformance` / `satisfies` declarations | [conformances.md](../../wiki/spec/language/conformances.md) | **No** (enforced by `xtask check-rules`) | Out -> `Incomplete` |
 | `domain` declarations & qualification policies | [domains.md](../../wiki/spec/language/domains.md) | **No** (enforced by `xtask check-rules`) | Under Omega-in-Epsilon check-light, plain non-generic `[u8]` shared byte domains resolve and lower their slice descriptors and `as +Domain`/`as -Domain` casts without bespoke `no_nul` static proof checking (runtime `no_nul()` and byte-observation calls remain live; Omega-in-Omega enforces domain predicates). Core integer policies have separate checks. Other subject domains yield `Incomplete`. |
 | `boundary data` opaque declarations | [opaque_representations.md](../../wiki/spec/build/opaque_representations.md) | **No** (enforced by `xtask check-rules`) | Out -> `Incomplete` |
-| Generic `data<...>` / `machine<...>` & explicit lifetime binders `<'a>` | [generics.md](../../wiki/spec/language/generics.md), [lifetimes.md](../../wiki/spec/language/lifetimes.md) | **No** (enforced by `xtask check-rules`) | Lifetime-only non-linear `data<'a, ...>` declarations retain `Scoped` layout/stride support where demanded (`[copy]` rejects mutable/linear refs; unlifetimed `data` rejects refs). Uninstantiated dependency `data<...>` templates are skipped without static template validation and marked fail-closed `GenericTemplate` (subject-unit generic `data<...>`, non-template instantiations, `machine<...>`, and by-value operations on `Scoped`/`GenericTemplate` data yield `Incomplete`). |
+| Generic `data<...>` / `machine<...>` & explicit lifetime binders `<'a>` | [generics.md](../../wiki/spec/language/generics.md), [lifetimes.md](../../wiki/spec/language/lifetimes.md) | **Bounded Yes** (owner-approved concrete type-parameterized `data<T, ...>` and `machine<T, ...>` with optional `[copy]`/`[affine]`/`[linear]` and leading `'view` lifetimes on `machine<'view, T>`, plus lifetime-only `Scoped` `data<'a>`/`machine<'a>`; `const` generics, trait-bounded type parameters, and mixed lifetime+type `data<'a, T>` remain **No**, enforced by `xtask check-rules`) | **Check-light concrete monomorphization in Omega-in-Epsilon:** lowers concrete instantiations of `data<T, ...>` (records and sums) and `machine<T, ...>` (including `DynamicBuffer<T>`, `PageBuffer<T>`, `CreateOutcome<T>`, `size_of::<T>()`, `align_of::<T>()`, `zero_value::<T>()`) with exact layout/stride substitution and zero static proof/borrow/lifetime/trait-bound checking. Lifetime-only non-linear `data<'a, ...>` retains `Scoped` layout/stride support. Unsupported generic forms (`const` generics outside legacy array templates, trait-bounded type parameters, wrong arity, non-copy arguments for `[copy]` parameters, cyclic instantiations, or uninstantiated uses) fail closed (`Incomplete`). |
 | Type `alias` & structural callable aliases (`data Handler = machine(...)`) | [machine_values.md](../../wiki/spec/language/machine_values.md) | **No** (enforced by `xtask check-rules`) | Out -> `Incomplete` |
 | Mathematical `proof` / `lemma` / `axiom` / `theorem` declarations | [foundation.md](../../wiki/spec/proofs/foundation.md), [mathematical_bindings.md](../../wiki/spec/proofs/mathematical_bindings.md) | **No** (enforced by `xtask check-rules`) | Out -> `Incomplete` |
 | `asm machine` | [assembly.md](../../wiki/spec/language/assembly.md) | **No** (enforced by `xtask check-rules`; native SIMD providers stay isolated outside the Alpha bootstrap closure) | Out -> `Incomplete` |

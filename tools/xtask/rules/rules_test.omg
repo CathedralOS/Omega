@@ -390,12 +390,12 @@ public machine test_bootstrap_subset_source_checks()
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    let clean_source: @[u8] = "\n// public trait Foo {} domain u16::Small; machine id<'a>() {}\n/* nested /* boundary data Secret; */ conformance X */\npublic data Pair [copy] { a: u64; b: u64; }\npublic machine demo(x: @[u8]) -> u64 requires x.length > 0 terminates? {\n    let s: [u8; 40] = \"trait Foo {} machine id<'a>() {} Unsafe\";\n    let r: [u8; 30] = r#\"domain Bar::Baz; assembly {}\"#;\n    x.length\n}\n";
+    let clean_source: @[u8] = "\n// public trait Foo {} domain u16::Small; machine id<'a>() {}\n/* nested /* boundary data Secret; */ conformance X */\npublic data Pair [copy] { a: u64; b: u64; }\npublic data Box<T [copy]> [copy] { value: T; }\npublic machine id<T [copy]>(value: T) -> T { value }\npublic machine view<'a, T [copy]>(items: @'a [T]) -> @'a [T] { items }\npublic machine demo(x: @[u8]) -> u64 requires x.length > 0 terminates? {\n    let s: [u8; 40] = \"trait Foo {} machine id<'a>() {} Unsafe\";\n    let r: [u8; 30] = r#\"domain Bar::Baz; assembly {}\"#;\n    x.length\n}\n";
     let clean_v: |dyn|::StringList = |subset|::check_source_text("demo.omg", clean_source, new_list());
     require_eq_u64(clean_v.count, 0);
     |dyn|::string_list_release(move clean_v);
 
-    let bad_sources: [@[u8]; 15] = [
+    let bad_sources: [@[u8]; 16] = [
         "public trait Reader { machine read() -> u8; }",
         "public boundary trait HostIo {}",
         "public boundary data Handle;",
@@ -403,8 +403,9 @@ public machine test_bootstrap_subset_source_checks()
         "conformance Foo for Bar {}",
         "Seven satisfies Reading {}",
         "public alias Word = u64;",
-        "public data Box<T> { value: T; }",
-        "public machine id<'a>(x: @'a u64) -> @'a u64 { x }",
+        "public data Fixed<const N: u64> { data: [u8; N]; }",
+        "public machine sized<const N: u64>() -> u64 { N }",
+        "public data Bounded<T: Reader> { value: T; }",
         "public data Cb = machine(x: u8) -> u8;",
         "public lemma triv() {}",
         "public asm machine lane_eq() { ret; }",
@@ -412,7 +413,7 @@ public machine test_bootstrap_subset_source_checks()
         "machine b() { Build::enable_unsafe::<Unsafe>(builder); }",
         "machine u() reaches Unsafe {}"
     ];
-    let bad_needles: [@[u8]; 15] = [
+    let bad_needles: [@[u8]; 16] = [
         "trait",
         "boundary trait",
         "boundary data",
@@ -420,8 +421,9 @@ public machine test_bootstrap_subset_source_checks()
         "conformance",
         "satisfies",
         "alias",
-        "data Box<...>",
-        "machine id<...>",
+        "const generic `Fixed<...>`",
+        "const generic `sized<...>`",
+        "bounded generic `Bounded<...>`",
         "callable alias",
         "lemma",
         "asm machine",
@@ -1614,18 +1616,24 @@ public machine test_alpha_application_imports()
     |dyn|::string_map_release(move closure);
     |dyn|::string_map_release(move packages);
     |dyn|::string_list_release(move files);
-    // Every reached application file must pass, including the first occurrence.
-    let accepted: |dyn|::StringList = |subset|::check_source_text("source/application/entry.omg", "machine run(bytes: @[u8]) {}", new_list());
-    require_eq_u64(accepted.count, 0);
-    let generic: |dyn|::StringList = |subset|::check_source_text("source/application/entry.omg", "data Item<T> { field: T; }", move accepted);
-    require_eq_u64(generic.count, 1);
-    let lifetime: |dyn|::StringList = |subset|::check_source_text("source/application/other.omg", "machine run<'a>() {}", move generic);
-    require_eq_u64(lifetime.count, 2);
-    let uses: |dyn|::StringList = |subset|::check_source_text(
-        "source/application/new.omg",
-        "machine f() { let store: |pages|::PageBuffer<u8> = make::<u8>(); }",
-        move lifetime
+    // Concrete type-parameterized generics and PageBuffer/DynamicBuffer uses are
+    // admitted under the explicit owner ruling; const generics, trait bounds,
+    // and unapproved constructs remain rejected everywhere in the closure.
+    let accepted: |dyn|::StringList = |subset|::check_source_text(
+        "source/application/entry.omg",
+        "data Item<T [copy]> { field: T; } machine run<'view, T [copy]>(store: @'view |pages|::PageBuffer<T>) -> @'view [T] { |pages|::as_slice::<T>(store) }",
+        new_list()
     );
-    require_eq_u64(uses.count, 4);
-    |dyn|::string_list_release(move uses);
+    require_eq_u64(accepted.count, 0);
+    let const_generic: |dyn|::StringList = |subset|::check_source_text(
+        "source/application/entry.omg",
+        "data Fixed<const N: u64> { field: [u8; N]; }",
+        move accepted
+    );
+    require_eq_u64(const_generic.count, 1);
+    let bounded: |dyn|::StringList = |subset|::check_source_text("source/application/other.omg", "machine run<T: Reader>() {}", move const_generic);
+    require_eq_u64(bounded.count, 2);
+    let mixed_data: |dyn|::StringList = |subset|::check_source_text("source/application/mixed.omg", "data Mixed<'a, T> { value: T; }", move bounded);
+    require_eq_u64(mixed_data.count, 3);
+    |dyn|::string_list_release(move mixed_data);
 }

@@ -1,0 +1,19 @@
+data Pair<A [copy], B [copy]> [copy] {
+    first: A;
+    second: B;
+}
+
+machine main() -> u8 {
+    let s8: u64 = size_of::<u8>();
+    let s32: u64 = size_of::<u32>();
+    let sp: u64 = size_of::<Pair<u32, u64>>();
+    let a8: u64 = align_of::<u8>();
+    let a32: u64 = align_of::<u32>();
+    let z: Pair<u32, u64> = zero_value::<Pair<u32, u64>>();
+    // 1 + 8 + 16 + 1 + 8 + 8 = 42
+    let extra: u64 = match z.first == 0u32 && z.second == 0u64 {
+        true -> 8u64,
+        false -> 0u64
+    };
+    (s8 + s32 + sp + a8 + a32 + extra) as u8
+}

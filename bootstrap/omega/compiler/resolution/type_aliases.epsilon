@@ -658,6 +658,7 @@ machine OmegaScalarCompiler::record_application(
     machine independent(first: i32, second: i32, owner: i32) {
         transition self.record_templates[owner] {
             OmegaRecordTemplate::Independent -> visible_owner(first, second, owner)
+            OmegaRecordTemplate::GenericData -> self.resolve_generic_data_application(source, ref, expose)
             _ -> 0
         }
     }
@@ -723,8 +724,15 @@ machine OmegaScalarCompiler::storage_field_copy(@mutable self, source: @[u8], ki
 // layouts are already checked then. Array applications check their own field.
 machine OmegaScalarCompiler::direct_record(@mutable self, source: @[u8], ref: OmegaTypeReferenceSyntax) -> i32 {
     transition self.aliases_ready {
-        1 -> self.record_application(source, ref, 0)
+        1 -> resolve()
         _ -> 0
+    }
+    machine resolve() {
+        let existing: i32 = self.record_application(source, ref, 0);
+        transition existing > 0 {
+            true -> existing
+            _ -> self.resolve_generic_data_application(source, ref, 0)
+        }
     }
 }
 

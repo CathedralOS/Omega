@@ -1,0 +1,28 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dynamic_buffer;
+use {system}/virtual_memory/virtual_memory.omg as virtual_memory;
+
+machine main() -> u8
+    reaches |virtual_memory|::OsPageMemory {
+    transition |dynamic_buffer|::allocate::<u32>(4u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> 1u8,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable working: |dynamic_buffer|::DynamicBuffer<u32> = move buffer;
+            let init_ok: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable working, 3u64);
+            let initial_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable working);
+            initial_slice[0u64] = 11u32;
+            initial_slice[1u64] = 14u32;
+            initial_slice[2u64] = 17u32;
+            // Exceed one 4 KiB page (512 elements at 8-byte Alpha stride) to force
+            // reallocation, element migration, and fresh zeroed tail pages.
+            let grown_ok: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<u32>(@mutable working, 700u64);
+            let grown_view: @[u32] = |dynamic_buffer|::as_slice::<u32>(@working);
+            let migrated_sum: u32 = grown_view[0u64] + grown_view[1u64] + grown_view[2u64];
+            let tail_zero: bool8 = grown_view[512u64] == 0u32 && grown_view[699u64] == 0u32;
+            |dynamic_buffer|::release::<u32>(move working);
+            match init_ok && grown_ok && tail_zero {
+                true -> migrated_sum as u8,
+                false -> 2u8
+            }
+        }
+    }
+}

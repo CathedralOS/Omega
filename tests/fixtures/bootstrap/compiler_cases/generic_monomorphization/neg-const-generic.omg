@@ -1,0 +1,7 @@
+data Fixed<const N: u64> [copy] {
+    tag: u8;
+}
+
+machine main() -> u8 {
+    42u8
+}

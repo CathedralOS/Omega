@@ -1,0 +1,7 @@
+machine identity<T [copy]>(item: T) -> T {
+    item
+}
+
+machine main() -> u8 {
+    identity::<u8, u32>(42u8)
+}

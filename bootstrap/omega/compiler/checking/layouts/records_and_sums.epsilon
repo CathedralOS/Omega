@@ -188,7 +188,29 @@ machine OmegaScalarCompiler::check_case_value(@mutable self, source: @[u8], expr
     let kind: i32 = self.case_value_type(source, row);
     transition kind > 0 {
         true -> identity(row, kind)
-        _ -> unsupported()
+        _ -> inferred_mono(row)
+    }
+    machine inferred_mono(row: OmegaExpressionSyntax) {
+        transition (expected >= 1000000) && (expected < 1016384) &&
+            (row.payload1 >= 2) && (row.payload2 == 0) && (row.payload3 == row.payload1) {
+            true -> inferred_owner(row, expected - 1000000, self.mono_data_template_of(expected - 1000000))
+            _ -> unsupported()
+        }
+    }
+    machine inferred_owner(row: OmegaExpressionSyntax, declaration: i32, tmpl: i32) {
+        let start: i32 = self.parser.members[row.payload0].start;
+        let end: i32 = self.parser.members[row.payload0 + row.payload1 - 2].end;
+        transition (tmpl >= 0) && (self.resolve_declaration(source, start, end, OmegaDeclarationKind::Data) == tmpl) {
+            true -> member_checked(declaration, self.parser.members[row.payload0 + row.payload1 - 1])
+            _ -> unsupported()
+        }
+    }
+    machine member_checked(declaration: i32, name: OmegaRelativeSpan) {
+        let slot: i32 = self.resolve_case(source, declaration, name.start, name.end);
+        transition slot >= 0 {
+            true -> arity(declaration, slot)
+            _ -> rejected()
+        }
     }
     machine identity(row: OmegaExpressionSyntax, kind: i32) {
         transition kind == expected {
@@ -198,6 +220,9 @@ machine OmegaScalarCompiler::check_case_value(@mutable self, source: @[u8], expr
     }
     machine member(declaration: i32, name: OmegaRelativeSpan) {
         let slot: i32 = self.resolve_case(source, declaration, name.start, name.end);
+        transition true { true -> arity(declaration, slot) }
+    }
+    machine arity(declaration: i32, slot: i32) {
         transition self.parser.data_cases[slot].payload_field_count == 0 {
             true -> retain(declaration, slot)
             _ -> rejected()
@@ -396,8 +421,8 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
         }
     }
     machine payload_type(slot: i32, limit: i32, size: i32, type_index: i32) {
-        transition self.construction.active {
-            1 -> kind(slot, limit, size, self.field_types[65536 + slot])
+        transition (self.construction.active == 1) || (owner >= self.parser.data_count) {
+            true -> kind(slot, limit, size, self.field_types[65536 + slot])
             _ -> kind(slot, limit, size, self.stored_field_type(source, type_index))
         }
     }
@@ -552,6 +577,12 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         _ -> application(self.record_applications[index].declaration)
     }
     machine application(owner: i32) {
+        transition self.mono_data_of_slot[index] > 0 {
+            true -> declaration()
+            _ -> legacy_application(owner)
+        }
+    }
+    machine legacy_application(owner: i32) {
         transition self.record_templates[owner] {
             OmegaRecordTemplate::ScalarArray -> declaration()
             _ -> shared(owner)
@@ -765,9 +796,15 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine field_type(offset: i32, size: i32, slot: i32) {
-        transition (index < self.parser.data_count) && (self.parser.data_fields[slot].is_erased == 1) {
-            true -> witness(offset, size, slot)
+        transition self.parser.data_fields[slot].is_erased {
+            1 -> erased_field(offset, size, slot)
             _ -> stored(offset, size, slot)
+        }
+    }
+    machine erased_field(offset: i32, size: i32, slot: i32) {
+        transition index < self.parser.data_count {
+            true -> witness(offset, size, slot)
+            _ -> no_storage(offset, size, slot)
         }
     }
     // An erased field participates in name and type checking but has no
@@ -978,6 +1015,14 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine linear_witness_ticket() {
+        transition (index < self.parser.data_count) &&
+            (self.unit_path_ends_with(source, self.declaration_unit(OmegaDeclarationKind::Data, index),
+                "virtual_memory/virtual_memory.omg") == 1) {
+            true -> sized(8)
+            _ -> borrow_only_witness()
+        }
+    }
+    machine borrow_only_witness() {
         self.data_layouts[index] = OmegaDataLayoutStatus::VisitingBorrowOnly;
         transition true { true -> sized(0) }
     }

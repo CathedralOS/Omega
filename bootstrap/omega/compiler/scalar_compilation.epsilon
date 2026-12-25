@@ -57,6 +57,7 @@ data OmegaCheckedValueKind {
     case IoIntrinsic;
     case WordOperation;
     case ZeroValue;
+    case VmIntrinsic;
 }
 
 // Each call or terminal transfer has one resolved target. Its incoming list
@@ -177,6 +178,113 @@ data OmegaRecordTemplate {
     case Independent;
     case ScalarArray;
     case LayoutStorage;
+    case GenericData;
+}
+
+// Retained unit-independent type expression for generic data<T, ...> and
+// machine<T, ...> templates so concrete instantiation works across units
+// without reloading syntax pages mid-check.
+data OmegaMonoTypeNodeKind {
+    case Unsupported;
+    case Erased;
+    case Concrete;
+    case TypeParam;
+    case Reference;
+    case Slice;
+    case FixedArray;
+    case AppliedData;
+}
+
+data OmegaMonoTypeNode {
+    kind: OmegaMonoTypeNodeKind;
+    payload0: i32;
+    payload1: i32;
+    payload2: i32;
+}
+
+data OmegaMonoDataFieldTemplate {
+    name: OmegaRelativeSpan;
+    is_erased: i32;
+    type_node: i32;
+}
+
+data OmegaMonoDataCaseTemplate {
+    name: OmegaRelativeSpan;
+    first_payload: i32;
+    payload_count: i32;
+}
+
+data OmegaMonoDataTemplate {
+    owner: i32;
+    param_count: i32;
+    param_copy0: i32;
+    param_copy1: i32;
+    param_copy2: i32;
+    param_copy3: i32;
+    first_field: i32;
+    field_count: i32;
+    first_case: i32;
+    case_count: i32;
+}
+
+data OmegaMonoDataInstance {
+    owner: i32;
+    slot: i32;
+    arity: i32;
+    arg0: i32;
+    arg1: i32;
+    arg2: i32;
+    arg3: i32;
+}
+
+data OmegaMonoMachineTemplate {
+    owner: i32;
+    unit: i32;
+    type_param_count: i32;
+    param_copy0: i32;
+    param_copy1: i32;
+    param_copy2: i32;
+    param_copy3: i32;
+    first_param_node: i32;
+    param_count: i32;
+    return_node: i32;
+    return_view_input: i32;
+    first_state: i32;
+    state_count: i32;
+}
+
+data OmegaMonoMachine {
+    owner: i32;
+    unit: i32;
+    arity: i32;
+    arg0: i32;
+    arg1: i32;
+    arg2: i32;
+    arg3: i32;
+    entry_state: i32;
+    state_count: i32;
+    checked: i32;
+}
+
+// Sealed Alpha linear-memory virtual-memory operations (`|vm|::OsPageMemory`
+// and `|pages|` / `|db|::zero_subrange` boundary lowering).
+data OmegaVmCallKind {
+    case None;
+    case PagesAllocateZeroed;
+    case PagesAllocateBytes;
+    case PagesAsSlice;
+    case PagesAsMutSlice;
+    case PagesReleasePlain;
+    case DynamicBufferZeroSubrange;
+    case VmTryAllocate;
+    case VmDeallocate;
+}
+
+data OmegaVmCallPlan {
+    kind: OmegaVmCallKind;
+    element_type: i32;
+    element_stride: i32;
+    result_type: i32;
 }
 
 // One identity per distinct closed selection. Zero in the first word
@@ -429,6 +537,51 @@ data OmegaScalarCompiler {
     value_transition_done: i32;
     // Per-match move rewind marks for top-level MatchTest/MatchOtherwise/MatchEnd.
     // Match move-tracking stacks are omitted in Omega-in-Epsilon.
+    // Check-light concrete monomorphization tables for data<T, ...> and machine<T, ...>.
+    mono_type_nodes: [OmegaMonoTypeNode; 65536];
+    mono_type_node_count: i32;
+    mono_type_args: [i32; 65536];
+    mono_type_arg_count: i32;
+    mono_data_fields: [OmegaMonoDataFieldTemplate; 16384];
+    mono_data_field_count: i32;
+    mono_data_cases: [OmegaMonoDataCaseTemplate; 4096];
+    mono_data_case_count: i32;
+    mono_data_payloads: [OmegaMonoDataFieldTemplate; 16384];
+    mono_data_payload_count: i32;
+    mono_data_templates: [OmegaMonoDataTemplate; 2048];
+    mono_data_template_count: i32;
+    mono_data_tmpl_of_decl: [i32; 16384];
+    mono_data_instances: [OmegaMonoDataInstance; 4096];
+    mono_data_instance_count: i32;
+    mono_data_of_slot: [i32; 16384];
+    mono_field_top: i32;
+    mono_case_top: i32;
+    mono_payload_top: i32;
+    mono_eval_depth: i32;
+    mono_machine_templates: [OmegaMonoMachineTemplate; 2048];
+    mono_machine_template_count: i32;
+    mono_tmpl_of_machine: [i32; 65536];
+    mono_machine_param_nodes: [i32; 16384];
+    mono_machine_param_node_count: i32;
+    mono_machines: [OmegaMonoMachine; 2048];
+    mono_machine_count: i32;
+    mono_state_next: i32;
+    mono_param_next: i32;
+    mono_state_local_row: [i32; 8192];
+    mono_state_first_param: [i32; 8192];
+    mono_state_param_count: [i32; 8192];
+    mono_state_name_start: [i32; 8192];
+    mono_state_machine_id: [i32; 8192];
+    mono_param_syntax_row: [i32; 32768];
+    active_mono_count: i32;
+    active_mono_id: i32;
+    active_mono_names: [OmegaRelativeSpan; 8];
+    active_mono_types: [i32; 8];
+    // Sealed Alpha linear-memory virtual-memory provider state.
+    vm_alloc_label: i32;
+    vm_zero_label: i32;
+    vm_expr_plans: [OmegaVmCallPlan; 65536];
+    vm_stmt_plans: [OmegaVmCallPlan; 16384];
 }
 
 machine OmegaScalarCompiler::span_equals(
@@ -561,27 +714,47 @@ machine OmegaScalarCompiler::resolve_machine(
 machine OmegaScalarCompiler::resolve_state(
     @mutable self, source: @[u8], caller: i32, start: i32, end: i32
 ) -> i32 {
-    transition true { true -> scan(caller, caller + 1) }
+    transition caller >= 57344 {
+        true -> mono_start()
+        _ -> scan(caller, caller + 1, 0, 0)
+    }
 
-    machine scan(scope: i32, candidate: i32) {
-        transition candidate < self.parser.machine_states[self.local_state_row(scope)].subtree_end {
-            true -> compare(scope, candidate)
-            _ -> ascend(self.parser.machine_states[self.local_state_row(scope)].lexical_parent)
+    machine mono_start() {
+        let mono_id: i32 = self.mono_state_machine_id[caller - 57344];
+        let entry_mono: i32 = self.mono_machines[mono_id].entry_state;
+        let tmpl_entry: i32 = self.parser.machine_items[self.mono_machines[mono_id].owner].first_state;
+        let tmpl_caller: i32 = tmpl_entry + (caller - entry_mono);
+        transition true {
+            true -> scan(tmpl_caller, tmpl_caller + 1, 1, entry_mono - tmpl_entry)
         }
     }
 
-    machine compare(scope: i32, candidate: i32) {
+    machine scan(scope: i32, candidate: i32, is_mono: i32, delta: i32) {
+        transition candidate < self.parser.machine_states[self.local_state_row(scope)].subtree_end {
+            true -> compare(scope, candidate, is_mono, delta)
+            _ -> ascend(self.parser.machine_states[self.local_state_row(scope)].lexical_parent, is_mono, delta)
+        }
+    }
+
+    machine compare(scope: i32, candidate: i32, is_mono: i32, delta: i32) {
         let name: OmegaRelativeSpan = self.parser.machine_states[self.local_state_row(candidate)].name;
         transition self.span_equals(source, name.start, name.end, source[start..end]) {
-            1 -> candidate
-            _ -> scan(scope, self.parser.machine_states[self.local_state_row(candidate)].subtree_end)
+            1 -> found(candidate, is_mono, delta)
+            _ -> scan(scope, self.parser.machine_states[self.local_state_row(candidate)].subtree_end, is_mono, delta)
         }
     }
 
-    machine ascend(parent: i32) {
+    machine found(candidate: i32, is_mono: i32, delta: i32) {
+        transition is_mono {
+            1 -> candidate + delta
+            _ -> candidate
+        }
+    }
+
+    machine ascend(parent: i32, is_mono: i32, delta: i32) {
         transition parent < 0 {
             true -> -1
-            _ -> scan(parent, parent + 1)
+            _ -> scan(parent, parent + 1, is_mono, delta)
         }
     }
 }

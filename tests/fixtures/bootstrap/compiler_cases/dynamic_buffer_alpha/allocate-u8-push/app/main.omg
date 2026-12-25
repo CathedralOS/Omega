@@ -1,0 +1,27 @@
+use {system}/virtual_memory/dynamic_buffer.omg as dynamic_buffer;
+use {system}/virtual_memory/virtual_memory.omg as virtual_memory;
+
+machine main() -> u8
+    reaches |virtual_memory|::OsPageMemory {
+    transition |dynamic_buffer|::allocate::<u8>(16u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> 1u8,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable working: |dynamic_buffer|::DynamicBuffer<u8> = move buffer;
+            let pushed_first: bool8 = |dynamic_buffer|::push_in_place::<u8>(@mutable working, 10u8);
+            let pushed_second: bool8 = |dynamic_buffer|::push_in_place::<u8>(@mutable working, 32u8);
+            let current_len: u64 = |dynamic_buffer|::len::<u8>(@working);
+            let slice_view: @[u8] = |dynamic_buffer|::as_slice::<u8>(@working);
+            let total: u8 = match pushed_first && pushed_second && current_len == 2u64 && slice_view.length == 2u64 {
+                true -> slice_view[0u64] + slice_view[1u64],
+                false -> 2u8
+            };
+            |dynamic_buffer|::clear::<u8>(@mutable working);
+            let after_clear: u64 = |dynamic_buffer|::len::<u8>(@working);
+            |dynamic_buffer|::release::<u8>(move working);
+            match after_clear == 0u64 {
+                true -> total,
+                false -> 3u8
+            }
+        }
+    }
+}

@@ -10,6 +10,7 @@ machine OmegaScalarCompiler::check_statement_call(@mutable self, source: @[u8],
     let call: OmegaCallStatementSyntax = self.parser.call_statements[self.parser.statements[statement].item_index];
     transition self.static_bodies[owner] {
         OmegaStaticBody::Concrete -> written(call, before)
+        OmegaStaticBody::GenericTemplate -> written(call, before)
         OmegaStaticBody::Implementation{index} -> written(call, before)
         _ -> callback(call, before)
     }
@@ -59,10 +60,67 @@ machine OmegaScalarCompiler::check_statement_destination(@mutable self, source: 
         _ -> written()
     }
     machine written() {
-        transition (call.receiver_member_count == 0) && (call.name_member_count == 1) &&
-            (call.machine_argument_count == 1) && (call.owner_type < 0) && (call.receiver_starts_at_self == 0) {
-            true -> explicit(self.parser.members[call.target_member], self.parser.static_machine_arguments[call.first_machine_argument])
+        transition (call.owner_type < 0) && (call.receiver_starts_at_self == 0) &&
+            (call.receiver_member_count + 1 == call.name_member_count) &&
+            (call.machine_argument_count >= 1) {
+            true -> generic_or_explicit(self.parser.members[call.target_member])
             _ -> plain()
+        }
+    }
+    machine generic_or_explicit(member: OmegaRelativeSpan) {
+        transition call.receiver_member_count == 0 {
+            true -> generic_lexical(member, self.resolve_state(source, state, member.start, member.end))
+            _ -> generic_global(member)
+        }
+    }
+    machine generic_lexical(member: OmegaRelativeSpan, target: i32) {
+        transition target >= 57344 {
+            true -> visible(member, target)
+            _ -> generic_global(member)
+        }
+    }
+    machine generic_global(member: OmegaRelativeSpan) {
+        let callee: i32 = self.resolve_named_call(source, owner, call.first_receiver_member, call.receiver_member_count, member);
+        transition (callee >= 0) && (self.demand.machines[callee] == 1) {
+            true -> generic_vm_or_mono(member, callee)
+            _ -> legacy_explicit(member)
+        }
+    }
+    machine generic_vm_or_mono(member: OmegaRelativeSpan, callee: i32) {
+        let vm_res: i32 = self.check_vm_stmt_call(source, owner, state, before, statement, callee, call);
+        transition vm_res >= 0 {
+            true -> vm_flow(vm_res)
+            _ -> generic_mono_check(member, callee)
+        }
+    }
+    machine vm_flow(vm_res: i32) {
+        transition vm_res {
+            1 -> OmegaStatementCallFlow::Returns
+            _ -> OmegaStatementCallFlow::Refused
+        }
+    }
+    machine generic_mono_check(member: OmegaRelativeSpan, callee: i32) {
+        transition self.mono_tmpl_of_machine[callee] > 0 {
+            true -> generic_mono_shadow(member, callee)
+            _ -> legacy_explicit(member)
+        }
+    }
+    machine generic_mono_shadow(member: OmegaRelativeSpan, callee: i32) {
+        transition self.visible_call_name(source, state, before, member, call.first_receiver_member, call.receiver_member_count) {
+            1 -> generic_mono_target(self.instantiate_generic_machine_call(source, callee, call.first_machine_argument, call.machine_argument_count))
+            _ -> OmegaStatementCallFlow::Refused
+        }
+    }
+    machine generic_mono_target(target: i32) {
+        transition target >= 0 {
+            true -> ordinary(target, -1)
+            _ -> unsupported(call.start)
+        }
+    }
+    machine legacy_explicit(member: OmegaRelativeSpan) {
+        transition (call.receiver_member_count == 0) && (call.name_member_count == 1) && (call.machine_argument_count == 1) {
+            true -> explicit(member, self.parser.static_machine_arguments[call.first_machine_argument])
+            _ -> unsupported(call.start)
         }
     }
     machine explicit(member: OmegaRelativeSpan, argument: OmegaStaticMachineArgumentSyntax) {

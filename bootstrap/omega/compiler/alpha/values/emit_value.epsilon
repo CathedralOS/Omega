@@ -111,6 +111,7 @@ machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
         OmegaCheckedValueKind::IoIntrinsic -> self.emit_io_intrinsic(expression, self.value_payloads[expression])
         OmegaCheckedValueKind::WordOperation -> self.emit_word_operation(expression)
         OmegaCheckedValueKind::ZeroValue -> self.emit_zero_value(expression)
+        OmegaCheckedValueKind::VmIntrinsic -> self.emit_vm_intrinsic(expression)
         _ -> self.tape.fail_internal(expression)
     }
     machine member(field: i32) {

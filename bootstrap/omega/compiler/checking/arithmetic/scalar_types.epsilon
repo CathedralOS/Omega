@@ -1037,8 +1037,11 @@ machine OmegaScalarCompiler::check_invocation_target(
 ) -> i32 {
     // A copy body keeps its element stride across self transfers. Refuse
     // any other call until a nested invocation can preserve the stride.
+    // Monomorphized instances (target >= 57344) are already concrete.
     transition ((self.copy_binders[caller].end > 0) && (caller != target)) ||
-        (self.state_owners[target] < 0) || (self.matches_selection(self.state_owners[target], selected) == 0) {
+        (self.state_owners[target] < 0) ||
+        ((target < 57344) && (self.matches_selection(self.state_owners[target], selected) == 0)) ||
+        ((target >= 57344) && (selected >= 0)) {
         true -> abstract_target()
         _ -> 1
     }

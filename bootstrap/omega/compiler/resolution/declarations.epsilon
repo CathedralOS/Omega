@@ -908,6 +908,12 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
     machine loaded_record(index: i32) {
         transition self.data_layouts[index] {
             OmegaDataLayoutStatus::GenericTemplate -> record(index + 1)
+            _ -> generic_or_concrete_record(index)
+        }
+    }
+    machine generic_or_concrete_record(index: i32) {
+        transition self.record_templates[index] {
+            OmegaRecordTemplate::GenericData -> record(index + 1)
             _ -> public_or_private(index)
         }
     }
@@ -1039,8 +1045,9 @@ machine OmegaScalarCompiler::check_public_interfaces(@mutable self, source: @[u8
         }
     }
     machine loaded_machine(index: i32) {
-        transition self.parser.machine_items[index].is_public {
-            1 -> signature(index, self.parser.machine_items[index].first_state)
+        transition (self.parser.machine_items[index].is_public == 1) &&
+            (self.mono_tmpl_of_machine[index] == 0) {
+            true -> signature(index, self.parser.machine_items[index].first_state)
             _ -> machine_item(index + 1)
         }
     }

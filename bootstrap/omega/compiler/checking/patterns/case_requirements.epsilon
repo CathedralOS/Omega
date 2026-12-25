@@ -1,5 +1,5 @@
 machine OmegaScalarCompiler::inhabited_sum(@mutable self, kind: i32) -> i32 {
-    transition (kind >= 1000000) && (kind - 1000000 < self.parser.data_count) {
+    transition (kind >= 1000000) && (kind - 1000000 < self.parser.data_count + self.application_count) {
         true -> sum(kind - 1000000)
         _ -> 0
     }

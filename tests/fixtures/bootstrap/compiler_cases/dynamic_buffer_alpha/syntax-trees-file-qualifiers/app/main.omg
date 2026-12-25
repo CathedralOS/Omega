@@ -1,0 +1,41 @@
+use {syntax_trees}/names/import_qualifiers.omg as qualifiers;
+use {syntax_trees}/storage/relocation.omg as relocation;
+use {system}/virtual_memory/dynamic_buffer.omg as dynamic_buffer;
+use {system}/virtual_memory/virtual_memory.omg as virtual_memory;
+
+machine main() -> u8
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap {
+    transition |dynamic_buffer|::allocate::<|qualifiers|::FileQualifier>(8u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> 1u8,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable page_buf: |dynamic_buffer|::DynamicBuffer<|qualifiers|::FileQualifier> = move buffer;
+            let resized: bool8 = |dynamic_buffer|::ensure_len_zeroed_in_place::<|qualifiers|::FileQualifier>(@mutable page_buf, 4u64);
+            let page_mut: @mutable [|qualifiers|::FileQualifier] = |dynamic_buffer|::as_mut_slice::<|qualifiers|::FileQualifier>(@mutable page_buf);
+            let sample: [|qualifiers|::FileQualifier; 2] = [
+                |qualifiers|::FileQualifier {
+                    declaration: |relocation|::SyntaxSpan { start: 10u32, end: 20u32 },
+                    in_machine_body: false,
+                    offset: 12u64,
+                    role: |qualifiers|::FileQualifierRole::Product
+                },
+                |qualifiers|::FileQualifier {
+                    declaration: |relocation|::SyntaxSpan { start: 30u32, end: 40u32 },
+                    in_machine_body: true,
+                    offset: 30u64,
+                    role: |qualifiers|::FileQualifierRole::Code
+                }
+            ];
+            let span: |relocation|::PageHandleSpan = |qualifiers|::insert_file_qualifiers(page_mut, 0u32, 7u32, @sample[..]);
+            let page_view: @[|qualifiers|::FileQualifier] = |dynamic_buffer|::as_slice::<|qualifiers|::FileQualifier>(@page_buf);
+            let stored: @[|qualifiers|::FileQualifier] = |qualifiers|::file_qualifiers(page_view, 7u32, span);
+            let in_build: bool8 = |qualifiers|::used_in_build(false, stored);
+            let total_offset: u64 = stored[0u64].offset + stored[1u64].offset;
+            |dynamic_buffer|::release::<|qualifiers|::FileQualifier>(move page_buf);
+            match resized && in_build && stored.length == 2u64 {
+                true -> total_offset as u8,
+                false -> 2u8
+            }
+        }
+    }
+}

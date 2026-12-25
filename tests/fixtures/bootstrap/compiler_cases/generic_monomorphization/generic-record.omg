@@ -1,0 +1,10 @@
+data Box<T [copy]> [copy] {
+    value: T;
+}
+
+machine main() -> u8 {
+    let small: Box<u8> = Box::<u8> { value: 12u8 };
+    let wide: Box<u32> = Box { value: 30u32 };
+    let wide_byte: u8 = (wide.value as u8);
+    small.value + wide_byte
+}

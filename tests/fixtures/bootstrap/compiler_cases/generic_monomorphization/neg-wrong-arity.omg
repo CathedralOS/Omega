@@ -1,0 +1,8 @@
+data Box<T [copy]> [copy] {
+    value: T;
+}
+
+machine main() -> u8 {
+    let bad: Box<u8, u32> = Box { value: 1u8 };
+    bad.value
+}

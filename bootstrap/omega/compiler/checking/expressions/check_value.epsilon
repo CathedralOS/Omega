@@ -142,6 +142,15 @@ machine OmegaScalarCompiler::expression_type(
         }
     }
     machine literal(row: OmegaStructLiteralSyntax) {
+        transition row.owner_type >= 0 {
+            true -> literal_applied(self.scalar_type(source, row.owner_type))
+            _ -> literal_plain(row)
+        }
+    }
+    machine literal_applied(kind: i32) {
+        transition kind > 0 { true -> kind _ -> -1 }
+    }
+    machine literal_plain(row: OmegaStructLiteralSyntax) {
         transition row.type_member_count > 1 {
             true -> literal_case_or_data(row, self.qualified_case_type(source, row.first_type_member, row.type_member_count))
             _ -> literal_data(row)
@@ -174,6 +183,13 @@ machine OmegaScalarCompiler::expression_type(
         }
     }
     machine call(call: OmegaCallExpressionSyntax) {
+        let sa: i32 = self.eval_size_or_align_of(source, call);
+        transition sa >= 0 {
+            true -> 64
+            _ -> call_zero_value(call)
+        }
+    }
+    machine call_zero_value(call: OmegaCallExpressionSyntax) {
         let ztype: i32 = self.resolve_zero_value_type(source, call);
         transition ztype > 0 {
             true -> ztype
@@ -192,15 +208,31 @@ machine OmegaScalarCompiler::expression_type(
     machine global_call(call: OmegaCallExpressionSyntax) {
         let callee: i32 = self.resolve_call_machine(source, self.state_owners[state_index], call);
         transition callee >= 0 {
-            true -> demanded_global_call(callee)
+            true -> demanded_global_call(call, callee)
             _ -> io_call_type(call)
         }
     }
-    machine demanded_global_call(callee: i32) {
+    machine demanded_global_call(call: OmegaCallExpressionSyntax, callee: i32) {
         transition self.demand.machines[callee] {
-            1 -> self.state_types[self.parser.machine_items[callee].first_state]
+            1 -> vm_or_mono_call_type(call, callee)
             _ -> -1
         }
+    }
+    machine vm_or_mono_call_type(call: OmegaCallExpressionSyntax, callee: i32) {
+        let vm_ty: i32 = self.vm_expr_call_type(source, callee, call);
+        transition vm_ty > 0 {
+            true -> vm_ty
+            _ -> mono_or_concrete_call_type(call, callee)
+        }
+    }
+    machine mono_or_concrete_call_type(call: OmegaCallExpressionSyntax, callee: i32) {
+        transition self.mono_tmpl_of_machine[callee] > 0 {
+            true -> mono_call_type(self.instantiate_generic_machine_call(source, callee, call.first_machine_argument, call.machine_argument_count))
+            _ -> self.state_types[self.parser.machine_items[callee].first_state]
+        }
+    }
+    machine mono_call_type(target: i32) {
+        transition target >= 0 { true -> self.state_types[target] _ -> -1 }
     }
     machine io_call_type(call: OmegaCallExpressionSyntax) {
         transition call.has_receiver {
@@ -289,6 +321,7 @@ machine OmegaScalarCompiler::expression_type(
             OmegaUnaryOperatorKind::LogicalNot -> 1
             OmegaUnaryOperatorKind::BitwiseNot -> self.expression_type(source, owner, state_index, before, row.operand)
             OmegaUnaryOperatorKind::Dereference -> place()
+            OmegaUnaryOperatorKind::Move -> self.expression_type(source, owner, state_index, before, row.operand)
             OmegaUnaryOperatorKind::Negate -> negate_type(row, self.parser.expressions[row.operand])
             _ -> 0
         }
@@ -388,6 +421,12 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine value_storage(row: OmegaExpressionSyntax) {
+        transition expected == 2 {
+            true -> expression_kind(row)
+            _ -> value_storage_cell(row)
+        }
+    }
+    machine value_storage_cell(row: OmegaExpressionSyntax) {
         transition self.require_cell(source, state_index, 294912 + expression, expected) {
             1 -> expression_kind(row)
             _ -> 0
@@ -963,6 +1002,25 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine call(call: OmegaCallExpressionSyntax) {
+        let sa: i32 = self.eval_size_or_align_of(source, call);
+        transition sa != -1 {
+            true -> size_or_align_call(call, sa)
+            _ -> call_zero_or_ordinary(call)
+        }
+    }
+    machine size_or_align_call(call: OmegaCallExpressionSyntax, value: i32) {
+        transition (value >= 0) && (expected == 64) {
+            true -> retain(OmegaCheckedValueKind::Literal, value)
+            _ -> size_or_align_fail(call, value)
+        }
+    }
+    machine size_or_align_fail(call: OmegaCallExpressionSyntax, value: i32) {
+        transition value >= 0 {
+            true -> rejected(call.start)
+            _ -> unsupported(call.start)
+        }
+    }
+    machine call_zero_or_ordinary(call: OmegaCallExpressionSyntax) {
         transition (call.has_receiver == 0) && (call.argument_count == 0) &&
             (call.machine_argument_count == 1) &&
             (self.span_equals(source, call.target.start, call.target.end, "zero_value") == 1) {
@@ -1014,6 +1072,12 @@ machine OmegaScalarCompiler::check_value(
         }
     }
     machine checked_call(call: OmegaCallExpressionSyntax, target: i32) {
+        transition target >= 57344 {
+            true -> invoke(call, target, -1, 0)
+            _ -> checked_ordinary_call(call, target)
+        }
+    }
+    machine checked_ordinary_call(call: OmegaCallExpressionSyntax, target: i32) {
         transition (call.machine_argument_count == 1) && (self.copy_binders[target].end == 0) &&
             (self.state_owners[target] >= 0) {
             true -> static_call(call, target, self.state_owners[target])
@@ -1077,7 +1141,26 @@ machine OmegaScalarCompiler::check_value(
     }
     machine demanded_global_target(call: OmegaCallExpressionSyntax, callee: i32) {
         transition self.demand.machines[callee] {
-            1 -> declared_call(call, self.parser.machine_items[callee].first_state)
+            1 -> vm_or_mono_target(call, callee)
+            _ -> unsupported(call.start)
+        }
+    }
+    machine vm_or_mono_target(call: OmegaCallExpressionSyntax, callee: i32) {
+        let vm_res: i32 = self.check_vm_expr_call(source, owner, state_index, before, expression, callee, call, expected);
+        transition vm_res >= 0 {
+            true -> vm_res
+            _ -> mono_or_concrete_target(call, callee)
+        }
+    }
+    machine mono_or_concrete_target(call: OmegaCallExpressionSyntax, callee: i32) {
+        transition self.mono_tmpl_of_machine[callee] > 0 {
+            true -> mono_target(call, self.instantiate_generic_machine_call(source, callee, call.first_machine_argument, call.machine_argument_count))
+            _ -> declared_call(call, self.parser.machine_items[callee].first_state)
+        }
+    }
+    machine mono_target(call: OmegaCallExpressionSyntax, target: i32) {
+        transition target >= 0 {
+            true -> declared_call(call, target)
             _ -> unsupported(call.start)
         }
     }

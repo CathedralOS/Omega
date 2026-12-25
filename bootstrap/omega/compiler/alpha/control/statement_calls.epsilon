@@ -22,6 +22,12 @@ machine OmegaScalarCompiler::emit_checked_statement_call(@mutable self, statemen
     machine terminal(callee: i32, call: OmegaCallStatementSyntax) {
         transition callee == -102 {
             true -> self.emit_process_terminal(self.parser.call_arguments[call.first_argument])
+            _ -> vm_call(callee)
+        }
+    }
+    machine vm_call(callee: i32) {
+        transition callee <= -200 {
+            true -> self.emit_vm_statement_call(statement)
             _ -> 0
         }
     }

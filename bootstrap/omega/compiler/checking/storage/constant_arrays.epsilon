@@ -5,7 +5,7 @@ data OmegaConstantImage {
     address: i32;
     shape_count: i32;
     offsets: [i32; 49152];
-    bytes: [u8; 16777212];
+    bytes: [u8; 134217724];
 }
 
 // The caller reserves the scanner's decoded length before writing.
@@ -176,7 +176,7 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
         transition size > 0 { true -> quoted_fit(literal, size) _ -> unsupported() }
     }
     machine quoted_fit(literal: OmegaExpressionSyntax, size: i32) {
-        transition size <= 16777212 - self.constant_image.length {
+        transition size <= 134217724 - self.constant_image.length {
             true -> quoted_alloc(literal, size, self.constant_image.length)
             _ -> capacity(size)
         }
@@ -224,7 +224,7 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
         transition size > 0 { true -> fit(scalar, literal, size) _ -> unsupported() }
     }
     machine fit(scalar: i32, literal: OmegaExpressionSyntax, size: i32) {
-        transition size <= 16777212 - self.constant_image.length {
+        transition size <= 134217724 - self.constant_image.length {
             true -> allocate(scalar, literal, size, self.constant_image.length)
             _ -> capacity(size)
         }
@@ -271,7 +271,7 @@ machine OmegaScalarCompiler::evaluate_constant_array(@mutable self, source: @[u8
         self.outcome_space = 2;
         self.outcome_code = 12;
         self.outcome_coordinate = self.constant_image.length;
-        self.outcome_limit = 16777212;
+        self.outcome_limit = 134217724;
         self.outcome_requested = omega_saturating_i32_sum(self.constant_image.length, size);
         return 0;
     }
@@ -545,7 +545,7 @@ machine OmegaScalarCompiler::eval_record_const_definition(
         transition true { true -> finish(prev_unit) }
     }
     machine allocate(prev_unit: i32, row: OmegaConstSyntax, data_id: i32, size: i32) {
-        transition size <= 16777212 - self.constant_image.length {
+        transition size <= 134217724 - self.constant_image.length {
             true -> write_value(prev_unit, row, data_id, size, self.constant_image.length)
             _ -> capacity(size)
         }
@@ -574,7 +574,7 @@ machine OmegaScalarCompiler::eval_record_const_definition(
         self.outcome_space = 2;
         self.outcome_code = 12;
         self.outcome_coordinate = self.constant_image.length;
-        self.outcome_limit = 16777212;
+        self.outcome_limit = 134217724;
         self.outcome_requested = omega_saturating_i32_sum(self.constant_image.length, size);
         return 0;
     }

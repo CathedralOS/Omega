@@ -1,0 +1,18 @@
+data Outcome<T [copy]> [copy] {
+    case Ok(value: T);
+    case Empty;
+}
+
+machine unpack_or_default(item: Outcome<u32>, fallback: u32) -> u32 {
+    transition item {
+        Outcome::Ok { value } -> value,
+        Outcome::Empty -> fallback
+    }
+}
+
+machine main() -> u8 {
+    let ok_val: Outcome<u32> = Outcome::<u32>::Ok { value: 35u32 };
+    let empty_val: Outcome<u32> = Outcome::<u32>::Empty;
+    let total: u32 = unpack_or_default(ok_val, 0u32) + unpack_or_default(empty_val, 7u32);
+    total as u8
+}

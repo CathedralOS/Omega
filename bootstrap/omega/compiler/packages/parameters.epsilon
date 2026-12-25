@@ -18,9 +18,15 @@ machine OmegaScalarCompiler::parameter_row_base(@mutable self, previous: i32) ->
 }
 
 machine OmegaScalarCompiler::parameter_syntax_row(@mutable self, slot: i32) -> i32 {
-    transition self.construction.compact_parameters {
-        1 -> self.construction.parameter_rows[slot]
-        _ -> slot
+    transition slot >= 229376 {
+        true -> self.mono_param_syntax_row[slot - 229376]
+        _ -> ordinary()
+    }
+    machine ordinary() {
+        transition self.construction.compact_parameters {
+            1 -> self.construction.parameter_rows[slot]
+            _ -> slot
+        }
     }
 }
 
