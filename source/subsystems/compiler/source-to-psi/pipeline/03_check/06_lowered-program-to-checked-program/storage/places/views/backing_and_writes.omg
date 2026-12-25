@@ -1435,73 +1435,52 @@ public machine captured_region_contains(
     child_region: CapturedStorageRegion,
     comparison_mode: u64
 ) -> bool8 {
-    match comparison_mode == CAPTURE_COMPARE_INDEPENDENT || comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW {
-        false -> false,
-        true ->
-            match !parent_region.place_is_exact {
-                true ->
-                    comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW && !child_region.place_is_exact && child_region.native_storage == parent_region.native_storage
-                        && child_region.root_place == parent_region.root_place && segments_equal(
-                        segment_pool,
-                        parent_region.segment_offset,
-                        parent_region.segment_count,
-                        child_region.segment_offset,
-                        child_region.segment_count
-                    ) && parent_region.origin_kind != CALL_ORIGIN_NONE && parent_region.origin_kind == child_region.origin_kind && parent_region.origin_identity == child_region.origin_identity,
-                false -> {
-                    let prefix_ok: bool8 = !(comparison_mode == CAPTURE_COMPARE_INDEPENDENT && !child_region.place_is_exact) && child_region.native_storage == parent_region.native_storage
-                        && child_region.root_place == parent_region.root_place && segments_starts_with(
+    match {
+        comparison_mode != CAPTURE_COMPARE_INDEPENDENT && comparison_mode != CAPTURE_COMPARE_CHECKED_REBORROW -> false,
+        !parent_region.place_is_exact ->
+            comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW && !child_region.place_is_exact && child_region.native_storage == parent_region.native_storage
+                && child_region.root_place == parent_region.root_place && segments_equal(
+                segment_pool,
+                parent_region.segment_offset,
+                parent_region.segment_count,
+                child_region.segment_offset,
+                child_region.segment_count
+            ) && parent_region.origin_kind != CALL_ORIGIN_NONE && parent_region.origin_kind == child_region.origin_kind && parent_region.origin_identity == child_region.origin_identity,
+        _ -> {
+            let prefix_ok: bool8 = !(comparison_mode == CAPTURE_COMPARE_INDEPENDENT && !child_region.place_is_exact) && child_region.native_storage == parent_region.native_storage
+                && child_region.root_place == parent_region.root_place && segments_starts_with(
+                segment_pool,
+                child_region.segment_offset,
+                child_region.segment_count,
+                parent_region.segment_offset,
+                parent_region.segment_count
+            );
+            match {
+                !prefix_ok -> false,
+                !segments_contains_kind(segment_pool, parent_region.segment_offset, parent_region.segment_count, SEGMENT_RUNTIME_INDEX) -> true,
+                parent_region.index_can_change_on_reentry && comparison_mode == CAPTURE_COMPARE_INDEPENDENT -> false,
+                parent_region.origin_kind == CALL_ORIGIN_NONE && child_region.origin_kind == CALL_ORIGIN_NONE ->
+                    comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW,
+                parent_region.origin_kind == CALL_ORIGIN_NONE && child_region.origin_kind == CALL_ORIGIN_ARGUMENT ->
+                    comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW && child_region.place_is_exact && !child_region.native_storage && child_region.origin_source_place == parent_region.root_place
+                        && !child_region.index_can_change_on_reentry && !child_region.origin_indirect && !segments_contains_kind(
                         segment_pool,
                         child_region.segment_offset,
                         child_region.segment_count,
-                        parent_region.segment_offset,
-                        parent_region.segment_count
-                    );
-                    match prefix_ok {
-                        false -> false,
-                        true ->
-                            match !segments_contains_kind(segment_pool, parent_region.segment_offset, parent_region.segment_count, SEGMENT_RUNTIME_INDEX) {
-                                true -> true,
-                                false ->
-                                    match parent_region.index_can_change_on_reentry && comparison_mode == CAPTURE_COMPARE_INDEPENDENT {
-                                        true -> false,
-                                        false ->
-                                            match parent_region.origin_kind == CALL_ORIGIN_NONE && child_region.origin_kind == CALL_ORIGIN_NONE {
-                                                true -> comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW,
-                                                false ->
-                                                    match parent_region.origin_kind == CALL_ORIGIN_NONE && child_region.origin_kind == CALL_ORIGIN_ARGUMENT {
-                                                        true ->
-                                                            comparison_mode == CAPTURE_COMPARE_CHECKED_REBORROW && child_region.place_is_exact
-                                                                && !child_region.native_storage && child_region.origin_source_place == parent_region.root_place
-                                                                && !child_region.index_can_change_on_reentry && !child_region.origin_indirect
-                                                                && !segments_contains_kind(
-                                                                segment_pool,
-                                                                child_region.segment_offset,
-                                                                child_region.segment_count,
-                                                                SEGMENT_REFERENT
-                                                            ) && region_retains_runtime_indices(segment_pool, child_region),
-                                                        false ->
-                                                            match parent_region.origin_kind == CALL_ORIGIN_ARGUMENT && child_region.origin_kind == CALL_ORIGIN_ARGUMENT {
-                                                                true ->
-                                                                    parent_region.origin_source_place == child_region.origin_source_place && region_retains_runtime_indices(
-                                                                        segment_pool,
-                                                                        parent_region
-                                                                    ) && segments_starts_with(
-                                                                        segment_pool,
-                                                                        child_region.origin_address_segment_offset,
-                                                                        child_region.origin_address_segment_count,
-                                                                        parent_region.origin_address_segment_offset,
-                                                                        parent_region.origin_address_segment_count
-                                                                    ),
-                                                                false -> false
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-                }
+                        SEGMENT_REFERENT
+                    ) && region_retains_runtime_indices(segment_pool, child_region),
+                parent_region.origin_kind == CALL_ORIGIN_ARGUMENT && child_region.origin_kind == CALL_ORIGIN_ARGUMENT ->
+                    parent_region.origin_source_place == child_region.origin_source_place && region_retains_runtime_indices(segment_pool, parent_region)
+                        && segments_starts_with(
+                        segment_pool,
+                        child_region.origin_address_segment_offset,
+                        child_region.origin_address_segment_count,
+                        parent_region.origin_address_segment_offset,
+                        parent_region.origin_address_segment_count
+                    ),
+                _ -> false
             }
+        }
     }
 }
 
@@ -2497,100 +2476,78 @@ public machine resolve_optional_backing_route(
                 has_subject_owner: false,
                 subject_owner_block: no_owner
             },
-        false ->
-            match input.suffix_has_referent_segment {
-                true ->
-                    match input.selected_elements_expandable {
-                        true ->
-                            OptionalBackingRouteResult {
-                                route_kind: BACKING_ROUTE_EXPAND_SELECTED_ELEMENTS,
-                                has_subject_owner: false,
-                                subject_owner_block: no_owner
-                            },
-                        false ->
-                            OptionalBackingRouteResult {
-                                route_kind: BACKING_ROUTE_ERR_UNSUPPORTED,
-                                has_subject_owner: false,
-                                subject_owner_block: no_owner
-                            }
+        false -> {
+            let resolved_via_call_write_fallback: bool8 = input.observed_family_status == 2u64 && input.is_call_write && (input.has_local_call_write_origins
+                || input.has_provider_write_footprint);
+            let native_slice_fallback_ok: bool8 = (!input.has_referent_segment && input.has_local_native_slice) || input.has_native_referent_fallback;
+            match {
+                input.suffix_has_referent_segment && input.selected_elements_expandable ->
+                    OptionalBackingRouteResult {
+                        route_kind: BACKING_ROUTE_EXPAND_SELECTED_ELEMENTS,
+                        has_subject_owner: false,
+                        subject_owner_block: no_owner
                     },
-                false ->
-                    match input.observed_family_status > 2u64 {
-                        true -> OptionalBackingRouteResult {
-                                route_kind: BACKING_ROUTE_ERR_REFUSAL,
-                                has_subject_owner: false,
-                                subject_owner_block: no_owner
-                            },
-                        false ->
-                            match input.observed_family_status == 1u64 {
-                                true ->
-                                    OptionalBackingRouteResult {
-                                        route_kind: BACKING_ROUTE_INACTIVE_NONE,
-                                        has_subject_owner: false,
-                                        subject_owner_block: no_owner
-                                    },
-                                false ->
-                                    match input.observed_family_status == 0u64 && input.observed_has_native_or_access_origin {
-                                        true ->
-                                            match (!input.has_referent_segment && input.has_local_native_slice) || input.has_native_referent_fallback {
-                                                true ->
-                                                    OptionalBackingRouteResult {
-                                                        route_kind: BACKING_ROUTE_NATIVE_SLICE_OR_REFERENT,
-                                                        has_subject_owner: false,
-                                                        subject_owner_block: no_owner
-                                                    },
-                                                false ->
-                                                    OptionalBackingRouteResult {
-                                                        route_kind: BACKING_ROUTE_ERR_REFUSAL,
-                                                        has_subject_owner: false,
-                                                        subject_owner_block: no_owner
-                                                    }
-                                            },
-                                        false -> {
-                                            let resolved_via_call_write_fallback: bool8 = input.observed_family_status == 2u64 && input.is_call_write
-                                                && (input.has_local_call_write_origins || input.has_provider_write_footprint);
-                                            match input.observed_family_status == 2u64 && !resolved_via_call_write_fallback {
-                                                true ->
-                                                    match input.has_native_referent_fallback {
-                                                        true ->
-                                                            OptionalBackingRouteResult {
-                                                                route_kind: BACKING_ROUTE_NATIVE_SLICE_OR_REFERENT,
-                                                                has_subject_owner: false,
-                                                                subject_owner_block: no_owner
-                                                            },
-                                                        false ->
-                                                            OptionalBackingRouteResult {
-                                                                route_kind: BACKING_ROUTE_ERR_REFUSAL,
-                                                                has_subject_owner: false,
-                                                                subject_owner_block: no_owner
-                                                            }
-                                                    },
-                                                false -> {
-                                                    let borrowed_owner: bool8 = input.is_borrowed_arrival && !input.has_referent_segment && input.is_block_parameter_root;
-                                                    let leading_referent_owner: bool8 = !borrowed_owner && input.leading_referent_only && !input.has_later_non_vacated_root_write_in_block;
-                                                    let route_kind: u64 = match resolved_via_call_write_fallback {
-                                                        true -> BACKING_ROUTE_CALL_WRITE_FALLBACK,
-                                                        false -> BACKING_ROUTE_CAPTURED_FAMILY
-                                                    };
-                                                    OptionalBackingRouteResult {
-                                                        route_kind: route_kind,
-                                                        has_subject_owner: borrowed_owner || leading_referent_owner,
-                                                        subject_owner_block: match borrowed_owner {
-                                                            true -> input.block_parameter_owner,
-                                                            false ->
-                                                                match leading_referent_owner {
-                                                                    true -> input.query_block_id,
-                                                                    false -> no_owner
-                                                                }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
+                input.suffix_has_referent_segment ->
+                    OptionalBackingRouteResult {
+                        route_kind: BACKING_ROUTE_ERR_UNSUPPORTED,
+                        has_subject_owner: false,
+                        subject_owner_block: no_owner
+                    },
+                input.observed_family_status > 2u64 ->
+                    OptionalBackingRouteResult {
+                        route_kind: BACKING_ROUTE_ERR_REFUSAL,
+                        has_subject_owner: false,
+                        subject_owner_block: no_owner
+                    },
+                input.observed_family_status == 1u64 ->
+                    OptionalBackingRouteResult {
+                        route_kind: BACKING_ROUTE_INACTIVE_NONE,
+                        has_subject_owner: false,
+                        subject_owner_block: no_owner
+                    },
+                input.observed_family_status == 0u64 && input.observed_has_native_or_access_origin && native_slice_fallback_ok ->
+                    OptionalBackingRouteResult {
+                        route_kind: BACKING_ROUTE_NATIVE_SLICE_OR_REFERENT,
+                        has_subject_owner: false,
+                        subject_owner_block: no_owner
+                    },
+                input.observed_family_status == 0u64 && input.observed_has_native_or_access_origin ->
+                    OptionalBackingRouteResult {
+                        route_kind: BACKING_ROUTE_ERR_REFUSAL,
+                        has_subject_owner: false,
+                        subject_owner_block: no_owner
+                    },
+                input.observed_family_status == 2u64 && !resolved_via_call_write_fallback && input.has_native_referent_fallback ->
+                    OptionalBackingRouteResult {
+                        route_kind: BACKING_ROUTE_NATIVE_SLICE_OR_REFERENT,
+                        has_subject_owner: false,
+                        subject_owner_block: no_owner
+                    },
+                input.observed_family_status == 2u64 && !resolved_via_call_write_fallback ->
+                    OptionalBackingRouteResult {
+                        route_kind: BACKING_ROUTE_ERR_REFUSAL,
+                        has_subject_owner: false,
+                        subject_owner_block: no_owner
+                    },
+                _ -> {
+                    let borrowed_owner: bool8 = input.is_borrowed_arrival && !input.has_referent_segment && input.is_block_parameter_root;
+                    let leading_referent_owner: bool8 = !borrowed_owner && input.leading_referent_only && !input.has_later_non_vacated_root_write_in_block;
+                    let route_kind: u64 = match resolved_via_call_write_fallback {
+                        true -> BACKING_ROUTE_CALL_WRITE_FALLBACK,
+                        false -> BACKING_ROUTE_CAPTURED_FAMILY
+                    };
+                    OptionalBackingRouteResult {
+                        route_kind: route_kind,
+                        has_subject_owner: borrowed_owner || leading_referent_owner,
+                        subject_owner_block: match {
+                            borrowed_owner -> input.block_parameter_owner,
+                            leading_referent_owner -> input.query_block_id,
+                            _ -> no_owner
+                        }
                     }
+                }
             }
+        }
     }
 }
 
@@ -2958,6 +2915,160 @@ machine seed_initial_origins_step(
     }
 }
 
+data PayloadWorklistStep [copy] {
+    status: u64;
+    next_worklist_count: u64;
+    next_written_count: u64;
+}
+
+machine step_payload_origin_node(
+    descriptor_place_id: u64,
+    origin_node_count: u64,
+    origin_node: PayloadOriginNode,
+    from_access_view: bool8,
+    region_descriptors: @[PayloadRegionDescriptor],
+    debt_origin_indices: @[u64],
+    worklist: @mutable [PayloadWorkItem],
+    top_index: u64,
+    output_backings: @mutable [ResolvedPayloadBacking],
+    written_count: u64
+) -> PayloadWorklistStep
+    requires top_index <= worklist.length && written_count <= output_backings.length
+    ensures result.next_worklist_count <= worklist.length && result.next_written_count <= output_backings.length {
+    let is_incoming_view: bool8 = origin_node.origin_kind == PAYLOAD_ORIGIN_OWNER_BACKING || origin_node.origin_kind == PAYLOAD_ORIGIN_INCOMING_SLOT
+        || origin_node.origin_kind == PAYLOAD_ORIGIN_INCOMING_CONTENTS;
+    let is_local_access_formation: bool8 = origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_ACCESS_FORMATION && origin_node.access_formation_same_machine
+        && origin_node.access_formation_local_non_resident && origin_node.access_formation_has_source_backing;
+    match {
+        origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_INVOCATION ->
+            PayloadWorklistStep {
+                status: PAYLOAD_STATUS_VIOLATION_INVOCATION_LOCAL,
+                next_worklist_count: top_index,
+                next_written_count: written_count
+            },
+        origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_EMPTY || origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_LITERAL ->
+            PayloadWorklistStep {
+                status: PAYLOAD_STATUS_OK,
+                next_worklist_count: top_index,
+                next_written_count: written_count
+            },
+        origin_node.origin_kind == PAYLOAD_ORIGIN_PROVIDER ->
+            match origin_node.provider_debt_start <= debt_origin_indices.length && origin_node.provider_debt_count <= debt_origin_indices.length - origin_node.provider_debt_start {
+                false -> PayloadWorklistStep {
+                        status: PAYLOAD_STATUS_FOREIGN,
+                        next_worklist_count: top_index,
+                        next_written_count: written_count
+                    },
+                true -> {
+                    let next_access_view: bool8 = from_access_view || origin_node.provider_is_access_view;
+                    let enqueued: PayloadBackingResolutionResult = enqueue_provider_debts_step(
+                        debt_origin_indices,
+                        origin_node.provider_debt_start,
+                        origin_node.provider_debt_count,
+                        0u64,
+                        origin_node_count,
+                        next_access_view,
+                        worklist,
+                        top_index
+                    );
+                    match enqueued.status == PAYLOAD_STATUS_OK && enqueued.backing_count <= worklist.length {
+                        true ->
+                            PayloadWorklistStep {
+                                status: PAYLOAD_STATUS_OK,
+                                next_worklist_count: enqueued.backing_count,
+                                next_written_count: written_count
+                            },
+                        false -> PayloadWorklistStep {
+                                status: enqueued.status,
+                                next_worklist_count: top_index,
+                                next_written_count: written_count
+                            }
+                    }
+                }
+            },
+        is_incoming_view && origin_node.incoming_view_place_id == 0 ->
+            PayloadWorklistStep {
+                status: PAYLOAD_STATUS_FOREIGN,
+                next_worklist_count: top_index,
+                next_written_count: written_count
+            },
+        is_incoming_view -> {
+            let inserted: PayloadBackingResolutionResult = append_unique_payload_backing(
+                output_backings,
+                written_count,
+                PAYLOAD_BACKING_INCOMING_VIEW,
+                origin_node.incoming_view_place_id
+            );
+            PayloadWorklistStep {
+                status: inserted.status,
+                next_worklist_count: top_index,
+                next_written_count: inserted.backing_count
+            }
+        },
+        origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_ARGUMENT && origin_node.has_enclosing_storage -> {
+            let backing_kind: u64 = classify_payload_backing_kind(
+                from_access_view,
+                origin_node.backing_shape_is_typed,
+                origin_node.backing_is_view_descriptor,
+                origin_node.backing_is_bounded_owned_bytes
+            );
+            let inserted: PayloadBackingResolutionResult = append_unique_payload_backing(
+                output_backings,
+                written_count,
+                backing_kind,
+                origin_node.enclosing_place_id
+            );
+            PayloadWorklistStep {
+                status: inserted.status,
+                next_worklist_count: top_index,
+                next_written_count: inserted.backing_count
+            }
+        },
+        origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_ARGUMENT || is_local_access_formation ->
+            match origin_node.resolved_region_start <= region_descriptors.length && origin_node.resolved_region_count <= region_descriptors.length - origin_node.resolved_region_start {
+                false -> PayloadWorklistStep {
+                        status: PAYLOAD_STATUS_FOREIGN,
+                        next_worklist_count: top_index,
+                        next_written_count: written_count
+                    },
+                true -> {
+                    let appended: PayloadBackingResolutionResult = append_region_backings_step(
+                        region_descriptors,
+                        origin_node.resolved_region_start,
+                        origin_node.resolved_region_count,
+                        0u64,
+                        from_access_view,
+                        output_backings,
+                        written_count
+                    );
+                    PayloadWorklistStep {
+                        status: appended.status,
+                        next_worklist_count: top_index,
+                        next_written_count: appended.backing_count
+                    }
+                }
+            },
+        origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_ACCESS_FORMATION || origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_NATIVE_ADDRESS -> {
+            let inserted: PayloadBackingResolutionResult = append_unique_payload_backing(
+                output_backings,
+                written_count,
+                PAYLOAD_BACKING_INCOMING_VIEW,
+                descriptor_place_id
+            );
+            PayloadWorklistStep {
+                status: inserted.status,
+                next_worklist_count: top_index,
+                next_written_count: inserted.backing_count
+            }
+        },
+        _ -> PayloadWorklistStep {
+                status: PAYLOAD_STATUS_FOREIGN,
+                next_worklist_count: top_index,
+                next_written_count: written_count
+            }
+    }
+}
+
 machine payload_backings_worklist_step(
     descriptor_place_id: u64,
     origin_nodes: @[PayloadOriginNode],
@@ -2972,258 +3083,48 @@ machine payload_backings_worklist_step(
     requires worklist_count <= worklist.length && written_count <= output_backings.length
     ensures result.backing_count <= output_backings.length
     terminates by steps_remaining {
-    match worklist_count == 0u64 {
-        true -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_OK, backing_count: written_count },
-        false ->
-            match steps_remaining == 0u64 {
-                true -> PayloadBackingResolutionResult {
-                        status: PAYLOAD_STATUS_BUFFER_TOO_SMALL,
-                        backing_count: written_count
-                    },
-                false -> {
-                    let top_index: u64 = worklist_count - 1u64;
-                    let current_item: PayloadWorkItem = worklist[top_index];
-                    match current_item.origin_index < origin_nodes.length {
-                        false -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_FOREIGN, backing_count: written_count },
-                        true -> {
-                            let origin_node: PayloadOriginNode = origin_nodes[current_item.origin_index];
-                            match origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_INVOCATION {
-                                true -> PayloadBackingResolutionResult {
-                                        status: PAYLOAD_STATUS_VIOLATION_INVOCATION_LOCAL,
-                                        backing_count: written_count
-                                    },
-                                false ->
-                                    match origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_EMPTY || origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_LITERAL {
-                                        true ->
-                                            payload_backings_worklist_step(
-                                                descriptor_place_id,
-                                                origin_nodes,
-                                                region_descriptors,
-                                                debt_origin_indices,
-                                                worklist,
-                                                top_index,
-                                                output_backings,
-                                                written_count,
-                                                steps_remaining - 1u64
-                                            ),
-                                        false ->
-                                            match origin_node.origin_kind == PAYLOAD_ORIGIN_PROVIDER {
-                                                true ->
-                                                    match origin_node.provider_debt_start <= debt_origin_indices.length && origin_node.provider_debt_count <= debt_origin_indices.length - origin_node.provider_debt_start {
-                                                        false -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_FOREIGN, backing_count: written_count },
-                                                        true -> {
-                                                            let next_access_view: bool8 = current_item.from_access_view || origin_node.provider_is_access_view;
-                                                            let enqueued: PayloadBackingResolutionResult = enqueue_provider_debts_step(
-                                                                debt_origin_indices,
-                                                                origin_node.provider_debt_start,
-                                                                origin_node.provider_debt_count,
-                                                                0u64,
-                                                                origin_nodes.length,
-                                                                next_access_view,
-                                                                worklist,
-                                                                top_index
-                                                            );
-                                                            match enqueued.status == PAYLOAD_STATUS_OK {
-                                                                false ->
-                                                                    PayloadBackingResolutionResult { status: enqueued.status, backing_count: written_count },
-                                                                true ->
-                                                                    payload_backings_worklist_step(
-                                                                        descriptor_place_id,
-                                                                        origin_nodes,
-                                                                        region_descriptors,
-                                                                        debt_origin_indices,
-                                                                        worklist,
-                                                                        enqueued.backing_count,
-                                                                        output_backings,
-                                                                        written_count,
-                                                                        steps_remaining - 1u64
-                                                                    )
-                                                            }
-                                                        }
-                                                    },
-                                                false ->
-                                                    match origin_node.origin_kind == PAYLOAD_ORIGIN_OWNER_BACKING || origin_node.origin_kind == PAYLOAD_ORIGIN_INCOMING_SLOT
-                                                            || origin_node.origin_kind == PAYLOAD_ORIGIN_INCOMING_CONTENTS {
-                                                        true ->
-                                                            match origin_node.incoming_view_place_id != 0 {
-                                                                false ->
-                                                                    PayloadBackingResolutionResult {
-                                                                        status: PAYLOAD_STATUS_FOREIGN,
-                                                                        backing_count: written_count
-                                                                    },
-                                                                true -> {
-                                                                    let inserted: PayloadBackingResolutionResult = append_unique_payload_backing(
-                                                                        output_backings,
-                                                                        written_count,
-                                                                        PAYLOAD_BACKING_INCOMING_VIEW,
-                                                                        origin_node.incoming_view_place_id
-                                                                    );
-                                                                    match inserted.status == PAYLOAD_STATUS_OK {
-                                                                        false -> inserted,
-                                                                        true ->
-                                                                            payload_backings_worklist_step(
-                                                                                descriptor_place_id,
-                                                                                origin_nodes,
-                                                                                region_descriptors,
-                                                                                debt_origin_indices,
-                                                                                worklist,
-                                                                                top_index,
-                                                                                output_backings,
-                                                                                inserted.backing_count,
-                                                                                steps_remaining - 1u64
-                                                                            )
-                                                                    }
-                                                                }
-                                                            },
-                                                        false ->
-                                                            match origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_ARGUMENT {
-                                                                true ->
-                                                                    match origin_node.has_enclosing_storage {
-                                                                        true -> {
-                                                                            let backing_kind: u64 = classify_payload_backing_kind(
-                                                                                current_item.from_access_view,
-                                                                                origin_node.backing_shape_is_typed,
-                                                                                origin_node.backing_is_view_descriptor,
-                                                                                origin_node.backing_is_bounded_owned_bytes
-                                                                            );
-                                                                            let inserted: PayloadBackingResolutionResult = append_unique_payload_backing(
-                                                                                output_backings,
-                                                                                written_count,
-                                                                                backing_kind,
-                                                                                origin_node.enclosing_place_id
-                                                                            );
-                                                                            match inserted.status == PAYLOAD_STATUS_OK {
-                                                                                false -> inserted,
-                                                                                true ->
-                                                                                    payload_backings_worklist_step(
-                                                                                        descriptor_place_id,
-                                                                                        origin_nodes,
-                                                                                        region_descriptors,
-                                                                                        debt_origin_indices,
-                                                                                        worklist,
-                                                                                        top_index,
-                                                                                        output_backings,
-                                                                                        inserted.backing_count,
-                                                                                        steps_remaining - 1u64
-                                                                                    )
-                                                                            }
-                                                                        },
-                                                                        false ->
-                                                                            match origin_node.resolved_region_start <= region_descriptors.length
-                                                                                    && origin_node.resolved_region_count <= region_descriptors.length - origin_node.resolved_region_start {
-                                                                                false ->
-                                                                                    PayloadBackingResolutionResult {
-                                                                                        status: PAYLOAD_STATUS_FOREIGN,
-                                                                                        backing_count: written_count
-                                                                                    },
-                                                                                true -> {
-                                                                                    let appended: PayloadBackingResolutionResult = append_region_backings_step(
-                                                                                        region_descriptors,
-                                                                                        origin_node.resolved_region_start,
-                                                                                        origin_node.resolved_region_count,
-                                                                                        0u64,
-                                                                                        current_item.from_access_view,
-                                                                                        output_backings,
-                                                                                        written_count
-                                                                                    );
-                                                                                    match appended.status == PAYLOAD_STATUS_OK {
-                                                                                        false -> appended,
-                                                                                        true ->
-                                                                                            payload_backings_worklist_step(
-                                                                                                descriptor_place_id,
-                                                                                                origin_nodes,
-                                                                                                region_descriptors,
-                                                                                                debt_origin_indices,
-                                                                                                worklist,
-                                                                                                top_index,
-                                                                                                output_backings,
-                                                                                                appended.backing_count,
-                                                                                                steps_remaining - 1u64
-                                                                                            )
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                    },
-                                                                false ->
-                                                                    match origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_ACCESS_FORMATION && origin_node.access_formation_same_machine
-                                                                            && origin_node.access_formation_local_non_resident && origin_node.access_formation_has_source_backing {
-                                                                        true ->
-                                                                            match origin_node.resolved_region_start <= region_descriptors.length
-                                                                                    && origin_node.resolved_region_count <= region_descriptors.length - origin_node.resolved_region_start {
-                                                                                false ->
-                                                                                    PayloadBackingResolutionResult {
-                                                                                        status: PAYLOAD_STATUS_FOREIGN,
-                                                                                        backing_count: written_count
-                                                                                    },
-                                                                                true -> {
-                                                                                    let appended: PayloadBackingResolutionResult = append_region_backings_step(
-                                                                                        region_descriptors,
-                                                                                        origin_node.resolved_region_start,
-                                                                                        origin_node.resolved_region_count,
-                                                                                        0u64,
-                                                                                        current_item.from_access_view,
-                                                                                        output_backings,
-                                                                                        written_count
-                                                                                    );
-                                                                                    match appended.status == PAYLOAD_STATUS_OK {
-                                                                                        false -> appended,
-                                                                                        true ->
-                                                                                            payload_backings_worklist_step(
-                                                                                                descriptor_place_id,
-                                                                                                origin_nodes,
-                                                                                                region_descriptors,
-                                                                                                debt_origin_indices,
-                                                                                                worklist,
-                                                                                                top_index,
-                                                                                                output_backings,
-                                                                                                appended.backing_count,
-                                                                                                steps_remaining - 1u64
-                                                                                            )
-                                                                                    }
-                                                                                }
-                                                                            },
-                                                                        false ->
-                                                                            match origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_ACCESS_FORMATION
-                                                                                    || origin_node.origin_kind == PAYLOAD_ORIGIN_BACKING_NATIVE_ADDRESS {
-                                                                                true -> {
-                                                                                    let inserted: PayloadBackingResolutionResult = append_unique_payload_backing(
-                                                                                        output_backings,
-                                                                                        written_count,
-                                                                                        PAYLOAD_BACKING_INCOMING_VIEW,
-                                                                                        descriptor_place_id
-                                                                                    );
-                                                                                    match inserted.status == PAYLOAD_STATUS_OK {
-                                                                                        false -> inserted,
-                                                                                        true ->
-                                                                                            payload_backings_worklist_step(
-                                                                                                descriptor_place_id,
-                                                                                                origin_nodes,
-                                                                                                region_descriptors,
-                                                                                                debt_origin_indices,
-                                                                                                worklist,
-                                                                                                top_index,
-                                                                                                output_backings,
-                                                                                                inserted.backing_count,
-                                                                                                steps_remaining - 1u64
-                                                                                            )
-                                                                                    }
-                                                                                },
-                                                                                false ->
-                                                                                    PayloadBackingResolutionResult {
-                                                                                        status: PAYLOAD_STATUS_FOREIGN,
-                                                                                        backing_count: written_count
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                        }
+    match {
+        worklist_count == 0u64 -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_OK, backing_count: written_count },
+        steps_remaining == 0u64 -> PayloadBackingResolutionResult {
+                status: PAYLOAD_STATUS_BUFFER_TOO_SMALL,
+                backing_count: written_count
+            },
+        _ -> {
+            let top_index: u64 = worklist_count - 1u64;
+            let current_item: PayloadWorkItem = worklist[top_index];
+            match current_item.origin_index < origin_nodes.length {
+                false -> PayloadBackingResolutionResult { status: PAYLOAD_STATUS_FOREIGN, backing_count: written_count },
+                true -> {
+                    let step: PayloadWorklistStep = step_payload_origin_node(
+                        descriptor_place_id,
+                        origin_nodes.length,
+                        origin_nodes[current_item.origin_index],
+                        current_item.from_access_view,
+                        region_descriptors,
+                        debt_origin_indices,
+                        worklist,
+                        top_index,
+                        output_backings,
+                        written_count
+                    );
+                    match step.status == PAYLOAD_STATUS_OK {
+                        false -> PayloadBackingResolutionResult { status: step.status, backing_count: step.next_written_count },
+                        true ->
+                            payload_backings_worklist_step(
+                                descriptor_place_id,
+                                origin_nodes,
+                                region_descriptors,
+                                debt_origin_indices,
+                                worklist,
+                                step.next_worklist_count,
+                                output_backings,
+                                step.next_written_count,
+                                steps_remaining - 1u64
+                            )
                     }
                 }
             }
+        }
     }
 }
 
@@ -3831,6 +3732,97 @@ machine append_exposed_alias_write(
     }
 }
 
+data ExposedBackingStep [copy] {
+    status: u64;
+    next_pending_count: u64;
+    next_emitted_count: u64;
+}
+
+machine step_exposed_backing_position(
+    position_index: u64,
+    flow_count: u64,
+    successor_offsets: @[u64],
+    successor_edges: @[EscapingFlowEdge],
+    relevant: @[bool8],
+    target_slots: @[u64],
+    lineage_id: u64,
+    visited_header: @mutable |marks|::EpochMarksHeader,
+    visited_marks: @mutable [u32],
+    pending_stack: @mutable [u64],
+    top_index: u64,
+    output_writes: @mutable [ExposedAliasWrite],
+    emitted_count: u64
+) -> ExposedBackingStep
+    requires position_index < flow_count
+    requires flow_count <= relevant.length && flow_count <= target_slots.length && flow_count <= visited_marks.length && flow_count <= 4294967295u64
+    requires flow_count < successor_offsets.length && top_index <= pending_stack.length && emitted_count <= output_writes.length
+    ensures result.next_pending_count <= pending_stack.length && result.next_emitted_count <= output_writes.length {
+    let is_skip: bool8 = match !relevant[position_index] {
+        true -> true,
+        false -> {
+            let marked: |marks|::EpochMarkOutcome = |marks|::epoch_marks_mark(visited_header, visited_marks, position_index as u32);
+            !marked.ok || !marked.newly_marked
+        }
+    };
+    match is_skip {
+        true -> ExposedBackingStep {
+                status: PAYLOAD_STATUS_OK,
+                next_pending_count: top_index,
+                next_emitted_count: emitted_count
+            },
+        false -> {
+            let next_emitted: EscapingPropagationResult = append_exposed_alias_write(output_writes, emitted_count, target_slots[position_index], lineage_id);
+            match next_emitted.status == PAYLOAD_STATUS_OK {
+                false -> ExposedBackingStep {
+                        status: next_emitted.status,
+                        next_pending_count: top_index,
+                        next_emitted_count: next_emitted.emitted_count
+                    },
+                true -> {
+                    let edge_start: u64 = successor_offsets[position_index];
+                    let edge_end: u64 = successor_offsets[position_index + 1u64];
+                    match edge_start <= edge_end && edge_end <= successor_edges.length {
+                        false ->
+                            ExposedBackingStep {
+                                status: PAYLOAD_STATUS_FOREIGN,
+                                next_pending_count: top_index,
+                                next_emitted_count: next_emitted.emitted_count
+                            },
+                        true -> {
+                            let pushed: EscapingPropagationResult = push_successor_edges_step(
+                                successor_edges,
+                                edge_start,
+                                edge_end,
+                                edge_start,
+                                flow_count,
+                                relevant,
+                                visited_header,
+                                visited_marks,
+                                pending_stack,
+                                top_index
+                            );
+                            match pushed.status == PAYLOAD_STATUS_OK && pushed.emitted_count <= pending_stack.length {
+                                true ->
+                                    ExposedBackingStep {
+                                        status: PAYLOAD_STATUS_OK,
+                                        next_pending_count: pushed.emitted_count,
+                                        next_emitted_count: next_emitted.emitted_count
+                                    },
+                                false ->
+                                    ExposedBackingStep {
+                                        status: pushed.status,
+                                        next_pending_count: top_index,
+                                        next_emitted_count: next_emitted.emitted_count
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine propagate_exposed_backing_step(
     flow_count: u64,
     successor_offsets: @[u64],
@@ -3850,107 +3842,55 @@ machine propagate_exposed_backing_step(
     requires flow_count < successor_offsets.length && pending_count <= pending_stack.length && emitted_count <= output_writes.length
     ensures result.emitted_count <= output_writes.length
     terminates by steps_remaining {
-    match pending_count == 0u64 {
-        true -> EscapingPropagationResult { status: PAYLOAD_STATUS_OK, emitted_count: emitted_count },
-        false ->
-            match steps_remaining == 0u64 {
-                true -> EscapingPropagationResult {
-                        status: PAYLOAD_STATUS_BUFFER_TOO_SMALL,
-                        emitted_count: emitted_count
-                    },
-                false -> {
-                    let top_index: u64 = pending_count - 1u64;
-                    let position_index: u64 = pending_stack[top_index];
-                    match position_index < flow_count {
-                        false -> EscapingPropagationResult { status: PAYLOAD_STATUS_FOREIGN, emitted_count: emitted_count },
-                        true -> {
-                            let is_skip: bool8 = match !relevant[position_index] {
-                                true -> true,
-                                false -> {
-                                    let marked: |marks|::EpochMarkOutcome = |marks|::epoch_marks_mark(visited_header, visited_marks, position_index as u32);
-                                    !marked.ok || !marked.newly_marked
-                                }
-                            };
-                            match is_skip {
-                                true ->
-                                    propagate_exposed_backing_step(
-                                        flow_count,
-                                        successor_offsets,
-                                        successor_edges,
-                                        relevant,
-                                        target_slots,
-                                        lineage_id,
-                                        visited_header,
-                                        visited_marks,
-                                        pending_stack,
-                                        top_index,
-                                        output_writes,
-                                        emitted_count,
-                                        steps_remaining - 1u64
-                                    ),
-                                false -> {
-                                    let slot_value: u64 = target_slots[position_index];
-                                    let next_emitted: EscapingPropagationResult = append_exposed_alias_write(
-                                        output_writes,
-                                        emitted_count,
-                                        slot_value,
-                                        lineage_id
-                                    );
-                                    match next_emitted.status == PAYLOAD_STATUS_OK {
-                                        false -> next_emitted,
-                                        true -> {
-                                            let edge_start: u64 = successor_offsets[position_index];
-                                            let edge_end: u64 = successor_offsets[position_index + 1u64];
-                                            match edge_start <= edge_end && edge_end <= successor_edges.length {
-                                                false -> EscapingPropagationResult {
-                                                        status: PAYLOAD_STATUS_FOREIGN,
-                                                        emitted_count: next_emitted.emitted_count
-                                                    },
-                                                true -> {
-                                                    let pushed: EscapingPropagationResult = push_successor_edges_step(
-                                                        successor_edges,
-                                                        edge_start,
-                                                        edge_end,
-                                                        edge_start,
-                                                        flow_count,
-                                                        relevant,
-                                                        visited_header,
-                                                        visited_marks,
-                                                        pending_stack,
-                                                        top_index
-                                                    );
-                                                    match pushed.status == PAYLOAD_STATUS_OK {
-                                                        false -> EscapingPropagationResult {
-                                                                status: pushed.status,
-                                                                emitted_count: next_emitted.emitted_count
-                                                            },
-                                                        true ->
-                                                            propagate_exposed_backing_step(
-                                                                flow_count,
-                                                                successor_offsets,
-                                                                successor_edges,
-                                                                relevant,
-                                                                target_slots,
-                                                                lineage_id,
-                                                                visited_header,
-                                                                visited_marks,
-                                                                pending_stack,
-                                                                pushed.emitted_count,
-                                                                output_writes,
-                                                                next_emitted.emitted_count,
-                                                                steps_remaining - 1u64
-                                                            )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+    match {
+        pending_count == 0u64 -> EscapingPropagationResult { status: PAYLOAD_STATUS_OK, emitted_count: emitted_count },
+        steps_remaining == 0u64 -> EscapingPropagationResult {
+                status: PAYLOAD_STATUS_BUFFER_TOO_SMALL,
+                emitted_count: emitted_count
+            },
+        _ -> {
+            let top_index: u64 = pending_count - 1u64;
+            let position_index: u64 = pending_stack[top_index];
+            match position_index < flow_count {
+                false -> EscapingPropagationResult { status: PAYLOAD_STATUS_FOREIGN, emitted_count: emitted_count },
+                true -> {
+                    let step: ExposedBackingStep = step_exposed_backing_position(
+                        position_index,
+                        flow_count,
+                        successor_offsets,
+                        successor_edges,
+                        relevant,
+                        target_slots,
+                        lineage_id,
+                        visited_header,
+                        visited_marks,
+                        pending_stack,
+                        top_index,
+                        output_writes,
+                        emitted_count
+                    );
+                    match step.status == PAYLOAD_STATUS_OK {
+                        false -> EscapingPropagationResult { status: step.status, emitted_count: step.next_emitted_count },
+                        true ->
+                            propagate_exposed_backing_step(
+                                flow_count,
+                                successor_offsets,
+                                successor_edges,
+                                relevant,
+                                target_slots,
+                                lineage_id,
+                                visited_header,
+                                visited_marks,
+                                pending_stack,
+                                step.next_pending_count,
+                                output_writes,
+                                step.next_emitted_count,
+                                steps_remaining - 1u64
+                            )
                     }
                 }
             }
+        }
     }
 }
 

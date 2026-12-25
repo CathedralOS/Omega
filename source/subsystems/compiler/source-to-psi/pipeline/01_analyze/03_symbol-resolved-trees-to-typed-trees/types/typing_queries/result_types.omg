@@ -80,61 +80,19 @@ public data TypePairWork [copy] {
 public machine classify_expression_result_route(
     flags: ExprResultFlags
 ) -> u32 {
-    transition flags.expr_kind == EXPR_KIND_SAVED_SUBJECT {
-        true -> {
-            let unwrap: bool8 = !flags.saved_has_pattern_head && flags.saved_is_fields_component;
-            transition unwrap {
-                true -> ROUTE_UNWRAP_SAVED_SUBJECT,
-                false -> ROUTE_NONE
-            }
-        },
-        false -> {
-            transition flags.expr_kind == EXPR_KIND_BORROW {
-                true -> ROUTE_WRAP_REFERENCE,
-                false -> {
-                    transition flags.expr_kind == EXPR_KIND_MEMBER {
-                        true -> {
-                            transition flags.member_is_length_measure {
-                                true -> ROUTE_BUILTIN_U64,
-                                false -> ROUTE_PROJECTION_WALK
-                            }
-                        },
-                        false -> {
-                            transition flags.expr_kind == EXPR_KIND_STRUCT_LITERAL {
-                                true -> {
-                                    transition flags.struct_has_type {
-                                        true -> ROUTE_STRUCT_TYPE,
-                                        false -> ROUTE_NONE
-                                    }
-                                },
-                                false -> {
-                                    transition flags.expr_kind == EXPR_KIND_CALL {
-                                        true -> {
-                                            transition flags.call_is_layout_query {
-                                                true -> ROUTE_BUILTIN_U64,
-                                                false -> ROUTE_CALL_DECLARED_RETURN
-                                            }
-                                        },
-                                        false -> {
-                                            let is_proj: bool8 = (flags.expr_kind == EXPR_KIND_NAME) || (flags.expr_kind == EXPR_KIND_INDEXED);
-                                            transition is_proj {
-                                                true -> ROUTE_PROJECTION_WALK,
-                                                false -> {
-                                                    transition flags.expr_kind == EXPR_KIND_BOOLEAN_RESULT {
-                                                        true -> ROUTE_BUILTIN_BOOL,
-                                                        false -> ROUTE_NONE
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    match {
+        flags.expr_kind == EXPR_KIND_SAVED_SUBJECT && !flags.saved_has_pattern_head && flags.saved_is_fields_component -> ROUTE_UNWRAP_SAVED_SUBJECT,
+        flags.expr_kind == EXPR_KIND_SAVED_SUBJECT -> ROUTE_NONE,
+        flags.expr_kind == EXPR_KIND_BORROW -> ROUTE_WRAP_REFERENCE,
+        flags.expr_kind == EXPR_KIND_MEMBER && flags.member_is_length_measure -> ROUTE_BUILTIN_U64,
+        flags.expr_kind == EXPR_KIND_MEMBER -> ROUTE_PROJECTION_WALK,
+        flags.expr_kind == EXPR_KIND_STRUCT_LITERAL && flags.struct_has_type -> ROUTE_STRUCT_TYPE,
+        flags.expr_kind == EXPR_KIND_STRUCT_LITERAL -> ROUTE_NONE,
+        flags.expr_kind == EXPR_KIND_CALL && flags.call_is_layout_query -> ROUTE_BUILTIN_U64,
+        flags.expr_kind == EXPR_KIND_CALL -> ROUTE_CALL_DECLARED_RETURN,
+        flags.expr_kind == EXPR_KIND_NAME || flags.expr_kind == EXPR_KIND_INDEXED -> ROUTE_PROJECTION_WALK,
+        flags.expr_kind == EXPR_KIND_BOOLEAN_RESULT -> ROUTE_BUILTIN_BOOL,
+        _ -> ROUTE_NONE
     }
 }
 
@@ -454,6 +412,64 @@ machine pair_already_seen(
     }
 }
 
+machine step_type_pair_inference(
+    child_args: @[u32],
+    param_symbols: @[u32],
+    substitutions: @mutable [u32],
+    stack: @mutable [TypePairWork],
+    top: u64,
+    pair: TypePairWork,
+    formal_node: InferTypeNode,
+    concrete_node: InferTypeNode
+) -> PushGenericArgsResult
+    requires param_symbols.length == substitutions.length
+    requires top < stack.length {
+    let same_unary_wrap: bool8 = (formal_node.kind == concrete_node.kind) && ((formal_node.kind == TNODE_REFERENCE) || (formal_node.kind == TNODE_SLICE)
+        || (formal_node.kind == TNODE_FIXED_ARRAY));
+    let same_generic: bool8 = (formal_node.kind == TNODE_GENERIC) && (concrete_node.kind == TNODE_GENERIC) && (formal_node.symbol == concrete_node.symbol);
+    match {
+        formal_node.kind == TNODE_NAMED -> {
+            let slot: u64 = find_param_index(param_symbols, formal_node.symbol, 0u64);
+            match slot < substitutions.length && substitutions[slot] == RESULT_ABSENT {
+                true -> {
+                    substitutions[slot] = pair.concrete;
+                    PushGenericArgsResult { depth: top, overflow: false }
+                },
+                false -> PushGenericArgsResult { depth: top, overflow: false }
+            }
+        },
+        formal_node.kind == TNODE_CONSTRAINED -> {
+            stack[top] = TypePairWork { formal: formal_node.inner, concrete: pair.concrete };
+            PushGenericArgsResult { depth: top + 1u64, overflow: false }
+        },
+        concrete_node.kind == TNODE_CONSTRAINED -> {
+            stack[top] = TypePairWork { formal: pair.formal, concrete: concrete_node.inner };
+            PushGenericArgsResult { depth: top + 1u64, overflow: false }
+        },
+        same_unary_wrap -> {
+            stack[top] = TypePairWork { formal: formal_node.inner, concrete: concrete_node.inner };
+            PushGenericArgsResult { depth: top + 1u64, overflow: false }
+        },
+        !same_generic -> PushGenericArgsResult { depth: top, overflow: false },
+        _ -> {
+            let formal_start: u64 = formal_node.arg_start as u64;
+            let concrete_start: u64 = concrete_node.arg_start as u64;
+            let min_count: u64 = match formal_node.arg_count <= concrete_node.arg_count {
+                true -> formal_node.arg_count as u64,
+                false -> concrete_node.arg_count as u64
+            };
+            match (formal_start <= child_args.length) && (concrete_start <= child_args.length) {
+                false -> PushGenericArgsResult { depth: top, overflow: true },
+                true ->
+                    match min_count == 0u64 {
+                        true -> PushGenericArgsResult { depth: top, overflow: false },
+                        false -> push_generic_args(child_args, formal_start, concrete_start, min_count - 1u64, stack, top)
+                    }
+            }
+        }
+    }
+}
+
 machine drain_type_arg_inference(
     nodes: @[InferTypeNode],
     child_args: @[u32],
@@ -492,76 +508,16 @@ machine drain_type_arg_inference(
                                     seen_formal[seen_len] = pair.formal;
                                     seen_concrete[seen_len] = pair.concrete;
                                     let next_seen: u64 = seen_len + 1u64;
-                                    let f_node: InferTypeNode = nodes[f_idx];
-                                    let c_node: InferTypeNode = nodes[c_idx];
-                                    let push_res: PushGenericArgsResult = match f_node.kind == TNODE_NAMED {
-                                        true -> {
-                                            let slot: u64 = find_param_index(param_symbols, f_node.symbol, 0u64);
-                                            match slot < substitutions.length && substitutions[slot] == RESULT_ABSENT {
-                                                true -> {
-                                                    substitutions[slot] = pair.concrete;
-                                                    PushGenericArgsResult { depth: top, overflow: false }
-                                                },
-                                                false -> PushGenericArgsResult { depth: top, overflow: false }
-                                            }
-                                        },
-                                        false ->
-                                            match f_node.kind == TNODE_CONSTRAINED {
-                                                true -> {
-                                                    stack[top] = TypePairWork { formal: f_node.inner, concrete: pair.concrete };
-                                                    PushGenericArgsResult { depth: top + 1u64, overflow: false }
-                                                },
-                                                false ->
-                                                    match c_node.kind == TNODE_CONSTRAINED {
-                                                        true -> {
-                                                            stack[top] = TypePairWork { formal: pair.formal, concrete: c_node.inner };
-                                                            PushGenericArgsResult { depth: top + 1u64, overflow: false }
-                                                        },
-                                                        false -> {
-                                                            let same_unary_wrap: bool8 = (f_node.kind == c_node.kind) && ((f_node.kind == TNODE_REFERENCE)
-                                                                || (f_node.kind == TNODE_SLICE) || (f_node.kind == TNODE_FIXED_ARRAY));
-                                                            match same_unary_wrap {
-                                                                true -> {
-                                                                    stack[top] = TypePairWork { formal: f_node.inner, concrete: c_node.inner };
-                                                                    PushGenericArgsResult { depth: top + 1u64, overflow: false }
-                                                                },
-                                                                false -> {
-                                                                    let same_generic: bool8 = (f_node.kind == TNODE_GENERIC) && (c_node.kind == TNODE_GENERIC)
-                                                                        && (f_node.symbol == c_node.symbol);
-                                                                    match same_generic {
-                                                                        false -> PushGenericArgsResult { depth: top, overflow: false },
-                                                                        true -> {
-                                                                            let f_start: u64 = f_node.arg_start as u64;
-                                                                            let c_start: u64 = c_node.arg_start as u64;
-                                                                            let min_count: u64 = match f_node.arg_count <= c_node.arg_count {
-                                                                                true -> f_node.arg_count as u64,
-                                                                                false -> c_node.arg_count as u64
-                                                                            };
-                                                                            let starts_ok: bool8 = (f_start <= child_args.length) && (c_start <= child_args.length);
-                                                                            match starts_ok {
-                                                                                false -> PushGenericArgsResult { depth: top, overflow: true },
-                                                                                true ->
-                                                                                    match min_count == 0 {
-                                                                                        true -> PushGenericArgsResult { depth: top, overflow: false },
-                                                                                        false ->
-                                                                                            push_generic_args(
-                                                                                                child_args,
-                                                                                                f_start,
-                                                                                                c_start,
-                                                                                                min_count - 1,
-                                                                                                stack,
-                                                                                                top
-                                                                                            )
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    };
+                                    let push_res: PushGenericArgsResult = step_type_pair_inference(
+                                        child_args,
+                                        param_symbols,
+                                        substitutions,
+                                        stack,
+                                        top,
+                                        pair,
+                                        nodes[f_idx],
+                                        nodes[c_idx]
+                                    );
                                     transition !push_res.overflow && push_res.depth <= stack.length && 1048577u64 * (seen_formal.length - next_seen) + push_res.depth < 1048577u64 * (seen_formal.length - seen_len) + depth {
                                         true ->
                                             drain_type_arg_inference(

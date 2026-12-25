@@ -271,6 +271,91 @@ machine clear_fx_states(
     }
 }
 
+data FxStepOutcome [copy] {
+    result: FxCheckResult;
+    next_wlen: u64;
+}
+
+machine fx_step_ok(
+    next_wlen: u64
+) -> FxStepOutcome
+    ensures result.result.error_code == FX_OK && result.next_wlen == next_wlen {
+    FxStepOutcome {
+        result: FxCheckResult { error_code: FX_OK, site_id: 0u32, source_fxrstor_op: 0u32 },
+        next_wlen: next_wlen
+    }
+}
+
+machine fx_step_err(
+    error_code: u8,
+    site_id: u32,
+    source_fxrstor_op: u32
+) -> FxStepOutcome
+    requires error_code != FX_OK
+    ensures result.result.error_code != FX_OK {
+    FxStepOutcome {
+        result: FxCheckResult {
+            error_code: error_code,
+            site_id: site_id,
+            source_fxrstor_op: source_fxrstor_op
+        },
+        next_wlen: 0u64
+    }
+}
+
+machine fx_worklist_step_block(
+    block: FxBlock,
+    init_state: FxState,
+    rem_len: u64,
+    block_count: u64,
+    ops: @[FxOp],
+    succs: @[u32],
+    entry_states: @mutable [FxState],
+    worklist: @mutable [u32]
+) -> FxStepOutcome
+    requires block_count <= entry_states.length
+    requires rem_len <= worklist.length
+    ensures result.result.error_code != FX_OK || result.next_wlen <= worklist.length {
+    let op_start: u64 = block.op_start as u64;
+    let op_end: u64 = block.op_end as u64;
+    match op_start <= op_end && op_end <= ops.length {
+        false -> fx_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, init_state.arbitrary_op),
+        true -> {
+            let walk_res: FxOpsResult = walk_fx_ops(op_start, op_end, ops, init_state);
+            match {
+                walk_res.error_code != FX_OK -> fx_step_err(walk_res.error_code, walk_res.site_id, walk_res.state.arbitrary_op),
+                walk_res.halted -> fx_step_ok(rem_len),
+                block.term_kind == 0u8 && walk_res.state.control == 2u8 -> fx_step_err(2u8, block.edge_id, walk_res.state.arbitrary_op),
+                block.term_kind == 0u8 || block.term_kind == 1u8 -> fx_step_ok(rem_len),
+                block.term_kind == 2u8 -> {
+                    let succ_start: u64 = block.succ_start as u64;
+                    let succ_end: u64 = block.succ_end as u64;
+                    match succ_start <= succ_end && succ_end <= succs.length {
+                        false -> fx_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_res.state.arbitrary_op),
+                        true -> {
+                            let pushed: FxPushResult = propagate_fx_succs(
+                                succ_start,
+                                succ_end,
+                                block_count,
+                                walk_res.state,
+                                succs,
+                                entry_states,
+                                worklist,
+                                rem_len
+                            );
+                            match pushed.ok {
+                                false -> fx_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_res.state.arbitrary_op),
+                                true -> fx_step_ok(pushed.len)
+                            }
+                        }
+                    }
+                },
+                _ -> fx_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_res.state.arbitrary_op)
+            }
+        }
+    }
+}
+
 machine fx_worklist_loop(
     budget: u64,
     w_len: u64,
@@ -297,129 +382,22 @@ machine fx_worklist_loop(
                     },
                 false -> {
                     let rem_len: u64 = w_len - 1u64;
-                    let index: u64 = worklist[rem_len] as u64;
-                    match index < block_count && index < entry_states.length && index < blocks.length {
+                    let block_index: u64 = worklist[rem_len] as u64;
+                    match block_index < block_count && block_index < entry_states.length && block_index < blocks.length {
                         false -> FxCheckResult {
                                 error_code: FX_ERR_ANALYSIS_INCOMPLETE,
                                 site_id: 0u32,
                                 source_fxrstor_op: 0u32
                             },
                         true -> {
-                            let init_st: FxState = entry_states[index];
-                            match init_st.control == 0u8 {
-                                true -> fx_worklist_loop(budget - 1u64, rem_len, block_count, blocks, ops, succs, entry_states, worklist),
-                                false -> {
-                                    let block: FxBlock = blocks[index];
-                                    let os: u64 = block.op_start as u64;
-                                    let oe: u64 = block.op_end as u64;
-                                    match os <= oe && oe <= ops.length {
-                                        false ->
-                                            FxCheckResult {
-                                                error_code: FX_ERR_ANALYSIS_INCOMPLETE,
-                                                site_id: block.edge_id,
-                                                source_fxrstor_op: init_st.arbitrary_op
-                                            },
-                                        true -> {
-                                            let wr: FxOpsResult = walk_fx_ops(os, oe, ops, init_st);
-                                            match wr.error_code != 0u8 {
-                                                true ->
-                                                    FxCheckResult {
-                                                        error_code: wr.error_code,
-                                                        site_id: wr.site_id,
-                                                        source_fxrstor_op: wr.state.arbitrary_op
-                                                    },
-                                                false ->
-                                                    match wr.halted {
-                                                        true ->
-                                                            fx_worklist_loop(budget - 1u64, rem_len, block_count, blocks, ops, succs, entry_states, worklist),
-                                                        false ->
-                                                            match block.term_kind {
-                                                                0u8 ->
-                                                                    match wr.state.control == 2u8 {
-                                                                        true ->
-                                                                            FxCheckResult {
-                                                                                error_code: 2u8,
-                                                                                site_id: block.edge_id,
-                                                                                source_fxrstor_op: wr.state.arbitrary_op
-                                                                            },
-                                                                        false ->
-                                                                            fx_worklist_loop(
-                                                                                budget - 1u64,
-                                                                                rem_len,
-                                                                                block_count,
-                                                                                blocks,
-                                                                                ops,
-                                                                                succs,
-                                                                                entry_states,
-                                                                                worklist
-                                                                            )
-                                                                    },
-                                                                2u8 -> {
-                                                                    let ss: u64 = block.succ_start as u64;
-                                                                    let se: u64 = block.succ_end as u64;
-                                                                    match ss <= se && se <= succs.length {
-                                                                        false ->
-                                                                            FxCheckResult {
-                                                                                error_code: FX_ERR_ANALYSIS_INCOMPLETE,
-                                                                                site_id: block.edge_id,
-                                                                                source_fxrstor_op: wr.state.arbitrary_op
-                                                                            },
-                                                                        true -> {
-                                                                            let pushed: FxPushResult = propagate_fx_succs(
-                                                                                ss,
-                                                                                se,
-                                                                                block_count,
-                                                                                wr.state,
-                                                                                succs,
-                                                                                entry_states,
-                                                                                worklist,
-                                                                                rem_len
-                                                                            );
-                                                                            match pushed.ok {
-                                                                                false ->
-                                                                                    FxCheckResult {
-                                                                                        error_code: FX_ERR_ANALYSIS_INCOMPLETE,
-                                                                                        site_id: block.edge_id,
-                                                                                        source_fxrstor_op: wr.state.arbitrary_op
-                                                                                    },
-                                                                                true ->
-                                                                                    fx_worklist_loop(
-                                                                                        budget - 1u64,
-                                                                                        pushed.len,
-                                                                                        block_count,
-                                                                                        blocks,
-                                                                                        ops,
-                                                                                        succs,
-                                                                                        entry_states,
-                                                                                        worklist
-                                                                                    )
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                },
-                                                                1u8 ->
-                                                                    fx_worklist_loop(
-                                                                        budget - 1u64,
-                                                                        rem_len,
-                                                                        block_count,
-                                                                        blocks,
-                                                                        ops,
-                                                                        succs,
-                                                                        entry_states,
-                                                                        worklist
-                                                                    ),
-                                                                _ ->
-                                                                    FxCheckResult {
-                                                                        error_code: FX_ERR_ANALYSIS_INCOMPLETE,
-                                                                        site_id: block.edge_id,
-                                                                        source_fxrstor_op: wr.state.arbitrary_op
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
+                            let init_state: FxState = entry_states[block_index];
+                            let step: FxStepOutcome = match init_state.control == 0u8 {
+                                true -> fx_step_ok(rem_len),
+                                false -> fx_worklist_step_block(blocks[block_index], init_state, rem_len, block_count, ops, succs, entry_states, worklist)
+                            };
+                            match step.result.error_code != FX_OK {
+                                true -> step.result,
+                                false -> fx_worklist_loop(budget - 1u64, step.next_wlen, block_count, blocks, ops, succs, entry_states, worklist)
                             }
                         }
                     }
@@ -626,8 +604,8 @@ machine fx_pool_push_worklist(
                             };
                             let mask: u64 = 1u64 << bit_off;
                             let word: u64 = in_worklist_spill[word_idx];
-                            match (word & mask) != 0u64 {
-                                true ->
+                            match {
+                                (word & mask) != 0u64 ->
                                     FxPoolPushResult {
                                         ok: true,
                                         meta: FxPoolMeta {
@@ -638,24 +616,21 @@ machine fx_pool_push_worklist(
                                             in_worklist_spill_words: next_used
                                         }
                                     },
-                                false ->
-                                    match meta.worklist_len < worklist.length {
-                                        false -> FxPoolPushResult { ok: false, meta: meta },
-                                        true -> {
-                                            in_worklist_spill[word_idx] = word | mask;
-                                            worklist[meta.worklist_len] = block_idx as u32;
-                                            FxPoolPushResult {
-                                                ok: true,
-                                                meta: FxPoolMeta {
-                                                    active_slots: meta.active_slots,
-                                                    worklist_len: meta.worklist_len + 1u64,
-                                                    in_worklist_inline: meta.in_worklist_inline,
-                                                    in_worklist_spill_dirty: true,
-                                                    in_worklist_spill_words: next_used
-                                                }
-                                            }
+                                meta.worklist_len < worklist.length -> {
+                                    in_worklist_spill[word_idx] = word | mask;
+                                    worklist[meta.worklist_len] = block_idx as u32;
+                                    FxPoolPushResult {
+                                        ok: true,
+                                        meta: FxPoolMeta {
+                                            active_slots: meta.active_slots,
+                                            worklist_len: meta.worklist_len + 1u64,
+                                            in_worklist_inline: meta.in_worklist_inline,
+                                            in_worklist_spill_dirty: true,
+                                            in_worklist_spill_words: next_used
                                         }
                                     }
+                                },
+                                _ -> FxPoolPushResult { ok: false, meta: meta }
                             }
                         }
                     }
@@ -697,6 +672,62 @@ machine fx_pool_clear_in_worklist(
     }
 }
 
+machine propagate_single_fx_succ_pooled(
+    target: u64,
+    block_count: u64,
+    incoming: FxState,
+    slab: @mutable [FxState],
+    block_slot: @mutable [u32],
+    worklist: @mutable [u32],
+    in_worklist_spill: @mutable [u64],
+    meta: FxPoolMeta
+) -> FxPoolPushResult
+    requires block_count <= block_slot.length
+    requires meta.worklist_len <= worklist.length
+    ensures result.meta.worklist_len <= worklist.length {
+    match target < block_count && target < block_slot.length {
+        false -> FxPoolPushResult { ok: false, meta: meta },
+        true -> {
+            let slot_u32: u32 = block_slot[target];
+            match slot_u32 == EMPTY_FX_SLOT {
+                true ->
+                    match meta.active_slots < slab.length && meta.active_slots <= 4294967294u64 {
+                        false -> FxPoolPushResult { ok: false, meta: meta },
+                        true -> {
+                            let new_slot: u64 = meta.active_slots;
+                            slab[new_slot] = incoming;
+                            block_slot[target] = new_slot as u32;
+                            let meta_alloc: FxPoolMeta = FxPoolMeta {
+                                active_slots: new_slot + 1u64,
+                                worklist_len: meta.worklist_len,
+                                in_worklist_inline: meta.in_worklist_inline,
+                                in_worklist_spill_dirty: meta.in_worklist_spill_dirty,
+                                in_worklist_spill_words: meta.in_worklist_spill_words
+                            };
+                            fx_pool_push_worklist(meta_alloc, target, worklist, in_worklist_spill)
+                        }
+                    },
+                false -> {
+                    let slot: u64 = slot_u32 as u64;
+                    match slot < slab.length {
+                        false -> FxPoolPushResult { ok: false, meta: meta },
+                        true -> {
+                            let joined: FxJoinResult = join_fx_state(slab[slot], incoming);
+                            match joined.changed {
+                                true -> {
+                                    slab[slot] = joined.state;
+                                    fx_pool_push_worklist(meta, target, worklist, in_worklist_spill)
+                                },
+                                false -> FxPoolPushResult { ok: true, meta: meta }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine propagate_fx_succs_pooled(
     s_idx: u64,
     s_end: u64,
@@ -718,91 +749,109 @@ machine propagate_fx_succs_pooled(
     transition s_idx == s_end {
         true -> FxPoolPushResult { ok: true, meta: meta },
         false -> {
-            let target: u64 = succs[s_idx] as u64;
-            match target < block_count && target < block_slot.length {
-                false -> FxPoolPushResult { ok: false, meta: meta },
-                true -> {
-                    let slot_u32: u32 = block_slot[target];
-                    match slot_u32 == EMPTY_FX_SLOT {
-                        true ->
-                            match meta.active_slots < slab.length && meta.active_slots <= 4294967294u64 {
-                                false -> FxPoolPushResult { ok: false, meta: meta },
-                                true -> {
-                                    let new_slot: u64 = meta.active_slots;
-                                    slab[new_slot] = incoming;
-                                    block_slot[target] = new_slot as u32;
-                                    let meta_alloc: FxPoolMeta = FxPoolMeta {
-                                        active_slots: new_slot + 1u64,
-                                        worklist_len: meta.worklist_len,
-                                        in_worklist_inline: meta.in_worklist_inline,
-                                        in_worklist_spill_dirty: meta.in_worklist_spill_dirty,
-                                        in_worklist_spill_words: meta.in_worklist_spill_words
-                                    };
-                                    let pushed: FxPoolPushResult = fx_pool_push_worklist(meta_alloc, target, worklist, in_worklist_spill);
-                                    match pushed.ok {
-                                        false -> pushed,
-                                        true ->
-                                            propagate_fx_succs_pooled(
-                                                s_idx + 1u64,
-                                                s_end,
-                                                block_count,
-                                                incoming,
-                                                succs,
-                                                slab,
-                                                block_slot,
-                                                worklist,
-                                                in_worklist_spill,
-                                                pushed.meta
-                                            )
-                                    }
-                                }
-                            },
-                        false -> {
-                            let slot: u64 = slot_u32 as u64;
-                            match slot < slab.length {
-                                false -> FxPoolPushResult { ok: false, meta: meta },
-                                true -> {
-                                    let jr: FxJoinResult = join_fx_state(slab[slot], incoming);
-                                    match jr.changed {
-                                        true -> {
-                                            slab[slot] = jr.state;
-                                            let pushed: FxPoolPushResult = fx_pool_push_worklist(meta, target, worklist, in_worklist_spill);
-                                            match pushed.ok {
-                                                false -> pushed,
-                                                true ->
-                                                    propagate_fx_succs_pooled(
-                                                        s_idx + 1u64,
-                                                        s_end,
-                                                        block_count,
-                                                        incoming,
-                                                        succs,
-                                                        slab,
-                                                        block_slot,
-                                                        worklist,
-                                                        in_worklist_spill,
-                                                        pushed.meta
-                                                    )
-                                            }
-                                        },
-                                        false ->
-                                            propagate_fx_succs_pooled(
-                                                s_idx + 1u64,
-                                                s_end,
-                                                block_count,
-                                                incoming,
-                                                succs,
-                                                slab,
-                                                block_slot,
-                                                worklist,
-                                                in_worklist_spill,
-                                                meta
-                                            )
-                                    }
-                                }
+            let pushed: FxPoolPushResult = propagate_single_fx_succ_pooled(
+                succs[s_idx] as u64,
+                block_count,
+                incoming,
+                slab,
+                block_slot,
+                worklist,
+                in_worklist_spill,
+                meta
+            );
+            match pushed.ok {
+                false -> pushed,
+                true -> propagate_fx_succs_pooled(s_idx + 1u64, s_end, block_count, incoming, succs, slab, block_slot, worklist, in_worklist_spill, pushed.meta)
+            }
+        }
+    }
+}
+
+data FxPoolStepOutcome [copy] {
+    result: FxCheckResult;
+    next_meta: FxPoolMeta;
+}
+
+machine fx_pool_step_ok(
+    next_meta: FxPoolMeta
+) -> FxPoolStepOutcome
+    ensures result.result.error_code == FX_OK && result.next_meta.worklist_len == next_meta.worklist_len {
+    FxPoolStepOutcome {
+        result: FxCheckResult { error_code: FX_OK, site_id: 0u32, source_fxrstor_op: 0u32 },
+        next_meta: next_meta
+    }
+}
+
+machine fx_pool_step_err(
+    error_code: u8,
+    site_id: u32,
+    source_fxrstor_op: u32,
+    meta: FxPoolMeta
+) -> FxPoolStepOutcome
+    requires error_code != FX_OK
+    ensures result.result.error_code != FX_OK {
+    FxPoolStepOutcome {
+        result: FxCheckResult {
+            error_code: error_code,
+            site_id: site_id,
+            source_fxrstor_op: source_fxrstor_op
+        },
+        next_meta: meta
+    }
+}
+
+machine fx_worklist_step_pooled_block(
+    block: FxBlock,
+    init_state: FxState,
+    block_count: u64,
+    ops: @[FxOp],
+    succs: @[u32],
+    slab: @mutable [FxState],
+    block_slot: @mutable [u32],
+    worklist: @mutable [u32],
+    in_worklist_spill: @mutable [u64],
+    popped_meta: FxPoolMeta
+) -> FxPoolStepOutcome
+    requires block_count <= block_slot.length
+    requires popped_meta.worklist_len <= worklist.length
+    ensures result.result.error_code != FX_OK || result.next_meta.worklist_len <= worklist.length {
+    let op_start: u64 = block.op_start as u64;
+    let op_end: u64 = block.op_end as u64;
+    match op_start <= op_end && op_end <= ops.length {
+        false -> fx_pool_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, init_state.arbitrary_op, popped_meta),
+        true -> {
+            let walk_res: FxOpsResult = walk_fx_ops(op_start, op_end, ops, init_state);
+            match {
+                walk_res.error_code != FX_OK -> fx_pool_step_err(walk_res.error_code, walk_res.site_id, walk_res.state.arbitrary_op, popped_meta),
+                walk_res.halted -> fx_pool_step_ok(popped_meta),
+                block.term_kind == 0u8 && walk_res.state.control == 2u8 -> fx_pool_step_err(2u8, block.edge_id, walk_res.state.arbitrary_op, popped_meta),
+                block.term_kind == 0u8 || block.term_kind == 1u8 -> fx_pool_step_ok(popped_meta),
+                block.term_kind == 2u8 -> {
+                    let succ_start: u64 = block.succ_start as u64;
+                    let succ_end: u64 = block.succ_end as u64;
+                    match succ_start <= succ_end && succ_end <= succs.length {
+                        false -> fx_pool_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_res.state.arbitrary_op, popped_meta),
+                        true -> {
+                            let pushed: FxPoolPushResult = propagate_fx_succs_pooled(
+                                succ_start,
+                                succ_end,
+                                block_count,
+                                walk_res.state,
+                                succs,
+                                slab,
+                                block_slot,
+                                worklist,
+                                in_worklist_spill,
+                                popped_meta
+                            );
+                            match pushed.ok {
+                                false -> fx_pool_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_res.state.arbitrary_op, popped_meta),
+                                true -> fx_pool_step_ok(pushed.meta)
                             }
                         }
                     }
-                }
+                },
+                _ -> fx_pool_step_err(FX_ERR_ANALYSIS_INCOMPLETE, block.edge_id, walk_res.state.arbitrary_op, popped_meta)
             }
         }
     }
@@ -836,7 +885,7 @@ machine fx_worklist_loop_pooled(
                     },
                 false -> {
                     let next_wlen: u64 = meta.worklist_len - 1u64;
-                    let index: u64 = worklist[next_wlen] as u64;
+                    let block_index: u64 = worklist[next_wlen] as u64;
                     let popped_meta: FxPoolMeta = fx_pool_clear_in_worklist(
                         FxPoolMeta {
                             active_slots: meta.active_slots,
@@ -845,19 +894,38 @@ machine fx_worklist_loop_pooled(
                             in_worklist_spill_dirty: meta.in_worklist_spill_dirty,
                             in_worklist_spill_words: meta.in_worklist_spill_words
                         },
-                        index,
+                        block_index,
                         in_worklist_spill
                     );
-                    match index < block_count && index < block_slot.length && index < blocks.length {
+                    match block_index < block_count && block_index < block_slot.length && block_index < blocks.length {
                         false -> FxCheckResult {
                                 error_code: FX_ERR_ANALYSIS_INCOMPLETE,
                                 site_id: 0u32,
                                 source_fxrstor_op: 0u32
                             },
                         true -> {
-                            let slot_u32: u32 = block_slot[index];
-                            match slot_u32 == EMPTY_FX_SLOT {
-                                true ->
+                            let slot_u32: u32 = block_slot[block_index];
+                            let slot: u64 = slot_u32 as u64;
+                            let step: FxPoolStepOutcome = match {
+                                slot_u32 == EMPTY_FX_SLOT -> fx_pool_step_ok(popped_meta),
+                                slot >= slab.length -> fx_pool_step_err(FX_ERR_ANALYSIS_INCOMPLETE, 0u32, 0u32, popped_meta),
+                                _ ->
+                                    fx_worklist_step_pooled_block(
+                                        blocks[block_index],
+                                        slab[slot],
+                                        block_count,
+                                        ops,
+                                        succs,
+                                        slab,
+                                        block_slot,
+                                        worklist,
+                                        in_worklist_spill,
+                                        popped_meta
+                                    )
+                            };
+                            match step.result.error_code != FX_OK {
+                                true -> step.result,
+                                false ->
                                     fx_worklist_loop_pooled(
                                         budget - 1u64,
                                         block_count,
@@ -868,150 +936,8 @@ machine fx_worklist_loop_pooled(
                                         block_slot,
                                         worklist,
                                         in_worklist_spill,
-                                        popped_meta
-                                    ),
-                                false -> {
-                                    let slot: u64 = slot_u32 as u64;
-                                    match slot < slab.length {
-                                        false -> FxCheckResult {
-                                                error_code: FX_ERR_ANALYSIS_INCOMPLETE,
-                                                site_id: 0u32,
-                                                source_fxrstor_op: 0u32
-                                            },
-                                        true -> {
-                                            let init_st: FxState = slab[slot];
-                                            let block: FxBlock = blocks[index];
-                                            let os: u64 = block.op_start as u64;
-                                            let oe: u64 = block.op_end as u64;
-                                            match os <= oe && oe <= ops.length {
-                                                false ->
-                                                    FxCheckResult {
-                                                        error_code: FX_ERR_ANALYSIS_INCOMPLETE,
-                                                        site_id: block.edge_id,
-                                                        source_fxrstor_op: init_st.arbitrary_op
-                                                    },
-                                                true -> {
-                                                    let wr: FxOpsResult = walk_fx_ops(os, oe, ops, init_st);
-                                                    match wr.error_code != 0u8 {
-                                                        true ->
-                                                            FxCheckResult {
-                                                                error_code: wr.error_code,
-                                                                site_id: wr.site_id,
-                                                                source_fxrstor_op: wr.state.arbitrary_op
-                                                            },
-                                                        false ->
-                                                            match wr.halted {
-                                                                true ->
-                                                                    fx_worklist_loop_pooled(
-                                                                        budget - 1u64,
-                                                                        block_count,
-                                                                        blocks,
-                                                                        ops,
-                                                                        succs,
-                                                                        slab,
-                                                                        block_slot,
-                                                                        worklist,
-                                                                        in_worklist_spill,
-                                                                        popped_meta
-                                                                    ),
-                                                                false ->
-                                                                    match block.term_kind {
-                                                                        0u8 ->
-                                                                            match wr.state.control == 2u8 {
-                                                                                true ->
-                                                                                    FxCheckResult {
-                                                                                        error_code: 2u8,
-                                                                                        site_id: block.edge_id,
-                                                                                        source_fxrstor_op: wr.state.arbitrary_op
-                                                                                    },
-                                                                                false ->
-                                                                                    fx_worklist_loop_pooled(
-                                                                                        budget - 1u64,
-                                                                                        block_count,
-                                                                                        blocks,
-                                                                                        ops,
-                                                                                        succs,
-                                                                                        slab,
-                                                                                        block_slot,
-                                                                                        worklist,
-                                                                                        in_worklist_spill,
-                                                                                        popped_meta
-                                                                                    )
-                                                                            },
-                                                                        2u8 -> {
-                                                                            let ss: u64 = block.succ_start as u64;
-                                                                            let se: u64 = block.succ_end as u64;
-                                                                            match ss <= se && se <= succs.length {
-                                                                                false ->
-                                                                                    FxCheckResult {
-                                                                                        error_code: FX_ERR_ANALYSIS_INCOMPLETE,
-                                                                                        site_id: block.edge_id,
-                                                                                        source_fxrstor_op: wr.state.arbitrary_op
-                                                                                    },
-                                                                                true -> {
-                                                                                    let pushed: FxPoolPushResult = propagate_fx_succs_pooled(
-                                                                                        ss,
-                                                                                        se,
-                                                                                        block_count,
-                                                                                        wr.state,
-                                                                                        succs,
-                                                                                        slab,
-                                                                                        block_slot,
-                                                                                        worklist,
-                                                                                        in_worklist_spill,
-                                                                                        popped_meta
-                                                                                    );
-                                                                                    match pushed.ok {
-                                                                                        false ->
-                                                                                            FxCheckResult {
-                                                                                                error_code: FX_ERR_ANALYSIS_INCOMPLETE,
-                                                                                                site_id: block.edge_id,
-                                                                                                source_fxrstor_op: wr.state.arbitrary_op
-                                                                                            },
-                                                                                        true ->
-                                                                                            fx_worklist_loop_pooled(
-                                                                                                budget - 1u64,
-                                                                                                block_count,
-                                                                                                blocks,
-                                                                                                ops,
-                                                                                                succs,
-                                                                                                slab,
-                                                                                                block_slot,
-                                                                                                worklist,
-                                                                                                in_worklist_spill,
-                                                                                                pushed.meta
-                                                                                            )
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        },
-                                                                        1u8 ->
-                                                                            fx_worklist_loop_pooled(
-                                                                                budget - 1u64,
-                                                                                block_count,
-                                                                                blocks,
-                                                                                ops,
-                                                                                succs,
-                                                                                slab,
-                                                                                block_slot,
-                                                                                worklist,
-                                                                                in_worklist_spill,
-                                                                                popped_meta
-                                                                            ),
-                                                                        _ ->
-                                                                            FxCheckResult {
-                                                                                error_code: FX_ERR_ANALYSIS_INCOMPLETE,
-                                                                                site_id: block.edge_id,
-                                                                                source_fxrstor_op: wr.state.arbitrary_op
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                        step.next_meta
+                                    )
                             }
                         }
                     }
