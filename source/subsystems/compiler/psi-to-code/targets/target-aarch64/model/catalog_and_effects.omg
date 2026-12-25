@@ -26,6 +26,11 @@ public const EFF_ERR_ARCH_MISMATCH: u8 = 1u8;
 public const EFF_ERR_UNSUPPORTED_ABI: u8 = 2u8;
 public const EFF_ERR_TARGET_SEMANTIC_MISMATCH: u8 = 3u8;
 public const EFF_ERR_STRUCTURAL: u8 = 4u8;
+public const EFF_ERR_EMPTY_CATALOG: u8 = 5u8;
+public const EFF_ERR_UNSORTED_OR_DUPLICATE: u8 = 6u8;
+public const EFF_ERR_INVALID_SIZE_BOUNDS: u8 = 7u8;
+public const EFF_ERR_EFFECT_INCONSISTENCY: u8 = 8u8;
+public const EFF_ERR_BUFFER_TOO_SMALL: u8 = 9u8;
 
 // Additional MachineMemoryEffect / MachineEncodedMemoryEffect tags (extending `form_effects.omg`).
 public const MEM_READ_POINTER: u8 = 1u8;
@@ -78,6 +83,8 @@ const UNIT_Q2_LO: u16 = 37u16;
 const UNIT_Q2_HI: u16 = 38u16;
 const UNIT_Q3_LO: u16 = 39u16;
 const UNIT_Q3_HI: u16 = 40u16;
+const UNIT_Q19_LO: u16 = 71u16;
+const UNIT_Q19_HI: u16 = 72u16;
 const UNIT_Q28_LO: u16 = 89u16;
 const UNIT_Q28_HI: u16 = 90u16;
 const UNIT_Q29_LO: u16 = 91u16;
@@ -219,6 +226,90 @@ public const MSEM_LOAD_INDEXED32: u16 = 80u16;
 public const MSEM_LOAD_INDEXED64: u16 = 81u16;
 public const MSEM_COUNT_ONES_U64: u16 = 82u16;
 public const MSEM_COUNT_ONES_U32: u16 = 83u16;
+public const MSEM_VECTOR_COPY_BYTES: u16 = 84u16;
+public const MSEM_STREAMING_COPY: u16 = 85u16;
+public const MSEM_CPU_FEATURE_PROBE: u16 = 86u16;
+public const MSEM_PREFETCH_READ: u16 = 87u16;
+public const MSEM_CPU_PAUSE: u16 = 88u16;
+public const MSEM_MEMORY_FENCE: u16 = 89u16;
+public const MSEM_SYSTEM_REGISTER_READ: u16 = 90u16;
+public const MSEM_SYSTEM_REGISTER_WRITE: u16 = 91u16;
+public const MSEM_ATOMIC_FENCE: u16 = 92u16;
+public const MSEM_CRASH: u16 = 93u16;
+public const MSEM_SAVE_FLOATING_CONTROL: u16 = 94u16;
+public const MSEM_RESTORE_FLOATING_CONTROL: u16 = 95u16;
+public const MSEM_HOSTED_EXIT_PROCESS_I32: u16 = 96u16;
+public const MSEM_HOSTED_WRITE_BYTE_I32: u16 = 97u16;
+public const MSEM_ATOMIC_LOAD: u16 = 98u16;
+public const MSEM_ATOMIC_STORE: u16 = 99u16;
+public const MSEM_ATOMIC_FETCH_ADD: u16 = 100u16;
+public const MSEM_ATOMIC_FETCH_SUB: u16 = 101u16;
+public const MSEM_ATOMIC_FETCH_AND: u16 = 102u16;
+public const MSEM_ATOMIC_FETCH_OR: u16 = 103u16;
+public const MSEM_ATOMIC_FETCH_XOR: u16 = 104u16;
+public const MSEM_ATOMIC_SWAP: u16 = 105u16;
+public const MSEM_ATOMIC_COMPARE_EXCHANGE: u16 = 106u16;
+public const MSEM_ATOMIC_COMPARE_EXCHANGE_ONCE: u16 = 107u16;
+public const MSEM_SATURATING_ADD: u16 = 108u16;
+public const MSEM_SATURATING_SUBTRACT: u16 = 109u16;
+public const MSEM_SATURATING_DIVIDE: u16 = 110u16;
+public const MSEM_SATURATING_REMAINDER: u16 = 111u16;
+public const MSEM_SATURATING_MULTIPLY: u16 = 112u16;
+public const MSEM_TRAPPING_CONVERT: u16 = 113u16;
+public const MSEM_TRAPPING_ADD: u16 = 114u16;
+public const MSEM_TRAPPING_SUBTRACT: u16 = 115u16;
+public const MSEM_TRAPPING_MULTIPLY: u16 = 116u16;
+public const MSEM_TRAPPING_DIVIDE: u16 = 117u16;
+public const MSEM_TRAPPING_REMAINDER: u16 = 118u16;
+public const MSEM_TRAPPING_SHIFT_LEFT: u16 = 119u16;
+public const MSEM_TRAPPING_SHIFT_RIGHT: u16 = 120u16;
+public const MSEM_PACKED_SDOT_ADD_I8X16: u16 = 121u16;
+public const MSEM_PACKED_SDOT_ADD_I8X16_REG: u16 = 122u16;
+public const MSEM_PACKED_USDOT_ADD_U8I8X16: u16 = 123u16;
+public const MSEM_PACKED_USDOT_ADD_U8I8X16_REG: u16 = 124u16;
+public const MSEM_PACKED_UDOT_U8X16_TO_U32X4: u16 = 125u16;
+public const MSEM_PACKED_UDOT_U8X16_TO_U32X4_REG: u16 = 126u16;
+public const MSEM_PACKED_CLMUL_STEP_U64X2: u16 = 127u16;
+public const MSEM_PACKED_CLMUL_STEP_U64X2_REG: u16 = 128u16;
+public const MSEM_PACKED_CLMUL_XOR_U64X2_REG: u16 = 129u16;
+public const MSEM_PACKED_MUL_ADD_BYTES_U8I8_SAT: u16 = 130u16;
+public const MSEM_PACKED_MUL_ADD_BYTES_U8I8_SAT_REG: u16 = 131u16;
+public const MSEM_PACKED_MUL_HIGH_I16X8_REG: u16 = 132u16;
+public const MSEM_PACKED_TBL_U8X16_RAW_REG: u16 = 133u16;
+public const MSEM_PACKED_SHUFFLE_I16X8: u16 = 134u16;
+public const MSEM_PACKED_SHUFFLE_GENERAL_I16X8: u16 = 135u16;
+public const MSEM_PACKED_SHUFFLE_GENERAL_I16X8_REG: u16 = 136u16;
+public const MSEM_PACKED_SHUFFLE_U32X4: u16 = 137u16;
+public const MSEM_PACKED_SHUFFLE_U32X4_REG: u16 = 138u16;
+public const MSEM_PACKED_MOVEMASK_U32X4: u16 = 139u16;
+public const MSEM_PACKED_MOVEMASK_U32X4_REG: u16 = 140u16;
+public const MSEM_PACKED_MOVEMASK_U64X2: u16 = 141u16;
+public const MSEM_PACKED_MOVEMASK_U64X2_REG: u16 = 142u16;
+public const MSEM_PACKED_PACK_I32X4_PAIR_REG: u16 = 143u16;
+public const MSEM_PACKED_SHIFT_BYTES_U8X16_REG: u16 = 144u16;
+public const MSEM_PACKED_ADD_F32X4_REG: u16 = 145u16;
+public const MSEM_PACKED_BIT_SELECT_F32X4_REG: u16 = 146u16;
+public const MSEM_PACKED_CONVERT_F16X4_F32X4_REG: u16 = 147u16;
+public const MSEM_PACKED_REDUCE_INT_REG: u16 = 148u16;
+public const MSEM_PACKED_REDUCE_FLOAT_REG: u16 = 149u16;
+public const MSEM_PACKED_DEINTERLEAVE3_MEM_TO_REGS: u16 = 150u16;
+public const MSEM_PACKED_INTERLEAVE3_REGS_TO_MEM: u16 = 151u16;
+public const MSEM_PACKED_DEINTERLEAVE3_U8X16: u16 = 152u16;
+public const MSEM_PACKED_DEINTERLEAVE4_U8X16: u16 = 153u16;
+public const MSEM_PACKED_LOAD64_ZEXT: u16 = 154u16;
+public const MSEM_PACKED_LOAD32_ZEXT: u16 = 155u16;
+public const MSEM_PACKED_STORE64: u16 = 156u16;
+public const MSEM_PACKED_STORE32: u16 = 157u16;
+public const MSEM_PACKED_STORE128_PAIR: u16 = 158u16;
+public const MSEM_PACKED_LOAD128_INDEXED: u16 = 159u16;
+public const MSEM_PACKED_STORE128_INDEXED: u16 = 160u16;
+public const MSEM_PACKED_MATERIALIZE_ZERO: u16 = 161u16;
+public const MSEM_PACKED_CONCAT_U8X8_REG: u16 = 162u16;
+public const MSEM_PACKED_FROM_GPR64_PAIR: u16 = 163u16;
+public const MSEM_PACKED_WIDEN_DUP_U8X4_REG: u16 = 164u16;
+public const MSEM_TRAILING_ZEROS_U64: u16 = 165u16;
+public const MSEM_TRAILING_ZEROS_U32: u16 = 166u16;
+public const MSEM_MAX_SUPPORTED: u16 = 166u16;
 public const MSEM_X86_ONLY_UNSUPPORTED: u16 = 999u16;
 
 // --- Data types ---
@@ -1324,6 +1415,53 @@ public machine aarch64_semantic_memory_effect(
         69u16 -> MEM_PACKED_UNARY_16_TO_8,
         70u16 -> MEM_PACKED_UNARY_4_TO_16,
         71u16 -> MEM_PACKED_UNARY_16_TO_4,
+        _ -> aarch64_extended_memory_effect(sem)
+    }
+}
+
+machine aarch64_extended_memory_effect(
+    sem: u16
+) -> u8 {
+    match sem {
+        84u16 -> MEM_COPY_BYTES,
+        85u16 -> MEM_COPY_BYTES,
+        86u16 -> |fe|::MEM_TEMPORARY_STACK,
+        89u16 -> |fe|::MEM_CATALOG_FENCE,
+        92u16 -> |fe|::MEM_ATOMIC_FENCE,
+        94u16 -> |fe|::MEM_WRITE_FRAME_STORAGE,
+        95u16 -> |fe|::MEM_READ_FRAME_STORAGE,
+        97u16 -> |fe|::MEM_HOSTED_WRITE_BYTE,
+        98u16 -> |fe|::MEM_ATOMIC_POINTER,
+        99u16 -> |fe|::MEM_ATOMIC_POINTER,
+        100u16 -> |fe|::MEM_ATOMIC_POINTER,
+        101u16 -> |fe|::MEM_ATOMIC_POINTER,
+        102u16 -> |fe|::MEM_ATOMIC_POINTER,
+        103u16 -> |fe|::MEM_ATOMIC_POINTER,
+        104u16 -> |fe|::MEM_ATOMIC_POINTER,
+        105u16 -> |fe|::MEM_ATOMIC_POINTER,
+        106u16 -> |fe|::MEM_ATOMIC_POINTER,
+        107u16 -> |fe|::MEM_ATOMIC_POINTER,
+        121u16 -> MEM_PACKED_TERNARY_16,
+        123u16 -> MEM_PACKED_TERNARY_16,
+        125u16 -> MEM_PACKED_BINARY_16,
+        127u16 -> MEM_PACKED_BINARY_16,
+        130u16 -> MEM_PACKED_BINARY_16,
+        134u16 -> MEM_PACKED_BINARY_16,
+        135u16 -> MEM_PACKED_BINARY_16,
+        137u16 -> MEM_PACKED_UNARY_16_TO_16,
+        139u16 -> MEM_PACKED_UNARY_16_TO_4,
+        141u16 -> MEM_PACKED_UNARY_16_TO_4,
+        150u16 -> MEM_PACKED_VEC_LOAD,
+        151u16 -> MEM_PACKED_VEC_STORE,
+        152u16 -> MEM_PACKED_UNARY_16_TO_16,
+        153u16 -> MEM_PACKED_UNARY_16_TO_16,
+        154u16 -> MEM_PACKED_VEC_LOAD,
+        155u16 -> MEM_PACKED_VEC_LOAD,
+        156u16 -> MEM_PACKED_VEC_STORE,
+        157u16 -> MEM_PACKED_VEC_STORE,
+        158u16 -> MEM_PACKED_VEC_STORE,
+        159u16 -> MEM_PACKED_VEC_LOAD,
+        160u16 -> MEM_PACKED_VEC_STORE,
         _ -> |fe|::MEM_NONE
     }
 }
@@ -1357,7 +1495,9 @@ public machine aarch64_semantic_alternative_variant(
     sem: u16,
     has_dotprod: bool8
 ) -> u32 {
-    match (sem == MSEM_PACKED_UDOT_ADD_U8X16 || sem == MSEM_PACKED_UDOT_ADD_U8X16_REG) && !has_dotprod {
+    let is_dotprod_form: bool8 = sem == MSEM_PACKED_UDOT_ADD_U8X16 || sem == MSEM_PACKED_UDOT_ADD_U8X16_REG || sem == MSEM_PACKED_SDOT_ADD_I8X16
+        || sem == MSEM_PACKED_SDOT_ADD_I8X16_REG;
+    match is_dotprod_form && !has_dotprod {
         true -> 1u32,
         false -> 0u32
     }
@@ -1456,9 +1596,68 @@ public machine aarch64_semantic_size(
                 76u16 -> size_exact(36u16),
                 82u16 -> size_exact(16u16),
                 83u16 -> size_exact(16u16),
-                _ -> size_exact(4u16)
+                _ -> aarch64_extended_size(sem, has_dotprod)
             }
         }
+    }
+}
+
+machine aarch64_extended_size(
+    sem: u16,
+    has_dotprod: bool8
+) -> |fe|::SizeKnowledge {
+    match sem {
+        84u16 -> size_exact(176u16),
+        85u16 -> size_exact(104u16),
+        86u16 -> size_exact(|fe|::PROBE_BYTES),
+        121u16 -> {
+            match has_dotprod {
+                true -> size_exact(20u16),
+                false -> size_exact(40u16)
+            }
+        },
+        122u16 -> {
+            match has_dotprod {
+                true -> size_range(4u16, 12u16),
+                false -> size_exact(24u16)
+            }
+        },
+        123u16 -> size_exact(56u16),
+        124u16 -> size_exact(40u16),
+        125u16 -> size_exact(20u16),
+        126u16 -> size_exact(8u16),
+        127u16 -> size_exact(24u16),
+        128u16 -> size_exact(12u16),
+        129u16 -> size_exact(12u16),
+        130u16 -> size_exact(48u16),
+        131u16 -> size_exact(36u16),
+        132u16 -> size_exact(12u16),
+        133u16 -> size_exact(12u16),
+        134u16 -> size_range(16u16, 20u16),
+        135u16 -> size_exact(44u16),
+        136u16 -> size_exact(32u16),
+        137u16 -> size_range(12u16, 24u16),
+        138u16 -> size_range(4u16, 16u16),
+        139u16 -> size_exact(44u16),
+        140u16 -> size_exact(40u16),
+        141u16 -> size_exact(36u16),
+        142u16 -> size_exact(32u16),
+        143u16 -> size_range(8u16, 12u16),
+        144u16 -> size_exact(8u16),
+        146u16 -> size_range(4u16, 8u16),
+        147u16 -> size_exact(16u16),
+        148u16 -> size_exact(8u16),
+        149u16 -> size_range(4u16, 8u16),
+        150u16 -> size_range(4u16, 16u16),
+        151u16 -> size_range(4u16, 20u16),
+        152u16 -> size_exact(8u16),
+        153u16 -> size_exact(8u16),
+        162u16 -> size_exact(8u16),
+        163u16 -> size_exact(8u16),
+        164u16 -> size_exact(8u16),
+        165u16 -> size_exact(8u16),
+        166u16 -> size_exact(8u16),
+        _ -> size_exact(4u16)
     }
 }
 
@@ -3153,28 +3352,239 @@ public machine aarch64_semantic_encoded_effects(
                 |fe|::TRAP_NEVER,
                 |fe|::CTRL_FALL_THROUGH
             ),
-        _ ->
-            make_eff(
-                0u8,
-                0u16,
-                0u16,
-                0u16,
-                0u16,
-                0u8,
-                0u16,
-                0u16,
-                0u16,
-                0u16,
-                ul0(),
-                ul0(),
-                ul0(),
-                |fe|::MEM_NONE,
-                0u16,
-                0u16,
-                |fe|::TRAP_NEVER,
-                |fe|::CTRL_FALL_THROUGH
-            )
+        _ -> aarch64_extended_encoded_effects(sem, has_dotprod)
     }
+}
+
+machine eff_reg_plain(
+    rc: u8,
+    wc: u8,
+    uses: |fe|::UnitList,
+    clobs: |fe|::UnitList
+) -> |fe|::EncodedFormEffects {
+    let w0: u16 = rc as u16;
+    let w1: u16 = match wc >= 2u8 {
+        true -> w0 + 1u16,
+        false -> 0u16
+    };
+    make_eff(rc, 0u16, 1u16, 2u16, 3u16, wc, w0, w1, 0u16, 0u16, uses, ul0(), clobs, |fe|::MEM_NONE, 0u16, 0u16, |fe|::TRAP_NEVER, |fe|::CTRL_FALL_THROUGH)
+}
+
+machine eff_mem_fault(
+    rc: u8,
+    wc: u8,
+    w0: u16,
+    w1: u16,
+    w2: u16,
+    clobs: |fe|::UnitList,
+    mem: u8,
+    mbytes: u16
+) -> |fe|::EncodedFormEffects {
+    make_eff(
+        rc,
+        0u16,
+        1u16,
+        2u16,
+        3u16,
+        wc,
+        w0,
+        w1,
+        w2,
+        0u16,
+        ul0(),
+        ul0(),
+        clobs,
+        mem,
+        0u16,
+        mbytes,
+        |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+        |fe|::CTRL_FALL_THROUGH
+    )
+}
+
+machine aarch64_extended_encoded_effects(
+    sem: u16,
+    has_dotprod: bool8
+) -> |fe|::EncodedFormEffects {
+    let q0_1: |fe|::UnitList = ul4(UNIT_Q0_LO, UNIT_Q0_HI, UNIT_Q1_LO, UNIT_Q1_HI);
+    let q0_2: |fe|::UnitList = ul6(UNIT_Q0_LO, UNIT_Q0_HI, UNIT_Q1_LO, UNIT_Q1_HI, UNIT_Q2_LO, UNIT_Q2_HI);
+    let q0_3: |fe|::UnitList = ul8(UNIT_Q0_LO, UNIT_Q0_HI, UNIT_Q1_LO, UNIT_Q1_HI, UNIT_Q2_LO, UNIT_Q2_HI, UNIT_Q3_LO, UNIT_Q3_HI);
+    let q16_19: |fe|::UnitList = ul8(
+        |fe|::UNIT_Q16_LO,
+        |fe|::UNIT_Q16_HI,
+        |fe|::UNIT_Q17_LO,
+        |fe|::UNIT_Q17_HI,
+        |fe|::UNIT_Q18_LO,
+        |fe|::UNIT_Q18_HI,
+        UNIT_Q19_LO,
+        UNIT_Q19_HI
+    );
+    let q28_30: |fe|::UnitList = ul6(UNIT_Q28_LO, UNIT_Q28_HI, UNIT_Q29_LO, UNIT_Q29_HI, UNIT_Q30_LO, UNIT_Q30_HI);
+    let q28_31: |fe|::UnitList = ul8(UNIT_Q28_LO, UNIT_Q28_HI, UNIT_Q29_LO, UNIT_Q29_HI, UNIT_Q30_LO, UNIT_Q30_HI, UNIT_Q31_LO, UNIT_Q31_HI);
+    let q29_31: |fe|::UnitList = ul6(UNIT_Q29_LO, UNIT_Q29_HI, UNIT_Q30_LO, UNIT_Q30_HI, UNIT_Q31_LO, UNIT_Q31_HI);
+    let q30_31: |fe|::UnitList = ul4(UNIT_Q30_LO, UNIT_Q30_HI, UNIT_Q31_LO, UNIT_Q31_HI);
+    let q31_only: |fe|::UnitList = ul2(UNIT_Q31_LO, UNIT_Q31_HI);
+    match sem {
+        84u16 -> eff_mem_fault(3u8, 2u8, 3u16, 4u16, 0u16, q0_3, MEM_COPY_BYTES, 0u16),
+        85u16 -> eff_mem_fault(3u8, 2u8, 3u16, 4u16, 0u16, ul1(|fe|::UNIT_NZCV), MEM_COPY_BYTES, 0u16),
+        87u16 -> eff_reg_plain(1u8, 0u8, ul0(), ul0()),
+        88u16 -> eff_reg_plain(0u8, 0u8, ul0(), ul0()),
+        121u16 -> {
+            let clob: |fe|::UnitList = match has_dotprod {
+                true -> q0_2,
+                false -> q0_3
+            };
+            eff_mem_fault(4u8, 0u8, 0u16, 0u16, 0u16, clob, MEM_PACKED_TERNARY_16, 16u16)
+        },
+        122u16 -> eff_reg_plain(3u8, 1u8, ul0(), q28_31),
+        123u16 -> eff_mem_fault(4u8, 0u8, 0u16, 0u16, 0u16, q0_3, MEM_PACKED_TERNARY_16, 16u16),
+        124u16 -> eff_reg_plain(3u8, 1u8, ul0(), q28_31),
+        125u16 -> eff_mem_fault(3u8, 0u8, 0u16, 0u16, 0u16, q0_2, MEM_PACKED_BINARY_16, 16u16),
+        126u16 -> eff_reg_plain(2u8, 1u8, ul0(), ul0()),
+        127u16 -> eff_mem_fault(3u8, 0u8, 0u16, 0u16, 0u16, q0_2, MEM_PACKED_BINARY_16, 16u16),
+        128u16 -> eff_reg_plain(2u8, 1u8, ul0(), q16_19),
+        129u16 -> eff_reg_plain(3u8, 1u8, ul0(), q16_19),
+        130u16 -> eff_mem_fault(3u8, 0u8, 0u16, 0u16, 0u16, q0_3, MEM_PACKED_BINARY_16, 16u16),
+        131u16 -> eff_reg_plain(2u8, 1u8, ul0(), q28_31),
+        132u16 -> eff_reg_plain(2u8, 1u8, ul0(), q28_31),
+        133u16 -> eff_reg_plain(2u8, 1u8, ul0(), q29_31),
+        134u16 -> eff_mem_fault(3u8, 0u8, 0u16, 0u16, 0u16, q0_1, MEM_PACKED_BINARY_16, 16u16),
+        135u16 -> eff_mem_fault(3u8, 1u8, 3u16, 0u16, 0u16, q0_2, MEM_PACKED_BINARY_16, 16u16),
+        136u16 -> eff_reg_plain(2u8, 1u8, ul0(), ul0()),
+        137u16 -> eff_mem_fault(2u8, 0u8, 0u16, 0u16, 0u16, q0_1, MEM_PACKED_UNARY_16_TO_16, 16u16),
+        138u16 -> eff_reg_plain(1u8, 1u8, ul0(), ul0()),
+        139u16 -> eff_mem_fault(2u8, 1u8, 2u16, 0u16, 0u16, q0_1, MEM_PACKED_UNARY_16_TO_4, 4u16),
+        140u16 -> eff_reg_plain(1u8, 1u8, ul0(), q30_31),
+        141u16 -> eff_mem_fault(2u8, 1u8, 2u16, 0u16, 0u16, q0_1, MEM_PACKED_UNARY_16_TO_4, 4u16),
+        142u16 -> eff_reg_plain(1u8, 1u8, ul0(), q30_31),
+        143u16 -> eff_reg_plain(2u8, 1u8, ul0(), q30_31),
+        144u16 -> eff_reg_plain(1u8, 1u8, ul0(), q30_31),
+        145u16 -> eff_reg_plain(2u8, 1u8, ul1(|fe|::UNIT_FPCR), ul0()),
+        146u16 -> eff_reg_plain(3u8, 1u8, ul0(), ul0()),
+        147u16 -> eff_reg_plain(1u8, 1u8, ul0(), ul1(UNIT_X9)),
+        148u16 -> eff_reg_plain(1u8, 1u8, ul0(), q31_only),
+        149u16 -> eff_reg_plain(1u8, 1u8, ul0(), ul0()),
+        150u16 -> eff_mem_fault(1u8, 3u8, 1u16, 2u16, 3u16, q28_30, MEM_PACKED_VEC_LOAD, 48u16),
+        151u16 -> eff_mem_fault(4u8, 0u8, 0u16, 0u16, 0u16, q28_31, MEM_PACKED_VEC_STORE, 48u16),
+        152u16 -> eff_mem_fault(2u8, 0u8, 0u16, 0u16, 0u16, q0_2, MEM_PACKED_UNARY_16_TO_16, 16u16),
+        153u16 -> eff_mem_fault(2u8, 0u8, 0u16, 0u16, 0u16, q0_3, MEM_PACKED_UNARY_16_TO_16, 16u16),
+        154u16 -> eff_mem_fault(1u8, 1u8, 1u16, 0u16, 0u16, ul0(), MEM_PACKED_VEC_LOAD, 8u16),
+        155u16 -> eff_mem_fault(1u8, 1u8, 1u16, 0u16, 0u16, ul0(), MEM_PACKED_VEC_LOAD, 4u16),
+        156u16 -> eff_mem_fault(2u8, 0u8, 0u16, 0u16, 0u16, ul0(), MEM_PACKED_VEC_STORE, 8u16),
+        157u16 -> eff_mem_fault(2u8, 0u8, 0u16, 0u16, 0u16, ul0(), MEM_PACKED_VEC_STORE, 4u16),
+        158u16 -> eff_mem_fault(3u8, 0u8, 0u16, 0u16, 0u16, ul0(), MEM_PACKED_VEC_STORE, 32u16),
+        159u16 -> eff_mem_fault(2u8, 1u8, 2u16, 0u16, 0u16, ul0(), MEM_PACKED_VEC_LOAD, 16u16),
+        160u16 -> eff_mem_fault(3u8, 0u8, 0u16, 0u16, 0u16, ul0(), MEM_PACKED_VEC_STORE, 16u16),
+        161u16 -> eff_reg_plain(0u8, 1u8, ul0(), ul0()),
+        162u16 -> eff_reg_plain(2u8, 1u8, ul0(), ul0()),
+        163u16 -> eff_reg_plain(2u8, 1u8, ul0(), ul0()),
+        164u16 -> eff_reg_plain(1u8, 1u8, ul0(), ul0()),
+        165u16 -> eff_reg_plain(1u8, 1u8, ul0(), ul0()),
+        166u16 -> eff_reg_plain(1u8, 1u8, ul0(), ul0()),
+        _ -> eff_reg_plain(0u8, 0u8, ul0(), ul0())
+    }
+}
+
+machine form_decl_to_machine_decl(
+    sem: u16,
+    form_decl: |fe|::FormEffectDeclaration
+) -> MachineEffectDecl {
+    MachineEffectDecl {
+        err: EFF_ERR_NONE,
+        semantic: sem,
+        constraint_variant: form_decl.constraint_key,
+        memory: form_decl.memory_effect,
+        trap: form_decl.trap_behavior,
+        barrier: form_decl.barrier,
+        call_effect: CALL_EFFECT_NONE,
+        alternative_variant: 0u32,
+        size: form_decl.size,
+        effects: form_decl.effects
+    }
+}
+
+machine fail_machine_effect_decl(
+    err_code: u8,
+    sem: u16,
+    constraint_variant: u32
+) -> MachineEffectDecl {
+    MachineEffectDecl {
+        err: err_code,
+        semantic: sem,
+        constraint_variant: constraint_variant,
+        memory: |fe|::MEM_NONE,
+        trap: |fe|::TRAP_NEVER,
+        barrier: |fe|::BARRIER_NONE,
+        call_effect: CALL_EFFECT_NONE,
+        alternative_variant: 0u32,
+        size: size_exact(0u16),
+        effects: eff_reg_plain(0u8, 0u8, ul0(), ul0())
+    }
+}
+
+machine target_supports_hosted_io(
+    target: |tp|::NativeTarget
+) -> bool8 {
+    |tp|::native_target_eq(target, |tp|::target_linux_arm64()) || |tp|::native_target_eq(target, |tp|::target_macos_arm64())
+}
+
+machine aarch64_delegated_form_decl(
+    sem: u16,
+    target: |tp|::NativeTarget,
+    constraint_variant: u32
+) -> MachineEffectDecl {
+    match sem {
+        86u16 -> form_decl_to_machine_decl(sem, |fe|::cpu_probe(constraint_variant)),
+        89u16 -> form_decl_to_machine_decl(sem, |fe|::memory_fence_declaration(constraint_variant)),
+        90u16 -> form_decl_to_machine_decl(sem, |fe|::register_access_declaration(true, constraint_variant)),
+        91u16 -> form_decl_to_machine_decl(sem, |fe|::register_access_declaration(false, constraint_variant)),
+        92u16 -> form_decl_to_machine_decl(sem, |fe|::atomic_fence_declaration(constraint_variant)),
+        93u16 -> form_decl_to_machine_decl(sem, |fe|::crash_declaration(constraint_variant, ul1(|fe|::UNIT_PC))),
+        94u16 -> form_decl_to_machine_decl(sem, |fe|::floating_control_declaration(false, constraint_variant)),
+        95u16 -> form_decl_to_machine_decl(sem, |fe|::floating_control_declaration(true, constraint_variant)),
+        96u16 -> {
+            match target_supports_hosted_io(target) {
+                true -> form_decl_to_machine_decl(sem, |fe|::hosted_exit_process_declaration(target, constraint_variant)),
+                false -> fail_machine_effect_decl(EFF_ERR_TARGET_SEMANTIC_MISMATCH, sem, constraint_variant)
+            }
+        },
+        97u16 -> {
+            match target_supports_hosted_io(target) {
+                true -> form_decl_to_machine_decl(sem, |fe|::hosted_write_byte_declaration(target, constraint_variant)),
+                false -> fail_machine_effect_decl(EFF_ERR_TARGET_SEMANTIC_MISMATCH, sem, constraint_variant)
+            }
+        },
+        98u16 -> form_decl_to_machine_decl(sem, |fe|::atomic_declaration(|fe|::ATOMIC_OP_LOAD, |fe|::ATOMIC_WIDTH_64, constraint_variant)),
+        99u16 -> form_decl_to_machine_decl(sem, |fe|::atomic_declaration(|fe|::ATOMIC_OP_STORE, |fe|::ATOMIC_WIDTH_64, constraint_variant)),
+        100u16 -> form_decl_to_machine_decl(sem, |fe|::atomic_declaration(|fe|::ATOMIC_OP_FETCH_ADD, |fe|::ATOMIC_WIDTH_64, constraint_variant)),
+        101u16 -> form_decl_to_machine_decl(sem, |fe|::atomic_declaration(|fe|::ATOMIC_OP_FETCH_SUB, |fe|::ATOMIC_WIDTH_64, constraint_variant)),
+        102u16 -> form_decl_to_machine_decl(sem, |fe|::atomic_declaration(|fe|::ATOMIC_OP_FETCH_AND, |fe|::ATOMIC_WIDTH_64, constraint_variant)),
+        103u16 -> form_decl_to_machine_decl(sem, |fe|::atomic_declaration(|fe|::ATOMIC_OP_FETCH_OR, |fe|::ATOMIC_WIDTH_64, constraint_variant)),
+        104u16 -> form_decl_to_machine_decl(sem, |fe|::atomic_declaration(|fe|::ATOMIC_OP_FETCH_XOR, |fe|::ATOMIC_WIDTH_64, constraint_variant)),
+        105u16 -> form_decl_to_machine_decl(sem, |fe|::atomic_declaration(|fe|::ATOMIC_OP_SWAP, |fe|::ATOMIC_WIDTH_64, constraint_variant)),
+        106u16 -> form_decl_to_machine_decl(sem, |fe|::atomic_declaration(|fe|::ATOMIC_OP_COMPARE_EXCHANGE, |fe|::ATOMIC_WIDTH_64, constraint_variant)),
+        107u16 -> form_decl_to_machine_decl(sem, |fe|::atomic_declaration(|fe|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE, |fe|::ATOMIC_WIDTH_64, constraint_variant)),
+        108u16 -> aarch64_saturating_machine_effect_declaration(|sat|::SAT_OP_ADD, |sat|::SAT_CARRIER_I64, target, constraint_variant),
+        109u16 -> aarch64_saturating_machine_effect_declaration(|sat|::SAT_OP_SUBTRACT, |sat|::SAT_CARRIER_I64, target, constraint_variant),
+        110u16 -> aarch64_saturating_machine_effect_declaration(|sat|::SAT_OP_DIVIDE, |sat|::SAT_CARRIER_I64, target, constraint_variant),
+        111u16 -> aarch64_saturating_machine_effect_declaration(|sat|::SAT_OP_REMAINDER, |sat|::SAT_CARRIER_I64, target, constraint_variant),
+        112u16 -> aarch64_saturating_machine_effect_declaration(|sat|::SAT_OP_MULTIPLY, |sat|::SAT_CARRIER_I64, target, constraint_variant),
+        113u16 -> form_decl_to_machine_decl(sem, |fe|::trapping_declaration(|fe|::TRAP_OP_CONVERT, true, |sat|::SAT_CARRIER_I64, constraint_variant)),
+        114u16 -> form_decl_to_machine_decl(sem, |fe|::trapping_declaration(|fe|::TRAP_OP_ADD, true, |sat|::SAT_CARRIER_I64, constraint_variant)),
+        115u16 -> form_decl_to_machine_decl(sem, |fe|::trapping_declaration(|fe|::TRAP_OP_SUBTRACT, true, |sat|::SAT_CARRIER_I64, constraint_variant)),
+        116u16 -> form_decl_to_machine_decl(sem, |fe|::trapping_declaration(|fe|::TRAP_OP_MULTIPLY, true, |sat|::SAT_CARRIER_I64, constraint_variant)),
+        117u16 -> form_decl_to_machine_decl(sem, |fe|::trapping_declaration(|fe|::TRAP_OP_DIVIDE, true, |sat|::SAT_CARRIER_I64, constraint_variant)),
+        118u16 -> form_decl_to_machine_decl(sem, |fe|::trapping_declaration(|fe|::TRAP_OP_REMAINDER, true, |sat|::SAT_CARRIER_I64, constraint_variant)),
+        119u16 -> form_decl_to_machine_decl(sem, |fe|::trapping_declaration(|fe|::TRAP_OP_SHIFT_LEFT, true, |sat|::SAT_CARRIER_I64, constraint_variant)),
+        120u16 -> form_decl_to_machine_decl(sem, |fe|::trapping_declaration(|fe|::TRAP_OP_SHIFT_RIGHT, true, |sat|::SAT_CARRIER_I64, constraint_variant)),
+        _ -> fail_machine_effect_decl(EFF_ERR_TARGET_SEMANTIC_MISMATCH, sem, constraint_variant)
+    }
+}
+
+machine is_delegated_form_semantic(
+    sem: u16
+) -> bool8 {
+    sem == MSEM_CPU_FEATURE_PROBE || (sem >= MSEM_MEMORY_FENCE && sem <= MSEM_TRAPPING_SHIFT_RIGHT)
 }
 
 public machine aarch64_machine_effect_declaration(
@@ -3186,86 +3596,105 @@ public machine aarch64_machine_effect_declaration(
 ) -> MachineEffectDecl {
     let input_err: u8 = check_aarch64_effect_catalog_inputs(target, target.architecture);
     transition input_err != EFF_ERR_NONE {
-        true ->
-            MachineEffectDecl {
-                err: input_err,
-                semantic: sem,
-                constraint_variant: constraint_variant,
-                memory: |fe|::MEM_NONE,
-                trap: |fe|::TRAP_NEVER,
-                barrier: |fe|::BARRIER_NONE,
-                call_effect: CALL_EFFECT_NONE,
-                alternative_variant: 0u32,
-                size: size_exact(0u16),
-                effects: make_eff(
-                    0u8,
-                    0u16,
-                    0u16,
-                    0u16,
-                    0u16,
-                    0u8,
-                    0u16,
-                    0u16,
-                    0u16,
-                    0u16,
-                    ul0(),
-                    ul0(),
-                    ul0(),
-                    |fe|::MEM_NONE,
-                    0u16,
-                    0u16,
-                    |fe|::TRAP_NEVER,
-                    |fe|::CTRL_FALL_THROUGH
-                )
-            },
+        true -> fail_machine_effect_decl(input_err, sem, constraint_variant),
         false -> {
-            transition sem == 0u16 || sem > MSEM_COUNT_ONES_U32 {
-                true ->
-                    MachineEffectDecl {
-                        err: EFF_ERR_TARGET_SEMANTIC_MISMATCH,
-                        semantic: sem,
-                        constraint_variant: constraint_variant,
-                        memory: |fe|::MEM_NONE,
-                        trap: |fe|::TRAP_NEVER,
-                        barrier: |fe|::BARRIER_NONE,
-                        call_effect: CALL_EFFECT_NONE,
-                        alternative_variant: 0u32,
-                        size: size_exact(0u16),
-                        effects: make_eff(
-                            0u8,
-                            0u16,
-                            0u16,
-                            0u16,
-                            0u16,
-                            0u8,
-                            0u16,
-                            0u16,
-                            0u16,
-                            0u16,
-                            ul0(),
-                            ul0(),
-                            ul0(),
-                            |fe|::MEM_NONE,
-                            0u16,
-                            0u16,
-                            |fe|::TRAP_NEVER,
-                            |fe|::CTRL_FALL_THROUGH
-                        )
-                    },
+            transition sem == 0u16 || sem > MSEM_MAX_SUPPORTED {
+                true -> fail_machine_effect_decl(EFF_ERR_TARGET_SEMANTIC_MISMATCH, sem, constraint_variant),
                 false -> {
-                    let has_dotprod: bool8 = aarch64_target_has_dotprod(target);
+                    transition is_delegated_form_semantic(sem) {
+                        true -> aarch64_delegated_form_decl(sem, target, constraint_variant),
+                        false -> {
+                            let has_dotprod: bool8 = aarch64_target_has_dotprod(target);
+                            MachineEffectDecl {
+                                err: EFF_ERR_NONE,
+                                semantic: sem,
+                                constraint_variant: constraint_variant,
+                                memory: aarch64_semantic_memory_effect(sem, accessor_write),
+                                trap: aarch64_semantic_trap_behavior(sem),
+                                barrier: aarch64_semantic_barrier(sem),
+                                call_effect: CALL_EFFECT_NONE,
+                                alternative_variant: aarch64_semantic_alternative_variant(sem, has_dotprod),
+                                size: aarch64_semantic_size(sem, has_dotprod),
+                                effects: aarch64_semantic_encoded_effects(sem, accessor_write, accessor_bytes, has_dotprod)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine aarch64_atomic_machine_effect_declaration(
+    operation: u8,
+    width: u8,
+    target: |tp|::NativeTarget,
+    constraint_variant: u32
+) -> MachineEffectDecl {
+    let input_err: u8 = check_aarch64_effect_catalog_inputs(target, target.architecture);
+    transition input_err != EFF_ERR_NONE {
+        true -> fail_machine_effect_decl(input_err, 0u16, constraint_variant),
+        false -> {
+            transition operation > |fe|::ATOMIC_OP_COMPARE_EXCHANGE_ONCE || width > |fe|::ATOMIC_WIDTH_64 {
+                true -> fail_machine_effect_decl(EFF_ERR_TARGET_SEMANTIC_MISMATCH, 0u16, constraint_variant),
+                false -> {
+                    let sem: u16 = MSEM_ATOMIC_LOAD + (operation as u16);
+                    form_decl_to_machine_decl(sem, |fe|::atomic_declaration(operation, width, constraint_variant))
+                }
+            }
+        }
+    }
+}
+
+public machine aarch64_saturating_machine_effect_declaration(
+    operation: u8,
+    carrier: u8,
+    target: |tp|::NativeTarget,
+    constraint_variant: u32
+) -> MachineEffectDecl {
+    let input_err: u8 = check_aarch64_effect_catalog_inputs(target, target.architecture);
+    transition input_err != EFF_ERR_NONE {
+        true -> fail_machine_effect_decl(input_err, 0u16, constraint_variant),
+        false -> {
+            transition operation > |sat|::SAT_OP_MULTIPLY || carrier > |sat|::SAT_CARRIER_U64 {
+                true -> fail_machine_effect_decl(EFF_ERR_TARGET_SEMANTIC_MISMATCH, 0u16, constraint_variant),
+                false -> {
+                    let base: MachineEffectDecl = aarch64_saturating_effect_size_and_flags(operation, carrier);
+                    let sem: u16 = MSEM_SATURATING_ADD + (operation as u16);
                     MachineEffectDecl {
                         err: EFF_ERR_NONE,
                         semantic: sem,
                         constraint_variant: constraint_variant,
-                        memory: aarch64_semantic_memory_effect(sem, accessor_write),
-                        trap: aarch64_semantic_trap_behavior(sem),
-                        barrier: aarch64_semantic_barrier(sem),
-                        call_effect: CALL_EFFECT_NONE,
-                        alternative_variant: aarch64_semantic_alternative_variant(sem, has_dotprod),
-                        size: aarch64_semantic_size(sem, has_dotprod),
-                        effects: aarch64_semantic_encoded_effects(sem, accessor_write, accessor_bytes, has_dotprod)
+                        memory: base.memory,
+                        trap: base.trap,
+                        barrier: base.barrier,
+                        call_effect: base.call_effect,
+                        alternative_variant: 0u32,
+                        size: base.size,
+                        effects: base.effects
                     }
+                }
+            }
+        }
+    }
+}
+
+public machine aarch64_trapping_machine_effect_declaration(
+    operation: u8,
+    source_signed: bool8,
+    carrier: u8,
+    target: |tp|::NativeTarget,
+    constraint_variant: u32
+) -> MachineEffectDecl {
+    let input_err: u8 = check_aarch64_effect_catalog_inputs(target, target.architecture);
+    transition input_err != EFF_ERR_NONE {
+        true -> fail_machine_effect_decl(input_err, 0u16, constraint_variant),
+        false -> {
+            transition operation > |fe|::TRAP_OP_SHIFT_RIGHT || carrier > |sat|::SAT_CARRIER_U64 {
+                true -> fail_machine_effect_decl(EFF_ERR_TARGET_SEMANTIC_MISMATCH, 0u16, constraint_variant),
+                false -> {
+                    let sem: u16 = MSEM_TRAPPING_CONVERT + (operation as u16);
+                    form_decl_to_machine_decl(sem, |fe|::trapping_declaration(operation, source_signed, carrier, constraint_variant))
                 }
             }
         }
@@ -3784,6 +4213,223 @@ public machine aarch64_register_constraint_catalog_for(
                     }
                 }
             }
+        }
+    }
+}
+
+// --- AArch64 Machine-Effect Catalog Builder & Validator (`machine_effects.rs`) ---
+
+public data Aarch64EffectCatalogBuildResult [copy] {
+    err: u8;
+    abi: u8;
+    decl_len: u64;
+}
+
+public data Aarch64EffectCatalogValidationResult [copy] {
+    err: u8;
+    bad_index: u64;
+    bad_semantic: u16;
+}
+
+machine catalog_includes_semantic(
+    sem: u16,
+    hosted_io: bool8
+) -> bool8 {
+    let is_scalar_call: bool8 = sem == MSEM_CALL_SCALAR || sem == MSEM_TAIL_CALL || sem == MSEM_NORM_FOREIGN_CALL;
+    let is_hosted_io: bool8 = sem == MSEM_HOSTED_EXIT_PROCESS_I32 || sem == MSEM_HOSTED_WRITE_BYTE_I32;
+    !is_scalar_call && (!is_hosted_io || hosted_io)
+}
+
+// Builds the canonical sorted AArch64 machine-effect catalog for `target` into `decls_out`.
+public machine aarch64_machine_effect_catalog(
+    target: |tp|::NativeTarget,
+    constraints_arch: u8,
+    decls_out: @mutable [MachineEffectDecl]
+) -> Aarch64EffectCatalogBuildResult
+    ensures result.decl_len <= decls_out.length {
+    let input_err: u8 = check_aarch64_effect_catalog_inputs(target, constraints_arch);
+    transition input_err != EFF_ERR_NONE {
+        true -> Aarch64EffectCatalogBuildResult { err: input_err, abi: |ck|::ABI_NONE, decl_len: 0u64 },
+        false -> {
+            let abi: u8 = |ck|::aarch64_selected_abi(target);
+            let hosted_io: bool8 = target_supports_hosted_io(target);
+            emit_catalog_rows(target, abi, hosted_io, decls_out, 1u16, 0u64)
+        }
+    }
+
+    machine emit_catalog_rows(
+        target: |tp|::NativeTarget,
+        abi: u8,
+        hosted_io: bool8,
+        decls_out: @mutable [MachineEffectDecl],
+        sem: u16,
+        write_index: u64
+    ) -> Aarch64EffectCatalogBuildResult
+        requires sem >= 1u16 && sem <= 167u16 && write_index <= decls_out.length
+        ensures result.decl_len <= decls_out.length
+        terminates by 167u16 - sem {
+        transition sem <= MSEM_MAX_SUPPORTED {
+            true -> {
+                transition catalog_includes_semantic(sem, hosted_io) {
+                    true -> {
+                        transition write_index >= decls_out.length {
+                            true -> Aarch64EffectCatalogBuildResult { err: EFF_ERR_BUFFER_TOO_SMALL, abi: abi, decl_len: 0u64 },
+                            false -> {
+                                let decl: MachineEffectDecl = aarch64_machine_effect_declaration(sem, target, sem as u32, false, 8u16);
+                                transition decl.err != EFF_ERR_NONE {
+                                    true -> Aarch64EffectCatalogBuildResult { err: decl.err, abi: abi, decl_len: 0u64 },
+                                    false -> {
+                                        decls_out[write_index] = decl;
+                                        emit_catalog_rows(target, abi, hosted_io, decls_out, sem + 1u16, write_index + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    false -> emit_catalog_rows(target, abi, hosted_io, decls_out, sem + 1u16, write_index)
+                }
+            },
+            false -> Aarch64EffectCatalogBuildResult { err: EFF_ERR_NONE, abi: abi, decl_len: write_index }
+        }
+    }
+}
+
+machine size_knowledge_valid(
+    size: |fe|::SizeKnowledge
+) -> bool8 {
+    let min_aligned: bool8 = (size.minimum_bytes % 4u16) == 0u16;
+    transition size.kind == |fe|::SIZE_EXACT {
+        true -> size.has_maximum && size.minimum_bytes == size.maximum_bytes && size.minimum_bytes > 0u16 && min_aligned,
+        false -> {
+            transition size.kind == |fe|::SIZE_ENCODER_RESOLVED {
+                true -> {
+                    match size.has_maximum {
+                        true -> min_aligned && size.maximum_bytes >= size.minimum_bytes && size.maximum_bytes > 0u16 && (size.maximum_bytes % 4u16) == 0u16,
+                        false -> min_aligned && size.minimum_bytes > 0u16
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine size_knowledge_eq(
+    left_size: |fe|::SizeKnowledge,
+    right_size: |fe|::SizeKnowledge
+) -> bool8 {
+    left_size.kind == right_size.kind && left_size.minimum_bytes == right_size.minimum_bytes && left_size.has_maximum == right_size.has_maximum
+        && (!left_size.has_maximum || left_size.maximum_bytes == right_size.maximum_bytes)
+}
+
+machine decl_effects_consistent(
+    decl: MachineEffectDecl
+) -> bool8 {
+    let counts_ok: bool8 = decl.effects.read_count <= 4u8 && decl.effects.write_count <= 4u8 && decl.effects.uses.len <= 8u8 && decl.effects.defs.len <= 8u8
+        && decl.effects.clobbers.len <= 8u8;
+    let mem_ok: bool8 = (decl.memory == |fe|::MEM_NONE) == (decl.effects.memory_tag == |fe|::MEM_NONE);
+    let ctrl: u8 = decl.effects.control;
+    let is_branch_or_crash: bool8 = ctrl == CTRL_UNCONDITIONAL_BRANCH || ctrl == CTRL_CONDITIONAL_BRANCH || ctrl == CTRL_RETURN_INDIRECT_REG || ctrl == |fe|::CTRL_CRASH;
+    let barrier_ok: bool8 = (!is_branch_or_crash || decl.barrier == |fe|::BARRIER_CONTROL_FLOW) && !(ctrl == |fe|::CTRL_FALL_THROUGH && decl.barrier == |fe|::BARRIER_CONTROL_FLOW);
+    let trap_ok: bool8 = match decl.trap {
+        0u8 -> decl.barrier == |fe|::BARRIER_CONTROL_FLOW || decl.effects.trap == |fe|::TRAP_NEVER,
+        1u8 -> decl.effects.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT,
+        2u8 -> decl.effects.trap == |fe|::TRAP_HOSTED_WRITE_FAILURE && ctrl == |fe|::CTRL_HOSTED_WRITE_RETURN_OR_TRAP,
+        3u8 -> decl.effects.trap == |fe|::TRAP_HOSTED_EXIT_RETURNED && ctrl == |fe|::CTRL_HOSTED_EXIT_OR_TRAP,
+        5u8 -> decl.effects.trap == |fe|::TRAP_EXPLICIT_CRASH && ctrl == |fe|::CTRL_CRASH && decl.barrier == |fe|::BARRIER_CONTROL_FLOW,
+        6u8 -> decl.effects.trap == |fe|::TRAP_TRAPPING_INTEGER && ctrl == |fe|::CTRL_FALL_THROUGH_OR_TRAP,
+        _ -> false
+    };
+    counts_ok && mem_ok && barrier_ok && trap_ok
+}
+
+machine decl_matches_canonical(
+    decl: MachineEffectDecl,
+    canonical: MachineEffectDecl
+) -> bool8 {
+    canonical.err == EFF_ERR_NONE && decl.memory == canonical.memory && decl.trap == canonical.trap && decl.barrier == canonical.barrier && decl.call_effect == canonical.call_effect
+        && decl.alternative_variant == canonical.alternative_variant && size_knowledge_eq(decl.size, canonical.size) && decl.effects.control == canonical.effects.control
+        && decl.effects.memory_tag == canonical.effects.memory_tag && decl.effects.trap == canonical.effects.trap
+}
+
+// Validates an AArch64 machine-effect catalog: checks target/constraints architecture and ABI,
+// non-empty declarations, strictly sorted unique semantic kinds, valid AArch64 byte bounds,
+// memory/control/trap/barrier consistency, and exact canonical agreement for the target.
+public machine validate_aarch64_machine_effect_catalog(
+    target: |tp|::NativeTarget,
+    constraints_arch: u8,
+    decls: @[MachineEffectDecl]
+) -> Aarch64EffectCatalogValidationResult {
+    let input_err: u8 = check_aarch64_effect_catalog_inputs(target, constraints_arch);
+    transition input_err != EFF_ERR_NONE {
+        true -> Aarch64EffectCatalogValidationResult { err: input_err, bad_index: 0u64, bad_semantic: 0u16 },
+        false -> {
+            transition decls.length == 0u64 {
+                true -> Aarch64EffectCatalogValidationResult {
+                        err: EFF_ERR_EMPTY_CATALOG,
+                        bad_index: 0u64,
+                        bad_semantic: 0u16
+                    },
+                false -> validate_loop(target, decls, 0u64, 0u16)
+            }
+        }
+    }
+
+    machine validate_loop(
+        target: |tp|::NativeTarget,
+        decls: @[MachineEffectDecl],
+        entry_index: u64,
+        previous_semantic: u16
+    ) -> Aarch64EffectCatalogValidationResult
+        requires entry_index <= decls.length
+        terminates by decls.length - entry_index {
+        transition entry_index < decls.length {
+            true -> {
+                let decl: MachineEffectDecl = decls[entry_index];
+                let row_err: u8 = validate_single_row(target, decl, entry_index, previous_semantic);
+                transition row_err != EFF_ERR_NONE {
+                    true -> Aarch64EffectCatalogValidationResult {
+                            err: row_err,
+                            bad_index: entry_index,
+                            bad_semantic: decl.semantic
+                        },
+                    false -> validate_loop(target, decls, entry_index + 1u64, decl.semantic)
+                }
+            },
+            false -> Aarch64EffectCatalogValidationResult { err: EFF_ERR_NONE, bad_index: 0u64, bad_semantic: 0u16 }
+        }
+    }
+
+    machine validate_single_row(
+        target: |tp|::NativeTarget,
+        decl: MachineEffectDecl,
+        entry_index: u64,
+        previous_semantic: u16
+    ) -> u8 {
+        transition {
+            decl.err != EFF_ERR_NONE -> EFF_ERR_STRUCTURAL,
+            decl.semantic == 0u16 || decl.semantic > MSEM_MAX_SUPPORTED -> EFF_ERR_TARGET_SEMANTIC_MISMATCH,
+            entry_index > 0u64 && decl.semantic <= previous_semantic -> EFF_ERR_UNSORTED_OR_DUPLICATE,
+            !size_knowledge_valid(decl.size) -> EFF_ERR_INVALID_SIZE_BOUNDS,
+            !decl_effects_consistent(decl) -> EFF_ERR_EFFECT_INCONSISTENCY,
+            _ -> check_canonical_agreement(target, decl)
+        }
+    }
+
+    machine check_canonical_agreement(
+        target: |tp|::NativeTarget,
+        decl: MachineEffectDecl
+    ) -> u8 {
+        let canonical: MachineEffectDecl = aarch64_machine_effect_declaration(
+            decl.semantic,
+            target,
+            decl.constraint_variant,
+            decl.memory == MEM_WRITE_POINTER,
+            decl.effects.memory_bytes
+        );
+        match decl_matches_canonical(decl, canonical) {
+            true -> EFF_ERR_NONE,
+            false -> EFF_ERR_TARGET_SEMANTIC_MISMATCH
         }
     }
 }
