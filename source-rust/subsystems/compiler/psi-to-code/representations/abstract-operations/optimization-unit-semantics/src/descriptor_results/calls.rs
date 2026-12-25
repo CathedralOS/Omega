@@ -172,9 +172,14 @@ where
                 structural_arguments,
                 &callee.structural_parameters,
             )?;
-            let exact_arguments = call.arguments.iter().all(Option::is_some);
+            // Dataflow (`states.rs`) and invocation flow (`flow_preparation.rs`)
+            // apply the callee summary whenever every argument has a contents
+            // query, including runtime-indexed borrows like `@mutable view[i]`.
+            // Fall back to escaped/opaque call occupancy only when an argument
+            // lacks a contents query (matching `terminal_flow::calls`).
+            let complete_contents = call.argument_contents.iter().all(Option::is_some);
             kernel::insert_invocation(&mut self.graph.calls, position, call)?;
-            if !exact_arguments {
+            if !complete_contents {
                 step.may_escape = true;
                 self.record_escaped_invocation(step, structural_arguments, position)?;
             }

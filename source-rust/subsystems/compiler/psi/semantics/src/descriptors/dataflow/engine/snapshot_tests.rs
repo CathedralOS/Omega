@@ -5286,3 +5286,122 @@ fn descriptor_backing_storage_resolves_projected_and_external_views_without_reap
         Err("captured storage source has no exact declared path")
     );
 }
+
+#[test]
+fn reference_slot_dataflow_treats_untracked_view_scalar_writes_as_untracked_and_fails_closed_for_references()
+ {
+    use semantic_vocabulary::{BlockId, StructuralFieldId};
+    use terminal_psi::{
+        BindingRelevance, StructuralFieldDeclaration, StructuralFieldType, StructuralRecordStorage,
+        TerminalIdentityIndex,
+    };
+
+    let scalar = scalar_type(1);
+    let reference = StructuralTypeDeclaration {
+        identity: TerminalIdentityIndex(2),
+        id: StructuralTypeId::new(2).unwrap(),
+        shape: StructuralTypeShape::Reference {
+            referent: scalar.id,
+            access: StructuralAccess::MutableBorrow,
+        },
+        ..scalar.clone()
+    };
+    let holder = StructuralTypeDeclaration {
+        identity: TerminalIdentityIndex(3),
+        id: StructuralTypeId::new(3).unwrap(),
+        shape: StructuralTypeShape::Record {
+            fields: vec![StructuralFieldDeclaration {
+                declaration_identity: TerminalIdentityIndex(30),
+                inline_carrier: None,
+                id: StructuralFieldId::new(1).unwrap(),
+                identity: TerminalIdentityIndex(31),
+                relevance: BindingRelevance::Relevant,
+                field_type: StructuralFieldType::Structural(reference.id),
+                storage: None,
+            }],
+            storage: StructuralRecordStorage::Packed,
+        },
+        ..scalar.clone()
+    };
+    let types = vec![scalar.clone(), reference.clone(), holder.clone()];
+
+    let entry = (BlockId::new(1).unwrap(), 0);
+    let write_pos = (BlockId::new(2).unwrap(), 0);
+    let arrival = location(1);
+
+    let build_machine = |arrival_type: StructuralTypeId| {
+        let mut machine = bare_machine(
+            MachineId::new(1).unwrap(),
+            vec![DescriptorPlace {
+                producer: None,
+                place: arrival.root,
+                definition: DescriptorDefinition::Arrival {
+                    access: StructuralAccess::MutableBorrow,
+                },
+            }],
+            BTreeMap::from([(arrival.root, arrival_type)]),
+            BTreeSet::new(),
+        );
+        machine.flow = FlatIdMap::from([
+            (
+                entry,
+                DescriptorFlowStep {
+                    successors: vec![crate::descriptor_lifetimes::DescriptorFlowEdge {
+                        borrowed_header_ends: Box::default(),
+                        edge: None,
+                        effects: Vec::new(),
+                        definitions: Vec::new(),
+                        target: write_pos,
+                        parameters: vec![arrival.clone()],
+                        bindings: Vec::new(),
+                    }],
+                    ..DescriptorFlowStep::default()
+                },
+            ),
+            (
+                write_pos,
+                DescriptorFlowStep {
+                    definitions: vec![arrival.clone()],
+                    ..DescriptorFlowStep::default()
+                },
+            ),
+        ]);
+        machine
+    };
+
+    // Positive: under `DescriptorSlotKind::References`, writing through a
+    // borrowed arrival with missing `arrival_backing` (captured from an
+    // untracked local view) succeeds when the destination carries zero tracked
+    // reference slots.
+    let plain_graph = vec![build_machine(scalar.id)];
+    let mut ref_plain =
+        DescriptorDataflow::with_slot_kind(&types, &plain_graph, DescriptorSlotKind::References);
+    assert!(
+        ref_plain.states(plain_graph[0].id, 0).is_some(),
+        "plain scalar arrival write under ReferenceSlots cannot overwrite any reference slot"
+    );
+
+    // Negative twin A: under `DescriptorSlotKind::References`, writing through
+    // a borrowed arrival with missing `arrival_backing` MUST fail closed when
+    // the destination carries a stored reference slot.
+    let holder_graph = vec![build_machine(holder.id)];
+    let mut ref_holder =
+        DescriptorDataflow::with_slot_kind(&types, &holder_graph, DescriptorSlotKind::References);
+    assert!(
+        ref_holder.states(holder_graph[0].id, 0).is_none(),
+        "reference-bearing arrival write with unresolved backing must fail closed"
+    );
+
+    // Negative twin B: under `DescriptorSlotKind::BorrowedStorage`, views are
+    // tracked, so an unresolved arrival write MUST still fail closed even for
+    // a non-reference-bearing destination.
+    let mut borrowed_plain = DescriptorDataflow::with_slot_kind(
+        &types,
+        &plain_graph,
+        DescriptorSlotKind::BorrowedStorage,
+    );
+    assert!(
+        borrowed_plain.states(plain_graph[0].id, 0).is_none(),
+        "BorrowedStorage tracks views and must fail closed on unresolved arrival backing"
+    );
+}

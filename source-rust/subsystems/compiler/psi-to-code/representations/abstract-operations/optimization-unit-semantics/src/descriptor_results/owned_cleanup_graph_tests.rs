@@ -599,3 +599,194 @@ fn run_slice_returned_view_preserves_caller_argument_origin() {
         "ordinary provider boundary must remain fail-closed"
     );
 }
+
+#[test]
+fn indexed_module_call_with_complete_contents_preserves_sibling_stored_references() {
+    use abstract_operations::{
+        AbstractCallTarget, AbstractParameter, AbstractStructuralCallResult,
+    };
+    use semantic_vocabulary::{IntegerSign, IntegerType, ObligationId, ScalarType};
+    use terminal_psi::{StructuralPathSegment, StructuralTypeShape};
+    use terminal_semantics::descriptor_results::DescriptorAnalysis;
+
+    let make_decl = |value: u64, shape: StructuralTypeShape| StructuralTypeDeclaration {
+        requires: Vec::new(),
+        quotient_carrier: None,
+        id: ty(value),
+        identity: TerminalIdentityIndex(value as u32),
+        declaration_identity: TerminalIdentityIndex(value as u32),
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: true,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape,
+        scalar_restriction: None,
+    };
+    let catalog = vec![
+        make_decl(
+            1,
+            StructuralTypeShape::Record {
+                fields: Vec::new(),
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+        make_decl(
+            2,
+            StructuralTypeShape::ElementView {
+                element: ty(1),
+                access: Some(StructuralAccess::SharedBorrow),
+            },
+        ),
+        make_decl(
+            3,
+            StructuralTypeShape::Reference {
+                referent: ty(1),
+                access: StructuralAccess::MutableBorrow,
+            },
+        ),
+        make_decl(
+            4,
+            StructuralTypeShape::Record {
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: TerminalIdentityIndex(40),
+                    inline_carrier: None,
+                    id: StructuralFieldId::new(1).unwrap(),
+                    identity: TerminalIdentityIndex(41),
+                    relevance: BindingRelevance::Relevant,
+                    field_type: StructuralFieldType::Structural(ty(3)),
+                    storage: None,
+                }],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ),
+    ];
+    let make_param = |place_id: u64, position: u32, type_id: u64, access: StructuralAccess| {
+        StructuralParameterDeclaration {
+            place: place(place_id),
+            position,
+            structural_type: ty(type_id),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        }
+    };
+
+    // Callee receives a borrowed scalar record and a mutable reference-bearing
+    // holder, without rewriting the holder's stored reference field.
+    let callee = AbstractFunction {
+        machine: machine(2),
+        attachment: None,
+        entry: block(1),
+        parameters: Vec::new(),
+        structural_parameters: vec![
+            make_param(1, 0, 1, StructuralAccess::SharedBorrow),
+            make_param(2, 1, 4, StructuralAccess::MutableBorrow),
+        ],
+        result: AbstractFunctionResult::Unit,
+        entry_claims: Vec::new(),
+        block_entry_claims: Vec::new(),
+        published_service_ceiling: Vec::new(),
+        blocks: vec![body(
+            1,
+            vec![O::ReturnUnit {
+                psi_edge: edge(1),
+                cleanup_actions: Vec::new(),
+            }],
+        )],
+        place_facts: Vec::new(),
+        inlined_origins: Default::default(),
+    };
+
+    // Caller passes a runtime-indexed element `@view[index]` alongside
+    // `@mutable holder`. `arguments[0]` is `None`, while `argument_contents[0]`
+    // is `Some(...)`, so `adapt_module_call` must rely on the callee's summary
+    // rather than treating the call as escaped and clobbering `holder`'s stored
+    // reference slot.
+    let index_value = ValueId::new(1).unwrap();
+    let caller = AbstractFunction {
+        machine: machine(1),
+        attachment: None,
+        entry: block(1),
+        parameters: vec![AbstractParameter {
+            value: index_value,
+            scalar_type: ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap()),
+        }],
+        structural_parameters: vec![
+            make_param(1, 0, 2, StructuralAccess::SharedBorrow),
+            make_param(2, 1, 4, StructuralAccess::MutableBorrow),
+        ],
+        result: AbstractFunctionResult::Unit,
+        entry_claims: Vec::new(),
+        block_entry_claims: Vec::new(),
+        published_service_ceiling: Vec::new(),
+        blocks: vec![body(
+            1,
+            vec![
+                O::CallStructural {
+                    psi_operation: op(1),
+                    suspension_crossing: None,
+                    callee: AbstractCallTarget::Machine(machine(2)),
+                    opening: None,
+                    arguments: Vec::new(),
+                    structural_arguments: vec![
+                        StructuralArgument {
+                            place: place(1),
+                            path: vec![StructuralPathSegment::RuntimeIndex {
+                                index: index_value,
+                                obligation: ObligationId::new(1).unwrap(),
+                            }],
+                            access: StructuralAccess::SharedBorrow,
+                        },
+                        StructuralArgument::whole(place(2), StructuralAccess::MutableBorrow),
+                    ],
+                    claim_transfers: Vec::new(),
+                    result: AbstractStructuralCallResult::Unit,
+                    requirement_obligations: Vec::new(),
+                    crash_continuations: Vec::new(),
+                },
+                O::ReturnUnit {
+                    psi_edge: edge(2),
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+        place_facts: Vec::new(),
+        inlined_origins: Default::default(),
+    };
+
+    let opt_functions: Vec<_> = [&caller, &callee]
+        .into_iter()
+        .map(|function| reconstruct_psi_optimization_function_seed(function).unwrap())
+        .collect();
+    let graphs = optimized_reference_catalog_graph(
+        opt_functions.iter(),
+        std::iter::empty(),
+        &catalog,
+        &Default::default(),
+        |_, node| Some(Cow::Borrowed(&node.operation)),
+    )
+    .expect("indexed call reference catalog graph");
+    let caller_graph = graphs
+        .iter()
+        .find(|row| row.id == machine(1))
+        .expect("caller graph");
+    let call_step = &caller_graph.flow[&(block(1), 0)];
+    assert!(
+        !call_step.may_escape,
+        "complete argument_contents on an indexed call must not mark the call escaped"
+    );
+    assert!(
+        call_step.definitions.is_empty(),
+        "complete argument_contents must not clobber sibling stored-reference slots"
+    );
+
+    let mut analysis = DescriptorAnalysis::with_reference_slots(&catalog, &graphs);
+    let effects = analysis
+        .stored_effects(machine(1))
+        .expect("caller stored_effects must remain observed across indexed module call");
+    assert!(effects.is_empty());
+}
