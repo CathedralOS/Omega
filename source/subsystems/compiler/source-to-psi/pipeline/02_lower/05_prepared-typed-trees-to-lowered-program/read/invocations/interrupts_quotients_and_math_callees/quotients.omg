@@ -83,69 +83,70 @@ machine expected_premise_count(
     }
 }
 
+machine check_equivalence_slot(
+    row: EquivalenceLawInput,
+    slot: u64,
+    next_stmt: @mutable u64,
+    out: @mutable EquivalenceResult
+) -> u64
+    requires slot < 4u64 {
+    let req_count: u64 = required_carrier_args(slot);
+    match !row.row_present || row.law_count != 1u64 || (row.formal_count < req_count) || !row.prefix_matches_carrier {
+        true ->
+            match !row.row_present {
+                true -> 1u64,
+                false ->
+                    match !row.machine_read {
+                        true -> 2u64,
+                        false -> 1u64
+                    }
+            },
+        false ->
+            match !row.machine_read {
+                true -> 2u64,
+                false -> {
+                    let binders: u64 = row.formal_count - req_count;
+                    out.premise_counts[slot] = expected_premise_count(slot);
+                    match binders > 0u64 {
+                        true -> {
+                            // Pointwise law lifts directly without formatting a DeclaredLaw refusal.
+                            let lifted_stmt: u64 = $next_stmt;
+                            match lifted_stmt < 18446744073709551615u64 {
+                                false -> 2u64,
+                                true -> {
+                                    $next_stmt = lifted_stmt + 1u64;
+                                    out.statements[slot] = lifted_stmt;
+                                    out.pointwise_count = out.pointwise_count +| 1u64;
+                                    0u64
+                                }
+                            }
+                        },
+                        false -> {
+                            out.statements[slot] = row.base_statement_id;
+                            out.refusals_formatted = out.refusals_formatted +| 1u64;
+                            0u64
+                        }
+                    }
+                }
+            }
+    }
+}
+
 machine check_equivalence_loop(
     rows: @[EquivalenceLawInput],
     next_stmt: @mutable u64,
     out: @mutable EquivalenceResult,
     slot: u64
 ) -> u64
-    requires slot <= 4u64
+    requires rows.length >= 4u64 && slot <= 4u64
     terminates by 4u64 - slot {
-    match slot < 4u64 && slot < rows.length {
+    match slot < 4u64 {
         false -> 0u64,
         true -> {
-            let row: EquivalenceLawInput = rows[slot];
-            let req_count: u64 = required_carrier_args(slot);
-            match !row.row_present {
-                true -> 1u64,
-                false ->
-                    match !row.machine_read {
-                        true -> 2u64,
-                        false ->
-                            match row.law_count != 1u64 {
-                                true -> 1u64,
-                                false ->
-                                    match (row.formal_count < req_count) || !row.prefix_matches_carrier {
-                                        true -> 1u64,
-                                        false -> {
-                                            let binders: u64 = row.formal_count - req_count;
-                                            out.premise_counts[slot] = expected_premise_count(slot);
-                                            match binders > 0u64 {
-                                                true -> {
-                                                    // Pointwise law lifts directly without formatting a DeclaredLaw refusal.
-                                                    let lifted_stmt: u64 = $next_stmt;
-                                                    match lifted_stmt < 1000000u64 {
-                                                        true -> {
-                                                            $next_stmt = lifted_stmt + 1u64;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                    out.statements[slot] = lifted_stmt;
-                                                    match out.pointwise_count < 10u64 {
-                                                        true -> {
-                                                            out.pointwise_count = out.pointwise_count + 1u64;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                },
-                                                false -> {
-                                                    out.statements[slot] = row.base_statement_id;
-                                                    match out.refusals_formatted < 10u64 {
-                                                        true -> {
-                                                            out.refusals_formatted = out.refusals_formatted + 1u64;
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                }
-                                            };
-                                            match slot < 3u64 {
-                                                true -> check_equivalence_loop(rows, next_stmt, out, slot + 1u64),
-                                                false -> 0u64
-                                            }
-                                        }
-                                    }
-                            }
-                    }
+            let rc: u64 = check_equivalence_slot(rows[slot], slot, next_stmt, out);
+            match rc == 0u64 {
+                true -> check_equivalence_loop(rows, next_stmt, out, slot + 1u64),
+                false -> rc
             }
         }
     }
@@ -162,7 +163,15 @@ public machine check_equivalence(
         pointwise_count: 0u64,
         refusals_formatted: 0u64
     };
-    mutable next_stmt: u64 = first_pointwise_stmt;
-    out.status = check_equivalence_loop(rows, @mutable next_stmt, @mutable out, 0u64);
-    out
+    match rows.length < 4u64 {
+        true -> {
+            out.status = 1u64;
+            out
+        },
+        false -> {
+            mutable next_stmt: u64 = first_pointwise_stmt;
+            out.status = check_equivalence_loop(rows, @mutable next_stmt, @mutable out, 0u64);
+            out
+        }
+    }
 }

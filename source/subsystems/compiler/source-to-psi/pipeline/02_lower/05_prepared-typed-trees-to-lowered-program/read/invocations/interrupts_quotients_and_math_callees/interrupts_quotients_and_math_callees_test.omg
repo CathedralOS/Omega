@@ -58,6 +58,11 @@ public machine test_installed_interrupts_owner_and_registration()
     // Valid native callback boundary succeeds.
     assert_true(|intr|::record_native_callback_boundary(@mutable register, true, @cbs[..], 3u64) == 0u64);
     assert_true(register.native_callback_boundary_count == 1u64);
+
+    // Truncated spec_count (> cb_specs.length) and >4 machine callbacks fail closed (2).
+    assert_true(|intr|::record_native_callback_boundary(@mutable register, true, @cbs[..], 5u64) == 2u64);
+    let five_cbs: [|intr|::InstalledCallbackSpec; 5] = [blank_cb, blank_cb, blank_cb, blank_cb, blank_cb];
+    assert_true(|intr|::record_native_callback_boundary(@mutable register, true, @five_cbs[..], 5u64) == 2u64);
 }
 
 public machine test_quotient_family_and_pointwise_equivalence()
@@ -110,6 +115,12 @@ public machine test_quotient_family_and_pointwise_equivalence()
     assert_true((outcome.premise_counts[0u64] == 0u64) && (outcome.premise_counts[1u64] == 0u64) && (outcome.premise_counts[2u64] == 1u64) && (outcome.premise_counts[3u64] == 2u64));
     // Pointwise laws (2) do NOT wastefully format refusal messages (only 2 direct laws do).
     assert_true((outcome.pointwise_count == 2u64) && (outcome.refusals_formatted == 2u64));
+
+    // Statement IDs above 1_000_000 stay distinct; u64::MAX fails closed; fewer than 4 rows -> Violation (1).
+    let high_id: |quot|::EquivalenceResult = |quot|::check_equivalence(@rows[..], 1000005u64);
+    assert_true(high_id.status == 0u64 && high_id.statements[2u64] == 1000005u64 && high_id.statements[3u64] == 1000006u64);
+    assert_true(|quot|::check_equivalence(@rows[..], 18446744073709551615u64).status == 2u64);
+    assert_true(|quot|::check_equivalence(@rows[0u64..3u64], 100u64).status == 1u64);
 
     // Unread law machine -> ForeignIdentity (2); wrong formal count -> Violation (1).
     mutable bad_unread: [|quot|::EquivalenceLawInput; 4] = rows;
@@ -260,6 +271,7 @@ public machine test_clause_receiver_and_executable_domain_tests()
 
     let err_res: |mcal|::DomainTestSummary = |mcal|::check_executable_domain_tests(@items[..], 4u64);
     assert_true(err_res.status == 2u64);
+    assert_true(|mcal|::check_executable_domain_tests(@items[..], 5u64).status == 2u64);
 }
 
 public machine test_wired_interrupts_quotients_and_math_callees_entrypoints()
