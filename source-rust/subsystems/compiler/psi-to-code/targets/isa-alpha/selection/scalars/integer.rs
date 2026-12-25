@@ -1088,6 +1088,9 @@ impl Selector<'_> {
                 "Alpha scalar bit operation requires an unsigned integer, got {integer:?}"
             ));
         }
+        if bits == 128 {
+            return self.wide_bit_op(operation, result, operand);
+        }
         self.code.push(Instruction::Mov(SCRATCH, Value(operand)));
         match operation {
             ScalarBitOperation::LeadingZeros => {

@@ -661,6 +661,105 @@ impl Selector<'_> {
         self.store_wide_pair(result, W0, W1)
     }
 
+    pub(super) fn wide_bit_op(
+        &mut self,
+        operation: semantic_vocabulary::ScalarBitOperation,
+        result: ValueId,
+        operand: ValueId,
+    ) -> Result<(), String> {
+        use semantic_vocabulary::ScalarBitOperation;
+
+        self.load_wide_pair(operand, W0, W1)?;
+        match operation {
+            ScalarBitOperation::LeadingZeros => {
+                let hi_zero = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::JumpZero(W1, hi_zero),
+                    Instruction::Mov(SCRATCH, W1),
+                    Instruction::Imm(TEMP2, 64),
+                ]);
+                self.call_helper(AlphaRuntimeHelper::Clz64);
+                self.code.extend([
+                    Instruction::Jump(done),
+                    Instruction::Label(hi_zero),
+                    Instruction::Mov(SCRATCH, W0),
+                    Instruction::Imm(TEMP2, 64),
+                ]);
+                self.call_helper(AlphaRuntimeHelper::Clz64);
+                self.code.extend([
+                    Instruction::Imm(RIGHT_SCRATCH, 64),
+                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                    Instruction::Label(done),
+                ]);
+                if self.is_wide_value(result) {
+                    self.code.push(Instruction::Imm(W1, 0));
+                    self.store_wide_pair(result, SCRATCH, W1)
+                } else {
+                    self.code.push(Instruction::Mov(Value(result), SCRATCH));
+                    Ok(())
+                }
+            }
+            ScalarBitOperation::TrailingZeros => {
+                let lo_zero = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::JumpZero(W0, lo_zero),
+                    Instruction::Mov(SCRATCH, W0),
+                    Instruction::Imm(TEMP5, 64),
+                ]);
+                self.call_helper(AlphaRuntimeHelper::Ctz64);
+                self.code.extend([
+                    Instruction::Jump(done),
+                    Instruction::Label(lo_zero),
+                    Instruction::Mov(SCRATCH, W1),
+                    Instruction::Imm(TEMP5, 64),
+                ]);
+                self.call_helper(AlphaRuntimeHelper::Ctz64);
+                self.code.extend([
+                    Instruction::Imm(RIGHT_SCRATCH, 64),
+                    Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                    Instruction::Label(done),
+                ]);
+                if self.is_wide_value(result) {
+                    self.code.push(Instruction::Imm(W1, 0));
+                    self.store_wide_pair(result, SCRATCH, W1)
+                } else {
+                    self.code.push(Instruction::Mov(Value(result), SCRATCH));
+                    Ok(())
+                }
+            }
+            ScalarBitOperation::CountOnes => {
+                self.code.push(Instruction::Mov(SCRATCH, W0));
+                self.call_helper(AlphaRuntimeHelper::Popcnt64);
+                self.code
+                    .extend([Instruction::Mov(W2, SCRATCH), Instruction::Mov(SCRATCH, W1)]);
+                self.call_helper(AlphaRuntimeHelper::Popcnt64);
+                self.code.push(Instruction::Add(SCRATCH, W2));
+                if self.is_wide_value(result) {
+                    self.code.push(Instruction::Imm(W1, 0));
+                    self.store_wide_pair(result, SCRATCH, W1)
+                } else {
+                    self.code.push(Instruction::Mov(Value(result), SCRATCH));
+                    Ok(())
+                }
+            }
+            ScalarBitOperation::SwapBytes => {
+                self.code
+                    .extend([Instruction::Mov(SCRATCH, W0), Instruction::Imm(TEMP2, 8)]);
+                self.call_helper(AlphaRuntimeHelper::SwapBytes);
+                self.code.extend([
+                    Instruction::Mov(W2, SCRATCH),
+                    Instruction::Mov(SCRATCH, W1),
+                    Instruction::Imm(TEMP2, 8),
+                ]);
+                self.call_helper(AlphaRuntimeHelper::SwapBytes);
+                self.code.push(Instruction::Mov(W0, SCRATCH));
+                self.store_wide_pair(result, W0, W2)
+            }
+        }
+    }
+
     pub(super) fn wide_saturating_binary(
         &mut self,
         operator: SaturatingOperator,
