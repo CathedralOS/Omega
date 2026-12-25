@@ -676,18 +676,7 @@ public machine emit_ieee_float_convert_format(
                     |tape|::immediate(t, out, 10u8, 897u64);
                     |tape|::pair(t, out, |tape|::MOV, 11u8, 9u8);
                     |tape|::immediate(t, out, 5u8, 8388608u64);
-                    |tape|::immediate(t, out, 4u8, 1u64);
-                    let sub_loop: u64 = t.length;
-                    |tape|::pair(t, out, |tape|::JLT, 11u8, 5u8);
-                    let sub_step: u64 = |tape|::forward(t, out);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    let sub_done: u64 = |tape|::forward(t, out);
-                    |tape|::resolve(t, out, sub_step);
-                    |tape|::pair(t, out, |tape|::ADD, 11u8, 11u8);
-                    |tape|::pair(t, out, |tape|::SUB, 10u8, 4u8);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    |tape|::word(t, out, sub_loop);
-                    |tape|::resolve(t, out, sub_done);
+                    emit_normalize_up(t, out, 11u8, 10u8, 8388608u64, false, 0u64, 4u8, 23u64);
                     |tape|::pair(t, out, |tape|::SUB, 11u8, 5u8);
                     |tape|::immediate(t, out, 3u8, 536870912u64);
                     |tape|::pair(t, out, |tape|::MUL, 11u8, 3u8);
@@ -752,16 +741,7 @@ public machine emit_ieee_float_convert_format(
                     |tape|::immediate(t, out, 13u8, 1073741824u64);
                     |tape|::immediate(t, out, 14u8, 896u64);
                     |tape|::pair(t, out, |tape|::SUB, 14u8, 10u8);
-                    |tape|::immediate(t, out, 4u8, 1u64);
-                    let sub_loop: u64 = t.length;
-                    |tape|::byte(t, out, |tape|::JZ);
-                    |tape|::byte(t, out, 14u8);
-                    let sub_done: u64 = |tape|::forward(t, out);
-                    |tape|::pair(t, out, |tape|::ADD, 13u8, 13u8);
-                    |tape|::pair(t, out, |tape|::SUB, 14u8, 4u8);
-                    |tape|::byte(t, out, |tape|::JMP);
-                    |tape|::word(t, out, sub_loop);
-                    |tape|::resolve(t, out, sub_done);
+                    emit_pow2_scale(t, out, 13u8, 14u8, 4u8, 23u64);
                     |tape|::pair(t, out, |tape|::MOV, 12u8, 11u8);
                     |tape|::pair(t, out, |tape|::DIV, 12u8, 13u8);
                     |tape|::pair(t, out, |tape|::MOD, 11u8, 13u8);
@@ -925,21 +905,15 @@ public machine emit_ieee_float_from_integer(
             |tape|::immediate(t, out, 5u8, two_implicit);
             |tape|::pair(t, out, |tape|::JLT, 9u8, 5u8);
             let exact_path: u64 = |tape|::forward(t, out);
-            // `R9 >= 2 * implicit`: shift right and round to nearest even.
+            // `R9 >= 2 * implicit`: shift right and round to nearest even via O(log n) steps.
             |tape|::pair(t, out, |tape|::MOV, 11u8, 9u8);
             |tape|::immediate(t, out, 10u8, bias_plus_prec);
             |tape|::immediate(t, out, 13u8, 1u64);
-            |tape|::immediate(t, out, 4u8, 2u64);
-            |tape|::immediate(t, out, 14u8, 1u64);
-            let round_loop: u64 = t.length;
-            |tape|::pair(t, out, |tape|::JLT, 11u8, 5u8);
-            let round_done: u64 = |tape|::forward(t, out);
-            |tape|::pair(t, out, |tape|::DIV, 11u8, 4u8);
-            |tape|::pair(t, out, |tape|::ADD, 13u8, 13u8);
-            |tape|::pair(t, out, |tape|::ADD, 10u8, 14u8);
-            |tape|::byte(t, out, |tape|::JMP);
-            |tape|::word(t, out, round_loop);
-            |tape|::resolve(t, out, round_done);
+            let prec_bits: u64 = match format == ALPHA_FLOAT_F32 {
+                true -> 23u64,
+                false -> 52u64
+            };
+            emit_normalize_down_with_div(t, out, 11u8, 10u8, 13u8, prec_bits, 4u8);
             |tape|::immediate(t, out, 3u8, implicit);
             |tape|::pair(t, out, |tape|::SUB, 11u8, 3u8);
             |tape|::pair(t, out, |tape|::MUL, 10u8, 3u8);
@@ -953,22 +927,11 @@ public machine emit_ieee_float_from_integer(
             emit_round_nearest_even(t, out, 12u8, 11u8, 14u8);
             |tape|::byte(t, out, |tape|::JMP);
             let done_round: u64 = |tape|::forward(t, out);
-            // `1 <= R9 < 2 * implicit`: exact left normalization.
+            // `1 <= R9 < 2 * implicit`: exact left normalization via O(log n) binary search.
             |tape|::resolve(t, out, exact_path);
             |tape|::immediate(t, out, 10u8, bias_plus_prec);
             |tape|::immediate(t, out, 5u8, implicit);
-            |tape|::immediate(t, out, 4u8, 1u64);
-            let exact_loop: u64 = t.length;
-            |tape|::pair(t, out, |tape|::JLT, 9u8, 5u8);
-            let exact_step: u64 = |tape|::forward(t, out);
-            |tape|::byte(t, out, |tape|::JMP);
-            let exact_done: u64 = |tape|::forward(t, out);
-            |tape|::resolve(t, out, exact_step);
-            |tape|::pair(t, out, |tape|::ADD, 9u8, 9u8);
-            |tape|::pair(t, out, |tape|::SUB, 10u8, 4u8);
-            |tape|::byte(t, out, |tape|::JMP);
-            |tape|::word(t, out, exact_loop);
-            |tape|::resolve(t, out, exact_done);
+            emit_normalize_up(t, out, 9u8, 10u8, implicit, false, 0u64, 4u8, prec_bits);
             |tape|::pair(t, out, |tape|::SUB, 9u8, 5u8);
             |tape|::pair(t, out, |tape|::MUL, 10u8, 5u8);
             |tape|::pair(t, out, |tape|::MOV, 12u8, 10u8);
@@ -1103,6 +1066,56 @@ machine emit_normalize_up(
     emit_normalize_up_step(t, out, sig_reg, exp_reg, target, has_floor, floor, tmp_reg, 4u64, target_bits);
     emit_normalize_up_step(t, out, sig_reg, exp_reg, target, has_floor, floor, tmp_reg, 2u64, target_bits);
     emit_normalize_up_step(t, out, sig_reg, exp_reg, target, has_floor, floor, tmp_reg, 1u64, target_bits);
+}
+
+// Normalizes `val_reg >= 2^(prec_bits + 1)` downward into `[2^prec_bits, 2^(prec_bits + 1))`
+// in O(log n) binary steps, accumulating the divisor `2^s` in `div_reg`
+// (initialized to `1`) and adding `s` to `exp_reg`. Clobbers `tmp_reg`.
+machine emit_normalize_down_with_div_step(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    val_reg: u8,
+    exp_reg: u8,
+    div_reg: u8,
+    prec_bits: u64,
+    tmp_reg: u8,
+    shift: u64
+)
+    requires shift >= 1u64 && shift <= 32u64 && prec_bits <= 52u64 {
+    match prec_bits + shift <= 62u64 {
+        true -> {
+            let threshold: u64 = 1u64 <<% (prec_bits + shift);
+            let factor: u64 = 1u64 <<% shift;
+            |tape|::immediate(t, out, tmp_reg, threshold);
+            |tape|::pair(t, out, |tape|::JLT, val_reg, tmp_reg);
+            let skip: u64 = |tape|::forward(t, out);
+            |tape|::immediate(t, out, tmp_reg, factor);
+            |tape|::pair(t, out, |tape|::DIV, val_reg, tmp_reg);
+            |tape|::pair(t, out, |tape|::MUL, div_reg, tmp_reg);
+            |tape|::immediate(t, out, tmp_reg, shift);
+            |tape|::pair(t, out, |tape|::ADD, exp_reg, tmp_reg);
+            |tape|::resolve(t, out, skip);
+        },
+        false -> {}
+    };
+}
+
+machine emit_normalize_down_with_div(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    val_reg: u8,
+    exp_reg: u8,
+    div_reg: u8,
+    prec_bits: u64,
+    tmp_reg: u8
+)
+    requires prec_bits <= 52u64 {
+    emit_normalize_down_with_div_step(t, out, val_reg, exp_reg, div_reg, prec_bits, tmp_reg, 32u64);
+    emit_normalize_down_with_div_step(t, out, val_reg, exp_reg, div_reg, prec_bits, tmp_reg, 16u64);
+    emit_normalize_down_with_div_step(t, out, val_reg, exp_reg, div_reg, prec_bits, tmp_reg, 8u64);
+    emit_normalize_down_with_div_step(t, out, val_reg, exp_reg, div_reg, prec_bits, tmp_reg, 4u64);
+    emit_normalize_down_with_div_step(t, out, val_reg, exp_reg, div_reg, prec_bits, tmp_reg, 2u64);
+    emit_normalize_down_with_div_step(t, out, val_reg, exp_reg, div_reg, prec_bits, tmp_reg, 1u64);
 }
 
 public machine emit_ieee_float_truncate_to_integer(
