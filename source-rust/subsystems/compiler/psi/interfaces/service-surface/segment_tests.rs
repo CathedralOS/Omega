@@ -7,13 +7,17 @@ use semantic_vocabulary::{
 };
 use std::fmt::Debug;
 use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
-// Reference declarations from 1b54028582c. Rust derives the expected ordering
-// and Hasher calls independently of the current shared segment implementation.
+// Reference declarations mirroring the historical 1b54028582c variant order
+// (updated to `Arc<str>` for `OriginalContentSegment` after #28002 migrated
+// `ContentPlaceSegment` to shared `Arc<str>` record storage). Rust derives the
+// expected ordering and Hasher calls independently of the current shared
+// segment implementation.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Record)]
 enum OriginalContentSegment {
-    Case(String),
-    Field(String),
+    Case(Arc<str>),
+    Field(Arc<str>),
     FixedIndex(u64),
 }
 
@@ -80,7 +84,11 @@ fn check_record<O: Record + Eq + Debug, N: Record + Eq + Debug>(original: &[O], 
     }
 }
 
-fn samples<S>(field: fn(String) -> S, case: fn(String) -> S, index: fn(u64) -> S) -> Vec<S> {
+fn samples<S, T: From<&'static str>>(
+    field: fn(T) -> S,
+    case: fn(T) -> S,
+    index: fn(u64) -> S,
+) -> Vec<S> {
     vec![
         field("a".into()),
         field("z".into()),
