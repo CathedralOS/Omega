@@ -539,24 +539,16 @@ machine lower_instruction(
                 false -> {
                     let same: bool8 = dst_loc.is_slot == src_loc.is_slot && ((!dst_loc.is_slot && dst_loc.phys_reg == src_loc.phys_reg) || (dst_loc.is_slot
                         && dst_loc.offset == src_loc.offset));
-                    match same {
-                        true -> cursor,
-                        false ->
-                            match !dst_loc.is_slot && !src_loc.is_slot {
-                                true -> emit_inst(out, cursor, inst_reg2(INST_MOV, reg_fixed(dst_loc.phys_reg), reg_fixed(src_loc.phys_reg))),
-                                false ->
-                                    match !dst_loc.is_slot && src_loc.is_slot {
-                                        true -> emit_load(out, cursor, frame_size_bytes, dst_loc.phys_reg, src_loc.offset),
-                                        false ->
-                                            match dst_loc.is_slot && !src_loc.is_slot {
-                                                true -> emit_store(out, cursor, frame_size_bytes, dst_loc.offset, src_loc.phys_reg),
-                                                false -> {
-                                                    let c1: EmitCursor = emit_load(out, cursor, frame_size_bytes, LEFT_REG, src_loc.offset);
-                                                    emit_store(out, c1, frame_size_bytes, dst_loc.offset, LEFT_REG)
-                                                }
-                                            }
-                                    }
-                            }
+                    match {
+                        same -> cursor,
+                        !dst_loc.is_slot && !src_loc.is_slot ->
+                            emit_inst(out, cursor, inst_reg2(INST_MOV, reg_fixed(dst_loc.phys_reg), reg_fixed(src_loc.phys_reg))),
+                        !dst_loc.is_slot && src_loc.is_slot -> emit_load(out, cursor, frame_size_bytes, dst_loc.phys_reg, src_loc.offset),
+                        dst_loc.is_slot && !src_loc.is_slot -> emit_store(out, cursor, frame_size_bytes, dst_loc.offset, src_loc.phys_reg),
+                        _ -> {
+                            let c1: EmitCursor = emit_load(out, cursor, frame_size_bytes, LEFT_REG, src_loc.offset);
+                            emit_store(out, c1, frame_size_bytes, dst_loc.offset, LEFT_REG)
+                        }
                     }
                 }
             }
