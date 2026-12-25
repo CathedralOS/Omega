@@ -16,8 +16,7 @@ public data Occurrence [copy] {
     role: QualifierUse;
     declaration: |rel|::SyntaxSpan;
     in_machine_body: bool8;
-    alias_first: u8;
-    alias_last: u8;
+    alias_key: u64;
 }
 
 public data RootScanRequirements [copy] {
@@ -104,8 +103,7 @@ public machine record(
                         role: QualifierUse::Host,
                         declaration: |rel|::SyntaxSpan { start: 0, end: 0 },
                         in_machine_body: false,
-                        alias_first: 0u8,
-                        alias_last: 0u8
+                        alias_key: 0u64
                     };
                     $count = used + 1;
                     true

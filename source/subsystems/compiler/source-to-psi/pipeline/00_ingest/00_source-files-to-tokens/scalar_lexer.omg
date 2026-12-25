@@ -1,14 +1,19 @@
 // Pure-scalar Omega lexer (Stage 00) shared by the Alpha bootstrap path and
-// the hosted SIMD lexer (`lexer.omg`). Scans one token at a time using the
-// exact spelling, decoding, publication, and refusal paths of `lexer.omg`
-// without importing `{hardware}` or `simd_scan/`.
+// the hosted SIMD lexer (`lexer.omg`). Scans eight bytes per step with portable
+// SWAR word helpers and 256-byte dispatch tables — zero `{hardware}` or
+// `simd_scan/` imports — while keeping the exact token codes, spans, decoded
+// literals, and refusals of `lexer.omg`.
 use {omega_source_text}/source_text.omg as src;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {source_lexer_literals}/byte_words.omg as words;
 use {source_lexer_literals}/identifiers.omg;
 use {source_lexer_literals}/numbers.omg;
+use {source_lexer_literals}/window_scans.omg as windows;
 use {psi_tokens}/compact.omg as tokens_ir;
 use {psi_tokens}/keywords.omg;
 use {psi_tokens}/punctuation.omg;
 use {source_lexer_literals}/quoted_bytes.omg as quoted;
+use pipeline/00_ingest/00_source-files-to-tokens/compact_prefixes.omg as prefixes;
 use pipeline/00_ingest/00_source-files-to-tokens/fast_tables.omg as tables;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -24,6 +29,64 @@ public data LexResult [copy] {
     span_start: u64;
     span_end: u64;
 }
+
+// Byte classes for the 8-byte SWAR scan loop. Values >= 33 are complete
+// one-byte compact punctuation codes (`PUNCT_BASE + PUNCT_*`). Values 16..=28
+// select a row (`class - 16`) in `SCALAR_OPERATOR_KINDS`.
+const CLASS_WORD: u8 = 0u8;
+const CLASS_DIGIT: u8 = 1u8;
+const CLASS_SPACE: u8 = 2u8;
+const CLASS_OPERATOR: u8 = 16u8;
+const CLASS_SINGLE: u8 = 33u8;
+
+const STARTS_LINE_COMMENT: u8 = 1u8;
+const STARTS_DOT_DOT: u8 = 4u8;
+const STARTS_SHIFT_LEFT: u8 = 5u8;
+
+const SCALAR_BYTE_CLASS: [u8; 256] = [
+    8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 2u8, 2u8, 8u8, 8u8, 2u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8,
+    8u8, 2u8, 25u8, 3u8, 86u8, 77u8, 20u8, 27u8, 83u8, 89u8, 92u8, 18u8, 16u8, 85u8, 17u8, 23u8, 19u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 22u8,
+    93u8, 21u8, 24u8, 26u8, 94u8, 78u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 88u8, 76u8, 91u8, 84u8, 0u8, 8u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 87u8, 28u8, 90u8, 95u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8,
+    8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8,
+    8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8,
+    8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8,
+    8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8, 8u8
+];
+
+const SCALAR_OPERATOR_COLUMN: [u8; 256] = [
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 3u8, 0u8, 0u8, 0u8, 1u8, 9u8, 0u8, 0u8, 0u8, 11u8, 0u8, 0u8, 0u8, 8u8, 10u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 12u8, 7u8, 0u8,
+    6u8, 4u8, 5u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+];
+
+const SCALAR_OPERATOR_KINDS: [u8; 256] = [
+    37u8, 33u8, 34u8, 35u8, 36u8, 37u8, 37u8, 37u8, 37u8, 37u8, 37u8, 37u8, 37u8, 37u8, 37u8, 37u8, 43u8, 38u8, 39u8, 40u8, 42u8, 41u8, 43u8, 43u8, 43u8, 43u8,
+    43u8, 43u8, 43u8, 43u8, 43u8, 43u8, 48u8, 44u8, 45u8, 46u8, 47u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 53u8, 49u8, 50u8, 51u8,
+    52u8, 53u8, 53u8, 53u8, 53u8, 53u8, 1u8, 2u8, 53u8, 53u8, 53u8, 53u8, 58u8, 54u8, 55u8, 56u8, 57u8, 58u8, 58u8, 58u8, 58u8, 58u8, 58u8, 58u8, 58u8, 58u8,
+    58u8, 58u8, 64u8, 64u8, 64u8, 64u8, 63u8, 64u8, 5u8, 64u8, 64u8, 64u8, 64u8, 64u8, 64u8, 64u8, 64u8, 64u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 65u8,
+    66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 66u8, 69u8, 69u8, 69u8, 69u8, 69u8, 69u8, 69u8, 69u8, 4u8, 69u8, 69u8, 69u8, 3u8, 69u8, 69u8, 69u8, 71u8, 71u8,
+    71u8, 71u8, 70u8, 71u8, 71u8, 71u8, 71u8, 71u8, 71u8, 71u8, 71u8, 71u8, 71u8, 71u8, 73u8, 73u8, 73u8, 73u8, 72u8, 73u8, 73u8, 73u8, 73u8, 73u8, 73u8, 73u8,
+    73u8, 73u8, 73u8, 73u8, 75u8, 75u8, 75u8, 75u8, 74u8, 75u8, 75u8, 75u8, 75u8, 75u8, 75u8, 75u8, 75u8, 75u8, 75u8, 75u8, 80u8, 80u8, 80u8, 80u8, 80u8, 80u8,
+    80u8, 80u8, 80u8, 79u8, 80u8, 80u8, 80u8, 80u8, 80u8, 80u8, 82u8, 82u8, 81u8, 82u8, 82u8, 82u8, 82u8, 82u8, 82u8, 82u8, 82u8, 82u8, 82u8, 82u8, 82u8, 82u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+];
+
+const SCALAR_OPERATOR_WIDTH: [u8; 128] = [
+    0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 2u8, 2u8, 2u8, 2u8, 1u8, 2u8, 2u8, 2u8, 2u8, 2u8, 1u8, 2u8, 2u8, 2u8, 2u8, 1u8, 2u8, 2u8, 2u8, 2u8, 1u8, 2u8, 2u8, 2u8, 2u8, 1u8, 3u8, 3u8, 3u8,
+    2u8, 2u8, 1u8, 2u8, 1u8, 3u8, 2u8, 1u8, 2u8, 1u8, 2u8, 1u8, 2u8, 1u8, 1u8, 1u8, 1u8, 2u8, 1u8, 2u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8,
+    1u8, 1u8, 1u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+    0u8, 0u8, 0u8, 0u8
+];
 
 // Match ByteScanner::new. Skip one UTF-8 signature at byte zero while
 // keeping all token starts, refusals and EOF relative to the full file.
@@ -53,8 +116,8 @@ public machine finish_lexing(
     result
 }
 
-// Alpha has no vector instructions. Scan one token at a time using the
-// same spelling, decoding, publication and error paths as the hosted lexer.
+// Alpha has no vector instructions. Scan eight bytes per step using portable
+// SWAR masks and table dispatch while preserving exact spellings and refusals.
 public machine lex_unit_scalar(
     source: @[u8],
     tokens: @mutable |tokens_ir|::CompactTokenStream
@@ -71,34 +134,273 @@ public machine lex_unit_scalar(
         },
         false -> {
             |tokens_ir|::stream_init(tokens, source.length as u32);
-            let result: LexResult = fill(source, first_token_offset(source), tokens);
-            finish_lexing(tokens, result)
+            transition |tokens_ir|::stream_reserve_tokens(tokens, source.length) {
+                false -> LexResult { status: STREAM_FULL, span_start: 0u64, span_end: 0u64 },
+                true -> {
+                    let result: LexResult = fill(source, first_token_offset(source), tokens, 0u64);
+                    finish_lexing(tokens, result)
+                }
+            }
         }
     }
 
     machine fill(
         source: @[u8],
         position: u64,
-        tokens: @mutable |tokens_ir|::CompactTokenStream
+        tokens: @mutable |tokens_ir|::CompactTokenStream,
+        index: u64
     ) -> LexResult
+        requires position <= source.length, source.length <= 4294967295u64, index <= source.length
         reaches |vm|::OsPageMemory
-        requires position <= source.length, source.length <= 4294967295u64
-        terminates by source.length - position {
-        transition position < source.length {
-            false -> LexResult { status: OK, span_start: 0u64, span_end: position },
+        terminates by source.length - index {
+        transition |tokens_ir|::stream_reserve_tokens(tokens, source.length) {
+            false -> LexResult {
+                    status: STREAM_FULL,
+                    span_start: position,
+                    span_end: position
+                },
             true -> {
-                let step: LexResult = scalar_token(source, position, tokens);
-                let after: u64 = step.span_end;
-                transition {
-                    step.status != OK -> step,
-                    after > position && after <= source.length -> fill(source, after, tokens),
-                    _ -> LexResult {
-                            status: OUTSIDE_LEXICAL_PROFILE,
+                let kinds_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable tokens.kinds);
+                let starts_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable tokens.starts);
+                transition index <= kinds_mut.length && starts_mut.length > kinds_mut.length && source.length <= kinds_mut.length {
+                    false -> LexResult {
+                            status: STREAM_FULL,
                             span_start: position,
-                            span_end: position + 1u64
+                            span_end: position
+                        },
+                    true -> {
+                        let packed: u64 = fill_fast(source, position, kinds_mut, starts_mut, index);
+                        let stop_pos: u64 = packed & 4294967295u64;
+                        let new_index: u64 = (packed >> 32u64) & 4294967295u64;
+                        transition {
+                            stop_pos == source.length && new_index <= source.length -> {
+                                tokens.token_len = new_index;
+                                LexResult { status: OK, span_start: 0u64, span_end: stop_pos }
+                            },
+                            stop_pos < source.length && new_index >= index && new_index <= source.length -> {
+                                tokens.token_len = new_index;
+                                let step: LexResult = scalar_token(source, stop_pos, tokens);
+                                let after: u64 = step.span_end;
+                                let next_index: u64 = tokens.token_len;
+                                transition {
+                                    step.status != OK -> step,
+                                    after > stop_pos && after <= source.length && next_index > new_index && next_index <= source.length && source.length - next_index < source.length - index ->
+                                        fill(source, after, tokens, next_index),
+                                    _ -> LexResult {
+                                            status: OUTSIDE_LEXICAL_PROFILE,
+                                            span_start: stop_pos,
+                                            span_end: stop_pos + 1u64
+                                        }
+                                }
+                            },
+                            _ -> {
+                                tokens.token_len = index;
+                                LexResult {
+                                    status: STREAM_FULL,
+                                    span_start: position,
+                                    span_end: source.length
+                                }
+                            }
                         }
+                    }
                 }
             }
+        }
+    }
+}
+
+// Call-free SWAR fast loop taking disjoint `kinds` and `starts` borrows so each
+// emitted token is one byte store and one 32-bit store, keeping `index` in a
+// register. Stops at strings, block comments, malformed tokens, complex numbers,
+// raw-quote prefixes, or full buffer. Returns `(new_index << 32) | stop_pos`.
+machine fill_fast(
+    source: @[u8],
+    position: u64,
+    kinds: @mutable [u8],
+    starts: @mutable [u32],
+    index: u64
+) -> u64
+    requires position <= source.length, source.length <= 4294967295u64, index <= source.length, source.length <= kinds.length, kinds.length < starts.length
+    terminates by source.length - index {
+    transition position < source.length && index < source.length && index < kinds.length && index < starts.length {
+        false -> position | (index <<% 32u64),
+        true -> {
+            let first: u8 = source[position];
+            let byte_class: u8 = SCALAR_BYTE_CLASS[first as u64];
+            transition {
+                byte_class == CLASS_WORD && source.length - position >= 8u64 -> {
+                    let word: u64 = |byte_obs|::load_u64_le(source, position);
+                    let second: u64 = (word >> 8u64) & 255u64;
+                    transition first == 114u8 && (second == 34u8 || second == 35u8) {
+                        true -> position | (index <<% 32u64),
+                        false -> {
+                            let stops: u64 = |words|::identifier_stops(word);
+                            let end: u64 = match stops == 0u64 {
+                                true -> |identifiers|::identifier_end(source, position + 8u64),
+                                false -> |words|::first_offset(position, source.length, stops)
+                            };
+                            let width: u64 = end -% position;
+                            let code: u8 = match stops == 0u64 {
+                                true -> long_word_kind(source, position, word, width),
+                                false -> {
+                                    let lane: u64 = |words|::first_lane(stops);
+                                    match lane < 2u64 {
+                                        true -> |tokens_ir|::KIND_IDENTIFIER,
+                                        false -> |prefixes|::short_identifier_kind(word, lane)
+                                    }
+                                }
+                            };
+                            kinds[index] = code;
+                            starts[index] = position as u32;
+                            transition end > position && end <= source.length {
+                                true -> fill_fast(source, end, kinds, starts, index + 1u64),
+                                false -> position | (index <<% 32u64)
+                            }
+                        }
+                    }
+                },
+                byte_class >= CLASS_SINGLE -> {
+                    kinds[index] = byte_class;
+                    starts[index] = position as u32;
+                    fill_fast(source, position + 1u64, kinds, starts, index + 1u64)
+                },
+                byte_class >= CLASS_OPERATOR && byte_class < CLASS_OPERATOR + 13u8 -> {
+                    let kind: u8 = table_operator_kind(source, position, byte_class);
+                    let width: u64 = SCALAR_OPERATOR_WIDTH[(kind as u64) % 128u64] as u64;
+                    transition {
+                        width != 0u64 && width <= source.length - position -> {
+                            kinds[index] = kind;
+                            starts[index] = position as u32;
+                            fill_fast(source, position + width, kinds, starts, index + 1u64)
+                        },
+                        kind == STARTS_LINE_COMMENT && source.length - position >= 2u64 -> {
+                            let end: u64 = |windows|::skip_line_comment_before_newline(source, position + 2u64);
+                            kinds[index] = |tokens_ir|::KIND_COMMENT_LINE;
+                            starts[index] = position as u32;
+                            fill_fast(source, end, kinds, starts, index + 1u64)
+                        },
+                        kind == STARTS_DOT_DOT && source.length - position >= 2u64 -> {
+                            let is_eq: bool8 = match source.length >= 3u64 && position <= source.length - 3u64 {
+                                true -> source[position + 2u64] == 61u8,
+                                false -> false
+                            };
+                            let code: u8 = match is_eq {
+                                true -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT_EQUAL,
+                                false -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT
+                            };
+                            let step: u64 = match is_eq {
+                                true -> 3u64,
+                                false -> 2u64
+                            };
+                            kinds[index] = code;
+                            starts[index] = position as u32;
+                            fill_fast(source, position + step, kinds, starts, index + 1u64)
+                        },
+                        kind == STARTS_SHIFT_LEFT && source.length - position >= 2u64 -> {
+                            let third: u8 = match source.length >= 3u64 && position <= source.length - 3u64 {
+                                true -> source[position + 2u64],
+                                false -> 0u8
+                            };
+                            let tri: u8 = match third {
+                                37u8 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LESS_LESS_WRAPPING,
+                                124u8 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LESS_LESS_SATURATING,
+                                33u8 -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LESS_LESS_TRAPPING,
+                                _ -> |tokens_ir|::TAG_INVALID
+                            };
+                            let code: u8 = match tri != |tokens_ir|::TAG_INVALID {
+                                true -> tri,
+                                false -> |tokens_ir|::PUNCT_BASE + |punctuation|::PUNCT_LESS_LESS
+                            };
+                            let step: u64 = match tri != |tokens_ir|::TAG_INVALID {
+                                true -> 3u64,
+                                false -> 2u64
+                            };
+                            kinds[index] = code;
+                            starts[index] = position as u32;
+                            fill_fast(source, position + step, kinds, starts, index + 1u64)
+                        },
+                        _ -> position | (index <<% 32u64)
+                    }
+                },
+                byte_class == CLASS_SPACE -> {
+                    let end: u64 = whitespace_end(source, position + 1u64);
+                    kinds[index] = |tokens_ir|::KIND_WHITESPACE;
+                    starts[index] = position as u32;
+                    fill_fast(source, end, kinds, starts, index + 1u64)
+                },
+                byte_class == CLASS_DIGIT && source.length - position >= 8u64 -> {
+                    let word: u64 = |byte_obs|::load_u64_le(source, position);
+                    let id_stops: u64 = |words|::identifier_stops(word);
+                    let dig_stops: u64 = |words|::digit_stops(word);
+                    let id_lane: u64 = |words|::first_lane(id_stops);
+                    let dig_lane: u64 = |words|::first_lane(dig_stops);
+                    let end: u64 = |words|::advance(position, source.length, id_lane);
+                    transition id_stops != 0u64 && dig_stops != 0u64 && id_lane == dig_lane && source[end] != 46u8 {
+                        true -> {
+                            kinds[index] = |tokens_ir|::INT_BASE + |tokens_ir|::NUM_BASE_DECIMAL * 4u8;
+                            starts[index] = position as u32;
+                            fill_fast(source, end, kinds, starts, index + 1u64)
+                        },
+                        false -> position | (index <<% 32u64)
+                    }
+                },
+                byte_class == CLASS_WORD -> {
+                    let end: u64 = |identifiers|::identifier_end(source, position + 1u64);
+                    let raw: bool8 = first == 114u8 && position + 1u64 < source.length && (source[position + 1u64] == 34u8 || source[position + 1u64] == 35u8);
+                    transition raw {
+                        true -> position | (index <<% 32u64),
+                        false -> {
+                            kinds[index] = match end -% position >= 2u64 && end -% position <= 18u64 {
+                                true -> identifier_kind(@source[position..end]),
+                                false -> |tokens_ir|::KIND_IDENTIFIER
+                            };
+                            starts[index] = position as u32;
+                            fill_fast(source, end, kinds, starts, index + 1u64)
+                        }
+                    }
+                },
+                _ -> position | (index <<% 32u64)
+            }
+        }
+    }
+
+    machine table_operator_kind(
+        source: @[u8],
+        position: u64,
+        byte_class: u8
+    ) -> u8
+        requires position < source.length, byte_class >= CLASS_OPERATOR, byte_class < CLASS_OPERATOR + 13u8 {
+        let next_byte: u8 = match position + 1u64 < source.length {
+            true -> source[position + 1u64],
+            false -> 0u8
+        };
+        let row: u64 = (byte_class - CLASS_OPERATOR) as u64;
+        let column: u64 = SCALAR_OPERATOR_COLUMN[next_byte as u64] as u64;
+        SCALAR_OPERATOR_KINDS[(row * 16u64 + column) % 256u64]
+    }
+
+    machine long_word_kind(
+        source: @[u8],
+        position: u64,
+        word: u64,
+        width: u64
+    ) -> u8
+        requires position <= source.length, source.length <= 4294967295u64 {
+        transition {
+            width == 8u64 -> |prefixes|::short_identifier_kind(word, 8u64),
+            width == 10u64 && word == 7598814415774904948u64 && source.length >= 10u64 && position <= source.length - 10u64 ->
+                match source[position + 8u64] == 111u8 && source[position + 9u64] == 110u8 {
+                    true -> |tokens_ir|::KEYWORD_BASE + |keywords|::KW_TRANSITION,
+                    false -> |tokens_ir|::KIND_IDENTIFIER
+                },
+            width == 10u64 && word == 7596562542729650531u64 && source.length >= 10u64 && position <= source.length - 10u64 ->
+                match source[position + 8u64] == 116u8 && source[position + 9u64] == 121u8 {
+                    true -> |tokens_ir|::KEYWORD_BASE + |keywords|::KW_CAPABILITY,
+                    false -> |tokens_ir|::KIND_IDENTIFIER
+                },
+            width == 18u64 && word == 6874584755274015075u64 && source.length >= 18u64 && position <= source.length - 18u64 ->
+                identifier_kind(@source[position..position + 18u64]),
+            _ -> |tokens_ir|::KIND_IDENTIFIER
         }
     }
 }
@@ -143,24 +445,12 @@ machine scalar_token(
     let position: u64 = start + 1u64;
     transition {
         first == 47u8 && position < source.length && source[position] == 47u8 ->
-            push(tokens, |tokens_ir|::KIND_COMMENT_LINE, start, line_end(source, position + 1u64)),
+            push(tokens, |tokens_ir|::KIND_COMMENT_LINE, start, |windows|::skip_line_comment_before_newline(source, position + 1u64)),
         first == 47u8 && position < source.length && source[position] == 42u8 -> {
             let after: u64 = nested_comment_end(source, position + 1u64, 1u64);
             push_block(tokens, start, after, source.length)
         },
         _ -> ordinary_token(source, start, tokens)
-    }
-
-    machine line_end(
-        source: @[u8],
-        position: u64
-    ) -> u64
-        requires position <= source.length
-        terminates by source.length - position {
-        transition position < source.length && source[position] != 10u8 {
-            true -> line_end(source, position + 1u64),
-            false -> position
-        }
     }
 }
 
@@ -195,8 +485,10 @@ public machine ordinary_token(
     transition {
         first == 34u8 -> {
             let base: u64 = tokens.decoded_byte_len;
-            transition base <= 4294967295u64 && source.length - start <= 4294967295u64 - base
-                    && |tokens_ir|::stream_reserve_literal_bytes(tokens, base + (source.length - start)) {
+            transition base <= 4294967295u64 && source.length - start <= 4294967295u64 - base && |tokens_ir|::stream_reserve_literal_bytes(
+                    tokens,
+                    base + (source.length - start)
+                ) {
                 false -> LexResult { status: STREAM_FULL, span_start: start, span_end: position },
                 true -> {
                     let dec_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable tokens.decoded_bytes);
@@ -276,12 +568,8 @@ public machine whitespace_end(
     position: u64
 ) -> u64
     requires position <= source.length
-    ensures result >= position, result <= source.length
-    terminates by source.length - position {
-    transition position < source.length && |tables|::BYTE_CLASS[source[position] as u64] == 2u8 {
-        true -> whitespace_end(source, position + 1u64),
-        false -> position
-    }
+    ensures result >= position, result <= source.length {
+    |windows|::whitespace_end(source, position)
 }
 
 machine raw_quote_end(
@@ -298,6 +586,7 @@ machine raw_quote_end(
 }
 
 // A delimiter consumes two bytes even if the next pair overlaps it.
+// Skip non-delimiter text eight bytes at a time via portable SWAR.
 public machine nested_comment_end(
     source: @[u8],
     position: u64,
@@ -305,16 +594,17 @@ public machine nested_comment_end(
 ) -> u64
     requires position <= source.length, depth <= position, depth > 0u64
     terminates by source.length - position {
-    transition position < source.length && position + 1u64 < source.length {
+    let hit: u64 = |windows|::skip_block_comment_text(source, position);
+    transition hit < source.length && hit + 1u64 < source.length {
         false -> 0u64,
         true -> {
-            let opens: bool8 = source[position] == 47u8 && source[position + 1u64] == 42u8;
-            let closes: bool8 = source[position] == 42u8 && source[position + 1u64] == 47u8;
+            let opens: bool8 = source[hit] == 47u8 && source[hit + 1u64] == 42u8;
+            let closes: bool8 = source[hit] == 42u8 && source[hit + 1u64] == 47u8;
             transition {
-                opens -> nested_comment_end(source, position + 2u64, depth + 1u64),
-                closes && depth == 1u64 -> position + 2u64,
-                closes && depth > 1u64 -> nested_comment_end(source, position + 2u64, depth - 1u64),
-                _ -> nested_comment_end(source, position + 1u64, depth)
+                opens -> nested_comment_end(source, hit + 2u64, depth + 1u64),
+                closes && depth == 1u64 -> hit + 2u64,
+                closes && depth > 1u64 -> nested_comment_end(source, hit + 2u64, depth - 1u64),
+                _ -> nested_comment_end(source, hit + 1u64, depth)
             }
         }
     }
