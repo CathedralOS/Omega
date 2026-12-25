@@ -183,6 +183,7 @@ machine finish_buffer_write(
 machine with_one_path_exec(
     semantic: @[u8],
     vm: @mutable |st|::InterpreterState,
+    filesystem: @mutable |pfs|::PrivateFilesystem,
     host_kind: u8,
     scalar_count: u64,
     structural_count: u64,
@@ -203,7 +204,7 @@ machine with_one_path_exec(
                     let copied: bool8 = copy_out_into_buf(vm, @mutable path_buf, path_len);
                     let result: i64 = match copied {
                         false -> 0i64 - |pfs|::EINVAL,
-                        true -> dispatch_one_path(vm, host_kind, scalar_count, structural_count, @path_buf, path_len)
+                        true -> dispatch_one_path(vm, filesystem, host_kind, scalar_count, structural_count, @path_buf, path_len)
                     };
                     |dyn|::release::<u8>(move path_buf);
                     store_fs_result(vm, has_sres, sres_id, sres_ty, result)
@@ -255,6 +256,7 @@ machine copy_bytes_loop(
 
 machine dispatch_one_path(
     vm: @mutable |st|::InterpreterState,
+    filesystem: @mutable |pfs|::PrivateFilesystem,
     host_kind: u8,
     scalar_count: u64,
     structural_count: u64,
@@ -267,9 +269,9 @@ machine dispatch_one_path(
     let a2: i64 = scalar_i64(vm, 2u64);
     let a3: i64 = scalar_i64(vm, 3u64);
     let path_ro: @[u8] = |dyn|::as_slice::<u8>(path_buf);
-    transition path_len <= path_ro.length && vm.private_fs in |st|::PrivateFsSlot::Active {
+    transition path_len <= path_ro.length {
         false -> 0i64 - |pfs|::EINVAL,
-        true -> dispatch_one_path_slot(@mutable vm.private_fs.filesystem, host_kind, scalar_count, first_arg, second_arg, a2, a3, @path_ro[0u64..path_len])
+        true -> dispatch_one_path_slot(filesystem, host_kind, scalar_count, first_arg, second_arg, a2, a3, @path_ro[0u64..path_len])
     }
 }
 
@@ -297,6 +299,7 @@ machine dispatch_one_path_slot(
 machine exec_path_into_output(
     semantic: @[u8],
     vm: @mutable |st|::InterpreterState,
+    filesystem: @|pfs|::PrivateFilesystem,
     host_kind: u8,
     scalar_count: u64,
     structural_count: u64,
@@ -322,7 +325,7 @@ machine exec_path_into_output(
                     let ensured: bool8 = copied && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, capacity);
                     let result: i64 = match ensured {
                         false -> 0i64 - |pfs|::EINVAL,
-                        true -> run_path_into_out_buf(vm, host_kind, scalar_count, @path_buf, path_len, capacity)
+                        true -> run_path_into_out_buf(vm, filesystem, host_kind, scalar_count, @path_buf, path_len, capacity)
                     };
                     |dyn|::release::<u8>(move path_buf);
                     finish_buffer_write(vm, out_place, out_id, has_sres, sres_id, sres_ty, result)
@@ -334,6 +337,7 @@ machine exec_path_into_output(
 
 machine run_path_into_out_buf(
     vm: @mutable |st|::InterpreterState,
+    filesystem: @|pfs|::PrivateFilesystem,
     host_kind: u8,
     scalar_count: u64,
     path_buf: @|dyn|::DynamicBuffer<u8>,
@@ -345,18 +349,9 @@ machine run_path_into_out_buf(
     let second_arg: i64 = scalar_i64(vm, 1u64);
     let path_ro: @[u8] = |dyn|::as_slice::<u8>(path_buf);
     let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.out_buf);
-    transition path_len <= path_ro.length && capacity <= out_mut.length && vm.private_fs in |st|::PrivateFsSlot::Active {
+    transition path_len <= path_ro.length && capacity <= out_mut.length {
         false -> 0i64 - |pfs|::EINVAL,
-        true ->
-            run_path_into_out_slot(
-                @vm.private_fs.filesystem,
-                host_kind,
-                scalar_count,
-                first_arg,
-                second_arg,
-                @path_ro[0u64..path_len],
-                @mutable out_mut[0u64..capacity]
-            )
+        true -> run_path_into_out_slot(filesystem, host_kind, scalar_count, first_arg, second_arg, @path_ro[0u64..path_len], @mutable out_mut[0u64..capacity])
     }
 }
 
@@ -402,6 +397,7 @@ machine run_path_into_out_slot(
 machine exec_two_path_op(
     semantic: @[u8],
     vm: @mutable |st|::InterpreterState,
+    filesystem: @mutable |pfs|::PrivateFilesystem,
     host_kind: u8,
     scalar_count: u64,
     structural_count: u64,
@@ -422,7 +418,7 @@ machine exec_two_path_op(
                     let ok_second: bool8 = ok_first && |st|::stage_place_bytes_to_out(semantic, vm, place_at(vm, 1u64), false);
                     let result: i64 = match ok_second {
                         false -> 0i64 - |pfs|::EINVAL,
-                        true -> run_two_path_op(vm, host_kind, scalar_count, @first_buf, first_len, vm.out_len)
+                        true -> run_two_path_op(vm, filesystem, host_kind, scalar_count, @first_buf, first_len, vm.out_len)
                     };
                     |dyn|::release::<u8>(move first_buf);
                     store_fs_result(vm, has_sres, sres_id, sres_ty, result)
@@ -434,6 +430,7 @@ machine exec_two_path_op(
 
 machine run_two_path_op(
     vm: @mutable |st|::InterpreterState,
+    filesystem: @mutable |pfs|::PrivateFilesystem,
     host_kind: u8,
     scalar_count: u64,
     first_buf: @|dyn|::DynamicBuffer<u8>,
@@ -446,19 +443,9 @@ machine run_two_path_op(
     let a2: i64 = scalar_i64(vm, 2u64);
     let first_ro: @[u8] = |dyn|::as_slice::<u8>(first_buf);
     let second_ro: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
-    transition first_len <= first_ro.length && second_len <= second_ro.length && vm.private_fs in |st|::PrivateFsSlot::Active {
+    transition first_len <= first_ro.length && second_len <= second_ro.length {
         false -> 0i64 - |pfs|::EINVAL,
-        true ->
-            run_two_path_slot(
-                @mutable vm.private_fs.filesystem,
-                host_kind,
-                scalar_count,
-                first_arg,
-                second_arg,
-                a2,
-                @first_ro[0u64..first_len],
-                @second_ro[0u64..second_len]
-            )
+        true -> run_two_path_slot(filesystem, host_kind, scalar_count, first_arg, second_arg, a2, @first_ro[0u64..first_len], @second_ro[0u64..second_len])
     }
 }
 
@@ -483,6 +470,7 @@ machine run_two_path_slot(
 
 machine exec_fd_read_op(
     vm: @mutable |st|::InterpreterState,
+    filesystem: @mutable |pfs|::PrivateFilesystem,
     host_kind: u8,
     scalar_count: u64,
     structural_count: u64,
@@ -501,11 +489,11 @@ machine exec_fd_read_op(
             let fd: i32 = scalar_i32(vm, 0u64);
             let arg1: i64 = scalar_i64(vm, 1u64);
             let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.out_buf);
-            transition capacity <= out_mut.length && vm.private_fs in |st|::PrivateFsSlot::Active {
+            transition capacity <= out_mut.length {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 115u8 }),
                 true -> {
                     let destination: @mutable [u8] = @mutable out_mut[0u64..capacity];
-                    let result: i64 = dispatch_fd_read(@mutable vm.private_fs.filesystem, host_kind, scalar_count, fd, arg1, destination);
+                    let result: i64 = dispatch_fd_read(filesystem, host_kind, scalar_count, fd, arg1, destination);
                     finish_buffer_write(vm, out_place, out_id, has_sres, sres_id, sres_ty, result)
                 }
             }
@@ -545,6 +533,7 @@ machine dispatch_fd_read(
 machine exec_fd_write_op(
     semantic: @[u8],
     vm: @mutable |st|::InterpreterState,
+    filesystem: @mutable |pfs|::PrivateFilesystem,
     host_kind: u8,
     scalar_count: u64,
     structural_count: u64,
@@ -560,11 +549,11 @@ machine exec_fd_write_op(
             let arg1: i64 = scalar_i64(vm, 1u64);
             let data_len: u64 = vm.out_len;
             let data_ro: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
-            transition data_len <= data_ro.length && vm.private_fs in |st|::PrivateFsSlot::Active {
+            transition data_len <= data_ro.length {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 116u8 }),
                 true -> {
                     let data: @[u8] = @data_ro[0u64..data_len];
-                    let result: i64 = dispatch_fd_write(@mutable vm.private_fs.filesystem, host_kind, scalar_count, fd, arg1, data);
+                    let result: i64 = dispatch_fd_write(filesystem, host_kind, scalar_count, fd, arg1, data);
                     store_fs_result(vm, has_sres, sres_id, sres_ty, result)
                 }
             }
@@ -590,6 +579,7 @@ machine dispatch_fd_write(
 
 machine exec_scalar_only_op(
     vm: @mutable |st|::InterpreterState,
+    filesystem: @mutable |pfs|::PrivateFilesystem,
     host_kind: u8,
     scalar_count: u64,
     has_sres: bool8,
@@ -597,13 +587,13 @@ machine exec_scalar_only_op(
     sres_ty: |places|::ScalarTypeWire
 ) -> |eng|::OpOutcome
     reaches |vmem|::OsPageMemory {
-    transition scalar_count >= 1u64 && vm.private_fs in |st|::PrivateFsSlot::Active {
+    transition scalar_count >= 1u64 {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 117u8 }),
         true -> {
             let fd: i32 = scalar_i32(vm, 0u64);
             let arg1: i64 = scalar_i64(vm, 1u64);
             let arg2: i64 = scalar_i64(vm, 2u64);
-            let result: i64 = dispatch_scalar_only(@mutable vm.private_fs.filesystem, host_kind, scalar_count, fd, arg1, arg2);
+            let result: i64 = dispatch_scalar_only(filesystem, host_kind, scalar_count, fd, arg1, arg2);
             store_fs_result(vm, has_sres, sres_id, sres_ty, result)
         }
     }
@@ -632,9 +622,30 @@ machine dispatch_scalar_only(
     }
 }
 
+public machine exec_pending_private_fs_boundary(
+    semantic: @[u8],
+    vm: @mutable |st|::InterpreterState,
+    filesystem: @mutable |pfs|::PrivateFilesystem
+) -> |eng|::OpOutcome
+    reaches |vmem|::OsPageMemory {
+    let pending: |st|::PendingPrivateFsBoundary = vm.pending_private_fs;
+    exec_private_fs_boundary(
+        semantic,
+        vm,
+        filesystem,
+        pending.host_kind,
+        pending.scalar_count,
+        pending.structural_count,
+        pending.has_sres,
+        pending.sres_id,
+        pending.sres_ty
+    )
+}
+
 public machine exec_private_fs_boundary(
     semantic: @[u8],
     vm: @mutable |st|::InterpreterState,
+    filesystem: @mutable |pfs|::PrivateFilesystem,
     host_kind: u8,
     scalar_count: u64,
     structural_count: u64,
@@ -648,32 +659,32 @@ public machine exec_private_fs_boundary(
         true -> |eng|::yield_op(|eng|::RunEvent::SynchronizationRefused),
         false ->
             match host_kind {
-                10u8 -> with_one_path_exec(semantic, vm, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
-                18u8 -> with_one_path_exec(semantic, vm, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
-                19u8 -> with_one_path_exec(semantic, vm, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
-                27u8 -> with_one_path_exec(semantic, vm, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
-                29u8 -> with_one_path_exec(semantic, vm, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
-                20u8 -> exec_two_path_op(semantic, vm, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
-                21u8 -> exec_two_path_op(semantic, vm, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
-                22u8 -> exec_two_path_op(semantic, vm, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
-                23u8 -> exec_path_into_output(semantic, vm, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
-                25u8 -> exec_path_into_output(semantic, vm, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
-                35u8 -> exec_path_into_output(semantic, vm, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
-                14u8 -> exec_fd_read_op(vm, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
-                15u8 -> exec_fd_read_op(vm, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
-                24u8 -> exec_fd_read_op(vm, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
-                34u8 -> exec_fd_read_op(vm, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
-                16u8 -> exec_fd_write_op(semantic, vm, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
-                17u8 -> exec_fd_write_op(semantic, vm, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
-                11u8 -> exec_scalar_only_op(vm, host_kind, scalar_count, has_sres, sres_id, sres_ty),
-                12u8 -> exec_scalar_only_op(vm, host_kind, scalar_count, has_sres, sres_id, sres_ty),
-                13u8 -> exec_scalar_only_op(vm, host_kind, scalar_count, has_sres, sres_id, sres_ty),
-                26u8 -> exec_scalar_only_op(vm, host_kind, scalar_count, has_sres, sres_id, sres_ty),
-                28u8 -> exec_scalar_only_op(vm, host_kind, scalar_count, has_sres, sres_id, sres_ty),
-                30u8 -> exec_scalar_only_op(vm, host_kind, scalar_count, has_sres, sres_id, sres_ty),
-                31u8 -> exec_scalar_only_op(vm, host_kind, scalar_count, has_sres, sres_id, sres_ty),
-                32u8 -> exec_scalar_only_op(vm, host_kind, scalar_count, has_sres, sres_id, sres_ty),
-                33u8 -> exec_scalar_only_op(vm, host_kind, scalar_count, has_sres, sres_id, sres_ty),
+                10u8 -> with_one_path_exec(semantic, vm, filesystem, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
+                18u8 -> with_one_path_exec(semantic, vm, filesystem, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
+                19u8 -> with_one_path_exec(semantic, vm, filesystem, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
+                27u8 -> with_one_path_exec(semantic, vm, filesystem, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
+                29u8 -> with_one_path_exec(semantic, vm, filesystem, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
+                20u8 -> exec_two_path_op(semantic, vm, filesystem, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
+                21u8 -> exec_two_path_op(semantic, vm, filesystem, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
+                22u8 -> exec_two_path_op(semantic, vm, filesystem, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
+                23u8 -> exec_path_into_output(semantic, vm, filesystem, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
+                25u8 -> exec_path_into_output(semantic, vm, filesystem, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
+                35u8 -> exec_path_into_output(semantic, vm, filesystem, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
+                14u8 -> exec_fd_read_op(vm, filesystem, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
+                15u8 -> exec_fd_read_op(vm, filesystem, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
+                24u8 -> exec_fd_read_op(vm, filesystem, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
+                34u8 -> exec_fd_read_op(vm, filesystem, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
+                16u8 -> exec_fd_write_op(semantic, vm, filesystem, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
+                17u8 -> exec_fd_write_op(semantic, vm, filesystem, host_kind, scalar_count, structural_count, has_sres, sres_id, sres_ty),
+                11u8 -> exec_scalar_only_op(vm, filesystem, host_kind, scalar_count, has_sres, sres_id, sres_ty),
+                12u8 -> exec_scalar_only_op(vm, filesystem, host_kind, scalar_count, has_sres, sres_id, sres_ty),
+                13u8 -> exec_scalar_only_op(vm, filesystem, host_kind, scalar_count, has_sres, sres_id, sres_ty),
+                26u8 -> exec_scalar_only_op(vm, filesystem, host_kind, scalar_count, has_sres, sres_id, sres_ty),
+                28u8 -> exec_scalar_only_op(vm, filesystem, host_kind, scalar_count, has_sres, sres_id, sres_ty),
+                30u8 -> exec_scalar_only_op(vm, filesystem, host_kind, scalar_count, has_sres, sres_id, sres_ty),
+                31u8 -> exec_scalar_only_op(vm, filesystem, host_kind, scalar_count, has_sres, sres_id, sres_ty),
+                32u8 -> exec_scalar_only_op(vm, filesystem, host_kind, scalar_count, has_sres, sres_id, sres_ty),
+                33u8 -> exec_scalar_only_op(vm, filesystem, host_kind, scalar_count, has_sres, sres_id, sres_ty),
                 _ -> |eng|::yield_op(|eng|::RunEvent::Unavailable)
             }
     }

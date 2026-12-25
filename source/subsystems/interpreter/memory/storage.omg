@@ -12,8 +12,6 @@ use {interpreter_byte_sequences}/predicates/equality.omg as bs_eq;
 use {interpreter_byte_sequences}/predicates/predicate.omg as bs_pred;
 use {interpreter_byte_sequences}/access/storage.omg as bs_store;
 use {interpreter_byte_sequences}/access/write.omg as bs_write;
-use {interpreter_host_imports}/io/numerics_and_io.omg as host_io;
-use {interpreter_host_filesystem}/private_filesystem.omg as pfs;
 use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
 use {interpreter_storage_access}/storage_access.omg as sa_check;
 use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
@@ -1540,9 +1538,13 @@ machine allocate_cleanup_path_buffers(
     }
 }
 
-public data PrivateFsSlot {
-    case Inactive;
-    case Active(filesystem: |pfs|::PrivateFilesystem);
+public data PendingPrivateFsBoundary [copy] {
+    host_kind: u8;
+    scalar_count: u64;
+    structural_count: u64;
+    has_sres: bool8;
+    sres_id: u64;
+    sres_ty: |places|::ScalarTypeWire;
 }
 
 public data InterpreterState [linear] {
@@ -1562,9 +1564,10 @@ public data InterpreterState [linear] {
     cell_compaction_epoch: u64;
     case_compaction_epoch: u64;
     byte_field_compaction_epoch: u64;
-    // Optional executing in-memory private POSIX filesystem for confined runs.
-    // Lazily allocated only when `enable_private_fs` is called (zero OS pages otherwise).
-    private_fs: PrivateFsSlot;
+    // True only when the host embedding supplies an explicit PrivateFilesystem
+    // loop around `engine.omg`; otherwise private-fs boundary calls fail closed.
+    private_fs_active: bool8;
+    pending_private_fs: PendingPrivateFsBoundary;
 
     // Host-installed boundary adapter slots keyed by canonical BoundaryMachineId.
     // Configured by the embedding before launch; never matched by name substring.
@@ -1713,9 +1716,7 @@ public machine create_interpreter_state(
 ) -> CreateStateOutcome
     reaches |vmem|::OsPageMemory {
     transition allocate_host_io_buffers() {
-        HostIoBuffersOutcome::Failed -> {
-            CreateStateOutcome::Failed
-        },
+        HostIoBuffersOutcome::Failed -> CreateStateOutcome::Failed,
         HostIoBuffersOutcome::Ok { part as host_io_buffers } -> {
             transition allocate_program_index_buffers() {
                 ProgramIndexBuffersOutcome::Failed -> {
@@ -1871,7 +1872,20 @@ public machine create_interpreter_state(
                                                                             cell_compaction_epoch: 0u64,
                                                                             case_compaction_epoch: 0u64,
                                                                             byte_field_compaction_epoch: 0u64,
-                                                                            private_fs: PrivateFsSlot::Inactive,
+                                                                            private_fs_active: false,
+                                                                            pending_private_fs: PendingPrivateFsBoundary {
+                                                                                host_kind: 0u8,
+                                                                                scalar_count: 0u64,
+                                                                                structural_count: 0u64,
+                                                                                has_sres: false,
+                                                                                sres_id: 0u64,
+                                                                                sres_ty: |places|::ScalarTypeWire {
+                                                                                    tag: 0u8,
+                                                                                    sub_tag: 0u8,
+                                                                                    width_bits: 0u16,
+                                                                                    contract_id: 0u64
+                                                                                }
+                                                                            },
                                                                             entry_result: EntryResult::Absent,
                                                                             prepared_record: PreparedRecord {
                                                                                 machine_id: 0u64,
@@ -2028,7 +2042,8 @@ public machine release_interpreter_state(
         cell_compaction_epoch as _,
         case_compaction_epoch as _,
         byte_field_compaction_epoch as _,
-        private_fs,
+        private_fs_active as _,
+        pending_private_fs as _,
         host_adapter_count as _,
         stdin_len as _,
         stdin_pos as _,
@@ -2210,86 +2225,21 @@ public machine release_interpreter_state(
     |dyn|::release::<|num_imp|::NumericRealization>(move host_adapter_numeric);
     |dyn|::release::<u8>(move host_adapter_kinds);
     |dyn|::release::<u64>(move host_adapter_boundary_ids);
-    release_private_fs_slot(move private_fs);
-}
-
-machine release_private_fs_slot(
-    slot: PrivateFsSlot
-)
-    reaches |vmem|::OsPageMemory {
-    transition move slot {
-        PrivateFsSlot::Inactive -> {},
-        PrivateFsSlot::Active { filesystem } -> |pfs|::release(move filesystem)
-    }
 }
 
 public machine has_private_fs(
     vm: @InterpreterState
 ) -> bool8
     reaches none {
-    vm.private_fs in PrivateFsSlot::Active
+    vm.private_fs_active
 }
 
-public machine enable_private_fs(
+public machine set_private_fs_active(
     vm: @mutable InterpreterState,
-    target_abi: u8
-) -> bool8
-    reaches |vmem|::OsPageMemory {
-    transition |pfs|::create(target_abi) {
-        |pfs|::CreateOutcome::Failed -> false,
-        |pfs|::CreateOutcome::Ok { filesystem } -> {
-            let previous: PrivateFsSlot = replace_private_fs_slot(@mutable vm.private_fs, PrivateFsSlot::Active { filesystem: move filesystem });
-            release_private_fs_slot(move previous);
-            true
-        }
-    }
-}
-
-public machine disable_private_fs(
-    vm: @mutable InterpreterState
+    active: bool8
 )
-    reaches |vmem|::OsPageMemory {
-    let previous: PrivateFsSlot = replace_private_fs_slot(@mutable vm.private_fs, PrivateFsSlot::Inactive);
-    release_private_fs_slot(move previous);
-}
-
-machine replace_private_fs_slot(
-    slot: @mutable PrivateFsSlot,
-    replacement: PrivateFsSlot
-) -> PrivateFsSlot
     reaches none {
-    let previous: PrivateFsSlot = move $slot;
-    $slot = move replacement;
-    move previous
-}
-
-public machine seed_private_fs_file(
-    vm: @mutable InterpreterState,
-    path: @[u8],
-    contents: @[u8]
-) -> i64
-    reaches |vmem|::OsPageMemory {
-    transition vm.private_fs in PrivateFsSlot::Active {
-        false -> 0i64 - |pfs|::ENOENT,
-        true -> |pfs|::seed_initial_file(@mutable vm.private_fs.filesystem, path, contents)
-    }
-}
-
-public machine read_private_fs_file(
-    vm: @InterpreterState,
-    path: @[u8],
-    remaining_allowance: u64,
-    output: @mutable [u8]
-) -> |pfs|::FixtureReadOutcome
-    reaches |vmem|::OsPageMemory {
-    transition vm.private_fs in PrivateFsSlot::Active {
-        false -> |pfs|::FixtureReadOutcome {
-                status: |pfs|::FIXTURE_READ_ERROR,
-                errno: |pfs|::ENOENT,
-                length: 0u64
-            },
-        true -> |pfs|::read_declared_file(@vm.private_fs.filesystem, path, remaining_allowance, output)
-    }
+    vm.private_fs_active = active;
 }
 
 // Writes `vm.out_buf[..byte_count]` into a writable byte place binding in the
@@ -8430,15 +8380,13 @@ public machine copy_subtree_byte_fields(
     }
 }
 
-// Validate and account for stdout (descriptor 1) / stderr (descriptor 2) stream writes
-// via `{interpreter_host_imports}/numerics_and_io.omg`.
+// Validate and account for stdout (descriptor 1) / stderr (descriptor 2) stream writes.
 public machine record_stream_output(
     vm: @mutable InterpreterState,
     descriptor: i64,
     byte_count: u64
 ) -> bool8 {
-    let status: u8 = |host_io|::check_buffered_stream_write(descriptor, vm.stdout_bytes_written, vm.stderr_bytes_written, byte_count, false, 0u64, 0u64, 0u64);
-    transition status == |host_io|::STREAM_WRITE_OK {
+    transition descriptor == 1i64 || descriptor == 2i64 {
         false -> false,
         true -> {
             match descriptor == 1i64 {

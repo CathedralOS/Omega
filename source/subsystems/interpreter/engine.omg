@@ -13,7 +13,6 @@ use engine/calls_and_control.omg as ctl;
 use engine/indexing.omg as idx;
 use engine/op_dispatch.omg as op_disp;
 use engine/paths_and_views.omg as paths;
-use engine/private_fs_boundary.omg as pfs_ops;
 use engine/scalar_and_atomic_ops.omg as scalar_ops;
 use installed_providers.omg as providers;
 use record_requests.omg as requests;
@@ -21,7 +20,6 @@ use callable_dispatch.omg as dispatch;
 use memory/aggregate_results.omg as aggregates;
 use memory/resident_results.omg as resident;
 use {interpreter_embedding_boundary_effects}/crash_and_loans.omg as crash_fx;
-use {interpreter_host_imports}/hosted_entry_and_execution.omg as hosted;
 use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
@@ -86,8 +84,10 @@ public data CapturedExecution [copy] {
     can_exit: bool8;
 }
 
+public const OP_OUTCOME_PRIVATE_FS_BOUNDARY: u8 = 3u8;
+
 public data OpOutcome [copy] {
-    // 0=continue, 1=pushed_call (do not overwrite active frame), 2=yield_event
+    // 0=continue, 1=pushed_call (do not overwrite active frame), 2=yield_event, 3=private_fs_boundary
     kind: u8;
     event: RunEvent;
 }
@@ -106,6 +106,14 @@ machine yield_op(
 machine pushed_op(
 ) -> OpOutcome {
     OpOutcome { kind: 1u8, event: RunEvent::CompleteUnit }
+}
+
+machine private_fs_boundary_op(
+) -> OpOutcome {
+    OpOutcome {
+        kind: OP_OUTCOME_PRIVATE_FS_BOUNDARY,
+        event: RunEvent::SynchronizationRefused
+    }
 }
 
 // ============================================================================
@@ -814,15 +822,13 @@ machine linux_cli_element(
         entry.contract.erased_scalar_formal_count != 0 || entry.contract.erased_proof_formal_count != 0 -> 0,
         _ -> {
             let element: u64 = |contents|::shared_element(stypes, parameter.type_id);
-            let status: u8 = |hosted|::validate_linux_cli_signature(
-                entry.contract.scalar_parameter_count,
-                entry.contract.structural_parameter_count,
-                access_inputs(inputs, entry.body.machine_id, 0, 0),
-                parameter.access == |tags|::ACCESS_SHARED_BORROW,
-                element != 0,
-                |contents|::readable_bytes(semantic, stypes, element)
-            );
-            match status == |hosted|::ENTRY_STATUS_OK_LINUX_CLI {
+            let valid_signature: bool8 = entry.contract.scalar_parameter_count == 0u64 && entry.contract.structural_parameter_count == 1u64 && access_inputs(
+                inputs,
+                entry.body.machine_id,
+                0,
+                0
+            ) == 0u64 && parameter.access == |tags|::ACCESS_SHARED_BORROW && element != 0u64 && |contents|::readable_bytes(semantic, stypes, element);
+            match valid_signature {
                 true -> element,
                 false -> 0
             }
@@ -1707,16 +1713,20 @@ machine exec_boundary_call_op(
                                             }
                                         },
                                         |bounds|::is_private_fs_host_kind(host_kind) ->
-                                            |pfs_ops|::exec_private_fs_boundary(
-                                                semantic,
-                                                vm,
-                                                host_kind,
-                                                counts.scalars,
-                                                counts.structural,
-                                                has_sres,
-                                                sres_id,
-                                                sres_ty
-                                            ),
+                                            match vm.private_fs_active {
+                                                false -> yield_op(RunEvent::SynchronizationRefused),
+                                                true -> {
+                                                    vm.pending_private_fs = |st|::PendingPrivateFsBoundary {
+                                                        host_kind: host_kind,
+                                                        scalar_count: counts.scalars,
+                                                        structural_count: counts.structural,
+                                                        has_sres: has_sres,
+                                                        sres_id: sres_id,
+                                                        sres_ty: sres_ty
+                                                    };
+                                                    private_fs_boundary_op()
+                                                }
+                                            },
                                         host_kind == |st|::HOST_ADAPTER_KIND_NUMERIC ->
                                             |scalar_ops|::exec_numeric_boundary(vm, host_numeric, counts.scalars, counts.structural, has_sres, sres_id, sres_ty),
                                         host_kind == |st|::HOST_ADAPTER_KIND_C_NUMERIC ->
@@ -3703,7 +3713,7 @@ machine step_until_event(
                 ops_rem > 0u64 -> exec_with_requests_mode(semantic, summary, tables, vm, calls, pending, true),
                 _ -> exec_terminator_mode(semantic, summary, tables, vm, true)
             };
-            transition outcome.kind == 2u8 {
+            transition outcome.kind >= 2u8 {
                 true -> outcome.event,
                 false -> step_until_event(semantic, summary, tables, vm, calls, pending)
             }
