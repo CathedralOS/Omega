@@ -36,7 +36,14 @@ struct MatchArmCaptureBinding {
     payload: arena::HandleSpan<syntax_trees::item::DataField>,
 }
 
-enum Scope<'a> {
+#[derive(Clone)]
+struct CaseGuard {
+    subject: Expression,
+    case: PackageReviewNominalIdentity,
+}
+
+#[derive(Clone, Copy)]
+enum ScopeKind<'a> {
     Data(
         &'a PackageReviewNominalIdentity,
         &'a DataDefinition,
@@ -61,6 +68,29 @@ enum Scope<'a> {
     ),
 }
 
+struct Scope<'a> {
+    kind: ScopeKind<'a>,
+    case_guards: &'a [CaseGuard],
+}
+
+fn collect_case_guards(expression: &Expression, out: &mut Vec<CaseGuard>) {
+    if let Expression::CaseMembership { subject, case } = expression {
+        out.push(CaseGuard {
+            subject: (**subject).clone(),
+            case: case.clone(),
+        });
+    } else if let Expression::Binary {
+        operator: Comparison::And,
+        left,
+        right,
+        ..
+    } = expression
+    {
+        collect_case_guards(left, out);
+        collect_case_guards(right, out);
+    }
+}
+
 pub(super) fn mathematical_definition_body(
     declarations: &PackageDeclarations,
     files: &SourceMap,
@@ -68,7 +98,7 @@ pub(super) fn mathematical_definition_body(
     definition: &syntax_trees::item::MathematicalDefinition,
     body: ExpressionHandle,
 ) -> Result<Expression, Vec<Diagnostic>> {
-    let scope = Scope::MathematicalDefinition(definition, owner, files);
+    let scope = Scope::new(ScopeKind::MathematicalDefinition(definition, owner, files));
     scope.predicate(declarations, body, 0)
 }
 
@@ -77,7 +107,7 @@ pub(super) fn domain_facts(
     files: &SourceMap,
     domain: &DomainDefinition,
 ) -> Result<Vec<Fact>, Vec<Diagnostic>> {
-    let scope = Scope::Domain(domain, files);
+    let scope = Scope::new(ScopeKind::Domain(domain, files));
     let mut facts = declarations
         .syntax
         .ast
@@ -98,7 +128,7 @@ pub(super) fn invariants(
     owner: syntax_trees::item::ItemHandle,
     data: &DataDefinition,
 ) -> Result<Vec<Fact>, Vec<Diagnostic>> {
-    let scope = Scope::Data(identity, data, owner, files);
+    let scope = Scope::new(ScopeKind::Data(identity, data, owner, files));
     let mut facts = declarations
         .syntax
         .ast
@@ -291,7 +321,7 @@ fn reviewed_crash_routes<'a>(
     contracts: impl Iterator<Item = &'a syntax_trees::item::CapabilityContract>,
 ) -> Result<Vec<PackagePolicyCrashRoute>, Vec<Diagnostic>> {
     let items = &declarations.syntax.ast.items;
-    let scope = Scope::Callable(
+    let scope = Scope::new(ScopeKind::Callable(
         state,
         PackageReviewContractKind::Requires,
         files,
@@ -300,7 +330,7 @@ fn reviewed_crash_routes<'a>(
         type_parameters,
         &[],
         &[],
-    );
+    ));
     let mut routes: Vec<PackagePolicyCrashRoute> = Vec::new();
     for clause in contracts {
         let CapabilityContractKind::Crashes { cause, modality } = clause.kind else {
@@ -509,16 +539,28 @@ fn reviewed_clauses_with_owner_args<'a>(
         if clause.binding.is_some() || clause.facts.is_empty() {
             return Err(unavailable("the contract's result binder and facts"));
         }
-        let scope = Scope::Callable(
-            state,
-            kind,
-            files,
-            owner,
-            owner_parameters,
-            type_parameters,
-            &[],
-            owner_trait_arguments,
-        );
+        let initial_guards: Vec<CaseGuard> = result_case_identity
+            .as_ref()
+            .map(|result_case| {
+                vec![CaseGuard {
+                    subject: Expression::Result,
+                    case: result_case.result_case.clone(),
+                }]
+            })
+            .unwrap_or_default();
+        let scope = Scope {
+            kind: ScopeKind::Callable(
+                state,
+                kind,
+                files,
+                owner,
+                owner_parameters,
+                type_parameters,
+                &[],
+                owner_trait_arguments,
+            ),
+            case_guards: &initial_guards,
+        };
         for fact in items.proof_facts(clause.facts) {
             clauses.push(PackageReviewCallableContract {
                 kind,
@@ -544,28 +586,57 @@ fn has_unconditional_route(
 }
 
 impl<'a> Scope<'a> {
+    fn new(kind: ScopeKind<'a>) -> Self {
+        Self {
+            kind,
+            case_guards: &[],
+        }
+    }
+
+    fn with_case_guards<'b>(&self, case_guards: &'b [CaseGuard]) -> Scope<'b>
+    where
+        'a: 'b,
+    {
+        Scope {
+            kind: self.kind,
+            case_guards,
+        }
+    }
+
+    fn active_case_for(&self, subject: &Expression) -> Option<&PackageReviewNominalIdentity> {
+        self.case_guards
+            .iter()
+            .rev()
+            .find_map(|guard| (guard.subject == *subject).then_some(&guard.case))
+    }
+
     fn files(&self) -> &'a SourceMap {
-        match self {
-            Scope::Data(_, _, _, files)
-            | Scope::Domain(_, files)
-            | Scope::Callable(_, _, files, _, _, _, _, _)
-            | Scope::MathematicalDefinition(_, _, files) => files,
+        match self.kind {
+            ScopeKind::Data(_, _, _, files)
+            | ScopeKind::Domain(_, files)
+            | ScopeKind::Callable(_, _, files, _, _, _, _, _)
+            | ScopeKind::MathematicalDefinition(_, _, files) => files,
         }
     }
 
     fn public_owner(&self) -> Option<&'a str> {
-        match self {
-            Scope::Data(identity, _, _, _) => Some(identity.path.as_str()),
-            Scope::Domain(..) => None,
-            Scope::Callable(_, _, _, public_owner, _, _, _, _) => *public_owner,
-            Scope::MathematicalDefinition(_, owner, _) => Some(*owner),
+        match self.kind {
+            ScopeKind::Data(identity, _, _, _) => Some(identity.path.as_str()),
+            ScopeKind::Domain(..) => None,
+            ScopeKind::Callable(_, _, _, public_owner, _, _, _, _) => public_owner,
+            ScopeKind::MathematicalDefinition(_, owner, _) => Some(owner),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::has_unconditional_route;
+    use super::{CaseGuard, collect_case_guards, has_unconditional_route};
+    use review_evidence::record::{
+        PackageReviewContractBinaryOperator, PackageReviewContractExpression,
+        PackageReviewContractOperatorMeaning, PackageReviewContractUnaryOperator,
+        PackageReviewNominalIdentity, PackageReviewNominalOwner,
+    };
     use semantic_vocabulary::CrashCause::{Abort, Trap};
     use terminal_psi::{CrashRouteBucket, CrashRouteGuard};
 
@@ -590,5 +661,60 @@ mod tests {
             }]),
             Trap,
         ));
+    }
+
+    #[test]
+    fn collect_case_guards_propagates_conjunctions_and_blocks_disjunctions_and_negations() {
+        let package_owner = PackageReviewNominalOwner::Package(
+            semantic_vocabulary::PackageKeyIdentity::from_digest([1; 32]).unwrap(),
+        );
+        let complete_case = PackageReviewNominalIdentity {
+            owner: package_owner,
+            path: "console.omg::LineReadResult::LineComplete".into(),
+        };
+        let error_case = PackageReviewNominalIdentity {
+            owner: package_owner,
+            path: "console.omg::LineReadResult::Error".into(),
+        };
+        let complete_membership = PackageReviewContractExpression::CaseMembership {
+            subject: Box::new(PackageReviewContractExpression::Result),
+            case: complete_case.clone(),
+        };
+        let error_membership = PackageReviewContractExpression::CaseMembership {
+            subject: Box::new(PackageReviewContractExpression::Result),
+            case: error_case.clone(),
+        };
+        let conjunction = PackageReviewContractExpression::Binary {
+            meaning: PackageReviewContractOperatorMeaning::Builtin,
+            operator: PackageReviewContractBinaryOperator::And,
+            left: Box::new(complete_membership.clone()),
+            right: Box::new(PackageReviewContractExpression::Boolean(true)),
+        };
+        let mut conjunctive_guards: Vec<CaseGuard> = Vec::new();
+        collect_case_guards(&conjunction, &mut conjunctive_guards);
+        assert_eq!(conjunctive_guards.len(), 1);
+        assert_eq!(
+            conjunctive_guards[0].subject,
+            PackageReviewContractExpression::Result
+        );
+        assert_eq!(conjunctive_guards[0].case, complete_case);
+
+        let disjunction = PackageReviewContractExpression::Binary {
+            meaning: PackageReviewContractOperatorMeaning::Builtin,
+            operator: PackageReviewContractBinaryOperator::Or,
+            left: Box::new(complete_membership.clone()),
+            right: Box::new(error_membership),
+        };
+        let mut disjunctive_guards: Vec<CaseGuard> = Vec::new();
+        collect_case_guards(&disjunction, &mut disjunctive_guards);
+        assert!(disjunctive_guards.is_empty());
+
+        let negated = PackageReviewContractExpression::Unary {
+            operator: PackageReviewContractUnaryOperator::LogicalNot,
+            operand: Box::new(complete_membership),
+        };
+        let mut negated_guards: Vec<CaseGuard> = Vec::new();
+        collect_case_guards(&negated, &mut negated_guards);
+        assert!(negated_guards.is_empty());
     }
 }

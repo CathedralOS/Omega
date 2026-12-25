@@ -18,7 +18,8 @@ impl<'a> Scope<'a> {
         let ast = &syntax.ast;
         let incomplete = || unavailable("the checked named target of a contract call");
         if argument.type_reference.is_valid() {
-            if let Scope::Callable(_, _, _, public_owner, owner_params, type_params, _, _) = self
+            if let ScopeKind::Callable(_, _, _, public_owner, owner_params, type_params, _, _) =
+                self.kind
                 && (!owner_params.is_empty() || !type_params.is_empty())
             {
                 let mut regions = super::super::traits::TraitRegions {
@@ -54,7 +55,7 @@ impl<'a> Scope<'a> {
                     last.as_str(ast),
                 ));
             }
-            if let Scope::Callable(_, _, _, _, owner_params, type_params, _, _) = self
+            if let ScopeKind::Callable(_, _, _, _, owner_params, type_params, _, _) = self.kind
                 && owner_params.iter().chain(type_params.iter()).any(|param| {
                     matches!(param.kind, syntax_trees::item::TypeParameterKind::Type)
                         && param.name.as_str(ast) == last.as_str(ast)
@@ -521,17 +522,17 @@ impl<'a> Scope<'a> {
             {
                 return Err(incomplete());
             }
-            let (owner_parameters, local_parameters) = match self {
-                Self::Data(_, data, _, _) => {
+            let (owner_parameters, local_parameters) = match self.kind {
+                ScopeKind::Data(_, data, _, _) => {
                     (ast.items.type_parameters(data.type_parameters), &[][..])
                 }
-                Self::Domain(domain, _) => {
+                ScopeKind::Domain(domain, _) => {
                     (ast.items.type_parameters(domain.type_parameters), &[][..])
                 }
-                Self::Callable(_, _, _, _, owner_params, sig_params, _, _) => {
-                    (*owner_params, *sig_params)
+                ScopeKind::Callable(_, _, _, _, owner_params, sig_params, _, _) => {
+                    (owner_params, sig_params)
                 }
-                Self::MathematicalDefinition(_, _, _) => (&[][..], &[][..]),
+                ScopeKind::MathematicalDefinition(_, _, _) => (&[][..], &[][..]),
             };
             let operand = super::super::extent::layout_query_operand(
                 declarations,
