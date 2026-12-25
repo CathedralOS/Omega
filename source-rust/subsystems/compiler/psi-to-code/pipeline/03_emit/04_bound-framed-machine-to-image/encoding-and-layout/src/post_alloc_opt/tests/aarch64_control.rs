@@ -202,6 +202,7 @@ fn place_with_scratch(blocks: &[(&[u32], Exit)], scratch: u32) -> FunctionFragme
             contracts: None,
             next_machine: None,
             preserve_unwritten_volatiles: false,
+            ipra_enabled: false,
         })
     }
     let mut replay_controls = controls.clone();
@@ -1062,6 +1063,7 @@ fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_
             contracts: Some(&contracts),
             next_machine: None,
             preserve_unwritten_volatiles: false,
+            ipra_enabled: false,
         }),
         None,
     )
@@ -1087,6 +1089,7 @@ fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_
             contracts: Some(&contracts),
             next_machine: None,
             preserve_unwritten_volatiles: true,
+            ipra_enabled: true,
         }),
         None,
     )
@@ -1100,6 +1103,7 @@ fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_
             contracts: Some(&contracts),
             next_machine: None,
             preserve_unwritten_volatiles: true,
+            ipra_enabled: true,
         }),
         None,
     )
@@ -1145,6 +1149,7 @@ fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_
             contracts: Some(&contracts),
             next_machine: None,
             preserve_unwritten_volatiles: false,
+            ipra_enabled: false,
         }),
         None,
     )
@@ -1169,6 +1174,7 @@ fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_
             contracts: Some(&contracts),
             next_machine: None,
             preserve_unwritten_volatiles: true,
+            ipra_enabled: true,
         }),
         None,
     )
@@ -1182,6 +1188,7 @@ fn ipra_preserve_unwritten_volatiles_blocks_ramp_and_restricts_lanes_scratch_to_
             contracts: Some(&contracts),
             next_machine: None,
             preserve_unwritten_volatiles: true,
+            ipra_enabled: true,
         }),
         None,
     )

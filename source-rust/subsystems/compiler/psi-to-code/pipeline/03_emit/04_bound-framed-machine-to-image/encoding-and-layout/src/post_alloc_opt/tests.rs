@@ -3988,8 +3988,56 @@ fn x86_64_loop_reload_promotion_preserves_header_live_in_and_foreign_call_inputs
         },
     );
     assert_eq!(
-        super::x86_64_row_liveness_transfer(&syscall_row, None),
+        super::x86_64_row_liveness_transfer(&syscall_row, None, false),
         (0, 0xffff),
         "NormalizedForeignCall without direct fixup (syscall/table dispatch) must keep r10/r11 live"
+    );
+
+    // Case 4 (IPRA x86-64): direct internal call liveness transfer must preserve
+    // all GPRs when `ipra_enabled` is true (so caller-saved registers kept live
+    // across a direct call by IPRA stay live in `live_in`/`live_out`), and
+    // `optimize_function_fragment` with `preserve_unwritten_volatiles = true`
+    // must not hoist loop-invariant stack reloads into unwritten caller-saved GPRs.
+    let callee_machine = MachineId::new(42).unwrap();
+    let internal_call_row = make_row(
+        10,
+        0,
+        vec![0xe8, 0x00, 0x00, 0x00, 0x00],
+        FunctionFragmentControlProvenance::InternalCall {
+            owner: target_vocabulary::CallSiteOwner::Operation(OperationId::new(3).unwrap()),
+            target: selected_instructions::SelectedCallTarget::Machine(callee_machine),
+        },
+    );
+    let (keep_without_ipra, _) =
+        super::x86_64_row_liveness_transfer(&internal_call_row, None, false);
+    let (keep_with_ipra, _) = super::x86_64_row_liveness_transfer(&internal_call_row, None, true);
+    assert_eq!(keep_without_ipra, 0);
+    assert_eq!(
+        keep_with_ipra, 0xffff,
+        "direct internal call must preserve live-after GPRs when IPRA is enabled"
+    );
+
+    let mut ipra_callee_fragment = build_loop_fragment(false);
+    let mut ipra_controls = crate::pgo_layout::ResolvedControls::unchanged_owned(
+        machine_code::EncodedControlIndex::new(&[]).unwrap(),
+    );
+    super::optimize_function_fragment(
+        &mut ipra_callee_fragment,
+        &mut [],
+        Architecture::X86_64,
+        Some(super::PlacementContext {
+            controls: &mut ipra_controls,
+            contracts: None,
+            next_machine: None,
+            preserve_unwritten_volatiles: true,
+            ipra_enabled: true,
+        }),
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        ipra_callee_fragment.blocks[0].instructions.len(),
+        1,
+        "x86-64 IPRA callee must not hoist loop reloads into unwritten caller-saved GPRs"
     );
 }

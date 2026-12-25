@@ -817,10 +817,16 @@ fn may_preserve_clobbers_family(family: selected_instructions::MachineAlternativ
     // rare dynamic stack-alignment path (`alignment > 16`); on ordinary frames
     // they emit `lea` / `mov [rsp+disp]` and preserve live flags (which
     // `#10393` relies on when rematerializing `FrameAddress` across live
-    // flags). Never treat their conservative clobber set as a must-kill.
+    // flags). Direct internal calls (`CallUnit`, `CallScalar`, `CallAggregate`)
+    // similarly retain conservative full-ABI clobber sets even when IPRA keeps
+    // registers live across a callee that never writes them. Never treat their
+    // conservative clobber sets as must-kills.
     matches!(
         family,
         selected_instructions::MachineAlternativeFamily::FrameAddress
+            | selected_instructions::MachineAlternativeFamily::CallUnit
+            | selected_instructions::MachineAlternativeFamily::CallScalar
+            | selected_instructions::MachineAlternativeFamily::CallAggregate
             | selected_instructions::MachineAlternativeFamily::Load8Frame
             | selected_instructions::MachineAlternativeFamily::Load16Frame
             | selected_instructions::MachineAlternativeFamily::Load32Frame
@@ -1325,6 +1331,47 @@ mod tests {
         let pos_exec = pos_res.unwrap();
         assert_eq!(pos_exec.actions().len(), 1);
         assert_eq!(pos_fn.blocks[0].instructions[0].alternative.key.variant, 1);
+    }
+
+    #[test]
+    fn direct_internal_call_clobbers_do_not_kill_liveness_across_call() {
+        for call_family in [
+            MachineAlternativeFamily::CallUnit,
+            MachineAlternativeFamily::CallScalar,
+            MachineAlternativeFamily::CallAggregate,
+        ] {
+            let mut call_inst = instruction(2, &[], &[]);
+            call_inst.unit_clobbers = vec![FLAGS].into();
+            let mut call_alt = (*call_inst.alternative).clone();
+            call_alt.key.family = call_family;
+            call_inst.alternative = std::sync::Arc::new(call_alt);
+            let (function, rows) = roster(vec![(
+                vec![
+                    instruction(1, &[], &[]),
+                    call_inst,
+                    instruction(3, &[FLAGS], &[]),
+                ],
+                vec![
+                    effects(1, zero(), true),
+                    effects(2, seven(), false),
+                    effects(3, seven(), false),
+                ],
+            )]);
+            let (result, updated_function, _) = run(function, rows, &[&[]]);
+            let execution = result.unwrap();
+            assert!(
+                execution.actions().is_empty(),
+                "direct internal call family {call_family:?} retains conservative ABI clobbers \
+                 even when IPRA preserves units across the call, so it must not kill liveness"
+            );
+            assert_eq!(
+                updated_function.blocks[0].instructions[0]
+                    .alternative
+                    .key
+                    .variant,
+                0
+            );
+        }
     }
 
     #[test]
