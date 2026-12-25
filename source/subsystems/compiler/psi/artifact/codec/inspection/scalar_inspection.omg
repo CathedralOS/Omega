@@ -234,6 +234,8 @@ machine read_owned_medium(
     native_admission: bool8,
     scratch: @mutable InspectionWorkspace
 ) -> InspectionStatus {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = bytes.length;
     mutable ids: [|prefix|::IdentitySlot; 32768];
     mutable block_rows: [|scalar|::ScalarBlock; 2048];
     mutable block_params: [|scalar|::ScalarValue; |scalar|::MAX_BLOCK_PARAMS];
@@ -274,6 +276,8 @@ machine read_owned_large(
     native_admission: bool8,
     scratch: @mutable InspectionWorkspace
 ) -> InspectionStatus {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = bytes.length;
     mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
     mutable block_rows: [|scalar|::ScalarBlock; |scalar|::MAX_BLOCKS];
     mutable block_params: [|scalar|::ScalarValue; |scalar|::MAX_BLOCK_PARAMS];
@@ -646,6 +650,8 @@ machine inspect_program_medium(
     ids: @mutable [|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace
 ) -> InspectProgramTierOutcome {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = bytes.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; 1024];
     mutable structural_types: [|record_types|::StructuralRow; 256];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 1024];
@@ -719,6 +725,8 @@ machine inspect_program_large(
     ids: @mutable [|prefix|::IdentitySlot],
     scratch: @mutable InspectionWorkspace
 ) -> InspectionStatus {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = bytes.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
     mutable structural_types: [|record_types|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
@@ -1856,6 +1864,8 @@ machine close_scalar_sites_medium(
     bindings: @mutable [|scope|::ProviderBody]
 ) -> InspectionStatus
     requires keys.length <= scratch.goals.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact.length;
     mutable graph_sites: [|scalar|::CallSite; 4160];
     mutable graph_progress: [bool8; 4160];
     close_scalar_with_sites(
@@ -1937,6 +1947,8 @@ machine close_scalar_sites_large(
     bindings: @mutable [|scope|::ProviderBody]
 ) -> InspectionStatus
     requires keys.length <= scratch.goals.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact.length;
     mutable graph_sites: [|scalar|::CallSite; |scalar|::MAX_CALL_SITES];
     mutable graph_progress: [bool8; |scalar|::MAX_CALL_SITES];
     close_scalar_with_sites(
@@ -2518,6 +2530,8 @@ machine close_scalar_small_links(
         && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
         && module.counts.callable_contract_count <= callable_contracts.length
         && module.counts.callable_descriptor_count <= callable_descriptors.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact.length;
     mutable loans: [|inputs|::Loan; |inputs|::MAX_INPUTS];
     mutable heads: [u64; 2048];
     mutable folded_by: [u64; 512];
@@ -2607,6 +2621,8 @@ machine close_scalar_large_links(
         && module.sections.pub_evidence_len <= artifact.length - module.sections.pub_evidence_start
         && module.counts.callable_contract_count <= callable_contracts.length
         && module.counts.callable_descriptor_count <= callable_descriptors.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact.length;
     mutable loans: [|inputs|::Loan; |inputs|::MAX_INPUTS];
     mutable heads: [u64; |scalar|::MAX_BLOCKS];
     mutable folded_by: [u64; |catalog|::MAX_MACHINES];

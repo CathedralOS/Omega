@@ -235,11 +235,11 @@ machine decode_scalar_term_row(
                     };
                     match integer_type.status != |codec|::CODEC_OK {
                         true -> integer_type.status,
-                        false -> |term_table|::term_table_take_two(stack, reader, bytes).status
+                        false -> |term_table|::term_table_take_two_status(stack, reader, bytes)
                     }
                 },
-                row_tag == 10u8 -> |term_table|::term_table_take_one(stack, reader, bytes).status,
-                row_tag == 11u8 -> |term_table|::term_table_take_two(stack, reader, bytes).status,
+                row_tag == 10u8 -> |term_table|::term_table_take_one_status(stack, reader, bytes),
+                row_tag == 11u8 -> |term_table|::term_table_take_two_status(stack, reader, bytes),
                 row_tag == 18u8 || row_tag == 19u8 || row_tag == 23u8 || row_tag == 24u8 -> {
                     let first_type: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
                     match record_integer(result, first_type) != |codec|::CODEC_OK {
@@ -248,7 +248,7 @@ machine decode_scalar_term_row(
                             let second_type: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
                             match second_type.status != |codec|::CODEC_OK {
                                 true -> second_type.status,
-                                false -> |term_table|::term_table_take_two(stack, reader, bytes).status
+                                false -> |term_table|::term_table_take_two_status(stack, reader, bytes)
                             }
                         }
                     }
@@ -257,7 +257,7 @@ machine decode_scalar_term_row(
                     let integer_type: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
                     match record_integer(result, integer_type) != |codec|::CODEC_OK {
                         true -> integer_type.status,
-                        false -> |term_table|::term_table_take_one(stack, reader, bytes).status
+                        false -> |term_table|::term_table_take_one_status(stack, reader, bytes)
                     }
                 },
                 row_tag == 21u8 || row_tag == 22u8 -> {
@@ -268,7 +268,7 @@ machine decode_scalar_term_row(
                             let target_type: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
                             match record_integer(result, target_type) != |codec|::CODEC_OK {
                                 true -> target_type.status,
-                                false -> |term_table|::term_table_take_one(stack, reader, bytes).status
+                                false -> |term_table|::term_table_take_one_status(stack, reader, bytes)
                             }
                         }
                     }
@@ -373,7 +373,7 @@ machine decode_scalar_term_row(
                     };
                     match format_result.status != |codec|::CODEC_OK {
                         true -> format_result.status,
-                        false -> |term_table|::term_table_take_one(stack, reader, bytes).status
+                        false -> |term_table|::term_table_take_one_status(stack, reader, bytes)
                     }
                 },
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
@@ -423,7 +423,7 @@ public machine read_scalar_term_with_scratch(
     result: @mutable |places|::ScalarTypeWire,
     stack: @mutable |term_table|::TermTableStack
 ) -> u8 {
-    let status: u8 = |term_table|::term_table_begin_into(stack, reader, bytes, 1u64);
+    let status: u8 = |term_table|::term_table_begin_min1_into(stack, reader, bytes);
     match status != |codec|::CODEC_OK {
         true -> status,
         false -> decode_scalar_term_rows(reader, bytes, result, stack, stack.row_count)
@@ -514,9 +514,9 @@ machine decode_integer_math_rows(
                             }
                         },
                         row_tag == 2u8 -> {
-                            let source_type: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
-                            match source_type.status != |codec|::CODEC_OK {
-                                true -> source_type.status,
+                            let source_status: u8 = |places|::decode_integer_type_status(reader, bytes);
+                            match source_status != |codec|::CODEC_OK {
+                                true -> source_status,
                                 false -> {
                                     let id_offset: u64 = reader.offset;
                                     match bytes.length < 8u64 || id_offset > bytes.length - 8u64 {
@@ -543,6 +543,7 @@ machine decode_integer_math_rows(
                                     reader.offset = handle_offset + 8u64;
                                     let pending_len: u64 = stack.len;
                                     match {
+                                        left_handle >= stack.current_row || right_handle >= stack.current_row -> |codec|::CODEC_ERR_TERM_TABLE_FORWARD_REF,
                                         pending_len < 2u64 || pending_len > stack.handles.length -> |codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
                                         stack.handles[pending_len - 2u64] != left_handle || stack.handles[pending_len - 1u64] != right_handle ->
                                             |codec|::CODEC_ERR_NON_CANONICAL_TERM_TABLE,
@@ -581,7 +582,7 @@ public machine decode_integer_math_term_with_scratch(
     math_stack: @mutable |term_table|::TermTableStack,
     scalar_stack: @mutable |term_table|::TermTableStack
 ) -> u8 {
-    let status: u8 = |term_table|::term_table_begin_into(math_stack, reader, bytes, 1u64);
+    let status: u8 = |term_table|::term_table_begin_min1_into(math_stack, reader, bytes);
     match status != |codec|::CODEC_OK {
         true -> status,
         false -> decode_integer_math_rows(reader, bytes, math_stack, scalar_stack, math_stack.row_count)
@@ -959,7 +960,7 @@ public machine decode_proposition_row_with_scratch(
                         false -> |term_table|::term_table_take_n(stack, reader, bytes, count_result.value)
                     }
                 },
-                row_tag == IMPLICATION -> |term_table|::term_table_take_two(stack, reader, bytes).status,
+                row_tag == IMPLICATION -> |term_table|::term_table_take_two_status(stack, reader, bytes),
                 row_tag == CONTENT_CONSERVATION -> {
                     let algebra_status: u8 = decode_content_algebra(reader, bytes);
                     match algebra_status != |codec|::CODEC_OK {
@@ -1072,7 +1073,7 @@ public machine decode_proposition_row_with_scratch(
                     }
                 },
                 row_tag == 23u8 -> decode_declaration_identity(reader, bytes, scalar_stack),
-                row_tag == 24u8 || row_tag == 26u8 || row_tag == 27u8 -> |term_table|::term_table_take_one(stack, reader, bytes).status,
+                row_tag == 24u8 || row_tag == 26u8 || row_tag == 27u8 -> |term_table|::term_table_take_one_status(stack, reader, bytes),
                 row_tag == 25u8 -> {
                     let carrier_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                     match carrier_result.status != |codec|::CODEC_OK {
@@ -1081,7 +1082,7 @@ public machine decode_proposition_row_with_scratch(
                             let binder_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                             match binder_result.status != |codec|::CODEC_OK {
                                 true -> binder_result.status,
-                                false -> |term_table|::term_table_take_one(stack, reader, bytes).status
+                                false -> |term_table|::term_table_take_one_status(stack, reader, bytes)
                             }
                         }
                     }
@@ -1102,4 +1103,156 @@ public machine decode_proposition_row(
     mutable math_stack: |term_table|::TermTableStack;
     mutable scalar_stack: |term_table|::TermTableStack;
     decode_proposition_row_with_scratch(reader, bytes, stack, @mutable math_stack, @mutable scalar_stack, operands)
+}
+
+// Framed proposition row decoder: skips `Operands` extraction and dead scalar-type comparisons.
+public machine decode_proposition_row_framed(
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    stack: @mutable |term_table|::TermTableStack,
+    math_stack: @mutable |term_table|::TermTableStack,
+    scalar_stack: @mutable |term_table|::TermTableStack
+) -> u8 {
+    let tag_offset: u64 = reader.offset;
+    transition tag_offset >= bytes.length {
+        true -> |codec|::CODEC_ERR_UNEXPECTED_END,
+        false -> {
+            let row_tag: u8 = bytes[tag_offset];
+            reader.offset = tag_offset + 1u64;
+            transition {
+                row_tag >= MATH_EQUAL && row_tag <= MATH_LESS_OR_EQUAL -> {
+                    let left_status: u8 = decode_integer_math_term_with_scratch(reader, bytes, math_stack, scalar_stack);
+                    match left_status != |codec|::CODEC_OK {
+                        true -> left_status,
+                        false -> decode_integer_math_term_with_scratch(reader, bytes, math_stack, scalar_stack)
+                    }
+                },
+                (row_tag >= EQUAL && row_tag <= LESS_OR_EQUAL) || row_tag == 28u8 || row_tag == 29u8 -> {
+                    let left_status: u8 = decode_scalar_term_with_scratch(reader, bytes, scalar_stack);
+                    match left_status != |codec|::CODEC_OK {
+                        true -> left_status,
+                        false -> decode_scalar_term_with_scratch(reader, bytes, scalar_stack)
+                    }
+                },
+                row_tag == CONJUNCTION || row_tag == DISJUNCTION -> {
+                    let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 4u64);
+                    match count_result.status != |codec|::CODEC_OK {
+                        true -> count_result.status,
+                        false -> |term_table|::term_table_take_n(stack, reader, bytes, count_result.value)
+                    }
+                },
+                row_tag == IMPLICATION -> |term_table|::term_table_take_two_status(stack, reader, bytes),
+                row_tag == TRUTH || row_tag == FALSEHOOD -> |codec|::CODEC_OK,
+                row_tag == 3u8 -> |wire|::read_id(reader, bytes).status,
+                row_tag == 24u8 || row_tag == 26u8 || row_tag == 27u8 -> |term_table|::term_table_take_one_status(stack, reader, bytes),
+                row_tag == CONTENT_CONSERVATION -> {
+                    let algebra_status: u8 = decode_content_algebra(reader, bytes);
+                    match algebra_status != |codec|::CODEC_OK {
+                        true -> algebra_status,
+                        false -> {
+                            let left_status: u8 = decode_content_term(reader, bytes);
+                            match left_status != |codec|::CODEC_OK {
+                                true -> left_status,
+                                false -> decode_content_term(reader, bytes)
+                            }
+                        }
+                    }
+                },
+                row_tag == IEEE_FIELD -> {
+                    let comparison_result: |wire|::ReadU8Result = |canonical|::decode_ieee_float_comparison_kind(reader, bytes);
+                    match comparison_result.status != |codec|::CODEC_OK {
+                        true -> comparison_result.status,
+                        false -> {
+                            let format_result: |wire|::ReadU8Result = |canonical|::decode_ieee_float_format(reader, bytes);
+                            match format_result.status != |codec|::CODEC_OK {
+                                true -> format_result.status,
+                                false -> {
+                                    let left_status: u8 = decode_canonical_structural_field_stream(reader, bytes, true);
+                                    match left_status != |codec|::CODEC_OK {
+                                        true -> left_status,
+                                        false -> decode_canonical_structural_field_stream(reader, bytes, true)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                row_tag == CASE_MEMBERSHIP -> {
+                    let subject_status: u8 = decode_canonical_structural_field_stream(reader, bytes, false);
+                    match subject_status != |codec|::CODEC_OK {
+                        true -> subject_status,
+                        false -> |wire|::read_id(reader, bytes).status
+                    }
+                },
+                row_tag == 17u8 -> {
+                    let comparison_result: |wire|::ReadU8Result = |canonical|::decode_ieee_float_comparison_kind(reader, bytes);
+                    match comparison_result.status != |codec|::CODEC_OK {
+                        true -> comparison_result.status,
+                        false -> {
+                            let format_result: |wire|::ReadU8Result = |canonical|::decode_ieee_float_format(reader, bytes);
+                            match format_result.status != |codec|::CODEC_OK {
+                                true -> format_result.status,
+                                false -> {
+                                    let left_status: u8 = decode_scalar_term_with_scratch(reader, bytes, scalar_stack);
+                                    match left_status != |codec|::CODEC_OK {
+                                        true -> left_status,
+                                        false -> decode_scalar_term_with_scratch(reader, bytes, scalar_stack)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                row_tag == 20u8 -> {
+                    let source_status: u8 = decode_scalar_term_with_scratch(reader, bytes, scalar_stack);
+                    match source_status != |codec|::CODEC_OK {
+                        true -> source_status,
+                        false -> {
+                            let result_status: u8 = decode_scalar_term_with_scratch(reader, bytes, scalar_stack);
+                            match result_status != |codec|::CODEC_OK {
+                                true -> result_status,
+                                false -> {
+                                    let projection_status: u8 = decode_float_projection_contract(reader, bytes);
+                                    match projection_status != |codec|::CODEC_OK {
+                                        true -> projection_status,
+                                        false -> decode_float_application_contract(reader, bytes)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                row_tag == 21u8 -> {
+                    let source_status: u8 = decode_scalar_term_with_scratch(reader, bytes, scalar_stack);
+                    match source_status != |codec|::CODEC_OK {
+                        true -> source_status,
+                        false -> |places|::decode_integer_type_wire(reader, bytes).status
+                    }
+                },
+                row_tag == 22u8 -> {
+                    let source_status: u8 = decode_scalar_term_with_scratch(reader, bytes, scalar_stack);
+                    match source_status != |codec|::CODEC_OK {
+                        true -> source_status,
+                        false -> |canonical|::decode_ieee_float_format(reader, bytes).status
+                    }
+                },
+                row_tag == 23u8 -> decode_declaration_identity(reader, bytes, scalar_stack),
+                row_tag == 25u8 -> {
+                    let carrier_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                    match carrier_result.status != |codec|::CODEC_OK {
+                        true -> carrier_result.status,
+                        false -> {
+                            let binder_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                            match binder_result.status != |codec|::CODEC_OK {
+                                true -> binder_result.status,
+                                false -> |term_table|::term_table_take_one_status(stack, reader, bytes)
+                            }
+                        }
+                    }
+                },
+                row_tag == 30u8 -> |cpu_feature|::skip(reader, bytes),
+                _ -> |codec|::CODEC_ERR_INVALID_TAG
+            }
+        }
+    }
 }

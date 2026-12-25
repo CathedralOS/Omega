@@ -416,7 +416,7 @@ public machine read_u16(
             reader.offset = byte_offset + 2u64;
             ReadU16Result {
                 status: |err|::CODEC_OK,
-                value: |cb|::u16_from_le_bytes(bytes[byte_offset], bytes[byte_offset + 1u64])
+                value: (bytes[byte_offset] as u16) | ((bytes[byte_offset + 1u64] as u16) << 8u16)
             }
         }
     }
@@ -513,7 +513,15 @@ public machine read_bounded_count(
         false -> {
             let count: u64 = raw.value as u64;
             let remaining: u64 = reader_remaining(reader, bytes);
-            match count > remaining / min_element_bytes {
+            let max_count: u64 = match min_element_bytes {
+                1u64 -> remaining,
+                2u64 -> remaining >> 1u64,
+                4u64 -> remaining >> 2u64,
+                8u64 -> remaining >> 3u64,
+                16u64 -> remaining >> 4u64,
+                _ -> remaining / min_element_bytes
+            };
+            match count > max_count {
                 true -> ReadU64Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0u64 },
                 false -> ReadU64Result { status: |err|::CODEC_OK, value: count }
             }

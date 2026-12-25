@@ -104,6 +104,45 @@ public data ReadPlaceResult [copy] {
 }
 
 // Integer terms carry this same payload without the enclosing scalar tag.
+public machine decode_integer_type_status(
+    reader: @mutable |w|::WireReader,
+    bytes: @[u8]
+) -> u8 {
+    let offset: u64 = reader.offset;
+    transition offset >= bytes.length {
+        true -> |err|::CODEC_ERR_UNEXPECTED_END,
+        false -> {
+            let kind_value: u8 = bytes[offset];
+            transition {
+                kind_value < 1u8 || kind_value > 5u8 -> {
+                    reader.offset = offset + 1u64;
+                    |err|::CODEC_ERR_INVALID_TAG
+                },
+                kind_value <= 3u8 -> {
+                    transition bytes.length < 3u64 || offset > bytes.length - 3u64 {
+                        true -> {
+                            reader.offset = offset + 1u64;
+                            |err|::CODEC_ERR_UNEXPECTED_END
+                        },
+                        false -> {
+                            let width_value: u16 = (bytes[offset + 1u64] as u16) | ((bytes[offset + 2u64] as u16) << 8u16);
+                            reader.offset = offset + 3u64;
+                            transition !|it|::valid_closed_width(kind_value == 3u8, width_value) {
+                                true -> |err|::CODEC_ERR_MALFORMED_PROPOSITION,
+                                false -> |err|::CODEC_OK
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    reader.offset = offset + 1u64;
+                    |err|::CODEC_OK
+                }
+            }
+        }
+    }
+}
+
 public machine decode_integer_type_wire(
     reader: @mutable |w|::WireReader,
     bytes: @[u8]

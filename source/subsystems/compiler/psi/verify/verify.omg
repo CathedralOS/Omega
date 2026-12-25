@@ -644,6 +644,8 @@ machine verify_decoded_module_medium(
     format_marker: u16,
     envelope_account: |closed_module|::LoadAccount
 ) -> |refusals|::ArtifactVerifyOutcome {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact_bytes.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; 1024];
     mutable structural_types: [|structural_cat|::StructuralRow; 256];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 1024];
@@ -708,6 +710,8 @@ machine verify_decoded_module_large(
     format_marker: u16,
     envelope_account: |closed_module|::LoadAccount
 ) -> |refusals|::ArtifactVerifyOutcome {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact_bytes.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
     mutable structural_types: [|structural_cat|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
@@ -1461,6 +1465,8 @@ machine verify_scalar_program_bodies_small(
     workspace: @mutable VerificationState,
     module_summary: @|module_inspection|::ModuleSummary
 ) -> BodyAudit {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact_bytes.length;
     mutable local_machines: [|scalar_inspection|::MachineSummary; 512];
     mutable local_blocks: [|scalar_body|::ScalarBlock; 2048];
     mutable local_bparams: [|scalar_body|::ScalarValue; |scalar_body|::MAX_BLOCK_PARAMS];
@@ -1519,6 +1525,8 @@ machine verify_scalar_program_bodies_large(
     workspace: @mutable VerificationState,
     module_summary: @|module_inspection|::ModuleSummary
 ) -> BodyAudit {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact_bytes.length;
     mutable local_machines: [|scalar_inspection|::MachineSummary; |catalog|::MAX_MACHINES];
     mutable local_blocks: [|scalar_body|::ScalarBlock; |scalar_body|::MAX_BLOCKS];
     mutable local_bparams: [|scalar_body|::ScalarValue; |scalar_body|::MAX_BLOCK_PARAMS];
@@ -1988,4 +1996,11 @@ public machine verify_machine_control_graph(
                 reason: |refusals|::VerifyRefusal::ControlGraphInvalid { code: status, machine_id: machine_id }
             }
     }
+}
+
+// Reset a reused VerificationState in O(1) without zeroing untouched tail pages.
+public machine reset_verification_state(
+    state: @mutable VerificationState
+) {
+    |scalar_inspection|::reset_inspection_workspace(@mutable state.inspection);
 }
