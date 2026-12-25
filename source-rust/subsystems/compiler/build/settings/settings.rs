@@ -46,7 +46,7 @@ use terminal_psi::{
 };
 
 // Sorted by `StructuralTypeId` so record name lookup can binary-search when validating `Optimizations`.
-pub(crate) type RecordNames = [(StructuralTypeId, String)];
+pub(crate) type RecordNames = [(StructuralTypeId, Box<str>)];
 
 #[derive(Clone, Copy)]
 enum SettingField {
@@ -691,7 +691,7 @@ fn decode_optimizations(
         return Err("Build.optimizations is not an Optimizations value".to_owned());
     };
     let type_name = match record_names.binary_search_by_key(&record_type, |row| row.0) {
-        Ok(index) => record_names[index].1.as_str(),
+        Ok(index) => record_names[index].1.as_ref(),
         Err(_) => label(instance, declaration.identity)?,
     };
     if type_name != "Optimizations" {

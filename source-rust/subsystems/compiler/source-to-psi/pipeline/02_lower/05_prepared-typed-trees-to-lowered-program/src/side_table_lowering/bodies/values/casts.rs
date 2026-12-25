@@ -798,7 +798,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     operand: Box::new(operand),
                                     clauses: vec![predicate],
                                     const_values: Vec::new(),
-                                    stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(statement),
+                                    stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(statement.into_boxed_str()),
                                 },
                                 result: Some(carrier),
                                 source,
@@ -1122,7 +1122,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         clauses,
                                         const_values: Vec::new(),
                                         stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
-                                            stated_domain,
+                                            stated_domain.into_boxed_str(),
                                         ),
                                     }
                         }
@@ -1235,7 +1235,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     clauses,
                                     const_values: Vec::new(),
                                     stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
-                                        stated_domain,
+                                        stated_domain.into_boxed_str(),
                                     ),
                                 },
                                 result: effective,
@@ -1294,7 +1294,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 clauses: vec![predicate],
                                 const_values: Vec::new(),
                                 stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(
-                                    stated_domain,
+                                    stated_domain.into_boxed_str(),
                                 ),
                             },
                             result: target_type.or(Some(carrier)),
@@ -1619,7 +1619,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                                 IeeeFloatFormat::Binary32 => "f32",
                                                 IeeeFloatFormat::Binary64 => "f64",
                                             }
-                                        ),
+                                        )
+                                        .into_boxed_str(),
                                     ),
                                 },
                                 result: Some(ValueType::plain(from_scalar)),
@@ -1648,7 +1649,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     }],
                                     const_values: Vec::new(),
                                     stated: terminal_check_tables::program::EstablishedCondition::ExactRepresentation(
-                                        "the float value is exactly representable in the target integer".to_owned(),
+                                        Box::from(
+                                            "the float value is exactly representable in the target integer",
+                                        ),
                                     ),
                                 },
                                 result: Some(ValueType::plain(from_scalar)),

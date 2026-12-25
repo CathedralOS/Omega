@@ -79,23 +79,23 @@ impl SourceOrigin {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EstablishedCondition {
     /// Each incoming assembly edge must prove the destination block's authored precondition.
-    AssemblyBlockEntry(String),
+    AssemblyBlockEntry(Box<str>),
     /// Every remaining arrival must satisfy the last authored guard.
     DispatchCoverage,
     /// `value as +D` for a domain with predicates
     /// (`wiki/spec/language/domains.md`, "Domain-only casts": "Has
     /// predicates | Prove them for this value."). Holds the domain's stated
     /// requirement, such as "domain `u64::D` requires `self > 0`".
-    DomainMembership(String),
+    DomainMembership(Box<str>),
     /// A float narrowing whose result must equal its operand exactly. Holds
     /// the stated condition, such as "the float value is exactly
     /// representable in f32".
-    ExactRepresentation(String),
+    ExactRepresentation(Box<str>),
     /// An atomic read-modify-write installs a resident that must stay in the
     /// cell's domains for every prior value the cell can hold
     /// (`wiki/spec/language/concurrency.md`, "Atomic operations"). Holds
     /// the domain's stated requirement.
-    AtomicResident(String),
+    AtomicResident(Box<str>),
     /// The normalized measure must lie inside its declared interval.
     RankRange,
     /// A recursive IncreasingTo transfer must preserve the declared bound.
@@ -223,7 +223,7 @@ pub struct GenericStorageBinding {
     pub parameter: SymbolHandle,
     pub ordinal: u32,
     pub storage: StructuralTypeId,
-    pub identity: String,
+    pub identity: Box<str>,
     pub multiplicity: terminal_psi::StructuralMultiplicity,
 }
 
@@ -251,7 +251,7 @@ impl DomainInstance {
 #[derive(Debug, Clone)]
 pub struct DomainSource {
     pub application: DomainInstance,
-    pub label: String,
+    pub label: Box<str>,
 }
 
 /// Source declaration and body backing a conservative conformance check call.
@@ -447,7 +447,7 @@ pub enum PublicationPurpose {
 pub struct CallingOrigin {
     pub calling_trait: symbols::SymbolHandle,
     pub span: source_text::SourceSpan,
-    pub path: String,
+    pub path: Box<str>,
     pub line: u32,
     pub column: u32,
 }
@@ -481,10 +481,10 @@ pub struct Elaboration {
     /// `BoundaryMachineId` (for inherited requirements, names the boundary slot).
     pub boundary_owners: IdTable<semantic_vocabulary::BoundaryMachineId, SymbolHandle>,
     /// File labels for diagnostics only, independent of callable and ABI identity.
-    pub boundary_files: Vec<(semantic_vocabulary::BoundaryMachineId, String)>,
+    pub boundary_files: Vec<(semantic_vocabulary::BoundaryMachineId, Box<str>)>,
     /// Source spellings of closed data declarations for Build result readback.
     /// Ordered by structural type. Generic applications and generated storage keep their full label.
-    pub build_record_names: Vec<(semantic_vocabulary::StructuralTypeId, String)>,
+    pub build_record_names: Vec<(semantic_vocabulary::StructuralTypeId, Box<str>)>,
     /// Authored data names in structural ID order for transient source inspection.
     pub record_spans: Vec<(
         semantic_vocabulary::StructuralTypeId,
@@ -608,11 +608,11 @@ pub struct Elaboration {
     pub build_selection_calls: Vec<LoweredBuildSelectionCall>,
     pub calling_policy_requests: Vec<LoweredCallingPolicyRequest>,
     /// Selected static callback bound violations detected during specialization lowering.
-    pub callback_bound_violations: Vec<(MachineId, Option<source_text::SourceSpan>, String)>,
+    pub callback_bound_violations: Vec<(MachineId, Option<source_text::SourceSpan>, Box<str>)>,
     /// Diagnostic-only file-qualified display names for lowered boundary callables
     /// (e.g. `main.omg::Mark::read`), sorted by `BoundaryMachineId`. Never used as
     /// semantic or wire identities.
-    pub boundary_display_names: Vec<(semantic_vocabulary::BoundaryMachineId, String)>,
+    pub boundary_display_names: Vec<(semantic_vocabulary::BoundaryMachineId, Box<str>)>,
 }
 
 /// Source-free Build selection payload carried from Stage 05 lowering to Stage 07 publication.
@@ -630,13 +630,13 @@ pub enum LoweredBuildSelection {
         source_span: source_text::SourceSpan,
         selecting_machine: source_text::SourceSpan,
         operand_span: source_text::SourceSpan,
-        path: String,
+        path: Box<str>,
         operand: Option<LoweredBuildOperand>,
     },
     Entry {
         source_span: source_text::SourceSpan,
-        slot: String,
-        implementation: String,
+        slot: Box<str>,
+        implementation: Box<str>,
         delegated: bool,
     },
     Declaration {
@@ -650,7 +650,7 @@ pub enum LoweredBuildSelection {
     },
     DescribeService {
         source_span: source_text::SourceSpan,
-        service_path: String,
+        service_path: Box<str>,
     },
     EnableUnsafe {
         source_span: source_text::SourceSpan,
@@ -669,8 +669,8 @@ pub enum LoweredExclusionVocabulary {
 pub struct LoweredNativeAuthor {
     pub author_package: Option<semantic_vocabulary::PackageKeyIdentity>,
     pub root_scope: bool,
-    pub declaration_path: String,
-    pub callable_identity: String,
+    pub declaration_path: Box<str>,
+    pub callable_identity: Box<str>,
     pub source_occurrence_digest: [u8; 32],
     pub resolution_stratum: source_admission::SourceResolutionStratum,
 }
@@ -679,27 +679,27 @@ pub struct LoweredNativeAuthor {
 /// at the component where it was written. It has no syntax-table handles.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoweredBuildOperand {
-    pub path: Box<[(String, source_text::SourceSpan)]>,
+    pub path: Box<[(Box<str>, source_text::SourceSpan)]>,
     pub application: Option<Box<LoweredBuildApplication>>,
     pub structural_type: Option<Box<LoweredBuildType>>,
     pub const_unsigned: Option<(u64, source_text::SourceSpan)>,
-    pub const_unsigned_type: Option<String>,
+    pub const_unsigned_type: Option<Box<str>>,
 }
 
 /// Structural type operand retained for closed Build declaration selections.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoweredBuildType {
     Unit,
-    Named(String, source_text::SourceSpan),
+    Named(Box<str>, source_text::SourceSpan),
     Generic {
-        name: (String, source_text::SourceSpan),
-        lifetimes: Box<[(String, source_text::SourceSpan)]>,
+        name: (Box<str>, source_text::SourceSpan),
+        lifetimes: Box<[(Box<str>, source_text::SourceSpan)]>,
         arguments: Box<[LoweredBuildType]>,
     },
     Reference {
         referee: Box<LoweredBuildType>,
         access: language_core::ReferenceAccess,
-        lifetime: Option<(String, source_text::SourceSpan)>,
+        lifetime: Option<(Box<str>, source_text::SourceSpan)>,
     },
     Array {
         element: Box<LoweredBuildType>,
@@ -716,13 +716,13 @@ pub enum LoweredBuildType {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoweredBuildConstraint {
-    pub name: (String, source_text::SourceSpan),
+    pub name: (Box<str>, source_text::SourceSpan),
     pub arguments: Box<[LoweredBuildType]>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoweredBuildApplication {
-    pub lifetimes: Box<[(String, source_text::SourceSpan)]>,
+    pub lifetimes: Box<[(Box<str>, source_text::SourceSpan)]>,
     pub arguments: Box<[LoweredBuildOperand]>,
     pub member: Option<LoweredBuildOperand>,
 }
@@ -768,7 +768,7 @@ pub struct ClauseCall {
 /// not a runtime conformance record or permission.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedSourceOperand {
-    pub identity: String,
+    pub identity: Box<str>,
     pub supplier: SymbolHandle,
     pub static_record: Option<SelectedStaticRecordOperand>,
 }
@@ -776,7 +776,7 @@ pub struct SelectedSourceOperand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SelectedStaticRecordOperand {
     pub parameter: SymbolHandle,
-    pub application: String,
+    pub application: Box<str>,
     /// The checked signature when the call applies the method's own arguments.
     pub method_application: Option<SymbolHandle>,
 }
@@ -785,7 +785,7 @@ pub struct SelectedStaticRecordOperand {
 #[derive(Debug, Clone)]
 pub struct PredicateSource {
     pub declaration: terminal_psi::TerminalIdentityIndex,
-    pub name: String,
+    pub name: Box<str>,
     pub machine: MachineId,
     pub source_span: Option<source_text::SourceSpan>,
 }
@@ -945,7 +945,7 @@ impl Elaboration {
             .boundary_display_names
             .binary_search_by_key(&boundary, |(id, _)| *id)
         {
-            return Some(self.boundary_display_names[position].1.as_str());
+            return Some(self.boundary_display_names[position].1.as_ref());
         }
         self.module
             .boundary_machine(boundary)

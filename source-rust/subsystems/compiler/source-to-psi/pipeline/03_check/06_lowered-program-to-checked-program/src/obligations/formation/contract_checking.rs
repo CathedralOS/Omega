@@ -23,7 +23,7 @@ fn denied_domain_cast(
         .domain_sources
         .get(denied.domain)
         .map(|source| source.label.clone())
-        .unwrap_or_else(|| format!("domain {}", denied.domain.get()));
+        .unwrap_or_else(|| format!("domain {}", denied.domain.get()).into_boxed_str());
     crate::refusal(
         RefusalReason::Violation,
         denied.machine,
@@ -46,7 +46,7 @@ fn fresh_content_cast(
         .domain_sources
         .get(denied.domain)
         .map(|source| source.label.clone())
-        .unwrap_or_else(|| format!("domain {}", denied.domain.get()));
+        .unwrap_or_else(|| format!("domain {}", denied.domain.get()).into_boxed_str());
     crate::refusal(
         RefusalReason::Violation,
         denied.machine,

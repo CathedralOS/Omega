@@ -11,7 +11,7 @@ fn selection(machine: u64, operation: u64) -> LoweredBuildSelectionCall {
         operation: OperationId::new(operation).unwrap(),
         selection: LoweredBuildSelection::DescribeService {
             source_span: Default::default(),
-            service_path: format!("service_{machine}_{operation}"),
+            service_path: format!("service_{machine}_{operation}").into_boxed_str(),
         },
     }
 }

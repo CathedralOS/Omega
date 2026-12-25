@@ -1125,7 +1125,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         operand: Box::new(elem),
                                         clauses: vec![(**predicate).clone()],
                                         const_values: Vec::new(),
-                                        stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(application.identity.as_ref().to_owned()),
+                                        stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(Box::from(application.identity.as_ref())),
                                     },
                                 };
                             }

@@ -1120,7 +1120,7 @@ fn resolve_build_provider_readiness_backings(
         let operand_path = backing_operand
             .path
             .iter()
-            .map(|(segment, _)| segment.as_str())
+            .map(|(segment, _)| segment.as_ref())
             .collect::<Vec<_>>()
             .join("::");
         if resolved_backings

@@ -816,7 +816,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     operand: Box::new(zero_expr),
                                     clauses: vec![predicate],
                                     const_values: Vec::new(),
-                                    stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(statement),
+                                    stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(statement.into_boxed_str()),
                                 },
                                 result: Some(value_type),
                                 source: decl_source,

@@ -2054,12 +2054,12 @@ impl<'a> SideTableContext<'a> {
         elaboration.callback_bound_violations = self
             .callback_bound_violations
             .iter()
-            .map(|(machine, span, message)| (*machine, *span, message.as_ref().to_owned()))
+            .map(|(machine, span, message)| (*machine, *span, Box::from(message.as_ref())))
             .collect();
         elaboration.boundary_display_names = self
             .boundary_display_names
             .iter()
-            .map(|(id, name)| (*id, name.as_ref().to_owned()))
+            .map(|(id, name)| (*id, Box::from(name.as_ref())))
             .collect();
         elaboration
             .boundary_display_names

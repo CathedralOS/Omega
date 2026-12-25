@@ -1395,7 +1395,7 @@ pub(super) fn lower_width_and_layout_forms(
                                     }),
                                     clauses,
                                     const_values: Vec::new(),
-                                    stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(stated),
+                                    stated: terminal_check_tables::program::EstablishedCondition::DomainMembership(stated.into_boxed_str()),
                                 },
                                 result: Some(u64_value_type),
                                 source,

@@ -2370,7 +2370,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 const_values: Vec::new(),
                 stated: Some(
                     terminal_check_tables::program::EstablishedCondition::AtomicResident(
-                        names.join(", "),
+                        names.join(", ").into_boxed_str(),
                     ),
                 ),
             })
