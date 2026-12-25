@@ -328,3 +328,95 @@ public machine test_wired_all_package_opening_entrypoints()
     assert_true(|ver|::primitive_output_storage_ok(|ver|::SHAPE_PRIMITIVE_SCALAR, |ver|::LEAF_BOOL));
     assert_true(!|ver|::primitive_output_storage_ok(|ver|::SHAPE_OTHER, |ver|::LEAF_NONE));
 }
+
+public machine package_contract_clause_remapping_preserves_extents_and_predicates_test()
+    satisfies PsiSemanticsPackageOpeningTests::run
+    crashes? Trap {
+    let pub_fields: [u64; 2] = [10u64, 20u64];
+    let sup_fields: [u64; 2] = [110u64, 220u64];
+
+    // ViewExtent preserves scalar_type/payload and remaps root-1 leading field ID.
+    let extent_in: |sr|::ContractClauseTerm = |sr|::ContractClauseTerm {
+        term_kind: |sr|::CLAUSE_TERM_VIEW_EXTENT,
+        root_place: 1u64,
+        leading_field_id: 10u64,
+        path_tail_tag: 7u64,
+        scalar_kind: |sr|::CLAUSE_SCALAR_INTEGER,
+        scalar_payload: 64u64,
+        predicate_tag: 0u64
+    };
+    let extent_member: |sr|::RemappedClauseTerm = |sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, extent_in, @pub_fields[..], @sup_fields[..]);
+    assert_true(extent_member.status == |sr|::REMAP_OK && extent_member.term.term_kind == |sr|::CLAUSE_TERM_VIEW_EXTENT && extent_member.term.leading_field_id == 110u64
+        && extent_member.term.path_tail_tag == 7u64 && extent_member.term.scalar_payload == 64u64);
+
+    // ByteSequencePredicate preserves predicate tag and remaps under PlaceFields for non-root-1 too.
+    let pred_in: |sr|::ContractClauseTerm = |sr|::ContractClauseTerm {
+        term_kind: |sr|::CLAUSE_TERM_BYTE_PREDICATE,
+        root_place: 3u64,
+        leading_field_id: 20u64,
+        path_tail_tag: 9u64,
+        scalar_kind: 0u8,
+        scalar_payload: 0u64,
+        predicate_tag: 42u64
+    };
+    let pred_place: |sr|::RemappedClauseTerm = |sr|::remap_contract_clause_term(|sr|::BINDINGS_PLACE_FIELDS, pred_in, @pub_fields[..], @sup_fields[..]);
+    assert_true(pred_place.status == |sr|::REMAP_OK && pred_place.term.leading_field_id == 220u64 && pred_place.term.predicate_tag == 42u64);
+    let pred_member: |sr|::RemappedClauseTerm = |sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, pred_in, @pub_fields[..], @sup_fields[..]);
+    assert_true(pred_member.status == |sr|::REMAP_OK && pred_member.term.leading_field_id == 20u64 && pred_member.term.predicate_tag == 42u64);
+
+    // BooleanBits structural read is accepted; Callable read is rejected.
+    let bool_bits_in: |sr|::ContractClauseTerm = |sr|::ContractClauseTerm {
+        term_kind: |sr|::CLAUSE_TERM_STRUCTURAL_READ,
+        root_place: 1u64,
+        leading_field_id: 10u64,
+        path_tail_tag: 0u64,
+        scalar_kind: |sr|::CLAUSE_SCALAR_BOOLEAN_BITS,
+        scalar_payload: 1u64,
+        predicate_tag: 0u64
+    };
+    let bool_out: |sr|::RemappedClauseTerm = |sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, bool_bits_in, @pub_fields[..], @sup_fields[..]);
+    assert_true(bool_out.status == |sr|::REMAP_OK && bool_out.term.scalar_kind == |sr|::CLAUSE_SCALAR_BOOLEAN_BITS && bool_out.term.leading_field_id == 110u64);
+
+    mutable callable_in: |sr|::ContractClauseTerm = bool_bits_in;
+    callable_in.scalar_kind = |sr|::CLAUSE_SCALAR_CALLABLE;
+    assert_true(|sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, callable_in, @pub_fields[..], @sup_fields[..]).status == |sr|::REMAP_ERR_NONNUMERIC_STRUCTURAL_READ);
+    assert_true(|sr|::remap_contract_clause_term(|sr|::BINDINGS_PLACE_FIELDS, callable_in, @pub_fields[..], @sup_fields[..]).status == |sr|::REMAP_ERR_NONNUMERIC_STRUCTURAL_READ);
+
+    // whole_input and identity_input preserve root/path; unmapped fields, zero root, and unknown tags fail closed.
+    let whole_in: |sr|::ContractClauseTerm = |sr|::ContractClauseTerm {
+        term_kind: |sr|::CLAUSE_TERM_WHOLE_INPUT,
+        root_place: 5u64,
+        leading_field_id: 0u64,
+        path_tail_tag: 0u64,
+        scalar_kind: 0u8,
+        scalar_payload: 0u64,
+        predicate_tag: 0u64
+    };
+    let whole_out: |sr|::RemappedClauseTerm = |sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, whole_in, @pub_fields[..], @sup_fields[..]);
+    assert_true(whole_out.status == |sr|::REMAP_OK && whole_out.term.root_place == 5u64);
+
+    let ident_in: |sr|::ContractClauseTerm = |sr|::ContractClauseTerm {
+        term_kind: |sr|::CLAUSE_TERM_IDENTITY_INPUT,
+        root_place: 1u64,
+        leading_field_id: 20u64,
+        path_tail_tag: 3u64,
+        scalar_kind: 0u8,
+        scalar_payload: 0u64,
+        predicate_tag: 0u64
+    };
+    let ident_out: |sr|::RemappedClauseTerm = |sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, ident_in, @pub_fields[..], @sup_fields[..]);
+    assert_true(ident_out.status == |sr|::REMAP_OK && ident_out.term.leading_field_id == 220u64 && ident_out.term.path_tail_tag == 3u64);
+
+    mutable missing_field: |sr|::ContractClauseTerm = extent_in;
+    missing_field.leading_field_id = 999u64;
+    assert_true(|sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, missing_field, @pub_fields[..], @sup_fields[..]).status == |sr|::REMAP_ERR_MISSING_FIELD_MAPPING);
+    mutable zero_root: |sr|::ContractClauseTerm = extent_in;
+    zero_root.root_place = 0u64;
+    assert_true(|sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, zero_root, @pub_fields[..], @sup_fields[..]).status == |sr|::REMAP_ERR_INVALID_PATH);
+    mutable bad_term: |sr|::ContractClauseTerm = extent_in;
+    bad_term.term_kind = 99u8;
+    assert_true(|sr|::remap_contract_clause_term(|sr|::BINDINGS_MEMBER_FIELDS, bad_term, @pub_fields[..], @sup_fields[..]).status == |sr|::REMAP_ERR_INVALID_TERM_KIND);
+    assert_true(|sr|::remap_contract_clause_term(99u8, extent_in, @pub_fields[..], @sup_fields[..]).status == |sr|::REMAP_ERR_INVALID_BINDINGS_KIND);
+    assert_true(|sr|::validate_float_meaning_source(|sr|::CLAUSE_TERM_VIEW_EXTENT));
+    assert_true(!|sr|::validate_float_meaning_source(99u8));
+}

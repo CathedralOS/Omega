@@ -178,3 +178,89 @@ public machine test_scalar_type_identity()
     tag.bits = 64u8;
     assert_true(|sq|::scalar_type_eq(tag, tag));
 }
+
+public machine test_validate_bodies_selected_filters_without_weakening_lookup()
+    satisfies PsiSemanticsScalarQualificationsTests::run
+    crashes? Trap {
+    let u64_tag: |sq|::ScalarTypeTag = |sq|::ScalarTypeTag { kind: |sq|::SCALAR_INT, bits: 64u8, is_signed: false };
+    let dom: |sq|::ScalarDomainRow = |sq|::ScalarDomainRow {
+        id: 1u64,
+        carrier: u64_tag,
+        semantic_domain: 1u64,
+        identity_tag: 1u64,
+        has_predicate: true,
+        has_establishment_routes: false,
+        has_access_policy: false,
+        has_access_rules: false,
+        has_required_memberships: true,
+        required_count: 0u64
+    };
+    let machines: [u64; 3] = [10u64, 20u64, 30u64];
+    let coercions_ok: [|sq|::CoercionBodyCheck; 2] = [
+        |sq|::CoercionBodyCheck { machine_id: 10u64, coercion_valid: true },
+        |sq|::CoercionBodyCheck { machine_id: 20u64, coercion_valid: false }
+    ];
+    let returns_ok: [|sq|::ReturnBodyCheck; 2] = [
+        |sq|::ReturnBodyCheck {
+            machine_id: 10u64,
+            origin: |sq|::ORIGIN_FORWARDED,
+            site: |sq|::SITE_COMPLETION,
+            domain: dom,
+            source_satisfies_closure: false,
+            edge_fact_holds: true,
+            route_authorized: false
+        },
+        // Unselected unchanged machine 20 has unanalyzed edge_fact_holds == false (Pass 2 case).
+        |sq|::ReturnBodyCheck {
+            machine_id: 20u64,
+            origin: |sq|::ORIGIN_FORWARDED,
+            site: |sq|::SITE_COMPLETION,
+            domain: dom,
+            source_satisfies_closure: false,
+            edge_fact_holds: false,
+            route_authorized: false
+        }
+    ];
+    let edges_ok: [|sq|::MachineEdgeBodyCheck; 2] = [
+        |sq|::MachineEdgeBodyCheck { machine_id: 10u64, edges_valid: true },
+        |sq|::MachineEdgeBodyCheck { machine_id: 20u64, edges_valid: false }
+    ];
+
+    // Unsorted + duplicate bodies list skips machine 20 cleanly.
+    let bodies_unsorted: [u64; 3] = [30u64, 10u64, 10u64];
+    mutable scratch: [u64; 4];
+    assert_true(|sq|::validate_bodies_selected(@machines[..], @bodies_unsorted[..], @mutable scratch[..], @coercions_ok[..], @returns_ok[..], @edges_ok[..]) == |sq|::BODY_VALIDATE_OK);
+
+    // Selecting machine 20 surfaces invalid coercion, return, and edge failures.
+    let bodies_with_20: [u64; 2] = [10u64, 20u64];
+    assert_true(|sq|::validate_bodies_selected(@machines[..], @bodies_with_20[..], @mutable scratch[..], @coercions_ok[..], @returns_ok[..], @edges_ok[..]) == |sq|::BODY_ERR_INVALID_COERCION);
+    let empty_coercions: [|sq|::CoercionBodyCheck; 0] = [];
+    assert_true(|sq|::validate_bodies_selected(@machines[..], @bodies_with_20[..], @mutable scratch[..], @empty_coercions[..], @returns_ok[..], @edges_ok[..]) == |sq|::BODY_ERR_INVALID_RETURN);
+    let empty_returns: [|sq|::ReturnBodyCheck; 0] = [];
+    assert_true(|sq|::validate_bodies_selected(
+        @machines[..],
+        @bodies_with_20[..],
+        @mutable scratch[..],
+        @empty_coercions[..],
+        @empty_returns[..],
+        @edges_ok[..]
+    ) == |sq|::BODY_ERR_INVALID_EDGE);
+
+    // Unselected coercion or return naming an absent machine still fails closed.
+    let missing_coercion: [|sq|::CoercionBodyCheck; 1] = [|sq|::CoercionBodyCheck { machine_id: 999u64, coercion_valid: true }];
+    let only_10: [u64; 1] = [10u64];
+    assert_true(|sq|::validate_bodies_selected(@machines[..], @only_10[..], @mutable scratch[..], @missing_coercion[..], @empty_returns[..], @edges_ok[..]) == |sq|::BODY_ERR_MISSING_MACHINE);
+    let missing_return: [|sq|::ReturnBodyCheck; 1] = [|sq|::ReturnBodyCheck { machine_id: 999u64, origin: |sq|::ORIGIN_FORWARDED, site: |sq|::SITE_COMPLETION, domain: dom, source_satisfies_closure: true, edge_fact_holds: true, route_authorized: false }];
+    assert_true(|sq|::validate_bodies_selected(@machines[..], @only_10[..], @mutable scratch[..], @empty_coercions[..], @missing_return[..], @edges_ok[..]) == |sq|::BODY_ERR_MISSING_MACHINE);
+
+    // Undersized sort scratch fails closed when input bodies are unsorted.
+    mutable tiny_scratch: [u64; 1];
+    assert_true(|sq|::validate_bodies_selected(
+        @machines[..],
+        @bodies_unsorted[..],
+        @mutable tiny_scratch[..],
+        @coercions_ok[..],
+        @returns_ok[..],
+        @edges_ok[..]
+    ) == |sq|::BODY_ERR_SCRATCH_TOO_SMALL);
+}

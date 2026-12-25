@@ -1,0 +1,1206 @@
+// Real dynamic-slice encoders and round-trip decoders for semantic module
+// extension tables in `PSITERM\0` (`module_wire.rs`, `package_wire.rs`, and
+// `opaque_representation_wire.rs`). Replaces hardcoded `write_zero_u32s` slots
+// in `semantic_sections.omg` with bit-exact encoding for supported tables and
+// fail-closed rejection whenever any unsupported table is non-empty.
+
+use {wire}/codec_bytes.omg as bytes;
+use {psi_wire_module_wire}/module_wire.omg as mod_wire;
+
+public const EXT_OK: u8 = 0u8;
+public const EXT_ERR_BUFFER_TOO_SMALL: u8 = 1u8;
+public const EXT_ERR_ZERO_IDENTITY: u8 = 2u8;
+public const EXT_ERR_INVALID_SPAN: u8 = 3u8;
+public const EXT_ERR_INVALID_TAG: u8 = 4u8;
+public const EXT_ERR_UNSUPPORTED_NONEMPTY: u8 = 5u8;
+public const EXT_ERR_COUNT_OVERFLOW: u8 = 6u8;
+public const EXT_ERR_TRAILING_OR_TRUNCATED: u8 = 7u8;
+
+// Tags mirroring `opaque_representation_wire.rs:29-35`.
+public const OPAQUE_ORIGIN_NAMED_CONFORMANCE: u8 = 1u8;
+public const OPAQUE_LIFECYCLE_INERT: u8 = 1u8;
+public const OPAQUE_COPY_PLACEMENT_ONLY: u8 = 1u8;
+public const OPAQUE_COPY_CHECKED_SEMANTIC: u8 = 2u8;
+
+public data ExtensionByteSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data PackageSchemaRow [copy] {
+    record_id: u64;
+    witness_start: u64;
+    witness_len: u64;
+}
+
+public data OpaqueRepresentationRow [copy] {
+    opaque_id: u64;
+    carrier_id: u64;
+    opaque_storage_identity: u32;
+    carrier_storage_identity: u32;
+    opaque_identity: ExtensionByteSpan;
+    carrier_identity: ExtensionByteSpan;
+    conformance_identity: ExtensionByteSpan;
+    application_report_fingerprint: u64;
+    conformance_application_commitment: [u8; 32];
+    identity_encoding: ExtensionByteSpan;
+    schema_version: u16;
+    origin: u8;
+    lifecycle: u8;
+    copy_disposition: u8;
+    selected_application_commitment: [u8; 32];
+}
+
+// Counts for sections without full encoders yet must be zero; any non-zero count
+// fails closed rather than silently emitting `0u32`.
+public data SemanticUnsupportedCounts [copy] {
+    prelude: u64;
+    folded_target: bool8;
+    scalar_applications: u64;
+    mid_sections: u64;
+    structural_qualification_changes: u64;
+    access_sections: u64;
+    boundary_bindings: u64;
+    provider_exports: u64;
+    boundary_application_demands: u64;
+    callback_applications: u64;
+    installed_interrupt_registrations: u64;
+    boundary_application_candidates: u64;
+    task_activation_demands: u64;
+    package_openings: u64;
+    package_sites: u64;
+}
+
+public data ExtensionDecodeStatus [copy] {
+    code: u8;
+    offset: u64;
+    count: u64;
+    pool_used: u64;
+}
+
+public data ExtensionWriteStatus [copy] {
+    code: u8;
+    next_pos: u64;
+}
+
+public machine zero_unsupported_counts(
+) -> SemanticUnsupportedCounts {
+    SemanticUnsupportedCounts {
+        prelude: 0u64,
+        folded_target: false,
+        scalar_applications: 0u64,
+        mid_sections: 0u64,
+        structural_qualification_changes: 0u64,
+        access_sections: 0u64,
+        boundary_bindings: 0u64,
+        provider_exports: 0u64,
+        boundary_application_demands: 0u64,
+        callback_applications: 0u64,
+        installed_interrupt_registrations: 0u64,
+        boundary_application_candidates: 0u64,
+        task_activation_demands: 0u64,
+        package_openings: 0u64,
+        package_sites: 0u64
+    }
+}
+
+public machine span_in_bounds(
+    span: ExtensionByteSpan,
+    limit: u64
+) -> bool8 {
+    span.start <= limit && span.len <= limit - span.start && span.len <= 4294967295u64
+}
+
+machine write_length_prefixed_bytes(
+    out: @mutable [u8],
+    offset: u64,
+    pool: @[u8],
+    span: ExtensionByteSpan
+) -> ExtensionWriteStatus {
+    let start: u64 = span.start;
+    let byte_len: u64 = span.len;
+    match start <= pool.length {
+        false -> ExtensionWriteStatus { code: EXT_ERR_INVALID_SPAN, next_pos: offset },
+        true ->
+            match byte_len <= pool.length - start {
+                false -> ExtensionWriteStatus { code: EXT_ERR_INVALID_SPAN, next_pos: offset },
+                true ->
+                    match byte_len <= 4294967295u64 {
+                        false -> ExtensionWriteStatus { code: EXT_ERR_INVALID_SPAN, next_pos: offset },
+                        true -> {
+                            let end: u64 = start + byte_len;
+                            let len_res: |bytes|::WriteResult = |bytes|::write_u32(out, offset, byte_len as u32);
+                            match len_res.ok {
+                                false -> ExtensionWriteStatus { code: EXT_ERR_BUFFER_TOO_SMALL, next_pos: offset },
+                                true -> {
+                                    let body_res: |bytes|::WriteResult = |bytes|::write_bytes(out, len_res.next_pos, @pool[start..end]);
+                                    match body_res.ok {
+                                        true -> ExtensionWriteStatus { code: EXT_OK, next_pos: body_res.next_pos },
+                                        false -> ExtensionWriteStatus { code: EXT_ERR_BUFFER_TOO_SMALL, next_pos: offset }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine write_u16_le(
+    out: @mutable [u8],
+    offset: u64,
+    value: u16
+) -> ExtensionWriteStatus {
+    let cur: |mod_wire|::WireCursor = |mod_wire|::write_u16_le(out, offset, value);
+    match cur.code == |mod_wire|::OK {
+        true -> ExtensionWriteStatus { code: EXT_OK, next_pos: cur.offset },
+        false -> ExtensionWriteStatus { code: EXT_ERR_BUFFER_TOO_SMALL, next_pos: offset }
+    }
+}
+
+machine write_u32_checked(
+    out: @mutable [u8],
+    offset: u64,
+    value: u32
+) -> ExtensionWriteStatus {
+    let res: |bytes|::WriteResult = |bytes|::write_u32(out, offset, value);
+    match res.ok {
+        true -> ExtensionWriteStatus { code: EXT_OK, next_pos: res.next_pos },
+        false -> ExtensionWriteStatus { code: EXT_ERR_BUFFER_TOO_SMALL, next_pos: offset }
+    }
+}
+
+machine write_u64_checked(
+    out: @mutable [u8],
+    offset: u64,
+    value: u64
+) -> ExtensionWriteStatus {
+    let res: |bytes|::WriteResult = |bytes|::write_u64(out, offset, value);
+    match res.ok {
+        true -> ExtensionWriteStatus { code: EXT_OK, next_pos: res.next_pos },
+        false -> ExtensionWriteStatus { code: EXT_ERR_BUFFER_TOO_SMALL, next_pos: offset }
+    }
+}
+
+machine write_byte_checked(
+    out: @mutable [u8],
+    offset: u64,
+    value: u8
+) -> ExtensionWriteStatus {
+    let res: |bytes|::WriteResult = |bytes|::write_byte(out, offset, value);
+    match res.ok {
+        true -> ExtensionWriteStatus { code: EXT_OK, next_pos: res.next_pos },
+        false -> ExtensionWriteStatus { code: EXT_ERR_BUFFER_TOO_SMALL, next_pos: offset }
+    }
+}
+
+machine write_digest32(
+    out: @mutable [u8],
+    offset: u64,
+    digest: [u8; 32]
+) -> ExtensionWriteStatus {
+    let res: |bytes|::WriteResult = |bytes|::write_bytes(out, offset, @digest[..]);
+    match res.ok {
+        true -> ExtensionWriteStatus { code: EXT_OK, next_pos: res.next_pos },
+        false -> ExtensionWriteStatus { code: EXT_ERR_BUFFER_TOO_SMALL, next_pos: offset }
+    }
+}
+
+// Encodes `assembly_linear_disposals` (`List<(MachineId, ParameterId)>`, Marker 316).
+public machine encode_assembly_linear_disposals_section(
+    out: @mutable [u8],
+    offset: u64,
+    rows: @[|mod_wire|::AssemblyLinearDisposalRow]
+) -> ExtensionWriteStatus {
+    match rows.length > 4294967295u64 {
+        true -> ExtensionWriteStatus { code: EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
+        false -> {
+            let hdr: ExtensionWriteStatus = write_u32_checked(out, offset, rows.length as u32);
+            match hdr.code == EXT_OK {
+                false -> hdr,
+                true -> write_rows(out, hdr.next_pos, rows, 0u64)
+            }
+        }
+    }
+
+    machine write_rows(
+        out: @mutable [u8],
+        cursor: u64,
+        rows: @[|mod_wire|::AssemblyLinearDisposalRow],
+        index: u64
+    ) -> ExtensionWriteStatus
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index >= rows.length {
+            true -> ExtensionWriteStatus { code: EXT_OK, next_pos: cursor },
+            false -> {
+                let res: |mod_wire|::WireCursor = |mod_wire|::encode_assembly_linear_disposal(out, cursor, rows[index]);
+                match {
+                    res.code == |mod_wire|::OK -> write_rows(out, res.offset, rows, index + 1u64),
+                    res.code == |mod_wire|::ERR_ZERO_IDENTITY -> ExtensionWriteStatus { code: EXT_ERR_ZERO_IDENTITY, next_pos: cursor },
+                    _ -> ExtensionWriteStatus { code: EXT_ERR_BUFFER_TOO_SMALL, next_pos: cursor }
+                }
+            }
+        }
+    }
+}
+
+// Decodes `assembly_linear_disposals` into caller-owned `out_rows`.
+public machine decode_assembly_linear_disposals_section(
+    encoded: @[u8],
+    offset: u64,
+    out_rows: @mutable [|mod_wire|::AssemblyLinearDisposalRow]
+) -> ExtensionDecodeStatus {
+    let hdr: |mod_wire|::ReadU32 = |mod_wire|::read_bounded_count(encoded, offset, 16u64);
+    match hdr.code == |mod_wire|::OK {
+        false -> ExtensionDecodeStatus {
+                code: EXT_ERR_TRAILING_OR_TRUNCATED,
+                offset: offset,
+                count: 0u64,
+                pool_used: 0u64
+            },
+        true -> {
+            let count: u64 = hdr.value as u64;
+            match count > out_rows.length {
+                true -> ExtensionDecodeStatus {
+                        code: EXT_ERR_BUFFER_TOO_SMALL,
+                        offset: offset,
+                        count: 0u64,
+                        pool_used: 0u64
+                    },
+                false -> read_rows(encoded, hdr.offset, out_rows, count, 0u64)
+            }
+        }
+    }
+
+    machine read_rows(
+        encoded: @[u8],
+        cursor: u64,
+        out_rows: @mutable [|mod_wire|::AssemblyLinearDisposalRow],
+        count: u64,
+        index: u64
+    ) -> ExtensionDecodeStatus
+        requires count <= out_rows.length && index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> ExtensionDecodeStatus { code: EXT_OK, offset: cursor, count: count, pool_used: 0u64 },
+            false -> {
+                let row: |mod_wire|::DecodeAssemblyLinearDisposal = |mod_wire|::decode_assembly_linear_disposal(encoded, cursor);
+                match {
+                    row.code == |mod_wire|::OK -> {
+                        out_rows[index] = row.value;
+                        read_rows(encoded, row.offset, out_rows, count, index + 1u64)
+                    },
+                    row.code == |mod_wire|::ERR_ZERO_IDENTITY ->
+                        ExtensionDecodeStatus {
+                            code: EXT_ERR_ZERO_IDENTITY,
+                            offset: cursor,
+                            count: index,
+                            pool_used: 0u64
+                        },
+                    _ -> ExtensionDecodeStatus {
+                            code: EXT_ERR_TRAILING_OR_TRUNCATED,
+                            offset: cursor,
+                            count: index,
+                            pool_used: 0u64
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Encodes `packages.schemas` (`List<Schema { record: Id, witnesses: Ids }>`, `package_wire.rs`).
+public machine encode_package_schemas_section(
+    out: @mutable [u8],
+    offset: u64,
+    schemas: @[PackageSchemaRow],
+    witnesses: @[u64]
+) -> ExtensionWriteStatus {
+    match schemas.length > 4294967295u64 {
+        true -> ExtensionWriteStatus { code: EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
+        false -> {
+            let hdr: ExtensionWriteStatus = write_u32_checked(out, offset, schemas.length as u32);
+            match hdr.code == EXT_OK {
+                false -> hdr,
+                true -> write_schemas(out, hdr.next_pos, schemas, witnesses, 0u64)
+            }
+        }
+    }
+
+    machine write_witnesses(
+        out: @mutable [u8],
+        cursor: u64,
+        witnesses: @[u64],
+        start: u64,
+        count: u64,
+        index: u64
+    ) -> ExtensionWriteStatus
+        requires start <= witnesses.length && count <= witnesses.length - start && index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> ExtensionWriteStatus { code: EXT_OK, next_pos: cursor },
+            false -> {
+                let witness_id: u64 = witnesses[start + index];
+                match witness_id == 0u64 {
+                    true -> ExtensionWriteStatus { code: EXT_ERR_ZERO_IDENTITY, next_pos: cursor },
+                    false -> {
+                        let w_res: ExtensionWriteStatus = write_u64_checked(out, cursor, witness_id);
+                        match w_res.code == EXT_OK {
+                            true -> write_witnesses(out, w_res.next_pos, witnesses, start, count, index + 1u64),
+                            false -> w_res
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_schemas(
+        out: @mutable [u8],
+        cursor: u64,
+        schemas: @[PackageSchemaRow],
+        witnesses: @[u64],
+        index: u64
+    ) -> ExtensionWriteStatus
+        requires index <= schemas.length
+        terminates by schemas.length - index {
+        transition index >= schemas.length {
+            true -> ExtensionWriteStatus { code: EXT_OK, next_pos: cursor },
+            false -> {
+                let row: PackageSchemaRow = schemas[index];
+                let range_ok: bool8 = row.witness_start <= witnesses.length && row.witness_len <= witnesses.length - row.witness_start && row.witness_len <= 4294967295u64;
+                match {
+                    row.record_id == 0u64 -> ExtensionWriteStatus { code: EXT_ERR_ZERO_IDENTITY, next_pos: cursor },
+                    !range_ok -> ExtensionWriteStatus { code: EXT_ERR_INVALID_SPAN, next_pos: cursor },
+                    _ -> {
+                        let rec_res: ExtensionWriteStatus = write_u64_checked(out, cursor, row.record_id);
+                        let len_res: ExtensionWriteStatus = match rec_res.code == EXT_OK {
+                            true -> write_u32_checked(out, rec_res.next_pos, row.witness_len as u32),
+                            false -> rec_res
+                        };
+                        let wit_res: ExtensionWriteStatus = match len_res.code == EXT_OK {
+                            true -> write_witnesses(out, len_res.next_pos, witnesses, row.witness_start, row.witness_len, 0u64),
+                            false -> len_res
+                        };
+                        match wit_res.code == EXT_OK {
+                            true -> write_schemas(out, wit_res.next_pos, schemas, witnesses, index + 1u64),
+                            false -> wit_res
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Decodes `packages.schemas` into caller-owned `out_schemas` and `out_witnesses`.
+public machine decode_package_schemas_section(
+    encoded: @[u8],
+    offset: u64,
+    out_schemas: @mutable [PackageSchemaRow],
+    out_witnesses: @mutable [u64]
+) -> ExtensionDecodeStatus {
+    let hdr: |mod_wire|::ReadU32 = |mod_wire|::read_bounded_count(encoded, offset, 12u64);
+    match hdr.code == |mod_wire|::OK {
+        false -> ExtensionDecodeStatus {
+                code: EXT_ERR_TRAILING_OR_TRUNCATED,
+                offset: offset,
+                count: 0u64,
+                pool_used: 0u64
+            },
+        true -> {
+            let count: u64 = hdr.value as u64;
+            match count > out_schemas.length {
+                true -> ExtensionDecodeStatus {
+                        code: EXT_ERR_BUFFER_TOO_SMALL,
+                        offset: offset,
+                        count: 0u64,
+                        pool_used: 0u64
+                    },
+                false -> read_schemas(encoded, hdr.offset, out_schemas, out_witnesses, count, 0u64, 0u64)
+            }
+        }
+    }
+
+    machine read_witnesses(
+        encoded: @[u8],
+        cursor: u64,
+        out_witnesses: @mutable [u64],
+        start: u64,
+        count: u64,
+        index: u64
+    ) -> ExtensionDecodeStatus
+        requires start <= out_witnesses.length
+        requires count <= out_witnesses.length - start
+        requires index <= count
+        ensures result.pool_used <= out_witnesses.length
+        terminates by count - index {
+        transition index >= count {
+            true -> ExtensionDecodeStatus {
+                    code: EXT_OK,
+                    offset: cursor,
+                    count: count,
+                    pool_used: start + count
+                },
+            false -> {
+                let id_read: |mod_wire|::ReadU64 = |mod_wire|::read_u64_le(encoded, cursor);
+                match {
+                    id_read.code != |mod_wire|::OK ->
+                        ExtensionDecodeStatus {
+                            code: EXT_ERR_TRAILING_OR_TRUNCATED,
+                            offset: cursor,
+                            count: index,
+                            pool_used: start + index
+                        },
+                    id_read.value == 0u64 -> ExtensionDecodeStatus {
+                            code: EXT_ERR_ZERO_IDENTITY,
+                            offset: cursor,
+                            count: index,
+                            pool_used: start + index
+                        },
+                    _ -> {
+                        out_witnesses[start + index] = id_read.value;
+                        read_witnesses(encoded, id_read.offset, out_witnesses, start, count, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_schemas(
+        encoded: @[u8],
+        cursor: u64,
+        out_schemas: @mutable [PackageSchemaRow],
+        out_witnesses: @mutable [u64],
+        count: u64,
+        index: u64,
+        wit_used: u64
+    ) -> ExtensionDecodeStatus
+        requires count <= out_schemas.length
+        requires index <= count
+        requires wit_used <= out_witnesses.length
+        terminates by count - index {
+        transition index >= count {
+            true -> ExtensionDecodeStatus {
+                    code: EXT_OK,
+                    offset: cursor,
+                    count: count,
+                    pool_used: wit_used
+                },
+            false -> {
+                let rec_read: |mod_wire|::ReadU64 = |mod_wire|::read_u64_le(encoded, cursor);
+                let len_read: |mod_wire|::ReadU32 = match rec_read.code == |mod_wire|::OK {
+                    true -> |mod_wire|::read_bounded_count(encoded, rec_read.offset, 8u64),
+                    false -> |mod_wire|::ReadU32 {
+                            code: |mod_wire|::ERR_UNEXPECTED_END,
+                            offset: cursor,
+                            value: 0u32
+                        }
+                };
+                let wit_len: u64 = len_read.value as u64;
+                match {
+                    rec_read.code != |mod_wire|::OK || len_read.code != |mod_wire|::OK ->
+                        ExtensionDecodeStatus {
+                            code: EXT_ERR_TRAILING_OR_TRUNCATED,
+                            offset: cursor,
+                            count: index,
+                            pool_used: wit_used
+                        },
+                    rec_read.value == 0u64 -> ExtensionDecodeStatus {
+                            code: EXT_ERR_ZERO_IDENTITY,
+                            offset: cursor,
+                            count: index,
+                            pool_used: wit_used
+                        },
+                    wit_len > out_witnesses.length - wit_used ->
+                        ExtensionDecodeStatus {
+                            code: EXT_ERR_BUFFER_TOO_SMALL,
+                            offset: cursor,
+                            count: index,
+                            pool_used: wit_used
+                        },
+                    _ -> {
+                        let wit_res: ExtensionDecodeStatus = read_witnesses(encoded, len_read.offset, out_witnesses, wit_used, wit_len, 0u64);
+                        match wit_res.code == EXT_OK {
+                            false -> wit_res,
+                            true -> {
+                                out_schemas[index] = PackageSchemaRow {
+                                    record_id: rec_read.value,
+                                    witness_start: wit_used,
+                                    witness_len: wit_len
+                                };
+                                read_schemas(encoded, wit_res.offset, out_schemas, out_witnesses, count, index + 1u64, wit_res.pool_used)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine opaque_tags_valid(
+    row: OpaqueRepresentationRow
+) -> bool8 {
+    let origin_ok: bool8 = row.origin == OPAQUE_ORIGIN_NAMED_CONFORMANCE;
+    let lifecycle_ok: bool8 = row.lifecycle == OPAQUE_LIFECYCLE_INERT;
+    let copy_ok: bool8 = row.copy_disposition == OPAQUE_COPY_PLACEMENT_ONLY || row.copy_disposition == OPAQUE_COPY_CHECKED_SEMANTIC;
+    origin_ok && lifecycle_ok && copy_ok
+}
+
+machine write_single_opaque_representation(
+    out: @mutable [u8],
+    offset: u64,
+    row: OpaqueRepresentationRow,
+    byte_pool: @[u8]
+) -> ExtensionWriteStatus {
+    match {
+        row.opaque_id == 0u64 || row.carrier_id == 0u64 -> ExtensionWriteStatus { code: EXT_ERR_ZERO_IDENTITY, next_pos: offset },
+        !opaque_tags_valid(row) -> ExtensionWriteStatus { code: EXT_ERR_INVALID_TAG, next_pos: offset },
+        _ -> {
+            let s0: ExtensionWriteStatus = write_u64_checked(out, offset, row.opaque_id);
+            let s1: ExtensionWriteStatus = match s0.code == EXT_OK {
+                true -> write_u64_checked(out, s0.next_pos, row.carrier_id),
+                false -> s0
+            };
+            let s2: ExtensionWriteStatus = match s1.code == EXT_OK {
+                true -> write_u32_checked(out, s1.next_pos, row.opaque_storage_identity),
+                false -> s1
+            };
+            let s3: ExtensionWriteStatus = match s2.code == EXT_OK {
+                true -> write_u32_checked(out, s2.next_pos, row.carrier_storage_identity),
+                false -> s2
+            };
+            let s4: ExtensionWriteStatus = match s3.code == EXT_OK {
+                true -> write_length_prefixed_bytes(out, s3.next_pos, byte_pool, row.opaque_identity),
+                false -> s3
+            };
+            let s5: ExtensionWriteStatus = match s4.code == EXT_OK {
+                true -> write_length_prefixed_bytes(out, s4.next_pos, byte_pool, row.carrier_identity),
+                false -> s4
+            };
+            let s6: ExtensionWriteStatus = match s5.code == EXT_OK {
+                true -> write_length_prefixed_bytes(out, s5.next_pos, byte_pool, row.conformance_identity),
+                false -> s5
+            };
+            let s7: ExtensionWriteStatus = match s6.code == EXT_OK {
+                true -> write_u64_checked(out, s6.next_pos, row.application_report_fingerprint),
+                false -> s6
+            };
+            let s8: ExtensionWriteStatus = match s7.code == EXT_OK {
+                true -> write_digest32(out, s7.next_pos, row.conformance_application_commitment),
+                false -> s7
+            };
+            let s9: ExtensionWriteStatus = match s8.code == EXT_OK {
+                true -> write_length_prefixed_bytes(out, s8.next_pos, byte_pool, row.identity_encoding),
+                false -> s8
+            };
+            let s10: ExtensionWriteStatus = match s9.code == EXT_OK {
+                true -> write_u16_le(out, s9.next_pos, row.schema_version),
+                false -> s9
+            };
+            let s11: ExtensionWriteStatus = match s10.code == EXT_OK {
+                true -> write_byte_checked(out, s10.next_pos, row.origin),
+                false -> s10
+            };
+            let s12: ExtensionWriteStatus = match s11.code == EXT_OK {
+                true -> write_byte_checked(out, s11.next_pos, row.lifecycle),
+                false -> s11
+            };
+            let s13: ExtensionWriteStatus = match s12.code == EXT_OK {
+                true -> write_byte_checked(out, s12.next_pos, row.copy_disposition),
+                false -> s12
+            };
+            match s13.code == EXT_OK {
+                true -> write_digest32(out, s13.next_pos, row.selected_application_commitment),
+                false -> s13
+            }
+        }
+    }
+}
+
+// Encodes `opaque_representations` (`List<Representation>`, `opaque_representation_wire.rs`).
+public machine encode_opaque_representations_section(
+    out: @mutable [u8],
+    offset: u64,
+    rows: @[OpaqueRepresentationRow],
+    byte_pool: @[u8]
+) -> ExtensionWriteStatus {
+    match rows.length > 4294967295u64 {
+        true -> ExtensionWriteStatus { code: EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
+        false -> {
+            let hdr: ExtensionWriteStatus = write_u32_checked(out, offset, rows.length as u32);
+            match hdr.code == EXT_OK {
+                false -> hdr,
+                true -> write_rows(out, hdr.next_pos, rows, byte_pool, 0u64)
+            }
+        }
+    }
+
+    machine write_rows(
+        out: @mutable [u8],
+        cursor: u64,
+        rows: @[OpaqueRepresentationRow],
+        byte_pool: @[u8],
+        index: u64
+    ) -> ExtensionWriteStatus
+        requires index <= rows.length
+        terminates by rows.length - index {
+        transition index >= rows.length {
+            true -> ExtensionWriteStatus { code: EXT_OK, next_pos: cursor },
+            false -> {
+                let res: ExtensionWriteStatus = write_single_opaque_representation(out, cursor, rows[index], byte_pool);
+                match res.code == EXT_OK {
+                    true -> write_rows(out, res.next_pos, rows, byte_pool, index + 1u64),
+                    false -> res
+                }
+            }
+        }
+    }
+}
+
+data SpanRead [copy] {
+    code: u8;
+    offset: u64;
+    span: ExtensionByteSpan;
+    pool_used: u64;
+}
+
+machine read_length_prefixed_into(
+    encoded: @[u8],
+    offset: u64,
+    out_pool: @mutable [u8],
+    pool_used: u64
+) -> SpanRead {
+    let empty_span: ExtensionByteSpan = ExtensionByteSpan { start: pool_used, len: 0u64 };
+    let hdr: |mod_wire|::ReadU32 = |mod_wire|::read_bounded_count(encoded, offset, 1u64);
+    match hdr.code == |mod_wire|::OK {
+        false -> SpanRead {
+                code: EXT_ERR_TRAILING_OR_TRUNCATED,
+                offset: offset,
+                span: empty_span,
+                pool_used: pool_used
+            },
+        true -> {
+            let byte_len: u64 = hdr.value as u64;
+            let src_start: u64 = hdr.offset;
+            match pool_used <= out_pool.length {
+                false -> SpanRead {
+                        code: EXT_ERR_BUFFER_TOO_SMALL,
+                        offset: offset,
+                        span: empty_span,
+                        pool_used: pool_used
+                    },
+                true ->
+                    match byte_len <= out_pool.length - pool_used {
+                        false -> SpanRead {
+                                code: EXT_ERR_BUFFER_TOO_SMALL,
+                                offset: offset,
+                                span: empty_span,
+                                pool_used: pool_used
+                            },
+                        true -> copy_if_source_available(encoded, offset, src_start, out_pool, pool_used, byte_len)
+                    }
+            }
+        }
+    }
+
+    machine copy_if_source_available(
+        encoded: @[u8],
+        hdr_offset: u64,
+        src_start: u64,
+        out_pool: @mutable [u8],
+        pool_used: u64,
+        byte_len: u64
+    ) -> SpanRead
+        requires pool_used <= out_pool.length
+        requires byte_len <= out_pool.length - pool_used {
+        let empty_span: ExtensionByteSpan = ExtensionByteSpan { start: pool_used, len: 0u64 };
+        match src_start <= encoded.length {
+            false -> SpanRead {
+                    code: EXT_ERR_TRAILING_OR_TRUNCATED,
+                    offset: hdr_offset,
+                    span: empty_span,
+                    pool_used: pool_used
+                },
+            true ->
+                match byte_len <= encoded.length - src_start {
+                    false -> SpanRead {
+                            code: EXT_ERR_TRAILING_OR_TRUNCATED,
+                            offset: hdr_offset,
+                            span: empty_span,
+                            pool_used: pool_used
+                        },
+                    true -> {
+                        copy_bytes_loop(encoded, src_start, out_pool, pool_used, byte_len, 0u64);
+                        let next_off: u64 = src_start + byte_len;
+                        let next_pool: u64 = pool_used + byte_len;
+                        SpanRead {
+                            code: EXT_OK,
+                            offset: next_off,
+                            span: ExtensionByteSpan { start: pool_used, len: byte_len },
+                            pool_used: next_pool
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine copy_bytes_loop(
+    src: @[u8],
+    src_start: u64,
+    dst: @mutable [u8],
+    dst_start: u64,
+    byte_len: u64,
+    index: u64
+)
+    requires src_start <= src.length && byte_len <= src.length - src_start
+    requires dst_start <= dst.length && byte_len <= dst.length - dst_start
+    requires index <= byte_len
+    terminates by byte_len - index {
+    transition index >= byte_len {
+        true -> {},
+        false -> {
+            dst[dst_start + index] = src[src_start + index];
+            copy_bytes_loop(src, src_start, dst, dst_start, byte_len, index + 1u64)
+        }
+    }
+}
+
+data DigestRead [copy] {
+    code: u8;
+    offset: u64;
+    digest: [u8; 32];
+}
+
+data ByteRead [copy] {
+    code: u8;
+    offset: u64;
+    value: u8;
+}
+
+machine read_byte_checked(
+    encoded: @[u8],
+    offset: u64
+) -> ByteRead {
+    match offset < encoded.length {
+        false -> ByteRead {
+                code: EXT_ERR_TRAILING_OR_TRUNCATED,
+                offset: offset,
+                value: 0u8
+            },
+        true -> ByteRead { code: EXT_OK, offset: offset + 1u64, value: encoded[offset] }
+    }
+}
+
+machine read_digest32(
+    encoded: @[u8],
+    offset: u64
+) -> DigestRead {
+    mutable digest: [u8; 32];
+    match offset <= encoded.length {
+        false -> DigestRead {
+                code: EXT_ERR_TRAILING_OR_TRUNCATED,
+                offset: offset,
+                digest: digest
+            },
+        true ->
+            match 32u64 <= encoded.length - offset {
+                false -> DigestRead {
+                        code: EXT_ERR_TRAILING_OR_TRUNCATED,
+                        offset: offset,
+                        digest: digest
+                    },
+                true -> {
+                    copy_bytes_loop(encoded, offset, @mutable digest[..], 0u64, 32u64, 0u64);
+                    DigestRead { code: EXT_OK, offset: offset + 32u64, digest: digest }
+                }
+            }
+    }
+}
+
+// Decodes `opaque_representations` into caller-owned `out_rows` and `out_bytes`.
+public machine decode_opaque_representations_section(
+    encoded: @[u8],
+    offset: u64,
+    out_rows: @mutable [OpaqueRepresentationRow],
+    out_bytes: @mutable [u8]
+) -> ExtensionDecodeStatus {
+    let hdr: |mod_wire|::ReadU32 = |mod_wire|::read_bounded_count(encoded, offset, 117u64);
+    match hdr.code == |mod_wire|::OK {
+        false -> ExtensionDecodeStatus {
+                code: EXT_ERR_TRAILING_OR_TRUNCATED,
+                offset: offset,
+                count: 0u64,
+                pool_used: 0u64
+            },
+        true -> {
+            let count: u64 = hdr.value as u64;
+            match count > out_rows.length {
+                true -> ExtensionDecodeStatus {
+                        code: EXT_ERR_BUFFER_TOO_SMALL,
+                        offset: offset,
+                        count: 0u64,
+                        pool_used: 0u64
+                    },
+                false -> read_rows(encoded, hdr.offset, out_rows, out_bytes, count, 0u64, 0u64)
+            }
+        }
+    }
+
+    machine read_single(
+        encoded: @[u8],
+        cursor: u64,
+        out_bytes: @mutable [u8],
+        pool_used: u64,
+        out_row: @mutable OpaqueRepresentationRow
+    ) -> ExtensionDecodeStatus {
+        let r_opaque: |mod_wire|::ReadU64 = |mod_wire|::read_u64_le(encoded, cursor);
+        let r_carrier: |mod_wire|::ReadU64 = match r_opaque.code == |mod_wire|::OK {
+            true -> |mod_wire|::read_u64_le(encoded, r_opaque.offset),
+            false -> |mod_wire|::ReadU64 {
+                    code: |mod_wire|::ERR_UNEXPECTED_END,
+                    offset: cursor,
+                    value: 0u64
+                }
+        };
+        let r_opaque_idx: |mod_wire|::ReadU32 = match r_carrier.code == |mod_wire|::OK {
+            true -> |mod_wire|::read_u32_le(encoded, r_carrier.offset),
+            false -> |mod_wire|::ReadU32 {
+                    code: |mod_wire|::ERR_UNEXPECTED_END,
+                    offset: cursor,
+                    value: 0u32
+                }
+        };
+        let r_carrier_idx: |mod_wire|::ReadU32 = match r_opaque_idx.code == |mod_wire|::OK {
+            true -> |mod_wire|::read_u32_le(encoded, r_opaque_idx.offset),
+            false -> |mod_wire|::ReadU32 {
+                    code: |mod_wire|::ERR_UNEXPECTED_END,
+                    offset: cursor,
+                    value: 0u32
+                }
+        };
+        match {
+            r_carrier_idx.code != |mod_wire|::OK ->
+                ExtensionDecodeStatus {
+                    code: EXT_ERR_TRAILING_OR_TRUNCATED,
+                    offset: cursor,
+                    count: 0u64,
+                    pool_used: pool_used
+                },
+            r_opaque.value == 0u64 || r_carrier.value == 0u64 ->
+                ExtensionDecodeStatus {
+                    code: EXT_ERR_ZERO_IDENTITY,
+                    offset: cursor,
+                    count: 0u64,
+                    pool_used: pool_used
+                },
+            _ -> {
+                let s_opaque: SpanRead = read_length_prefixed_into(encoded, r_carrier_idx.offset, out_bytes, pool_used);
+                let s_carrier: SpanRead = match s_opaque.code == EXT_OK {
+                    true -> read_length_prefixed_into(encoded, s_opaque.offset, out_bytes, s_opaque.pool_used),
+                    false -> s_opaque
+                };
+                let s_conf: SpanRead = match s_carrier.code == EXT_OK {
+                    true -> read_length_prefixed_into(encoded, s_carrier.offset, out_bytes, s_carrier.pool_used),
+                    false -> s_carrier
+                };
+                match s_conf.code != EXT_OK {
+                    true -> ExtensionDecodeStatus {
+                            code: s_conf.code,
+                            offset: cursor,
+                            count: 0u64,
+                            pool_used: pool_used
+                        },
+                    false ->
+                        read_tail(
+                            encoded,
+                            cursor,
+                            s_conf.offset,
+                            out_bytes,
+                            s_conf.pool_used,
+                            r_opaque.value,
+                            r_carrier.value,
+                            r_opaque_idx.value,
+                            r_carrier_idx.value,
+                            s_opaque.span,
+                            s_carrier.span,
+                            s_conf.span,
+                            out_row
+                        )
+                }
+            }
+        }
+    }
+
+    machine read_tail(
+        encoded: @[u8],
+        start_cursor: u64,
+        cursor: u64,
+        out_bytes: @mutable [u8],
+        pool_used: u64,
+        opaque_id: u64,
+        carrier_id: u64,
+        opaque_idx: u32,
+        carrier_idx: u32,
+        opaque_span: ExtensionByteSpan,
+        carrier_span: ExtensionByteSpan,
+        conf_span: ExtensionByteSpan,
+        out_row: @mutable OpaqueRepresentationRow
+    ) -> ExtensionDecodeStatus {
+        let r_fp: |mod_wire|::ReadU64 = |mod_wire|::read_u64_le(encoded, cursor);
+        let r_conf_dig: DigestRead = match r_fp.code == |mod_wire|::OK {
+            true -> read_digest32(encoded, r_fp.offset),
+            false -> read_digest32(encoded, encoded.length)
+        };
+        let s_enc: SpanRead = match r_conf_dig.code == EXT_OK {
+            true -> read_length_prefixed_into(encoded, r_conf_dig.offset, out_bytes, pool_used),
+            false ->
+                SpanRead {
+                    code: EXT_ERR_TRAILING_OR_TRUNCATED,
+                    offset: cursor,
+                    span: ExtensionByteSpan { start: pool_used, len: 0u64 },
+                    pool_used: pool_used
+                }
+        };
+        let r_ver: |mod_wire|::ReadU16 = match s_enc.code == EXT_OK {
+            true -> |mod_wire|::read_u16_le(encoded, s_enc.offset),
+            false -> |mod_wire|::ReadU16 {
+                    code: |mod_wire|::ERR_UNEXPECTED_END,
+                    offset: cursor,
+                    value: 0u16
+                }
+        };
+        match {
+            s_enc.code != EXT_OK && r_fp.code == |mod_wire|::OK && r_conf_dig.code == EXT_OK ->
+                ExtensionDecodeStatus {
+                    code: s_enc.code,
+                    offset: start_cursor,
+                    count: 0u64,
+                    pool_used: pool_used
+                },
+            r_ver.code != |mod_wire|::OK ->
+                ExtensionDecodeStatus {
+                    code: EXT_ERR_TRAILING_OR_TRUNCATED,
+                    offset: start_cursor,
+                    count: 0u64,
+                    pool_used: pool_used
+                },
+            _ ->
+                finish_opaque_tail(
+                    encoded,
+                    start_cursor,
+                    r_ver.offset,
+                    pool_used,
+                    s_enc.pool_used,
+                    opaque_id,
+                    carrier_id,
+                    opaque_idx,
+                    carrier_idx,
+                    opaque_span,
+                    carrier_span,
+                    conf_span,
+                    r_fp.value,
+                    r_conf_dig.digest,
+                    s_enc.span,
+                    r_ver.value,
+                    out_row
+                )
+        }
+    }
+
+    machine finish_opaque_tail(
+        encoded: @[u8],
+        start_cursor: u64,
+        ver_off: u64,
+        pool_used: u64,
+        next_pool_used: u64,
+        opaque_id: u64,
+        carrier_id: u64,
+        opaque_idx: u32,
+        carrier_idx: u32,
+        opaque_span: ExtensionByteSpan,
+        carrier_span: ExtensionByteSpan,
+        conf_span: ExtensionByteSpan,
+        fingerprint: u64,
+        conf_digest: [u8; 32],
+        enc_span: ExtensionByteSpan,
+        schema_version: u16,
+        out_row: @mutable OpaqueRepresentationRow
+    ) -> ExtensionDecodeStatus {
+        let r_origin: ByteRead = read_byte_checked(encoded, ver_off);
+        let r_lifecycle: ByteRead = match r_origin.code == EXT_OK {
+            true -> read_byte_checked(encoded, r_origin.offset),
+            false -> r_origin
+        };
+        let r_copy: ByteRead = match r_lifecycle.code == EXT_OK {
+            true -> read_byte_checked(encoded, r_lifecycle.offset),
+            false -> r_lifecycle
+        };
+        match r_copy.code != EXT_OK {
+            true -> ExtensionDecodeStatus {
+                    code: EXT_ERR_TRAILING_OR_TRUNCATED,
+                    offset: start_cursor,
+                    count: 0u64,
+                    pool_used: pool_used
+                },
+            false -> {
+                let r_sel_dig: DigestRead = read_digest32(encoded, r_copy.offset);
+                let row: OpaqueRepresentationRow = OpaqueRepresentationRow {
+                    opaque_id: opaque_id,
+                    carrier_id: carrier_id,
+                    opaque_storage_identity: opaque_idx,
+                    carrier_storage_identity: carrier_idx,
+                    opaque_identity: opaque_span,
+                    carrier_identity: carrier_span,
+                    conformance_identity: conf_span,
+                    application_report_fingerprint: fingerprint,
+                    conformance_application_commitment: conf_digest,
+                    identity_encoding: enc_span,
+                    schema_version: schema_version,
+                    origin: r_origin.value,
+                    lifecycle: r_lifecycle.value,
+                    copy_disposition: r_copy.value,
+                    selected_application_commitment: r_sel_dig.digest
+                };
+                match {
+                    !opaque_tags_valid(row) -> ExtensionDecodeStatus {
+                            code: EXT_ERR_INVALID_TAG,
+                            offset: start_cursor,
+                            count: 0u64,
+                            pool_used: pool_used
+                        },
+                    r_sel_dig.code != EXT_OK ->
+                        ExtensionDecodeStatus {
+                            code: EXT_ERR_TRAILING_OR_TRUNCATED,
+                            offset: start_cursor,
+                            count: 0u64,
+                            pool_used: pool_used
+                        },
+                    _ -> {
+                        $out_row = row;
+                        ExtensionDecodeStatus {
+                            code: EXT_OK,
+                            offset: r_sel_dig.offset,
+                            count: 1u64,
+                            pool_used: next_pool_used
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine read_rows(
+        encoded: @[u8],
+        cursor: u64,
+        out_rows: @mutable [OpaqueRepresentationRow],
+        out_bytes: @mutable [u8],
+        count: u64,
+        index: u64,
+        pool_used: u64
+    ) -> ExtensionDecodeStatus
+        requires count <= out_rows.length && index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> ExtensionDecodeStatus {
+                    code: EXT_OK,
+                    offset: cursor,
+                    count: count,
+                    pool_used: pool_used
+                },
+            false -> {
+                mutable row: OpaqueRepresentationRow;
+                let res: ExtensionDecodeStatus = read_single(encoded, cursor, out_bytes, pool_used, @mutable row);
+                match res.code == EXT_OK {
+                    false -> ExtensionDecodeStatus {
+                            code: res.code,
+                            offset: cursor,
+                            count: index,
+                            pool_used: pool_used
+                        },
+                    true -> {
+                        out_rows[index] = row;
+                        read_rows(encoded, res.offset, out_rows, out_bytes, count, index + 1u64, res.pool_used)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Writes `provider_exports` (must be empty) and real `opaque_representations`.
+public machine write_exports_and_opaque(
+    out: @mutable [u8],
+    offset: u64,
+    unsupported: SemanticUnsupportedCounts,
+    opaque_rows: @[OpaqueRepresentationRow],
+    opaque_bytes: @[u8]
+) -> ExtensionWriteStatus {
+    match unsupported.provider_exports != 0u64 {
+        true -> ExtensionWriteStatus { code: EXT_ERR_UNSUPPORTED_NONEMPTY, next_pos: offset },
+        false -> {
+            let exp_res: ExtensionWriteStatus = write_u32_checked(out, offset, 0u32);
+            match exp_res.code == EXT_OK {
+                false -> exp_res,
+                true -> encode_opaque_representations_section(out, exp_res.next_pos, opaque_rows, opaque_bytes)
+            }
+        }
+    }
+}
+
+// Writes the 9 tail sections after `native_layouts`:
+// `boundary_application_demands`, `callback_applications`,
+// `installed_interrupt_registrations`, `boundary_application_candidates`,
+// `task_activation_demands`, `packages.{schemas,openings,sites}`, and
+// `assembly_linear_disposals`. Fails closed on any non-zero unsupported count.
+public machine write_tail_extension_sections(
+    out: @mutable [u8],
+    offset: u64,
+    unsupported: SemanticUnsupportedCounts,
+    package_schemas: @[PackageSchemaRow],
+    package_witnesses: @[u64],
+    disposals: @[|mod_wire|::AssemblyLinearDisposalRow]
+) -> ExtensionWriteStatus {
+    let any_unsupported: bool8 = unsupported.boundary_application_demands != 0u64 || unsupported.callback_applications != 0u64 || unsupported.installed_interrupt_registrations != 0u64
+        || unsupported.boundary_application_candidates != 0u64 || unsupported.task_activation_demands != 0u64 || unsupported.package_openings != 0u64
+        || unsupported.package_sites != 0u64;
+    match any_unsupported {
+        true -> ExtensionWriteStatus { code: EXT_ERR_UNSUPPORTED_NONEMPTY, next_pos: offset },
+        false -> {
+            let w0: ExtensionWriteStatus = write_zero_counts(out, offset, 5u64);
+            let w1: ExtensionWriteStatus = match w0.code == EXT_OK {
+                true -> encode_package_schemas_section(out, w0.next_pos, package_schemas, package_witnesses),
+                false -> w0
+            };
+            let w2: ExtensionWriteStatus = match w1.code == EXT_OK {
+                true -> write_zero_counts(out, w1.next_pos, 2u64),
+                false -> w1
+            };
+            match w2.code == EXT_OK {
+                true -> encode_assembly_linear_disposals_section(out, w2.next_pos, disposals),
+                false -> w2
+            }
+        }
+    }
+
+    machine write_zero_counts(
+        out: @mutable [u8],
+        cursor: u64,
+        remaining: u64
+    ) -> ExtensionWriteStatus
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> ExtensionWriteStatus { code: EXT_OK, next_pos: cursor },
+            false -> {
+                let res: ExtensionWriteStatus = write_u32_checked(out, cursor, 0u32);
+                match res.code == EXT_OK {
+                    true -> write_zero_counts(out, res.next_pos, remaining - 1u64),
+                    false -> res
+                }
+            }
+        }
+    }
+}
