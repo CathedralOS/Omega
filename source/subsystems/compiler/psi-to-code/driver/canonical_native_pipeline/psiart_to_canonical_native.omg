@@ -356,7 +356,7 @@ public machine saved_psi_request(
     saved_psi_request_with_optimizations(selected_profile, |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK })
 }
 
-machine compile_saved_psi_with_bufs(
+public machine compile_saved_psi_with_bufs(
     artifact_bytes: @[u8],
     request: SavedPsiRequest,
     parameters: @mutable [|scalar_body|::ScalarValue],
@@ -623,7 +623,7 @@ machine emit_inspected_program_with_ad(
     }
 }
 
-machine compile_saved_psi_wasm_with_bufs(
+public machine compile_saved_psi_wasm_with_bufs(
     artifact_bytes: @[u8],
     request: SavedPsiRequest,
     parameters: @mutable [|scalar_body|::ScalarValue],
@@ -997,112 +997,146 @@ machine compile_saved_psi_incremental_with_bufs(
                             transition fn_count == 0u64 {
                                 true -> failed_inc_capacity(fn_count, profile),
                                 false ->
-                                    match |dyn|::allocate_zeroed::<|sec6|::MachineSummary>(fn_count) {
-                                        |dyn|::CreateOutcome::Failed -> failed_inc_capacity(fn_count, profile),
-                                        |dyn|::CreateOutcome::Ok { buffer as sums_buf } ->
-                                            match |dyn|::allocate_zeroed::<[u8; 32]>(fn_count) {
-                                                |dyn|::CreateOutcome::Failed -> {
-                                                    |dyn|::release::<|sec6|::MachineSummary>(move sums_buf);
-                                                    failed_inc_capacity(fn_count, profile)
-                                                },
-                                                |dyn|::CreateOutcome::Ok { buffer as digs_buf } ->
-                                                    match |dyn|::allocate_zeroed::<bool8>(fn_count) {
-                                                        |dyn|::CreateOutcome::Failed -> {
-                                                            |dyn|::release::<|sec6|::MachineSummary>(move sums_buf);
-                                                            |dyn|::release::<[u8; 32]>(move digs_buf);
-                                                            failed_inc_capacity(fn_count, profile)
-                                                        },
-                                                        |dyn|::CreateOutcome::Ok { buffer as dirty_buf } -> {
-                                                            mutable sums_m: |dyn|::DynamicBuffer<|sec6|::MachineSummary> = move sums_buf;
-                                                            mutable digs_m: |dyn|::DynamicBuffer<[u8; 32]> = move digs_buf;
-                                                            mutable dirty_m: |dyn|::DynamicBuffer<bool8> = move dirty_buf;
-                                                            let summarized: bool8 = |t6b|::tier6b_summarize_admitted_input(
-                                                                @workspace.input_program,
-                                                                @ad_types[..],
-                                                                @ad_bindings[..],
-                                                                @ad_args[..],
-                                                                @ad_ev_idx[..],
-                                                                @ad_ev_rows[..],
-                                                                @ad_fns[..],
-                                                                @ad_blks[..],
-                                                                @ad_ops[..],
-                                                                @mutable incremental_workspace.tier6b.digest_enc,
-                                                                @mutable sums_m,
-                                                                @mutable digs_m,
-                                                                @mutable dirty_m
-                                                            );
-                                                            match !summarized {
-                                                                true -> {
-                                                                    |dyn|::release::<|sec6|::MachineSummary>(move sums_m);
-                                                                    |dyn|::release::<[u8; 32]>(move digs_m);
-                                                                    |dyn|::release::<bool8>(move dirty_m);
-                                                                    failed_inc_capacity(fn_count, profile)
-                                                                },
-                                                                false -> {
-                                                                    let sel_digest: [u8; 32] = |t6b|::tier6b_compute_selections_digest(
-                                                                        @mutable incremental_workspace.tier6b.digest_enc,
-                                                                        profile,
-                                                                        request.saved.optimizations,
-                                                                        workspace.input_program.entry_machine_id,
-                                                                        @workspace.input_program.external_imports
-                                                                    );
-                                                                    |t6b|::tier6b_mark_direct_callers_dirty(
-                                                                        @workspace.input_program,
-                                                                        @ad_types[..],
-                                                                        @ad_bindings[..],
-                                                                        @ad_args[..],
-                                                                        @ad_ev_idx[..],
-                                                                        @ad_ev_rows[..],
-                                                                        @ad_fns[..],
-                                                                        @ad_blks[..],
-                                                                        @ad_ops[..],
-                                                                        prior_bytes,
-                                                                        profile,
-                                                                        request.compiler_identity,
-                                                                        sel_digest,
-                                                                        @sums_m,
-                                                                        @digs_m,
-                                                                        @mutable dirty_m,
-                                                                        @mutable incremental_workspace.tier6b
-                                                                    );
-                                                                    let run_res: |t6b|::Tier6bRunResult = |t6b|::tier6b_run_incremental(
-                                                                        @workspace.input_program,
-                                                                        @ad_types[..],
-                                                                        @ad_bindings[..],
-                                                                        @ad_args[..],
-                                                                        @ad_ev_idx[..],
-                                                                        @ad_ev_rows[..],
-                                                                        @ad_fns[..],
-                                                                        @ad_blks[..],
-                                                                        @ad_ops[..],
-                                                                        profile,
-                                                                        request.saved.optimizations,
-                                                                        request.compiler_identity,
-                                                                        |dyn|::as_slice::<|sec6|::MachineSummary>(@sums_m),
-                                                                        |dyn|::as_slice::<[u8; 32]>(@digs_m),
-                                                                        |dyn|::as_slice::<bool8>(@dirty_m),
-                                                                        prior_bytes,
-                                                                        @mutable incremental_workspace.tier6b,
-                                                                        @mutable workspace.pipeline_workspace,
-                                                                        image_output,
-                                                                        snapshot_output
-                                                                    );
-                                                                    |dyn|::release::<|sec6|::MachineSummary>(move sums_m);
-                                                                    |dyn|::release::<[u8; 32]>(move digs_m);
-                                                                    |dyn|::release::<bool8>(move dirty_m);
-                                                                    run_res
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
+                                    run_incremental_summary_phase(
+                                        fn_count,
+                                        profile,
+                                        request,
+                                        prior_bytes,
+                                        workspace,
+                                        incremental_workspace,
+                                        image_output,
+                                        snapshot_output,
+                                        @ad_types[..],
+                                        @ad_bindings[..],
+                                        @ad_args[..],
+                                        @ad_ev_idx[..],
+                                        @ad_ev_rows[..],
+                                        @ad_fns[..],
+                                        @ad_blks[..],
+                                        @ad_ops[..]
+                                    )
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+machine run_incremental_summary_phase(
+    fn_count: u64,
+    profile: u8,
+    request: IncrementalRequest,
+    prior_bytes: @[u8],
+    workspace: @mutable PsiartCanonicalNativeWorkspace,
+    incremental_workspace: @mutable IncrementalBridgeWorkspace,
+    image_output: @mutable [u8],
+    snapshot_output: @mutable [u8],
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput]
+) -> |t6b|::Tier6bRunResult
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|sec6|::MachineSummary>(fn_count) {
+        |dyn|::CreateOutcome::Failed -> failed_inc_capacity(fn_count, profile),
+        |dyn|::CreateOutcome::Ok { buffer as sums_buf } ->
+            match |dyn|::allocate_zeroed::<[u8; 32]>(fn_count) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|sec6|::MachineSummary>(move sums_buf);
+                    failed_inc_capacity(fn_count, profile)
+                },
+                |dyn|::CreateOutcome::Ok { buffer as digs_buf } ->
+                    match |dyn|::allocate_zeroed::<bool8>(fn_count) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|sec6|::MachineSummary>(move sums_buf);
+                            |dyn|::release::<[u8; 32]>(move digs_buf);
+                            failed_inc_capacity(fn_count, profile)
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as dirty_buf } -> {
+                            mutable sums_m: |dyn|::DynamicBuffer<|sec6|::MachineSummary> = move sums_buf;
+                            mutable digs_m: |dyn|::DynamicBuffer<[u8; 32]> = move digs_buf;
+                            mutable dirty_m: |dyn|::DynamicBuffer<bool8> = move dirty_buf;
+                            let summarized: bool8 = |t6b|::tier6b_summarize_admitted_input(
+                                @workspace.input_program,
+                                ad_types,
+                                ad_bindings,
+                                ad_args,
+                                ad_ev_idx,
+                                ad_ev_rows,
+                                ad_fns,
+                                ad_blks,
+                                ad_ops,
+                                @mutable incremental_workspace.tier6b.digest_enc,
+                                @mutable sums_m,
+                                @mutable digs_m,
+                                @mutable dirty_m
+                            );
+                            let run_res: |t6b|::Tier6bRunResult = match !summarized {
+                                true -> failed_inc_capacity(fn_count, profile),
+                                false -> {
+                                    let sel_digest: [u8; 32] = |t6b|::tier6b_compute_selections_digest(
+                                        @mutable incremental_workspace.tier6b.digest_enc,
+                                        profile,
+                                        request.saved.optimizations,
+                                        workspace.input_program.entry_machine_id,
+                                        @workspace.input_program.external_imports
+                                    );
+                                    |t6b|::tier6b_mark_direct_callers_dirty(
+                                        @workspace.input_program,
+                                        ad_types,
+                                        ad_bindings,
+                                        ad_args,
+                                        ad_ev_idx,
+                                        ad_ev_rows,
+                                        ad_fns,
+                                        ad_blks,
+                                        ad_ops,
+                                        prior_bytes,
+                                        profile,
+                                        request.compiler_identity,
+                                        sel_digest,
+                                        @sums_m,
+                                        @digs_m,
+                                        @mutable dirty_m,
+                                        @mutable incremental_workspace.tier6b
+                                    );
+                                    |t6b|::tier6b_run_incremental(
+                                        @workspace.input_program,
+                                        ad_types,
+                                        ad_bindings,
+                                        ad_args,
+                                        ad_ev_idx,
+                                        ad_ev_rows,
+                                        ad_fns,
+                                        ad_blks,
+                                        ad_ops,
+                                        profile,
+                                        request.saved.optimizations,
+                                        request.compiler_identity,
+                                        |dyn|::as_slice::<|sec6|::MachineSummary>(@sums_m),
+                                        |dyn|::as_slice::<[u8; 32]>(@digs_m),
+                                        |dyn|::as_slice::<bool8>(@dirty_m),
+                                        prior_bytes,
+                                        @mutable incremental_workspace.tier6b,
+                                        @mutable workspace.pipeline_workspace,
+                                        image_output,
+                                        snapshot_output
+                                    )
+                                }
+                            };
+                            |dyn|::release::<|sec6|::MachineSummary>(move sums_m);
+                            |dyn|::release::<[u8; 32]>(move digs_m);
+                            |dyn|::release::<bool8>(move dirty_m);
+                            run_res
+                        }
+                    }
+            }
     }
 }
 

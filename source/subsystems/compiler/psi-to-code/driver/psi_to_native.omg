@@ -47,6 +47,108 @@ public machine canonical_native_abi_for_profile(
 
 public data OptimizationSelections = |psiart_bridge|::SavedOptimizationSelections;
 
+public machine compile_saved_psi_to_native_with_optimizations_and_buffers(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    optimizations: OptimizationSelections,
+    imports: |psiart_bridge|::ExternalImports,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> |canonical_native|::CanonicalNativeResult {
+    mutable request: |psiart_bridge|::SavedPsiRequest = |psiart_bridge|::saved_psi_request_with_optimizations(selected_profile, optimizations);
+    request.load_limits = load_limits;
+    request.imports = imports;
+    |psiart_bridge|::compile_saved_psi_with_bufs(artifact_bytes, request, parameters, operations, arguments, workspace, image_output, ids, scratch)
+}
+
+public machine compile_saved_psi_to_native_with_buffers(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    imports: |psiart_bridge|::ExternalImports,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
+    image_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> |canonical_native|::CanonicalNativeResult {
+    mutable request: |psiart_bridge|::SavedPsiRequest = |psiart_bridge|::saved_psi_request(selected_profile);
+    request.load_limits = load_limits;
+    request.imports = imports;
+    |psiart_bridge|::compile_saved_psi_with_bufs(artifact_bytes, request, parameters, operations, arguments, workspace, image_output, ids, scratch)
+}
+
+public machine compile_saved_psi_to_wasm_with_optimizations_and_buffers(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    optimizations: OptimizationSelections,
+    imports: |psiart_bridge|::ExternalImports,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
+    wasm_workspace: @mutable |canonical_native|::WasmCompileWorkspace,
+    image_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> |canonical_native|::CanonicalNativeResult {
+    mutable request: |psiart_bridge|::SavedPsiRequest = |psiart_bridge|::saved_psi_request_with_optimizations(selected_profile, optimizations);
+    request.load_limits = load_limits;
+    request.imports = imports;
+    |psiart_bridge|::compile_saved_psi_wasm_with_bufs(
+        artifact_bytes,
+        request,
+        parameters,
+        operations,
+        arguments,
+        workspace,
+        wasm_workspace,
+        image_output,
+        ids,
+        scratch
+    )
+}
+
+public machine compile_saved_psi_to_wasm_with_buffers(
+    artifact_bytes: @[u8],
+    load_limits: |closed_module|::PsiLoadLimits,
+    selected_profile: u8,
+    imports: |psiart_bridge|::ExternalImports,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
+    wasm_workspace: @mutable |canonical_native|::WasmCompileWorkspace,
+    image_output: @mutable [u8],
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> |canonical_native|::CanonicalNativeResult {
+    mutable request: |psiart_bridge|::SavedPsiRequest = |psiart_bridge|::saved_psi_request(selected_profile);
+    request.load_limits = load_limits;
+    request.imports = imports;
+    |psiart_bridge|::compile_saved_psi_wasm_with_bufs(
+        artifact_bytes,
+        request,
+        parameters,
+        operations,
+        arguments,
+        workspace,
+        wasm_workspace,
+        image_output,
+        ids,
+        scratch
+    )
+}
+
 // Compiles a saved PSIART v4 artifact through the canonical native pipeline with
 // explicit optimization selections (`--no-opt` / `--disable-optimization`).
 public machine compile_saved_psi_to_native_with_optimizations(

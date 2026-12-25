@@ -79,6 +79,126 @@ public machine no_imports(
     |bridge|::no_imports()
 }
 
+public machine compile_saved_psi_to_native_with_optimizations_and_buffers(
+    artifact_bytes: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    profile: u8,
+    optimizations: OptimizationSelections,
+    imports: ExternalImports,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    workspace: @mutable Workspace,
+    output: @mutable [u8],
+    identities: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> Emission {
+    emission(|driver|::compile_saved_psi_to_native_with_optimizations_and_buffers(
+        artifact_bytes,
+        limits,
+        profile,
+        optimizations,
+        imports,
+        parameters,
+        operations,
+        arguments,
+        workspace,
+        output,
+        identities,
+        scratch
+    ))
+}
+
+public machine compile_saved_psi_to_native_with_buffers(
+    artifact_bytes: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    profile: u8,
+    imports: ExternalImports,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    workspace: @mutable Workspace,
+    output: @mutable [u8],
+    identities: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> Emission {
+    emission(|driver|::compile_saved_psi_to_native_with_buffers(
+        artifact_bytes,
+        limits,
+        profile,
+        imports,
+        parameters,
+        operations,
+        arguments,
+        workspace,
+        output,
+        identities,
+        scratch
+    ))
+}
+
+public machine compile_saved_psi_to_wasm_with_optimizations_and_buffers(
+    artifact_bytes: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    profile: u8,
+    optimizations: OptimizationSelections,
+    imports: ExternalImports,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    workspace: @mutable Workspace,
+    wasm_workspace: @mutable WasmWorkspace,
+    output: @mutable [u8],
+    identities: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> Emission {
+    emission(|driver|::compile_saved_psi_to_wasm_with_optimizations_and_buffers(
+        artifact_bytes,
+        limits,
+        profile,
+        optimizations,
+        imports,
+        parameters,
+        operations,
+        arguments,
+        workspace,
+        wasm_workspace,
+        output,
+        identities,
+        scratch
+    ))
+}
+
+public machine compile_saved_psi_to_wasm_with_buffers(
+    artifact_bytes: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    profile: u8,
+    imports: ExternalImports,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    workspace: @mutable Workspace,
+    wasm_workspace: @mutable WasmWorkspace,
+    output: @mutable [u8],
+    identities: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> Emission {
+    emission(|driver|::compile_saved_psi_to_wasm_with_buffers(
+        artifact_bytes,
+        limits,
+        profile,
+        imports,
+        parameters,
+        operations,
+        arguments,
+        workspace,
+        wasm_workspace,
+        output,
+        identities,
+        scratch
+    ))
+}
+
 public machine compile_saved_psi_to_native_with_optimizations(
     artifact_bytes: @[u8],
     limits: |closed_module|::PsiLoadLimits,

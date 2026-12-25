@@ -17,6 +17,7 @@ use {compiler_source_to_psi}/driver/source_batch/entry/entry_projection.omg as p
 use {psi_artifact_codec}/publication/canonical_publish.omg as publisher;
 use {psi_artifact_codec}/publication/sections/entries/entry_signatures.omg as signatures;
 use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // The contract inventory and its calling vocabulary page can be reused
@@ -25,12 +26,14 @@ public data InstalledSources {
     contracts: |seed|::EntryContractSeeds;
     bytes: [u8; 204800];
     calling_page: |syntax|::ParsedText;
+    calling_page_dirty: bool8;
 }
 
 public data DynamicInstalledSources [linear] {
     contracts: |seed|::EntryContractSeeds;
     bytes: |dynamic_buffer|::DynamicBuffer<u8>;
     calling_page: |syntax|::ParsedText;
+    calling_page_dirty: bool8;
 }
 
 public data DynamicInstalledSourcesOutcome {
@@ -49,7 +52,8 @@ public machine allocate_dynamic_installed_sources(
                 sources: DynamicInstalledSources {
                     contracts: |seed|::EntryContractSeeds { .. },
                     bytes: move buffer,
-                    calling_page: |syntax|::ParsedText { .. }
+                    calling_page: |syntax|::ParsedText { .. },
+                    calling_page_dirty: false
                 }
             }
     }
@@ -59,7 +63,12 @@ public machine release_dynamic_installed_sources(
     sources: DynamicInstalledSources
 )
     reaches |vm|::OsPageMemory {
-    let { contracts as _, bytes, calling_page as _ } = move sources;
+    let {
+        contracts as _,
+        bytes,
+        calling_page as _,
+        calling_page_dirty as _
+    } = move sources;
     |dynamic_buffer|::release::<u8>(move bytes);
 }
 
@@ -76,11 +85,15 @@ public machine append_dynamic_installed_target(
         false -> false,
         true -> {
             let source_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@sources.bytes);
-            let binding: |vocabulary|::Binding = project_installed_entry(
+            let skip_clear: bool8 = !workspace.initialized && !sources.calling_page_dirty;
+            workspace.initialized = true;
+            sources.calling_page_dirty = true;
+            let binding: |vocabulary|::Binding = project_installed_entry_in(
                 slot,
                 @sources.contracts,
                 source_bytes,
                 generation,
+                skip_clear,
                 @mutable workspace.candidates,
                 @mutable workspace.surface,
                 @mutable sources.calling_page,
@@ -111,6 +124,7 @@ public data InstalledProjection {
     helpers: |plans|::Shapes;
     storage: |storage_parent|::Page;
     names: |identity|::Names;
+    initialized: bool8;
 }
 
 // Project once per target. The previous page can be reused as soon as the
@@ -127,11 +141,15 @@ public machine append_installed_target(
     transition |publisher|::program_target_available(input, |targets|::profile_target_name(slot.owner)) {
         false -> false,
         true -> {
-            let binding: |vocabulary|::Binding = project_installed_entry(
+            let skip_clear: bool8 = !workspace.initialized && !sources.calling_page_dirty;
+            workspace.initialized = true;
+            sources.calling_page_dirty = true;
+            let binding: |vocabulary|::Binding = project_installed_entry_in(
                 slot,
                 @sources.contracts,
                 @sources.bytes[..],
                 generation,
+                skip_clear,
                 @mutable workspace.candidates,
                 @mutable workspace.surface,
                 @mutable sources.calling_page,
@@ -156,6 +174,28 @@ public machine append_installed_target(
     }
 }
 
+machine check_policy_paged(
+    policy: @mutable |plans|::PolicyBody,
+    names: @|identity|::Names,
+    selected_surface: @|projection|::LocalSurface
+) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |vm_pages|::allocate_zeroed::<|plans|::PolicyCheckScratch>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> false,
+        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
+            mutable storage: |vm_pages|::PageBuffer<|plans|::PolicyCheckScratch> = move owned;
+            let slots: @mutable [|plans|::PolicyCheckScratch] = |vm_pages|::as_mut_slice::<|plans|::PolicyCheckScratch>(@mutable storage);
+            let ok: bool8 = match slots.length > 0u64 {
+                true -> |plans|::check_policy_in(policy, names.realization, names.plan.helper, names.source_id, @selected_surface.types, @mutable slots[0]),
+                false -> false
+            };
+            |vm_pages|::release_plain::<|plans|::PolicyCheckScratch>(move storage);
+            ok
+        }
+    }
+}
+
 machine append_projection(
     slot: |targets|::EntrySlotInfo,
     generation: u32,
@@ -164,7 +204,9 @@ machine append_projection(
     selected_surface: @|projection|::LocalSurface,
     policy: @mutable |plans|::PolicyBody,
     input: @mutable |publisher|::CanonicalPublishInput
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
     let declaration: u64 = names.declaration.length;
     let application: u64 = names.application.length;
     let surface: u64 = names.service.length;
@@ -174,8 +216,7 @@ machine append_projection(
         |frontend|::Selection::Selected { source_id, physical_source_digest,.. } ->
             match {
                 generation == 0 || names.generation != generation || names.source_id != source_id as u64 -> false,
-                slot.owner != |targets|::PROFILE_UEFI_X64 && !|plans|::check_policy(policy, names.realization, names.plan.helper, names.source_id, @selected_surface.types) ->
-                    false,
+                slot.owner != |targets|::PROFILE_UEFI_X64 && !check_policy_paged(policy, names, selected_surface) -> false,
                 declaration > names.declaration.bytes.length || application > names.application.bytes.length || surface > names.service.bytes.length -> false,
                 machine_name > names.policy_machine.bytes.length || entry_name > names.policy_entry.bytes.length -> false,
                 _ ->
@@ -245,10 +286,33 @@ public machine project_installed_entry(
 ) -> |vocabulary|::Binding
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    |plans|::clear_shapes(helpers);
-    |identity|::clear(names);
-    |storage_parent|::clear(storage);
-    |vocabulary|::clear(surface, calling_page);
+    project_installed_entry_in(slot, sources, bytes, generation, false, workspace, surface, calling_page, helpers, storage, names)
+}
+
+machine project_installed_entry_in(
+    slot: |targets|::EntrySlotInfo,
+    sources: @|seed|::EntryContractSeeds,
+    bytes: @[u8],
+    generation: u32,
+    already_clean: bool8,
+    workspace: @mutable |frontend|::Workspace,
+    surface: @mutable |projection|::LocalSurface,
+    calling_page: @mutable |syntax|::ParsedText,
+    helpers: @mutable |plans|::Shapes,
+    storage: @mutable |storage_parent|::Page,
+    names: @mutable |identity|::Names
+) -> |vocabulary|::Binding
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    match already_clean {
+        true -> {},
+        false -> {
+            |plans|::clear_shapes(helpers);
+            |identity|::clear(names);
+            |storage_parent|::clear(storage);
+            |vocabulary|::clear(surface, calling_page);
+        }
+    };
     let profile: |driver|::SourceTargetProfile = installed_profile(slot, sources, bytes);
     transition profile.has_entry_contract && sources.byte_count <= bytes.length && sources.file_count <= sources.files.length {
         false -> |vocabulary|::Binding::Refused,
