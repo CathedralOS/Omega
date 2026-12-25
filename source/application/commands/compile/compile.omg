@@ -694,6 +694,48 @@ machine execute_targets_with_storage(
     }
 }
 
+machine check_host_packages_batch(
+    windows: bool8,
+    profiles: @[u8],
+    count: u64,
+    index: u64
+) -> bool8
+    requires count <= profiles.length, index <= count
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates? {
+    match index == count {
+        true -> true,
+        false ->
+            match blocks? |host_packages|::check_configured_host_packages(windows, profiles[index]) {
+                |host_packages|::HostPackageCheck::Refused -> false,
+                |host_packages|::HostPackageCheck::Disabled -> blocks? check_host_packages_batch(windows, profiles, count, index + 1u64)
+            }
+    }
+}
+
+machine check_host_packages_for_targets(
+    windows: bool8,
+    targets: |compile|::RequestedTargets
+) -> bool8
+    reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
+    blocks?
+    terminates? {
+    match targets {
+        |compile|::RequestedTargets::Host ->
+            !(blocks? |host_packages|::check_configured_host_packages(windows, |hosted|::HostTarget::profile()) in |host_packages|::HostPackageCheck::Refused),
+        |compile|::RequestedTargets::Single { profile } ->
+            !(blocks? |host_packages|::check_configured_host_packages(windows, profile) in |host_packages|::HostPackageCheck::Refused),
+        |compile|::RequestedTargets::Batch { count, profiles } ->
+            match count <= profiles.length {
+                true -> blocks? check_host_packages_batch(windows, @profiles[..], count, 0u64),
+                false -> false
+            },
+        |compile|::RequestedTargets::Refused { .. } -> false,
+        |compile|::RequestedTargets::Unavailable -> false
+    }
+}
+
 machine prepare_batch(
     entry: @[u8],
     directory: @[u8],
@@ -716,8 +758,7 @@ machine prepare_batch(
             |err|::ErrorConsole::write_line("error: saved Psi execution requires --trusted-artifact with the manifest identity supplied by the trusted producer");
             |req_outcome|::outcome_reject()
         },
-        (blocks? |host_packages|::check_configured_host_packages(is_windows_host())) in |host_packages|::HostPackageCheck::Refused ->
-            |req_outcome|::outcome_reject(),
+        !(blocks? check_host_packages_for_targets(is_windows_host(), targets)) -> |req_outcome|::outcome_reject(),
         _ -> {
             transition blocks? |snapshot|::snapshot(entry, request.input.limited, request.input.limit) {
                 |snapshot|::Snapshot::Failed { reason } -> {

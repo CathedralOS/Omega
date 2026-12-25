@@ -2895,3 +2895,161 @@ public machine test_omega_lock_v4_wire_encode_and_recover_atomicity()
         }
     }
 }
+
+public machine test_select_host_lock_target_and_refusals()
+    satisfies LockfilePrimitivesTests::run
+    crashes? Trap {
+    let limits: |lfw|::LockWireLimits = |lf|::lockfile_default_host_wire_limits();
+    let src_linux: @[u8] = "omega-source-closure 8\ntarget \"omega.target-profile.v1:linux_x86_64\"\nend\n";
+    let src_win: @[u8] = "omega-source-closure 8\ntarget \"omega.target-profile.v1:windows_x86_64\"\nend\n";
+    let src_bad: @[u8] = "omega-source-closure 8\ntarget \"omega.target-profile.v1:windows_x86_64\"\nother\nend\n";
+
+    mutable pool: [u8; 512] = zero_value::<[u8; 512]>();
+    copy_into_pool_loop(@mutable pool[..], 0u64, src_linux, 0u64);
+    let win_off: u64 = src_linux.length;
+    copy_into_pool_loop(@mutable pool[..], win_off, src_win, 0u64);
+    let bad_off: u64 = win_off + src_win.length;
+    copy_into_pool_loop(@mutable pool[..], bad_off, src_bad, 0u64);
+
+    let occs_in: [|lfw|::LockOccurrenceWireRecord; 3] = [
+        |lfw|::LockOccurrenceWireRecord {
+            package_index: 0u64,
+            purpose: |lfw|::PURPOSE_PRODUCT,
+            execution_target_id: |lfw|::TARGET_NONE,
+            checked_target_id: |lfw|::TARGET_LINUX_X86_64,
+            acceptance_offset: 0u64,
+            acceptance_length: 0u64,
+            compilation_offset: 0u64,
+            compilation_length: 0u64
+        },
+        |lfw|::LockOccurrenceWireRecord {
+            package_index: 0u64,
+            purpose: |lfw|::PURPOSE_BUILD,
+            execution_target_id: |lfw|::TARGET_LINUX_X86_64,
+            checked_target_id: |lfw|::TARGET_LINUX_X86_64,
+            acceptance_offset: 0u64,
+            acceptance_length: 0u64,
+            compilation_offset: 0u64,
+            compilation_length: 0u64
+        },
+        |lfw|::LockOccurrenceWireRecord {
+            package_index: 0u64,
+            purpose: |lfw|::PURPOSE_PRODUCT,
+            execution_target_id: |lfw|::TARGET_NONE,
+            checked_target_id: |lfw|::TARGET_WINDOWS_X86_64,
+            acceptance_offset: 0u64,
+            acceptance_length: 0u64,
+            compilation_offset: 0u64,
+            compilation_length: 0u64
+        }
+    ];
+    let targets_ok: [|lfw|::LockTargetWireRecord; 2] = [
+        |lfw|::LockTargetWireRecord {
+            target_id: |lfw|::TARGET_LINUX_X86_64,
+            source_offset: 0u64,
+            source_length: src_linux.length,
+            occurrence_offset: 0u64,
+            occurrence_count: 2u64,
+            decisions_offset: 0u64,
+            decisions_length: 0u64
+        },
+        |lfw|::LockTargetWireRecord {
+            target_id: |lfw|::TARGET_WINDOWS_X86_64,
+            source_offset: win_off,
+            source_length: src_win.length,
+            occurrence_offset: 2u64,
+            occurrence_count: 1u64,
+            decisions_offset: 0u64,
+            decisions_length: 0u64
+        }
+    ];
+    mutable lock_buf: [u8; 1024] = zero_value::<[u8; 1024]>();
+    let enc_ok: |lfw|::LockWireEncodeResult = |lf|::lockfile_encode_omega_lock_v4(@targets_ok[..], 2u64, @occs_in[..], @pool[..], limits, @mutable lock_buf[..]);
+    require_true(enc_ok.status == |lfw|::LOCK_WIRE_OK && enc_ok.written > 0u64);
+    let multi_lock: @[u8] = @lock_buf[0u64..enc_ok.written];
+
+    mutable targets_out: [|lfw|::LockTargetWireRecord; 4] = zero_value::<[|lfw|::LockTargetWireRecord; 4]>();
+    mutable occs_out: [|lfw|::LockOccurrenceWireRecord; 4] = zero_value::<[|lfw|::LockOccurrenceWireRecord; 4]>();
+
+    let sel_linux: |lf|::HostLockTargetSelection = |lf|::lockfile_select_host_lock_target(
+        multi_lock,
+        "omega.target-profile.v1:linux_x86_64",
+        limits,
+        @mutable targets_out[..],
+        @mutable occs_out[..]
+    );
+    require_true(sel_linux.status == |lf|::HOST_LOCK_PROJ_OK && sel_linux.target_id == |lfw|::TARGET_LINUX_X86_64 && sel_linux.target_index == 0u64);
+    require_true(sel_linux.occurrence_offset == 0u64 && sel_linux.occurrence_count == 2u64 && sel_linux.product_occurrence_count == 1u64);
+
+    let sel_win: |lf|::HostLockTargetSelection = |lf|::lockfile_select_host_lock_target(
+        multi_lock,
+        "omega.target-profile.v1:windows_x86_64",
+        limits,
+        @mutable targets_out[..],
+        @mutable occs_out[..]
+    );
+    require_true(sel_win.status == |lf|::HOST_LOCK_PROJ_OK && sel_win.target_id == |lfw|::TARGET_WINDOWS_X86_64 && sel_win.target_index == 1u64);
+    require_true(sel_win.occurrence_offset == 2u64 && sel_win.occurrence_count == 1u64 && sel_win.product_occurrence_count == 1u64);
+
+    // Missing target refused cleanly.
+    let sel_missing: |lf|::HostLockTargetSelection = |lf|::lockfile_select_host_lock_target(
+        multi_lock,
+        "omega.target-profile.v1:macos_arm64",
+        limits,
+        @mutable targets_out[..],
+        @mutable occs_out[..]
+    );
+    require_true(sel_missing.status == |lf|::HOST_LOCK_PROJ_ERR_MISSING_TARGET && sel_missing.target_id == |lfw|::TARGET_MACOS_ARM64);
+
+    // Unknown target profile refused cleanly.
+    let sel_unknown: |lf|::HostLockTargetSelection = |lf|::lockfile_select_host_lock_target(
+        multi_lock,
+        "omega.target-profile.v1:no_such_target",
+        limits,
+        @mutable targets_out[..],
+        @mutable occs_out[..]
+    );
+    require_true(sel_unknown.status == |lf|::HOST_LOCK_PROJ_ERR_UNKNOWN_TARGET);
+
+    // Cross-target source-graph mismatch refused.
+    let targets_bad: [|lfw|::LockTargetWireRecord; 2] = [
+        targets_ok[0u64],
+        |lfw|::LockTargetWireRecord {
+            target_id: |lfw|::TARGET_WINDOWS_X86_64,
+            source_offset: bad_off,
+            source_length: src_bad.length,
+            occurrence_offset: 2u64,
+            occurrence_count: 1u64,
+            decisions_offset: 0u64,
+            decisions_length: 0u64
+        }
+    ];
+    mutable mismatch_buf: [u8; 1024] = zero_value::<[u8; 1024]>();
+    let enc_bad: |lfw|::LockWireEncodeResult = |lf|::lockfile_encode_omega_lock_v4(
+        @targets_bad[..],
+        2u64,
+        @occs_in[..],
+        @pool[..],
+        limits,
+        @mutable mismatch_buf[..]
+    );
+    require_true(enc_bad.status == |lfw|::LOCK_WIRE_OK && enc_bad.written > 0u64);
+    let sel_mismatch: |lf|::HostLockTargetSelection = |lf|::lockfile_select_host_lock_target(
+        @mismatch_buf[0u64..enc_bad.written],
+        "omega.target-profile.v1:linux_x86_64",
+        limits,
+        @mutable targets_out[..],
+        @mutable occs_out[..]
+    );
+    require_true(sel_mismatch.status == |lf|::HOST_LOCK_PROJ_ERR_SOURCE_GRAPH);
+
+    // Unsupported version fails closed with wire error.
+    let bad_ver: |lf|::HostLockTargetSelection = |lf|::lockfile_select_host_lock_target(
+        "omega_lock 3\ntargets 0\nend\n",
+        "omega.target-profile.v1:linux_x86_64",
+        limits,
+        @mutable targets_out[..],
+        @mutable occs_out[..]
+    );
+    require_true(bad_ver.status == |lf|::HOST_LOCK_PROJ_ERR_WIRE && bad_ver.detail_code == |lfw|::LOCK_WIRE_ERR_UNSUPPORTED_VERSION);
+}

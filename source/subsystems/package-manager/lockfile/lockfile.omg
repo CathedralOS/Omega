@@ -655,3 +655,173 @@ public machine lockfile_binary_search_u64(
 ) -> bool8 {
     |pm|::binary_search_u64(sorted_ids, count, needle)
 }
+
+public const HOST_LOCK_PROJ_OK: u64 = 0u64;
+public const HOST_LOCK_PROJ_ERR_WIRE: u64 = 1u64;
+public const HOST_LOCK_PROJ_ERR_SOURCE_GRAPH: u64 = 2u64;
+public const HOST_LOCK_PROJ_ERR_UNKNOWN_TARGET: u64 = 3u64;
+public const HOST_LOCK_PROJ_ERR_MISSING_TARGET: u64 = 4u64;
+
+// Matches `source-rust/subsystems/package-manager/lockfile/limits.rs` defaults
+// (`maximum_bytes = 128 MiB`, `maximum_targets = 32`, `maximum_packages = 16384` * 2 purposes).
+public const DEFAULT_HOST_LOCK_MAX_WIRE_BYTES: u64 = 134217728u64;
+public const DEFAULT_HOST_LOCK_MAX_TARGETS: u64 = 32u64;
+public const DEFAULT_HOST_LOCK_MAX_OCCURRENCES_PER_TARGET: u64 = 32768u64;
+
+public data HostLockTargetSelection [copy] {
+    status: u64;
+    detail_code: u64;
+    target_id: u64;
+    target_index: u64;
+    occurrence_offset: u64;
+    occurrence_count: u64;
+    product_occurrence_count: u64;
+}
+
+public machine lockfile_default_host_wire_limits(
+) -> |lfw|::LockWireLimits {
+    |lfw|::LockWireLimits {
+        maximum_bytes: DEFAULT_HOST_LOCK_MAX_WIRE_BYTES,
+        maximum_targets: DEFAULT_HOST_LOCK_MAX_TARGETS,
+        maximum_occurrences_per_target: DEFAULT_HOST_LOCK_MAX_OCCURRENCES_PER_TARGET
+    }
+}
+
+machine find_target_index_loop(
+    targets: @[|lfw|::LockTargetWireRecord],
+    target_count: u64,
+    target_id: u64,
+    index: u64
+) -> u64
+    requires target_count <= targets.length, index <= target_count
+    ensures result <= target_count
+    terminates by target_count - index {
+    match index == target_count {
+        true -> target_count,
+        false ->
+            match targets[index].target_id == target_id {
+                true -> index,
+                false -> find_target_index_loop(targets, target_count, target_id, index + 1u64)
+            }
+    }
+}
+
+// Returns the matching target index in `targets[..target_count]`, or `target_count` when absent.
+public machine lockfile_find_target_index(
+    targets: @[|lfw|::LockTargetWireRecord],
+    target_count: u64,
+    target_id: u64
+) -> u64
+    requires target_count <= targets.length
+    ensures result <= target_count {
+    find_target_index_loop(targets, target_count, target_id, 0u64)
+}
+
+machine count_product_occurrences_loop(
+    occurrences: @[|lfw|::LockOccurrenceWireRecord],
+    end_index: u64,
+    index: u64,
+    count: u64
+) -> u64
+    requires end_index <= occurrences.length, index <= end_index
+    requires count <= index
+    terminates by end_index - index {
+    match index == end_index {
+        true -> count,
+        false -> {
+            let next_count: u64 = match occurrences[index].purpose == |lfw|::PURPOSE_PRODUCT {
+                true -> count + 1u64,
+                false -> count
+            };
+            count_product_occurrences_loop(occurrences, end_index, index + 1u64, next_count)
+        }
+    }
+}
+
+public machine lockfile_count_product_occurrences(
+    occurrences: @[|lfw|::LockOccurrenceWireRecord],
+    occurrence_offset: u64,
+    occurrence_count: u64
+) -> u64
+    requires occurrence_offset <= occurrences.length && occurrence_count <= occurrences.length - occurrence_offset {
+    count_product_occurrences_loop(occurrences, occurrence_offset + occurrence_count, occurrence_offset, 0u64)
+}
+
+machine host_proj_err(
+    status: u64,
+    detail_code: u64,
+    target_id: u64
+) -> HostLockTargetSelection {
+    HostLockTargetSelection {
+        status: status,
+        detail_code: detail_code,
+        target_id: target_id,
+        target_index: 0u64,
+        occurrence_offset: 0u64,
+        occurrence_count: 0u64,
+        product_occurrence_count: 0u64
+    }
+}
+
+// Recovers an `omega_lock 4` envelope, enforces cross-target source-graph equality,
+// selects the requested `target_id`, and counts its `Product` occurrences.
+public machine lockfile_select_host_lock_target_by_id(
+    lock_text: @[u8],
+    target_id: u64,
+    limits: |lfw|::LockWireLimits,
+    targets_out: @mutable [|lfw|::LockTargetWireRecord],
+    occurrences_out: @mutable [|lfw|::LockOccurrenceWireRecord]
+) -> HostLockTargetSelection {
+    match target_id == |lfw|::TARGET_NONE || target_id > |lfw|::MAX_TARGET_ID {
+        true -> host_proj_err(HOST_LOCK_PROJ_ERR_UNKNOWN_TARGET, 0u64, target_id),
+        false -> {
+            let recovered: |lfw|::LockWireRecoveryResult = lockfile_recover_omega_lock_v4(lock_text, limits, targets_out, occurrences_out);
+            match recovered.status != |lfw|::LOCK_WIRE_OK {
+                true -> host_proj_err(HOST_LOCK_PROJ_ERR_WIRE, recovered.status, target_id),
+                false -> {
+                    let targets_view: @[|lfw|::LockTargetWireRecord] = @targets_out[..];
+                    let graph_status: u64 = lockfile_verify_targets_same_source_graph(lock_text, targets_view, recovered.target_count);
+                    match graph_status != |lfw|::LOCK_WIRE_OK {
+                        true -> host_proj_err(HOST_LOCK_PROJ_ERR_SOURCE_GRAPH, graph_status, target_id),
+                        false -> {
+                            let target_index: u64 = lockfile_find_target_index(targets_view, recovered.target_count, target_id);
+                            match target_index == recovered.target_count {
+                                true -> host_proj_err(HOST_LOCK_PROJ_ERR_MISSING_TARGET, 0u64, target_id),
+                                false -> {
+                                    let rec: |lfw|::LockTargetWireRecord = targets_view[target_index];
+                                    let occs_view: @[|lfw|::LockOccurrenceWireRecord] = @occurrences_out[..];
+                                    match rec.occurrence_offset <= occs_view.length && rec.occurrence_count <= occs_view.length - rec.occurrence_offset {
+                                        false -> host_proj_err(HOST_LOCK_PROJ_ERR_WIRE, |lfw|::LOCK_WIRE_ERR_INVALID_FRAMING, target_id),
+                                        true -> {
+                                            let product_count: u64 = lockfile_count_product_occurrences(occs_view, rec.occurrence_offset, rec.occurrence_count);
+                                            HostLockTargetSelection {
+                                                status: HOST_LOCK_PROJ_OK,
+                                                detail_code: 0u64,
+                                                target_id: target_id,
+                                                target_index: target_index,
+                                                occurrence_offset: rec.occurrence_offset,
+                                                occurrence_count: rec.occurrence_count,
+                                                product_occurrence_count: product_count
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine lockfile_select_host_lock_target(
+    lock_text: @[u8],
+    target_profile_identity: @[u8],
+    limits: |lfw|::LockWireLimits,
+    targets_out: @mutable [|lfw|::LockTargetWireRecord],
+    occurrences_out: @mutable [|lfw|::LockOccurrenceWireRecord]
+) -> HostLockTargetSelection {
+    let target_id: u64 = |lfw|::parse_target_profile_identity(target_profile_identity);
+    lockfile_select_host_lock_target_by_id(lock_text, target_id, limits, targets_out, occurrences_out)
+}
