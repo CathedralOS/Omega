@@ -7,7 +7,7 @@
 // (`omega_wave6`, reporting `tokens_yielded` in `checksum`) and `TIMING` lines.
 // Exit codes: 2 = bad arguments or NUL in path, 3 = read failed or >= 384 KiB,
 // 4 = scanner error during warmup or measurement.
-use {compiler_source_to_psi}/representations/ingest.omg as ing;
+use {psi_tokens}/ingest.omg as ing;
 use {compiler_source_to_psi}/pipeline/00_ingest/00_source-files-to-tokens/cursor.omg as wave;
 use {bench_runtime_harness}/harness.omg as h;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
