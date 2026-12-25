@@ -268,6 +268,45 @@ public machine lower_machine_address_query(
     }
 }
 
+machine lower_resident_borrow_factory(
+    input: BorrowFactoryInput,
+    err_foreign: BorrowFactoryResult,
+    err_reject: BorrowFactoryResult,
+    err_unserved: BorrowFactoryResult
+) -> BorrowFactoryResult {
+    match {
+        !input.placement_bound || !input.extent_carrier_and_two_domains_ok -> err_foreign,
+        !input.lent_matches_expected || !input.placement_domains_subset_of_view -> err_reject,
+        !input.has_access_view_for_carrier -> err_unserved,
+        !input.access_view_schema_matches_source -> err_reject,
+        _ -> BorrowFactoryResult {
+                status: |col|::PRIM_OK,
+                emit_kind: BORROW_EMIT_RESIDENT_ACCESS
+            }
+    }
+}
+
+machine lower_ordinary_borrow_factory(
+    input: BorrowFactoryInput,
+    err_foreign: BorrowFactoryResult,
+    err_unserved: BorrowFactoryResult
+) -> BorrowFactoryResult {
+    match {
+        input.has_remaining_contracts -> err_unserved,
+        !input.declared_source_matches_bound -> err_foreign,
+        input.has_access_view_for_carrier && input.view_and_source_unqualified_records && input.access_view_schema_matches_source ->
+            BorrowFactoryResult {
+                status: |col|::PRIM_OK,
+                emit_kind: BORROW_EMIT_PLACED_RAM_ACCESS
+            },
+        !input.same_source_and_view_type -> err_unserved,
+        _ -> BorrowFactoryResult {
+                status: |col|::PRIM_OK,
+                emit_kind: BORROW_EMIT_IDENTITY_BORROW
+            }
+    }
+}
+
 public machine lower_borrow_factory_call(
     input: BorrowFactoryInput
 ) -> BorrowFactoryResult {
@@ -277,71 +316,16 @@ public machine lower_borrow_factory_call(
         status: |col|::PRIM_ERR_UNSERVED,
         emit_kind: BORROW_EMIT_NONE
     };
-
-    match !input.is_borrow_factory {
-        true -> BorrowFactoryResult { status: |col|::PRIM_NONE, emit_kind: BORROW_EMIT_NONE },
-        false ->
-            match !input.visible_ok || !input.direct_selection_ok || (input.receiver_valid && !input.receiver_names_requirement) || input.evidence_arg_count > 0u64
-                    || input.acknowledges_suspend_or_block {
-                true -> err_reject,
-                false ->
-                    match input.conflicting_metadata || !input.has_prepared_signature || !input.owns_call_arguments || !input.closed_operational_contract_ok
-                            || !input.source_and_view_bound || !input.single_ref_param_and_return_ok || !input.view_and_access_match_factory {
-                        true -> err_foreign,
-                        false ->
-                            match input.argument_count != 1u64 {
-                                true -> err_reject,
-                                false ->
-                                    match input.backing_kind == BACKING_RESIDENT {
-                                        true ->
-                                            match !input.placement_bound || !input.extent_carrier_and_two_domains_ok {
-                                                true -> err_foreign,
-                                                false ->
-                                                    match !input.lent_matches_expected || !input.placement_domains_subset_of_view {
-                                                        true -> err_reject,
-                                                        false ->
-                                                            match !input.has_access_view_for_carrier {
-                                                                true -> err_unserved,
-                                                                false ->
-                                                                    match !input.access_view_schema_matches_source {
-                                                                        true -> err_reject,
-                                                                        false ->
-                                                                            BorrowFactoryResult {
-                                                                                status: |col|::PRIM_OK,
-                                                                                emit_kind: BORROW_EMIT_RESIDENT_ACCESS
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            },
-                                        false ->
-                                            match input.has_remaining_contracts {
-                                                true -> err_unserved,
-                                                false ->
-                                                    match !input.declared_source_matches_bound {
-                                                        true -> err_foreign,
-                                                        false ->
-                                                            match input.has_access_view_for_carrier && input.view_and_source_unqualified_records
-                                                                    && input.access_view_schema_matches_source {
-                                                                true -> BorrowFactoryResult {
-                                                                        status: |col|::PRIM_OK,
-                                                                        emit_kind: BORROW_EMIT_PLACED_RAM_ACCESS
-                                                                    },
-                                                                false ->
-                                                                    match !input.same_source_and_view_type {
-                                                                        true -> err_unserved,
-                                                                        false ->
-                                                                            BorrowFactoryResult {
-                                                                                status: |col|::PRIM_OK,
-                                                                                emit_kind: BORROW_EMIT_IDENTITY_BORROW
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    let reject_header: bool8 = !input.visible_ok || !input.direct_selection_ok || (input.receiver_valid && !input.receiver_names_requirement)
+        || input.evidence_arg_count > 0u64 || input.acknowledges_suspend_or_block;
+    let foreign_header: bool8 = input.conflicting_metadata || !input.has_prepared_signature || !input.owns_call_arguments || !input.closed_operational_contract_ok
+        || !input.source_and_view_bound || !input.single_ref_param_and_return_ok || !input.view_and_access_match_factory;
+    match {
+        !input.is_borrow_factory -> BorrowFactoryResult { status: |col|::PRIM_NONE, emit_kind: BORROW_EMIT_NONE },
+        reject_header -> err_reject,
+        foreign_header -> err_foreign,
+        input.argument_count != 1u64 -> err_reject,
+        input.backing_kind == BACKING_RESIDENT -> lower_resident_borrow_factory(input, err_foreign, err_reject, err_unserved),
+        _ -> lower_ordinary_borrow_factory(input, err_foreign, err_unserved)
     }
 }
