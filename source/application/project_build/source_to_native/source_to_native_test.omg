@@ -1522,3 +1522,17 @@ public machine direct_bridge_can_stage_positive_and_negative()
     empty_input.exhausted = true;
     require_ok(!|direct_bridge|::can_stage_direct(@empty_input, 1u64));
 }
+
+public machine mapped_slice_empty_output_refuses_fail_closed()
+    satisfies NativeDiagnosticTests::run
+    crashes? Trap {
+    let empty_err: |native|::Emission = |native|::Emission {
+        admitted: false,
+        failed_stage: |native|::STAGE_EMIT,
+        status_code: |native|::EMIT_REFUSAL_BUFFER_TOO_SMALL,
+        refusal_site: 0u64,
+        target_profile: |target_profile_mod|::PROFILE_WINDOWS_X64,
+        ..
+    };
+    require_ok(|application|::native_outcome(empty_err, |target_profile_mod|::PROFILE_WINDOWS_X64, 1u64, empty_err.program_fingerprint, 0u64) in |application|::Outcome::ImageBufferTooSmall);
+}

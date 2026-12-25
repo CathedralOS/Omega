@@ -187,6 +187,50 @@ public machine compile_saved_psi_to_wasm_with_optimizations(
     |psiart_bridge|::compile_saved_psi_wasm(artifact_bytes, request, workspace, wasm_workspace, image_output, ids, scratch)
 }
 
+// Compiles a verified in-memory `ScalarProgram` directly into a caller-mapped
+// executable slice (PE64, Mach-O, ELF64, or Alpha tape) with zero intermediate
+// full-image byte-buffer copy; fails closed on an empty slice.
+public machine compile_verified_psi_program_into_mapped_slice(
+    selected_profile: u8,
+    optimizations: OptimizationSelections,
+    imports: |psiart_bridge|::ExternalImports,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
+    mapped_output: @mutable [u8]
+) -> |canonical_native|::CanonicalNativeResult
+    reaches |vm|::OsPageMemory {
+    |psiart_bridge|::compile_program_into_mapped_slice_with_imports_and_optimizations(
+        selected_profile,
+        optimizations,
+        imports,
+        program,
+        machines,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        workspace,
+        mapped_output
+    )
+}
+
 public machine compile_verified_psi_program_with_imports_and_optimizations(
     selected_profile: u8,
     optimizations: OptimizationSelections,
