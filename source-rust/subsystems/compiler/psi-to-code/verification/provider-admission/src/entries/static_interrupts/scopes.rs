@@ -678,7 +678,7 @@ fn require_table_destination(
     if signature.identity(&module.identities)? != materialization.registrar_application.abi {
         return Err("installed table destination changed its full registrar ABI".into());
     }
-    let storage = signature.storage.as_ref().map_err(Clone::clone)?;
+    let storage = signature.storage.as_ref().map_err(ToString::to_string)?;
     let mut matching = storage
         .telescope
         .parameters

@@ -69,7 +69,7 @@ fn signature(
     policy: &CallingPolicyInstance,
     requirement: &str,
 ) -> Result<CallingSignatureId, String> {
-    let signatures = policy.signatures.as_ref().map_err(Clone::clone)?;
+    let signatures = policy.signatures.as_ref().map_err(ToString::to_string)?;
     let mut selected = None;
     for &identity in signatures {
         let declaration = module

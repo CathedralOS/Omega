@@ -140,7 +140,7 @@ impl CanonicalCallingSignature {
         let signature = module
             .calling_abi_signature(declaration)
             .ok_or("calling signature lost its exact declaration application")?;
-        let storage = signature.storage.as_ref().map_err(Clone::clone)?;
+        let storage = signature.storage.as_ref().map_err(ToString::to_string)?;
         let telescope = &storage.telescope;
         if storage.parameters.len() != telescope.parameters.len() {
             return Err(

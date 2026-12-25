@@ -151,7 +151,7 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         {
             let installations = verified_input.map(|input| input.module().interfaces.installed_interrupt_registrations.iter()
                 .filter(|registration| registration.installer == *boundary)
-                .map(|registration| (registration.machine, registration.operation, registration.registrar_application.as_str(), registration.callbacks.len()))
+                .map(|registration| (registration.machine, registration.operation, registration.registrar_application.as_ref(), registration.callbacks.len()))
                 .collect::<Vec<_>>());
             eprintln!("checked interrupt installation records: {installations:?}");
             if let Some(input) = verified_input {

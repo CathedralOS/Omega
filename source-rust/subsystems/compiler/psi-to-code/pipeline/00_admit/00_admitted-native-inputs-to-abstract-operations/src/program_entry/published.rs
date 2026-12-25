@@ -115,7 +115,7 @@ pub(crate) fn plan_published_entry_calling_conventions_with_analyses(
         *policy
             .policy_declaration
             .as_ref()
-            .map_err(|reason| refuse(reason.clone()))?,
+            .map_err(|reason| refuse(reason.to_string()))?,
         admitted_providers,
         requester,
         authority,

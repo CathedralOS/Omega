@@ -2289,7 +2289,7 @@ pub fn attach_native_services(
                     origin,
                     request: terminal_psi::CallingPolicyRequest {
                         declaration: Ok(declaring_application),
-                        display_name: owner.to_owned(),
+                        display_name: owner.into(),
                         instances: Ok(vec![terminal_psi::CallingPolicyInstance {
                             declaring_application,
                             policy_declaration: Ok(policy_declaration),

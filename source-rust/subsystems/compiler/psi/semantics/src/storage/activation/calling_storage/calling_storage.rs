@@ -287,7 +287,7 @@ pub fn calling_abi_extent_dependencies(
         .ok_or("calling extent query lost its declaration")?
         .storage
         .as_ref()
-        .map_err(Clone::clone)?;
+        .map_err(ToString::to_string)?;
     if storage.result.is_none() && storage.parameters.is_empty() {
         return Ok(Vec::new());
     }

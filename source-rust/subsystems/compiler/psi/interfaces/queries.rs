@@ -132,8 +132,13 @@ impl Psi {
             return Err(missing.into());
         }
         let declaration = &sigs[position];
-        self.calling_abi_signature(*declaration.application.as_ref().map_err(Clone::clone)?)
-            .ok_or_else(|| "boundary lost its exact declaration ABI".into())
+        self.calling_abi_signature(
+            *declaration
+                .application
+                .as_ref()
+                .map_err(ToString::to_string)?,
+        )
+        .ok_or_else(|| "boundary lost its exact declaration ABI".into())
     }
 
     pub fn calling_abi_identity(

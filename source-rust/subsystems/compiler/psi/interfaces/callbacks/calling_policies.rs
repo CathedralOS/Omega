@@ -1,5 +1,7 @@
 // Calling ABI declarations, storage and signature telescopes, opaque carrier representations, and calling-policy requests.
 
+use std::sync::Arc;
+
 use crate::TerminalIdentityIndex;
 use semantic_vocabulary::{
     BoundaryMachineId, CallbackRequirementId, CallingOperandKind, CallingSignatureId,
@@ -14,8 +16,8 @@ pub struct CallingAbiDeclaration {
     pub operands: Vec<CallingStaticOperand>, // Ordered static operands; omitted native callback binders are excluded.
     pub formals: Vec<semantic_vocabulary::CallingGenericFormal>,
     pub default_eligible: bool,
-    pub physical_owner: Result<semantic_vocabulary::CallingDeclarationOwner, String>,
-    pub storage: Result<CallingAbiStorage, String>,
+    pub physical_owner: Result<semantic_vocabulary::CallingDeclarationOwner, Arc<str>>,
+    pub storage: Result<CallingAbiStorage, Arc<str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -87,23 +89,23 @@ pub struct TerminalOpaqueRepresentation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallingPolicyRequest {
-    pub declaration: Result<TerminalIdentityIndex, String>,
-    pub display_name: String,
-    pub instances: Result<Vec<CallingPolicyInstance>, Vec<String>>,
+    pub declaration: Result<TerminalIdentityIndex, Arc<str>>,
+    pub display_name: Arc<str>,
+    pub instances: Result<Vec<CallingPolicyInstance>, Vec<Arc<str>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallingPolicyInstance {
     pub declaring_application: TerminalIdentityIndex,
-    pub policy_declaration: Result<crate::ProofDeclarationId, String>,
-    pub policy: Result<crate::TargetMachineCallable, String>,
-    pub signatures: Result<Vec<CallingSignatureId>, String>,
+    pub policy_declaration: Result<crate::ProofDeclarationId, Arc<str>>,
+    pub policy: Result<crate::TargetMachineCallable, Arc<str>>,
+    pub signatures: Result<Vec<CallingSignatureId>, Arc<str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CallingSignatureDeclaration {
     pub boundary: BoundaryMachineId,
-    pub application: Result<CallingSignatureId, String>,
+    pub application: Result<CallingSignatureId, Arc<str>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

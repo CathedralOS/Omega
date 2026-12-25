@@ -919,7 +919,7 @@ pub(super) fn acknowledgement_entry(
     let mut candidates = calling.iter().filter(|row| {
         row.abi == abi
             && row.calling_owner_application.as_deref()
-                == Some(registration.registrar_application.as_str())
+                == Some(registration.registrar_application.as_ref())
     });
     let (Some(registrar), None) = (candidates.next(), candidates.next()) else {
         return Err("installation lost its unique selected registrar Calling application".into());
