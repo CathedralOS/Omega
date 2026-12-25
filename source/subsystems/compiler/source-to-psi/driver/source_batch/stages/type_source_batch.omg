@@ -1868,14 +1868,27 @@ public machine save_page(
             let prev: u64 = page.expr_count;
             let cleared: bool8 = match page.syntax_extent {
                 |rside|::SyntaxExtent::Rows { rows } ->
-                    clear_rows(
-                        @mutable page.static_types[..],
-                        @mutable page.type_ref_types[..],
-                        @mutable page.fact_indices[..],
-                        @mutable page.fact_values[..],
-                        @mutable page.fact_targets[..],
-                        rows
-                    ),
+                    match typed.syntax_extent {
+                        |rside|::SyntaxExtent::Rows { rows as next_rows } ->
+                            clear_rows_tail(
+                                @mutable page.static_types[..],
+                                @mutable page.type_ref_types[..],
+                                @mutable page.fact_indices[..],
+                                @mutable page.fact_values[..],
+                                @mutable page.fact_targets[..],
+                                rows,
+                                next_rows
+                            ),
+                        |rside|::SyntaxExtent::Unknown ->
+                            clear_rows(
+                                @mutable page.static_types[..],
+                                @mutable page.type_ref_types[..],
+                                @mutable page.fact_indices[..],
+                                @mutable page.fact_values[..],
+                                @mutable page.fact_targets[..],
+                                rows
+                            )
+                    },
                 |rside|::SyntaxExtent::Unknown -> page.generation == 0 && prev == 0
             };
             match cleared {
@@ -2108,14 +2121,27 @@ public machine load_page(
             let count: u64 = page.expr_count;
             let cleared_fixed: bool8 = match typed.syntax_extent {
                 |rside|::SyntaxExtent::Rows { rows } ->
-                    clear_rows(
-                        |dyn|::as_mut_slice::<u32>(@mutable typed.static_types),
-                        |dyn|::as_mut_slice::<u32>(@mutable typed.type_ref_types),
-                        |dyn|::as_mut_slice::<|rel|::PageHandleSpan>(@mutable typed.fact_indices),
-                        |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable typed.fact_values),
-                        |dyn|::as_mut_slice::<u32>(@mutable typed.fact_targets),
-                        rows
-                    ),
+                    match page.syntax_extent {
+                        |rside|::SyntaxExtent::Rows { rows as next_rows } ->
+                            clear_rows_tail(
+                                |dyn|::as_mut_slice::<u32>(@mutable typed.static_types),
+                                |dyn|::as_mut_slice::<u32>(@mutable typed.type_ref_types),
+                                |dyn|::as_mut_slice::<|rel|::PageHandleSpan>(@mutable typed.fact_indices),
+                                |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable typed.fact_values),
+                                |dyn|::as_mut_slice::<u32>(@mutable typed.fact_targets),
+                                rows,
+                                next_rows
+                            ),
+                        |rside|::SyntaxExtent::Unknown ->
+                            clear_rows(
+                                |dyn|::as_mut_slice::<u32>(@mutable typed.static_types),
+                                |dyn|::as_mut_slice::<u32>(@mutable typed.type_ref_types),
+                                |dyn|::as_mut_slice::<|rel|::PageHandleSpan>(@mutable typed.fact_indices),
+                                |dyn|::as_mut_slice::<|rel|::PageHandle>(@mutable typed.fact_values),
+                                |dyn|::as_mut_slice::<u32>(@mutable typed.fact_targets),
+                                rows
+                            )
+                    },
                 |rside|::SyntaxExtent::Unknown -> false
             };
             match cleared_fixed {
@@ -2254,6 +2280,96 @@ machine reset_fixed_rows(
         }
     };
     page.syntax_extent = extent;
+}
+
+machine clear_u32_tail(
+    col: @mutable [u32],
+    from: u64,
+    to: u64
+) -> bool8 {
+    transition to > col.length {
+        true -> false,
+        false -> {
+            transition from < to {
+                true -> {
+                    |tside|::clear_u32_range(col, from, to);
+                    true
+                },
+                false -> true
+            }
+        }
+    }
+}
+
+machine clear_facts_tail(
+    indices: @mutable [|rel|::PageHandleSpan],
+    values: @mutable [|rel|::PageHandle],
+    from: u64,
+    to: u64
+) -> bool8 {
+    transition to > indices.length || to > values.length {
+        true -> false,
+        false -> {
+            transition from < to {
+                true -> {
+                    clear_range_loop(indices, values, from, to);
+                    true
+                },
+                false -> true
+            }
+        }
+    }
+
+    machine clear_range_loop(
+        indices: @mutable [|rel|::PageHandleSpan],
+        values: @mutable [|rel|::PageHandle],
+        from: u64,
+        end: u64
+    )
+        requires from <= end && end <= indices.length && end <= values.length
+        terminates by end - from {
+        transition end >= 4u64 && from <= end - 4u64 {
+            true -> {
+                let empty_span: |rel|::PageHandleSpan = |rel|::PageHandleSpan { .. };
+                let empty_handle: |rel|::PageHandle = |rel|::PageHandle { .. };
+                indices[end - 1u64] = empty_span;
+                indices[end - 2u64] = empty_span;
+                indices[end - 3u64] = empty_span;
+                indices[end - 4u64] = empty_span;
+                values[end - 1u64] = empty_handle;
+                values[end - 2u64] = empty_handle;
+                values[end - 3u64] = empty_handle;
+                values[end - 4u64] = empty_handle;
+                clear_range_loop(indices, values, from, end - 4u64)
+            },
+            false -> {
+                transition from < end {
+                    true -> {
+                        indices[end - 1u64] = |rel|::PageHandleSpan { .. };
+                        values[end - 1u64] = |rel|::PageHandle { .. };
+                        clear_range_loop(indices, values, from, end - 1u64)
+                    },
+                    false -> {}
+                }
+            }
+        }
+    }
+}
+
+machine clear_rows_tail(
+    static_types: @mutable [u32],
+    type_references: @mutable [u32],
+    indices: @mutable [|rel|::PageHandleSpan],
+    values: @mutable [|rel|::PageHandle],
+    targets: @mutable [u32],
+    prev_rows: |rside|::SyntaxRows,
+    next_rows: |rside|::SyntaxRows
+) -> bool8 {
+    clear_u32_tail(static_types, next_rows.static_arguments, prev_rows.static_arguments) && clear_u32_tail(
+        type_references,
+        next_rows.type_references,
+        prev_rows.type_references
+    ) && clear_u32_tail(targets, next_rows.facts, prev_rows.facts) && clear_facts_tail(indices, values, next_rows.facts, prev_rows.facts)
 }
 
 machine clear_rows(
@@ -3028,14 +3144,27 @@ machine pack_fixed_rows(
             let cleared: bool8 = match storage.ranges[slot].syntax_extent {
                 |rside|::SyntaxExtent::Unknown -> false,
                 |rside|::SyntaxExtent::Rows { rows } ->
-                    clear_rows(
-                        @mutable storage.ranges[slot].static_types[..],
-                        @mutable storage.ranges[slot].type_ref_types[..],
-                        @mutable storage.ranges[slot].fact_indices[..],
-                        @mutable storage.ranges[slot].fact_values[..],
-                        @mutable storage.ranges[slot].fact_targets[..],
-                        rows
-                    )
+                    match page.syntax_extent {
+                        |rside|::SyntaxExtent::Rows { rows as next_rows } ->
+                            clear_rows_tail(
+                                @mutable storage.ranges[slot].static_types[..],
+                                @mutable storage.ranges[slot].type_ref_types[..],
+                                @mutable storage.ranges[slot].fact_indices[..],
+                                @mutable storage.ranges[slot].fact_values[..],
+                                @mutable storage.ranges[slot].fact_targets[..],
+                                rows,
+                                next_rows
+                            ),
+                        |rside|::SyntaxExtent::Unknown ->
+                            clear_rows(
+                                @mutable storage.ranges[slot].static_types[..],
+                                @mutable storage.ranges[slot].type_ref_types[..],
+                                @mutable storage.ranges[slot].fact_indices[..],
+                                @mutable storage.ranges[slot].fact_values[..],
+                                @mutable storage.ranges[slot].fact_targets[..],
+                                rows
+                            )
+                    }
             };
             let copied: bool8 = match page.syntax_extent {
                 |rside|::SyntaxExtent::Unknown -> false,
@@ -3090,36 +3219,15 @@ machine resize_page(
                     clear_page_expr_meaning_kinds(page);
                     clear_page_expr_result_routes(page);
                 },
-                false -> retire_rows(page, count, old)
+                false -> {
+                    match count < old && old <= |tside|::MAX_EXPR_TYPES {
+                        true -> clear_expression_tail_in_page(page, count, old),
+                        false -> {}
+                    };
+                }
             }
     };
     page.expr_count = count;
-}
-
-machine retire_rows(
-    page: @mutable TypedPage,
-    count: u64,
-    end: u64
-)
-    requires end <= |tside|::MAX_EXPR_TYPES
-    terminates by end {
-    transition count < end {
-        true -> {
-            let index: u64 = end - 1;
-            page.expr_types[index] = 0;
-            page.member_fields[index] = 0;
-            page.initializer_fields[index] = 0;
-            page.selection_ids[index] = 0;
-            page.call_targets[index] = 0;
-            page.inferred_calls[index] = 0;
-            page.default_trait_applications[index] = 0;
-            page.membership_domains[index] = 0;
-            page.expr_meaning_kinds[index] = 0;
-            page.expr_result_routes[index] = 0;
-            retire_rows(page, count, index)
-        },
-        false -> {}
-    }
 }
 
 machine read_rows(

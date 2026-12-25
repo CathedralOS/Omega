@@ -1949,12 +1949,23 @@ machine clear_buf_consts(
     )
         requires end <= col.length && index <= end
         terminates by end - index {
-        transition index < end {
+        transition end >= 4u64 && index <= end - 4u64 {
             true -> {
                 col[index] = empty;
-                loop_const(col, empty, index + 1u64, end)
+                col[index + 1u64] = empty;
+                col[index + 2u64] = empty;
+                col[index + 3u64] = empty;
+                loop_const(col, empty, index + 4u64, end)
             },
-            false -> {}
+            false -> {
+                transition index < end {
+                    true -> {
+                        col[index] = empty;
+                        loop_const(col, empty, index + 1u64, end)
+                    },
+                    false -> {}
+                }
+            }
         }
     }
 }
@@ -1976,12 +1987,23 @@ machine clear_buf_calls(
     )
         requires end <= col.length && index <= end
         terminates by end - index {
-        transition index < end {
+        transition end >= 4u64 && index <= end - 4u64 {
             true -> {
                 col[index] = empty;
-                loop_call(col, empty, index + 1u64, end)
+                col[index + 1u64] = empty;
+                col[index + 2u64] = empty;
+                col[index + 3u64] = empty;
+                loop_call(col, empty, index + 4u64, end)
             },
-            false -> {}
+            false -> {
+                transition index < end {
+                    true -> {
+                        col[index] = empty;
+                        loop_call(col, empty, index + 1u64, end)
+                    },
+                    false -> {}
+                }
+            }
         }
     }
 }
