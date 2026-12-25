@@ -96,7 +96,7 @@ pub struct SourceNativeTarget<'a> {
 /// compilation and canonical artifact identity during dependency admission.
 pub struct PrecomputedProgramReach {
     pub identity: terminal_psi::TerminalPsiIdentity,
-    pub target: String,
+    pub target: Arc<str>,
     pub demand_roots: Vec<semantic_vocabulary::MachineId>,
     pub selected_requirements: Vec<semantic_vocabulary::BoundaryMachineId>,
     pub selected_covered_by_entries: bool,
@@ -445,7 +445,7 @@ fn close_program_demand(
         let boundaries_match = precomputed.selected_requirements == requested_boundaries
             || (requested_boundaries.is_empty() && precomputed.selected_covered_by_entries);
         if precomputed.identity == identity
-            && precomputed.target == target_name
+            && precomputed.target.as_ref() == target_name
             && precomputed.demand_roots == normalized_roots
             && precomputed.numeric_support.as_ref() == Some(&numeric_support)
             && boundaries_match

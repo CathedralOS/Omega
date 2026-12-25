@@ -144,7 +144,7 @@ pub(super) fn place_callback(
     Ok(NativeCallbackPlacement {
         application_index: application.application_index,
         static_machine_ordinal: application.static_machine_ordinal,
-        canonical_requirement_overload: application.requirement.clone(),
+        canonical_requirement_overload: std::sync::Arc::from(application.requirement.as_str()),
         contract_commitment: application.body.contract,
         boundary_entry_plan: inbound.plan.plan().clone(),
         entry_parameters,

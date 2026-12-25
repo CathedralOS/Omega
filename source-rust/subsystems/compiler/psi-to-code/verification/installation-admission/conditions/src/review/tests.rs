@@ -118,7 +118,7 @@ fn validate_description_and_interrupt_stack_bounds() {
     assert!(bootstrap.validate_description().is_err());
     bootstrap.source_provenance = "\u{00a0}".into();
     assert!(bootstrap.validate_description().is_err());
-    bootstrap.source_provenance = "x".repeat(4097);
+    bootstrap.source_provenance = "x".repeat(4097).into();
     assert!(bootstrap.validate_description().is_err());
 
     let mut req = crate::InstalledInterruptStackRequirement {
@@ -215,7 +215,7 @@ fn embedded_record_read_validates_description_target_and_provenance_bounds() {
             installation: valid_row.installation(),
             interval: BootstrapAssumptionInterval::EntryUntilInstallationPublished,
             environment_description_sha256: [8; 32],
-            source_provenance: String::new(),
+            source_provenance: "".into(),
             caller_provenance: "caller review".into(),
         }),
         // Control character in provenance.
@@ -237,7 +237,7 @@ fn embedded_record_read_validates_description_target_and_provenance_bounds() {
             installation: valid_row.installation(),
             interval: BootstrapAssumptionInterval::EntryUntilInstallationPublished,
             environment_description_sha256: [8; 32],
-            source_provenance: "x".repeat(4097),
+            source_provenance: "x".repeat(4097).into(),
             caller_provenance: "caller review".into(),
         }),
     ];

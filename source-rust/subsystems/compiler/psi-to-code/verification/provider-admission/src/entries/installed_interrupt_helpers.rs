@@ -132,7 +132,8 @@ impl PreparedInstalledInterruptHelpers {
                         || callback.registrar_machine != scope.machine()
                         || callback.registrar != scope.operation()
                         || entry.placement.static_machine_ordinal != callback.static_machine_ordinal
-                        || entry.placement.canonical_requirement_overload != callback.requirement
+                        || entry.placement.canonical_requirement_overload.as_ref()
+                            != callback.requirement.as_str()
                         || entry.placement.contract_commitment != callback.body.contract
                         || entry.callback_function.caller() != psi
                         || entry.callback_function.callback_thunk_placement_index()

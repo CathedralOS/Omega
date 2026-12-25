@@ -181,7 +181,7 @@ pub(super) fn validate_direct_leaves<'a>(
                             if syscall.number() == number && syscall.target().target_name() == target)
                             && binding.receipt().build_origin().is_some_and(|origin| {
                                 input.evaluated_binding_identities.text(origin.requirement_identity)
-                                    == Some(leaf.callable_identity.as_str())
+                                    == Some(leaf.callable_identity.as_ref())
                             })
                     }).count();
                     if receipts != 1 {
@@ -455,7 +455,7 @@ impl SelectedProviderRealization {
                     .text(boundary.identity)
                     .filter(|text| !text.is_empty())
                     .ok_or("independent component call lost its receiving requirement identity")?;
-                candidates.push((requirement.to_owned(), call.candidate()));
+                candidates.push((Arc::from(requirement), call.candidate()));
             }
             let outgoing_requirements = import
                 .component()

@@ -1,6 +1,7 @@
 // Encodes and decodes canonical WebAssembly LEB128 integers, UTF-8 names, and framed sections.
 
 use core::fmt;
+use std::sync::Arc;
 
 /// Error returned while encoding or decoding canonical Wasm LEB128 integers or UTF-8 names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -10,7 +11,7 @@ pub enum CodecError {
     Leb128Overflow,
     InvalidUtf8,
     NonCanonicalLeb128,
-    UnsupportedFeature(String),
+    UnsupportedFeature(Arc<str>),
 }
 
 impl fmt::Display for CodecError {

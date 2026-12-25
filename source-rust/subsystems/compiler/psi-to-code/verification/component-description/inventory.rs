@@ -22,7 +22,7 @@ pub(crate) fn requirement_export_identity(
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ExportContract {
-    pub identity: String,
+    pub identity: std::sync::Arc<str>,
     pub contract_identity: [u8; 32],
 }
 
@@ -92,11 +92,11 @@ pub fn register_mechanism_assumption(
 }
 
 pub struct DerivedInventory {
-    pub called_requirement_identities: Vec<String>, // Strictly sorted and deduplicated.
-    pub entries: Vec<ComponentEntry>,               // Strictly sorted and deduplicated.
-    pub export_contracts: Vec<ExportContract>,      // Strictly sorted and deduplicated.
-    pub custody: Vec<CustodyConstraint>,            // Strictly sorted and deduplicated.
-    pub port_writes: Vec<(ServiceId, u16, u8)>,     // Strictly sorted and deduplicated.
+    pub called_requirement_identities: Vec<std::sync::Arc<str>>, // Strictly sorted and deduplicated.
+    pub entries: Vec<ComponentEntry>, // Strictly sorted and deduplicated.
+    pub export_contracts: Vec<ExportContract>, // Strictly sorted and deduplicated.
+    pub custody: Vec<CustodyConstraint>, // Strictly sorted and deduplicated.
+    pub port_writes: Vec<(ServiceId, u16, u8)>, // Strictly sorted and deduplicated.
     pub register_accesses: Vec<(ServiceId, terminal_psi::RegisterOperation)>, // Strictly sorted and deduplicated.
     pub concrete_service_reach: Vec<ServiceId>, // Strictly sorted and deduplicated.
     pub service_bounds: Vec<InstallationServiceBound>, // Strictly sorted and deduplicated.
@@ -132,7 +132,8 @@ pub fn derive_component_inventory(
                                     operation.id.get(),
                                     receipt.claim.get(),
                                     receipt.argument_index,
-                                ),
+                                )
+                                .into(),
                                 evidence: CustodyEvidence::ModuleDerived,
                             });
                         }
@@ -362,8 +363,10 @@ pub fn derive_component_inventory(
                     .map_err(|_| DescribeError::UndeclaredBoundary(*boundary))?;
                 &raw_declarations[declaration_index]
             };
-            called_requirement_identities
-                .push(identity_text(module, declaration.identity).to_string());
+            called_requirement_identities.push(std::sync::Arc::from(identity_text(
+                module,
+                declaration.identity,
+            )));
             for schema in &declaration.program_local_root_introductions {
                 custody.push(CustodyConstraint {
                     kind: CustodyKind::ProgramLocalRootIntroduction,
@@ -371,7 +374,8 @@ pub fn derive_component_inventory(
                         "root-introduction:{}:{}",
                         identity_text(module, declaration.identity),
                         schema.argument_index,
-                    ),
+                    )
+                    .into(),
                     evidence: CustodyEvidence::ModuleDerived,
                 });
             }
@@ -381,7 +385,8 @@ pub fn derive_component_inventory(
                     identity: format!(
                         "content-guarantee:{}:{guarantee_index}",
                         identity_text(module, declaration.identity)
-                    ),
+                    )
+                    .into(),
                     evidence: CustodyEvidence::ModuleDerived,
                 });
             }
@@ -400,7 +405,8 @@ pub fn derive_component_inventory(
                 input.machine.get(),
                 input.position,
                 identity_text(module, input.view_identity),
-            ),
+            )
+            .into(),
             evidence: CustodyEvidence::ModuleDerived,
         });
     }
@@ -411,7 +417,8 @@ pub fn derive_component_inventory(
                 "reborrow-call:{}:{}",
                 restored.machine.get(),
                 restored.operation.get(),
-            ),
+            )
+            .into(),
             evidence: CustodyEvidence::ModuleDerived,
         });
     }
@@ -420,7 +427,7 @@ pub fn derive_component_inventory(
     if let Some(entry) = module.entry {
         entries.push(ComponentEntry {
             kind: ComponentEntryKind::Canonical,
-            identity: format!("canonical-entry:{}", canonical_entry_label(entry)),
+            identity: format!("canonical-entry:{}", canonical_entry_label(entry)).into(),
             evidence: EntryEvidence::ModuleDerived,
         });
     }
@@ -431,7 +438,8 @@ pub fn derive_component_inventory(
                 "suspension-resumption:{}:{}",
                 site.operation.get(),
                 site.crossing.get(),
-            ),
+            )
+            .into(),
             evidence: EntryEvidence::ModuleDerived,
         });
         custody.push(CustodyConstraint {
@@ -441,7 +449,8 @@ pub fn derive_component_inventory(
                 site.operation.get(),
                 site.crossing.get(),
                 hex(&site.frontier_commitment),
-            ),
+            )
+            .into(),
             evidence: CustodyEvidence::ModuleDerived,
         });
     }
@@ -464,8 +473,10 @@ pub fn derive_component_inventory(
             }
             bound.dedup();
             InstallationServiceBound {
-                requirement_identity: identity_text(module, dependency.requirement_identity)
-                    .to_string(),
+                requirement_identity: std::sync::Arc::from(identity_text(
+                    module,
+                    dependency.requirement_identity,
+                )),
                 bound,
             }
         })
@@ -478,7 +489,7 @@ pub fn derive_component_inventory(
     let mut export_contracts = Vec::new();
     if let Some(entry) = module.entry {
         export_contracts.push(ExportContract {
-            identity: format!("export:canonical:{}", canonical_entry_label(entry)),
+            identity: format!("export:canonical:{}", canonical_entry_label(entry)).into(),
             contract_identity: canonical_entry_contract_identity(entry),
         });
     }
@@ -494,7 +505,7 @@ pub fn derive_component_inventory(
         contract.string(application);
         let contract_identity = contract.finish();
         export_contracts.push(ExportContract {
-            identity: format!("export:provider:{}", hex(&contract_identity)),
+            identity: format!("export:provider:{}", hex(&contract_identity)).into(),
             contract_identity,
         });
     }
@@ -504,7 +515,8 @@ pub fn derive_component_inventory(
                 identity_text(module, candidate.requirement_identity),
                 identity_text(module, candidate.provider_identity),
                 identity_text(module, candidate.candidate_identity),
-            ),
+            )
+            .into(),
             contract_identity: requirement_contract_identity(identity_text(
                 module,
                 candidate.requirement_identity,

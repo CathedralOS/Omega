@@ -9,7 +9,7 @@ use crate::wasm::validate::validator::{
 pub struct ComponentValidationContract {
     pub expect_memory64: bool,
     pub expected_core_imports: Vec<ExpectedWasmImport>, // Enforced on the main embedded core module (not shim/fixup helpers).
-    pub allowed_component_imports: Vec<String>,
+    pub allowed_component_imports: Vec<std::sync::Arc<str>>,
     pub require_exact_component_imports: bool, // When true, component imports must match `allowed_component_imports` with no extras or omissions.
 }
 
@@ -54,7 +54,7 @@ pub fn validate_wasm_component_binary(
         let mut sorted: Vec<&str> = contract
             .allowed_component_imports
             .iter()
-            .map(String::as_str)
+            .map(AsRef::as_ref)
             .collect();
         sorted.sort_unstable();
         sorted
@@ -258,7 +258,7 @@ pub fn validate_wasm_component_binary(
         seen_component_imports.dedup();
         for allowed in &contract.allowed_component_imports {
             if seen_component_imports
-                .binary_search(&allowed.as_str())
+                .binary_search(&allowed.as_ref())
                 .is_err()
             {
                 return Err(ValidationError::new(
@@ -331,8 +331,8 @@ fn extract_helper_module_imports(bytes: &[u8]) -> Option<Vec<ExpectedWasmImport>
                             let tidx = sr.read_u32_leb().ok()? as usize;
                             let (params, results) = types.get(tidx)?.clone();
                             out.push(ExpectedWasmImport {
-                                module: mod_name.to_owned(),
-                                name: field_name.to_owned(),
+                                module: std::sync::Arc::from(mod_name),
+                                name: std::sync::Arc::from(field_name),
                                 params,
                                 results,
                             });
@@ -1258,7 +1258,7 @@ mod tests {
         let mut comp = ComponentBuilder::new();
         let fn_ty = comp.push_type(ComponentTypeDef::Func(ComponentFuncType {
             params: vec![(
-                "code".to_string(),
+                std::sync::Arc::from("code"),
                 ComponentValType::Primitive(ComponentPrimType::U32),
             )],
             result: None,
@@ -1273,7 +1273,7 @@ mod tests {
         let exact_ok = ComponentValidationContract {
             expect_memory64: false,
             expected_core_imports: Vec::new(),
-            allowed_component_imports: vec!["log".to_string()],
+            allowed_component_imports: vec![std::sync::Arc::from("log")],
             require_exact_component_imports: true,
         };
         validate_wasm_component_binary(&bytes, &exact_ok)
@@ -1292,7 +1292,10 @@ mod tests {
         let missing_rejected = ComponentValidationContract {
             expect_memory64: false,
             expected_core_imports: Vec::new(),
-            allowed_component_imports: vec!["log".to_string(), "clock".to_string()],
+            allowed_component_imports: vec![
+                std::sync::Arc::from("log"),
+                std::sync::Arc::from("clock"),
+            ],
             require_exact_component_imports: true,
         };
         let err2 = validate_wasm_component_binary(&bytes, &missing_rejected)

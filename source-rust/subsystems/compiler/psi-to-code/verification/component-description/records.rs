@@ -49,13 +49,13 @@ wire_tagged!(DescriptionFrontier {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ImportSlot {
     pub slot: u32,
-    pub requirement_identity: String,
+    pub requirement_identity: std::sync::Arc<str>,
     pub contract_identity: [u8; 32],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ExportSurface {
-    pub identity: String,
+    pub identity: std::sync::Arc<str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -88,7 +88,7 @@ pub enum EntryEvidence {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ComponentEntry {
     pub kind: ComponentEntryKind,
-    pub identity: String,
+    pub identity: std::sync::Arc<str>,
     pub evidence: EntryEvidence,
 }
 
@@ -118,13 +118,13 @@ pub enum OutgoingEvidence {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct OutgoingAuthority {
     pub class: OutgoingAuthorityClass,
-    pub identity: String,
+    pub identity: std::sync::Arc<str>,
     pub evidence: OutgoingEvidence,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct InstallationServiceBound {
-    pub requirement_identity: String,
+    pub requirement_identity: std::sync::Arc<str>,
     pub bound: Vec<ServiceId>,
 }
 
@@ -160,7 +160,7 @@ pub enum CustodyEvidence {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CustodyConstraint {
     pub kind: CustodyKind,
-    pub identity: String,
+    pub identity: std::sync::Arc<str>,
     pub evidence: CustodyEvidence,
 }
 
@@ -169,7 +169,7 @@ pub struct RetainedProvider {
     pub report_identity: u64,
     pub plan_digest: [u8; 32],
     pub plan_input: Vec<u8>,
-    pub requirement_identities: Vec<String>,
+    pub requirement_identities: Vec<std::sync::Arc<str>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -194,8 +194,8 @@ wire_tagged!(ObligationKind {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct InstallationObligation {
     pub kind: ObligationKind,
-    pub identity: String,
-    pub detail: String,
+    pub identity: std::sync::Arc<str>,
+    pub detail: std::sync::Arc<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

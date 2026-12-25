@@ -8,11 +8,13 @@ use host_provider_inputs::wasm::WasmProvider;
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use target::{ExecutableImageEmissionRequest, ForeignSharedLibraryExportTarget, NativeTarget};
 
+use std::sync::Arc;
+
 #[derive(Debug, Clone)]
 pub struct AdmittedWasmImport {
     pub boundary_id: BoundaryMachineId,
-    pub module: String,
-    pub name: String,
+    pub module: Arc<str>,
+    pub name: Arc<str>,
     pub sig: FuncType,
     pub func_idx: u32,
 }
@@ -65,8 +67,8 @@ impl WasmImportPlan {
             }
             plan.push_import(
                 import.boundary,
-                import.module.to_string(),
-                import.name.to_string(),
+                Arc::clone(&import.module),
+                Arc::clone(&import.name),
                 signature,
                 types,
                 import.provider,
@@ -78,8 +80,8 @@ impl WasmImportPlan {
     fn push_import(
         &mut self,
         boundary_id: BoundaryMachineId,
-        module: String,
-        name: String,
+        module: Arc<str>,
+        name: Arc<str>,
         sig: FuncType,
         types: &mut Vec<FuncType>,
         provider: WasmProvider,
@@ -91,9 +93,9 @@ impl WasmImportPlan {
             let existing = &self.imports[existing_idx as usize];
             existing
                 .module
-                .as_str()
-                .cmp(module.as_str())
-                .then_with(|| existing.name.as_str().cmp(name.as_str()))
+                .as_ref()
+                .cmp(module.as_ref())
+                .then_with(|| existing.name.as_ref().cmp(name.as_ref()))
         }) {
             Ok(pos) => self.by_module_name[pos],
             Err(insert_at) => {
@@ -101,13 +103,13 @@ impl WasmImportPlan {
                 let fidx = self.imports.len() as u32;
                 self.imports.push(Import {
                     provider,
-                    module: module.clone(),
-                    name: name.clone(),
+                    module: Arc::clone(&module),
+                    name: Arc::clone(&name),
                     desc: ImportDesc::Func(type_idx),
                 });
                 self.expected_imports.push(ExpectedWasmImport {
-                    module: module.clone(),
-                    name: name.clone(),
+                    module: Arc::clone(&module),
+                    name: Arc::clone(&name),
                     params: sig.params.clone(),
                     results: sig.results.clone(),
                 });
@@ -171,7 +173,7 @@ pub fn intern_type_ref(types: &mut Vec<FuncType>, sig: &FuncType) -> u32 {
 /// Planned exports for the Wasm module.
 #[derive(Debug, Clone)]
 pub struct WasmExportSpec {
-    pub export_name: String,
+    pub export_name: Arc<str>,
     pub machine_id: MachineId,
 }
 
@@ -188,7 +190,7 @@ pub fn collect_foreign_exports(
             && let Ok(name) = core::str::from_utf8(&exp.export_name)
         {
             out.push(WasmExportSpec {
-                export_name: name.to_owned(),
+                export_name: Arc::from(name),
                 machine_id: mid,
             });
         }
@@ -214,24 +216,24 @@ mod tests {
 
         plan.push_import(
             b1,
-            "env".to_owned(),
-            "log".to_owned(),
+            std::sync::Arc::from("env"),
+            std::sync::Arc::from("log"),
             exit_sig.clone(),
             &mut types,
             WasmProvider::for_import("env", "log"),
         );
         plan.push_import(
             b2,
-            "env".to_owned(),
-            "log".to_owned(),
+            std::sync::Arc::from("env"),
+            std::sync::Arc::from("log"),
             exit_sig.clone(),
             &mut types,
             WasmProvider::for_import("env", "log"),
         );
         plan.push_import(
             b3,
-            "wasi_snapshot_preview1".to_owned(),
-            "proc_exit".to_owned(),
+            std::sync::Arc::from("wasi_snapshot_preview1"),
+            std::sync::Arc::from("proc_exit"),
             exit_sig,
             &mut types,
             WasmProvider::for_import("wasi_snapshot_preview1", "proc_exit"),
@@ -261,24 +263,24 @@ mod tests {
         // Insert out of lexicographical order to exercise index insertion and lookup.
         plan.push_import(
             b1,
-            "wasi_unstable".to_owned(),
-            "proc_exit".to_owned(),
+            std::sync::Arc::from("wasi_unstable"),
+            std::sync::Arc::from("proc_exit"),
             exit_sig.clone(),
             &mut types,
             WasmProvider::for_import("wasi_unstable", "proc_exit"),
         );
         plan.push_import(
             b2,
-            "env".to_owned(),
-            "zeta".to_owned(),
+            std::sync::Arc::from("env"),
+            std::sync::Arc::from("zeta"),
             exit_sig.clone(),
             &mut types,
             WasmProvider::for_import("env", "zeta"),
         );
         plan.push_import(
             b3,
-            "env".to_owned(),
-            "alpha".to_owned(),
+            std::sync::Arc::from("env"),
+            std::sync::Arc::from("alpha"),
             exit_sig.clone(),
             &mut types,
             WasmProvider::for_import("env", "alpha"),
@@ -286,8 +288,8 @@ mod tests {
         // Duplicate boundary ID is ignored fail-closed.
         plan.push_import(
             b3,
-            "env".to_owned(),
-            "ignored".to_owned(),
+            std::sync::Arc::from("env"),
+            std::sync::Arc::from("ignored"),
             exit_sig.clone(),
             &mut types,
             WasmProvider::for_import("env", "ignored"),
@@ -295,8 +297,8 @@ mod tests {
         // Duplicate (module, name) on a new boundary shares the existing func_idx.
         plan.push_import(
             b4,
-            "env".to_owned(),
-            "alpha".to_owned(),
+            std::sync::Arc::from("env"),
+            std::sync::Arc::from("alpha"),
             exit_sig,
             &mut types,
             WasmProvider::for_import("env", "alpha"),

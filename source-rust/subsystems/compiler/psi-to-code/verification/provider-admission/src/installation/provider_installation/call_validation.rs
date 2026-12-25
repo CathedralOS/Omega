@@ -206,7 +206,7 @@ pub(super) fn validate_installed_provider_calls(
                         caller: caller.machine,
                         invocation_site,
                         boundary: *boundary,
-                        reason,
+                        reason: reason.into(),
                     }
                 })?;
                 let exact_edge = match (edges.next(), edges.next()) {

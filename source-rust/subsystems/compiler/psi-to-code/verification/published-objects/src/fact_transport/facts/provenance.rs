@@ -38,7 +38,8 @@ pub(super) fn audit_owned_provenance(
                     machine,
                     detail: format!(
                         "SelectedInstructionProvenance carries unbacked obligation {obligation:?}"
-                    ),
+                    )
+                    .into(),
                 });
         }
     }
@@ -60,7 +61,8 @@ pub(super) fn audit_owned_provenance(
                         machine,
                         detail: format!(
                             "required obligation {obligation:?} missing from SelectedInstructionProvenance"
-                        ),
+                        )
+                        .into(),
                     });
             }
         }

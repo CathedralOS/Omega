@@ -119,7 +119,7 @@ pub enum FactTransportViolation {
     UnexplainedLoss {
         stage_boundary: &'static str,
         machine: MachineId,
-        detail: String,
+        detail: std::sync::Arc<str>,
     },
     /// `MUT-2`: Evidence digest, obligation identity, operator, unproved narrowing
     /// or strengthening, fabricated fact, or operand identity was altered, forged,
@@ -127,14 +127,14 @@ pub enum FactTransportViolation {
     SilentSubstitution {
         stage_boundary: &'static str,
         machine: MachineId,
-        detail: String,
+        detail: std::sync::Arc<str>,
     },
     /// `MUT-4`: A downstream range or ordering fact is strictly wider than or
     /// incompatible with the upstream contract that established it.
     InvalidScopeWidening {
         stage_boundary: &'static str,
         machine: MachineId,
-        detail: String,
+        detail: std::sync::Arc<str>,
     },
 }
 
@@ -554,7 +554,8 @@ pub(super) fn audit_snapshot(
                 detail: format!(
                     "selected_plan contains zero functions for non-empty TerminalModule ({} machine(s))",
                     terminal_module.machines.len()
-                ),
+                )
+                .into(),
             });
         return report;
     }
@@ -691,7 +692,7 @@ pub fn audit_proved_value_ranges_snapshot_with_evidence(
                 .push(FactTransportViolation::SilentSubstitution {
                     stage_boundary: "stage00_to_stage02",
                     machine: machine_id,
-                    detail: format!("machine {machine_id:?} absent from TerminalModule"),
+                    detail: format!("machine {machine_id:?} absent from TerminalModule").into(),
                 });
             continue;
         };

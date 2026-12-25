@@ -10,7 +10,7 @@ use calling_conventions::{
 pub struct NativeCallbackPlacement {
     pub application_index: u32,
     pub static_machine_ordinal: u32,
-    pub canonical_requirement_overload: String,
+    pub canonical_requirement_overload: std::sync::Arc<str>,
     pub contract_commitment: [u8; 32],
     pub boundary_entry_plan: BoundaryEntryPlan,
     pub entry_parameters: Vec<NativeCallbackEntryParameter>, // Ordered nominal native rows of the callback's inbound requirement.

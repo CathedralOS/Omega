@@ -134,7 +134,8 @@ pub(super) fn audit_tokens_with_provenance(
                     detail: format!(
                         "upstream zero accepted_fact digest on {:?} obligation {:?}",
                         upstream.operator, upstream.obligation
-                    ),
+                    )
+                    .into(),
                 });
         }
     }
@@ -152,7 +153,8 @@ pub(super) fn audit_tokens_with_provenance(
                     detail: format!(
                         "zero accepted_fact digest on {:?} obligation {:?}",
                         downstream.operator, downstream.obligation
-                    ),
+                    )
+                    .into(),
                 });
             continue;
         }
@@ -265,7 +267,7 @@ pub(super) fn audit_tokens_with_provenance(
                 .push(FactTransportViolation::SilentSubstitution {
                     stage_boundary: "stage04_to_stage06",
                     machine: downstream.machine,
-                    detail,
+                    detail: detail.into(),
                 });
         }
     }
@@ -305,7 +307,8 @@ pub(super) fn audit_tokens_with_provenance(
                         detail: format!(
                             "exact {:?} token for obligation {:?} absent after Stage 06 without recorded disposition",
                             missing.operator, missing.obligation
-                        ),
+                        )
+                        .into(),
                     });
         }
     }
@@ -388,7 +391,7 @@ pub(super) fn reconcile_selected_tokens_with_provenance(
                             .push(FactTransportViolation::SilentSubstitution {
                                 stage_boundary: "stage04_to_stage06",
                                 machine: selected_token.record.machine,
-                                detail,
+                                detail: detail.into(),
                             });
                     }
                 }
@@ -409,7 +412,8 @@ pub(super) fn reconcile_selected_tokens_with_provenance(
                         "unverified operands on {:?} for {:?}: expected {:?} and {:?}, found {:?} and {:?}, literals {:?}",
                         source.operator, source.obligation, source.left_value, source.right_value,
                         selected_token.record.left_value, selected_token.record.right_value, selected_token.literals
-                    ),
+                    )
+                    .into(),
                 });
             continue;
         }

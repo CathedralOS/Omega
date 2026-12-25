@@ -119,21 +119,21 @@ impl SelectedProviderAdapters {
                 || provider_identity.is_empty()
                 || machine_identity.is_empty()
                 || requirement.is_empty()
-                || leaf.plan.provider_declaration.as_deref() != Some(provider_declaration.as_str())
-                || leaf.plan.provider_type != *provider_identity
-                || leaf.plan.identity_text(*row_machine) != *machine_identity
+                || leaf.plan.provider_declaration.as_deref() != Some(provider_declaration.as_ref())
+                || leaf.plan.provider_type.as_str() != provider_identity.as_ref()
+                || leaf.plan.identity_text(*row_machine) != machine_identity.as_ref()
                 || *machine_package_identity != leaf.plan.origin_package_identity
             {
                 return Err("checked direct leaf has incomplete checked-adapter custody".into());
             }
             let requirement: std::sync::Arc<str> = std::sync::Arc::from(requirement);
             extra.push(SelectedProviderAdapter {
-                provider_declaration: std::sync::Arc::from(provider_declaration.as_str()),
+                provider_declaration: std::sync::Arc::clone(provider_declaration),
                 provider_plan_digest: leaf.plan.identity_digest(),
                 selected_requirement_identity: std::sync::Arc::clone(&requirement),
                 requirement_identity: requirement,
-                provider_identity: std::sync::Arc::from(provider_identity.as_str()),
-                machine_identity: std::sync::Arc::from(machine_identity.as_str()),
+                provider_identity: std::sync::Arc::clone(provider_identity),
+                machine_identity: std::sync::Arc::clone(machine_identity),
             });
         }
         if !extra.is_empty() {

@@ -24,11 +24,11 @@ pub use schemas::{compiler_primitive_schemas, hosted_requirement_schema};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectBoundaryLeaf {
-    pub declaration_identity: String,
-    pub callable_identity: String,
+    pub declaration_identity: std::sync::Arc<str>,
+    pub callable_identity: std::sync::Arc<str>,
     pub satisfied_schema: build_providers::plans::ServiceSchema,
     pub plan: build_providers::plans::ProviderPlan,
-    pub satisfied_requirement_identity: String,
+    pub satisfied_requirement_identity: std::sync::Arc<str>,
     pub target_realization: Option<target::CanonicalFloatRealization>,
     pub execution: DirectBoundaryExecution, // Preserves exact refusal until executable demand activates this row.
 }
@@ -38,9 +38,9 @@ pub enum DirectBoundaryExecution {
     Foreign(Result<calling_conventions::ExternalBindingRow, Vec<diagnostics::Diagnostic>>),
     Intrinsic(Option<native_intrinsics::CompilerIntrinsicExecutionIdentity>),
     CheckedMachine {
-        provider_declaration: String,
-        provider_identity: String,
-        machine_identity: String,
+        provider_declaration: std::sync::Arc<str>,
+        provider_identity: std::sync::Arc<str>,
+        machine_identity: std::sync::Arc<str>,
     },
 }
 
@@ -290,9 +290,9 @@ impl DirectBoundaryLeaf {
                         } else {
                             declaration.source.machine.identity()
                         },
-                    ) == Some(self.declaration_identity.as_str())
+                    ) == Some(self.declaration_identity.as_ref())
                         && module.identities.text(declaration.source.callable)
-                            == Some(self.callable_identity.as_str())
+                            == Some(self.callable_identity.as_ref())
                 })
             });
         let boundary = declarations.next();
@@ -395,7 +395,8 @@ impl DirectBoundaryLeaf {
         }
         let source = &self.satisfied_schema;
         let mut sources = source.declaration.methods.iter().filter(|method| {
-            source.identity_text(method.requirement_identity) == self.satisfied_requirement_identity
+            source.identity_text(method.requirement_identity)
+                == self.satisfied_requirement_identity.as_ref()
         });
         let original = sources
             .next()
@@ -498,9 +499,9 @@ impl DirectBoundaryLeaf {
                             } else {
                                 declaration.source.machine.identity()
                             },
-                        ) == Some(self.declaration_identity.as_str())
+                        ) == Some(self.declaration_identity.as_ref())
                             && module.identities.text(declaration.source.callable)
-                                == Some(self.callable_identity.as_str())
+                                == Some(self.callable_identity.as_ref())
                     })
             });
         let boundary = matching
@@ -568,9 +569,9 @@ impl DirectBoundaryLeaf {
                     else {
                         return Err("checked float leaf lost its checked-machine execution".into());
                     };
-                    if provider_declaration != expected_declaration
-                        || provider_identity != expected_provider
-                        || machine_identity != expected_machine
+                    if provider_declaration.as_ref() != expected_declaration
+                        || provider_identity.as_ref() != expected_provider
+                        || machine_identity.as_ref() != expected_machine
                         || self.plan.provider_declaration.as_deref() != Some(expected_declaration)
                         || self.plan.provider_type != expected_provider
                         || self.plan.origin_package_identity

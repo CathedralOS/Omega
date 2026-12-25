@@ -197,7 +197,7 @@ impl StageValidatorRequest {
                 for &validator in StageValidator::ROSTER {
                     rows.push(StageValidationRow {
                         validator,
-                        target: target.map(str::to_owned),
+                        target: target.map(std::sync::Arc::from),
                         result: StageValidationResult::Inapplicable(reason(validator)),
                     });
                 }
@@ -237,11 +237,11 @@ impl StageValidatorRequest {
                         "WebAssembly does not produce native machine code"
                     }
                 }),
-                Err(diagnostic) => StageValidationResult::Failed(diagnostic.to_string()),
+                Err(diagnostic) => StageValidationResult::Failed(diagnostic.to_string().into()),
             };
             rows.push(StageValidationRow {
                 validator,
-                target: Some(target.target_name().to_owned()),
+                target: Some(std::sync::Arc::from(target.target_name())),
                 result,
             });
         }
@@ -307,7 +307,7 @@ impl From<Vec<Diagnostic>> for NativeValidationError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StageValidationResult {
     Passed,
-    Failed(String),
+    Failed(std::sync::Arc<str>),
     Inapplicable(&'static str),
 }
 
@@ -316,7 +316,7 @@ pub enum StageValidationResult {
 pub struct StageValidationRow {
     pub validator: StageValidator,
     /// Absent for a portable Psi publication with no selected deployment.
-    pub target: Option<String>,
+    pub target: Option<std::sync::Arc<str>>,
     pub result: StageValidationResult,
 }
 

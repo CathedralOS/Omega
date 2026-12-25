@@ -25,11 +25,13 @@ fn roster_len(
     Ok(count)
 }
 
-fn read_identity(reader: &mut Reader<'_>) -> Result<String, DescriptionDecodeRejection> {
+fn read_identity(
+    reader: &mut Reader<'_>,
+) -> Result<std::sync::Arc<str>, DescriptionDecodeRejection> {
     let length = reader.u32()? as usize;
     let slice = reader.take(length)?;
     std::str::from_utf8(slice)
-        .map(str::to_owned)
+        .map(std::sync::Arc::from)
         .map_err(|_| DescriptionDecodeRejection::IdentityInvalid("not utf-8"))
 }
 
@@ -268,7 +270,7 @@ pub fn decode_component_description_with_artifact(
         let requirement_identity = read_identity(&mut reader)?;
         let contract_identity = reader.array::<32>()?;
         if imports.last().is_some_and(|prev: &ImportSlot| {
-            (prev.slot, prev.requirement_identity.as_str()) >= (slot, requirement_identity.as_str())
+            (prev.slot, prev.requirement_identity.as_ref()) >= (slot, requirement_identity.as_ref())
         }) {
             return Err(DescriptionDecodeRejection::NonCanonicalOrder("import"));
         }
@@ -285,7 +287,7 @@ pub fn decode_component_description_with_artifact(
         let identity = read_identity(&mut reader)?;
         if exports
             .last()
-            .is_some_and(|prev: &ExportSurface| prev.identity.as_str() >= identity.as_str())
+            .is_some_and(|prev: &ExportSurface| prev.identity.as_ref() >= identity.as_ref())
         {
             return Err(DescriptionDecodeRejection::NonCanonicalOrder("export"));
         }
@@ -304,7 +306,7 @@ pub fn decode_component_description_with_artifact(
             _ => return Err(DescriptionDecodeRejection::UnsupportedTag("entry evidence")),
         };
         if entries.last().is_some_and(|prev: &ComponentEntry| {
-            (prev.kind.tag(), prev.identity.as_str()) >= (kind.tag(), identity.as_str())
+            (prev.kind.tag(), prev.identity.as_ref()) >= (kind.tag(), identity.as_ref())
         }) {
             return Err(DescriptionDecodeRejection::NonCanonicalOrder("entry"));
         }
@@ -334,7 +336,7 @@ pub fn decode_component_description_with_artifact(
             }
         };
         if outgoing.last().is_some_and(|prev: &OutgoingAuthority| {
-            (prev.class.tag(), prev.identity.as_str()) >= (class.tag(), identity.as_str())
+            (prev.class.tag(), prev.identity.as_ref()) >= (class.tag(), identity.as_ref())
         }) {
             return Err(DescriptionDecodeRejection::NonCanonicalOrder(
                 "outgoing authority",
@@ -366,8 +368,8 @@ pub fn decode_component_description_with_artifact(
         if service_bounds
             .last()
             .is_some_and(|prev: &InstallationServiceBound| {
-                (prev.requirement_identity.as_str(), prev.bound.as_slice())
-                    >= (requirement_identity.as_str(), bound.as_slice())
+                (prev.requirement_identity.as_ref(), prev.bound.as_slice())
+                    >= (requirement_identity.as_ref(), bound.as_slice())
             })
         {
             return Err(DescriptionDecodeRejection::NonCanonicalOrder(
@@ -396,7 +398,7 @@ pub fn decode_component_description_with_artifact(
             }
         };
         if custody.last().is_some_and(|prev: &CustodyConstraint| {
-            (prev.kind.tag(), prev.identity.as_str()) >= (kind.tag(), identity.as_str())
+            (prev.kind.tag(), prev.identity.as_ref()) >= (kind.tag(), identity.as_ref())
         }) {
             return Err(DescriptionDecodeRejection::NonCanonicalOrder("custody"));
         }
@@ -425,7 +427,7 @@ pub fn decode_component_description_with_artifact(
             let requirement = read_identity(&mut reader)?;
             if requirement_identities
                 .last()
-                .is_some_and(|prev: &String| prev.as_str() >= requirement.as_str())
+                .is_some_and(|prev: &std::sync::Arc<str>| prev.as_ref() >= requirement.as_ref())
             {
                 return Err(DescriptionDecodeRejection::NonCanonicalOrder(
                     "provider requirement",
@@ -459,7 +461,7 @@ pub fn decode_component_description_with_artifact(
         if obligations
             .last()
             .is_some_and(|prev: &InstallationObligation| {
-                (prev.kind.tag(), prev.identity.as_str()) >= (kind.tag(), identity.as_str())
+                (prev.kind.tag(), prev.identity.as_ref()) >= (kind.tag(), identity.as_ref())
             })
         {
             return Err(DescriptionDecodeRejection::NonCanonicalOrder("obligation"));
@@ -526,6 +528,6 @@ mod tests {
         let mut encoded = Vec::new();
         push_identity(&mut encoded, &identity);
         let mut reader = Cursor::new(&encoded);
-        assert_eq!(read_identity(&mut reader), Ok(identity));
+        assert_eq!(read_identity(&mut reader), Ok(identity.into()));
     }
 }

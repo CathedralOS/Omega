@@ -36,7 +36,7 @@ impl TaskArgumentLayout {
         for (index, field) in self.fields.iter().enumerate() {
             validate_alignment(field.alignment, &format!("task argument field {index}"))?;
             if field.alignment > MAX_TASK_ARGUMENT_ALIGNMENT {
-                return Err(TaskPlanDiagnostic(format!(
+                return Err(TaskPlanDiagnostic::new(format!(
                     "task argument field {index} alignment {} exceeds the marshalling \
                      bound {MAX_TASK_ARGUMENT_ALIGNMENT}",
                     field.alignment
@@ -49,7 +49,7 @@ impl TaskArgumentLayout {
                 .checked_add(field.alignment - 1)
                 .map(|padded| padded & !(field.alignment - 1))
                 .ok_or_else(|| {
-                    TaskPlanDiagnostic(format!(
+                    TaskPlanDiagnostic::new(format!(
                         "task argument field {index} offset overflows the marshalling image"
                     ))
                 })?;
@@ -57,7 +57,7 @@ impl TaskArgumentLayout {
                 return Ok(false);
             }
             cursor = offset.checked_add(field.bytes).ok_or_else(|| {
-                TaskPlanDiagnostic(format!(
+                TaskPlanDiagnostic::new(format!(
                     "task argument field {index} extent overflows the marshalling image"
                 ))
             })?;
@@ -84,7 +84,7 @@ fn try_pack_task_argument_fields<E>(
         validate_alignment(alignment, &format!("task argument field {index}"))
             .map_err(&map_error)?;
         if alignment > MAX_TASK_ARGUMENT_ALIGNMENT {
-            return Err(map_error(TaskPlanDiagnostic(format!(
+            return Err(map_error(TaskPlanDiagnostic::new(format!(
                 "task argument field {index} alignment {alignment} exceeds the marshalling \
                  bound {MAX_TASK_ARGUMENT_ALIGNMENT}"
             ))));
@@ -94,7 +94,7 @@ fn try_pack_task_argument_fields<E>(
             .checked_add(alignment - 1)
             .map(|padded| padded & !(alignment - 1))
             .ok_or_else(|| {
-                map_error(TaskPlanDiagnostic(format!(
+                map_error(TaskPlanDiagnostic::new(format!(
                     "task argument field {index} offset overflows the marshalling image"
                 )))
             })?;
@@ -104,7 +104,7 @@ fn try_pack_task_argument_fields<E>(
             alignment,
         });
         cursor = offset.checked_add(bytes).ok_or_else(|| {
-            map_error(TaskPlanDiagnostic(format!(
+            map_error(TaskPlanDiagnostic::new(format!(
                 "task argument field {index} extent overflows the marshalling image"
             )))
         })?;

@@ -21,15 +21,15 @@ const RECEIPT_DIGEST_DOMAIN: &[u8] = b"omega.behavior-exclusion-receipt.v1";
 /// separate artifacts and replacements can compare policies directly.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CanonicalBehaviorExclusionSet {
-    crash_causes: Vec<CrashCause>,   // Strictly sorted and deduplicated.
-    service_identities: Vec<String>, // Strictly sorted and deduplicated canonical service names.
+    crash_causes: Vec<CrashCause>, // Strictly sorted and deduplicated.
+    service_identities: Vec<std::sync::Arc<str>>, // Strictly sorted and deduplicated canonical service names.
     physical_authority_classes: Vec<TerminalAuthorityClass>, // Strictly sorted and deduplicated.
 }
 
 impl CanonicalBehaviorExclusionSet {
     pub fn from_parts(
         mut crash_causes: Vec<CrashCause>,
-        mut service_identities: Vec<String>,
+        mut service_identities: Vec<std::sync::Arc<str>>,
         mut physical_authority_classes: Vec<TerminalAuthorityClass>,
     ) -> Self {
         crate::sort_and_dedup_strict(&mut crash_causes);
@@ -44,13 +44,13 @@ impl CanonicalBehaviorExclusionSet {
 
     pub fn from_published(requests: &[PublishedBehaviorExclusion]) -> Self {
         let mut crash_causes = Vec::new();
-        let mut service_identities = Vec::new();
+        let mut service_identities: Vec<std::sync::Arc<str>> = Vec::new();
         let mut physical_authority_classes = Vec::new();
         for row in requests {
             match &row.kind {
                 PublishedBehaviorExclusionKind::CrashCause(cause) => crash_causes.push(*cause),
                 PublishedBehaviorExclusionKind::Service(identity) => {
-                    service_identities.push(identity.clone());
+                    service_identities.push(std::sync::Arc::from(identity.as_str()));
                 }
                 PublishedBehaviorExclusionKind::PhysicalAuthorityClass(class) => {
                     physical_authority_classes.push(*class);
@@ -64,7 +64,7 @@ impl CanonicalBehaviorExclusionSet {
         exclusions: &BehaviorExclusions,
         module: &TerminalModule,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let mut service_identities = Vec::with_capacity(
+        let mut service_identities: Vec<std::sync::Arc<str>> = Vec::with_capacity(
             exclusions.services().len() + exclusions.absent_service_identities().len(),
         );
         for &service in exclusions.services() {
@@ -78,7 +78,7 @@ impl CanonicalBehaviorExclusionSet {
                         "excluded service {service} has no canonical identity in the Psi module"
                     )).with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid)]
                     })?;
-            service_identities.push(identity.to_owned());
+            service_identities.push(std::sync::Arc::from(identity));
         }
         service_identities.extend(exclusions.absent_service_identities().iter().cloned());
         Ok(Self::from_parts(
@@ -98,7 +98,7 @@ impl CanonicalBehaviorExclusionSet {
         &self.crash_causes
     }
 
-    pub fn service_identities(&self) -> &[String] {
+    pub fn service_identities(&self) -> &[std::sync::Arc<str>] {
         &self.service_identities
     }
 
@@ -167,7 +167,7 @@ impl CanonicalBehaviorExclusionSet {
                     )).with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid)]);
                 }
                 crate::ServiceMatch::Missing if allow_absent_services => {
-                    absent.push(identity.clone());
+                    absent.push(std::sync::Arc::clone(identity));
                 }
                 crate::ServiceMatch::Missing => {
                     return Err(vec![Diagnostic::error(format!(
@@ -190,7 +190,7 @@ pub struct BehaviorExclusionReceipt {
     schema: u32, // Must equal `BEHAVIOR_EXCLUSION_SCHEMA_V1`.
     artifact_identity: [u8; 32],
     terminal_psi: TerminalPsiIdentity,
-    target: String,
+    target: std::sync::Arc<str>,
     entry: MachineId,
     selected_machines: Vec<MachineId>, // Sorted and deduplicated during `seal`.
     selected_provider_closure: [u8; 32],
@@ -204,7 +204,7 @@ impl BehaviorExclusionReceipt {
     fn seal(
         artifact_identity: [u8; 32],
         terminal_psi: TerminalPsiIdentity,
-        target: String,
+        target: impl Into<std::sync::Arc<str>>,
         entry: MachineId,
         mut selected_machines: Vec<MachineId>,
         selected_provider_closure: [u8; 32],
@@ -212,6 +212,7 @@ impl BehaviorExclusionReceipt {
         realization_identity: Option<[u8; 32]>,
         exclusions: CanonicalBehaviorExclusionSet,
     ) -> Self {
+        let target: std::sync::Arc<str> = target.into();
         if selected_machines.len() > 1 {
             selected_machines.sort_unstable();
             selected_machines.dedup();
@@ -481,7 +482,7 @@ pub fn verify_saved_publication_exclusions(
             .with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid),
         ]);
     }
-    if claimed.target != inputs.profile.target_name() {
+    if claimed.target.as_ref() != inputs.profile.target_name() {
         return Err(vec![
             Diagnostic::error("stale behavior exclusion receipt: deployment target differs")
                 .with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid),
@@ -627,9 +628,16 @@ mod tests {
 
     #[test]
     fn canonical_service_names_keep_a_prefix_before_its_extensions() {
-        let services = vec!["read_all".to_owned(), "read".to_owned(), "read".to_owned()];
+        let services: Vec<std::sync::Arc<str>> =
+            vec!["read_all".into(), "read".into(), "read".into()];
         let policy = CanonicalBehaviorExclusionSet::from_parts(Vec::new(), services, Vec::new());
-        assert_eq!(policy.service_identities(), ["read", "read_all"]);
+        assert_eq!(
+            policy.service_identities(),
+            [
+                std::sync::Arc::from("read"),
+                std::sync::Arc::from("read_all")
+            ]
+        );
     }
 
     #[test]

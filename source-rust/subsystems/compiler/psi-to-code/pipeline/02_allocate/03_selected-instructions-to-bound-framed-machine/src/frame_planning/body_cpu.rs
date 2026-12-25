@@ -50,7 +50,7 @@ pub fn measure(
 ) -> installation_admission::cpu::EntryCpu {
     let mut masked_refusal = None;
     let effects = collect(source, layout, protocols, entry, &mut masked_refusal)
-        .map_err(|error| error.to_string());
+        .map_err(|error| error.to_string().into());
     installation_admission::cpu::EntryCpu {
         entry,
         effects,

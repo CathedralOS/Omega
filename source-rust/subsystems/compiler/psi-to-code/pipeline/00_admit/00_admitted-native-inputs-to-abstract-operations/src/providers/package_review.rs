@@ -164,7 +164,7 @@ fn numeric(
             .boundary_machine(id)
             .and_then(|boundary| module.identities.text(boundary.identity))
             .ok_or_else(|| unavailable("the accepted numeric callable ID"))?;
-        match retained.binary_search_by(|leaf| leaf.callable_identity.as_str().cmp(callable)) {
+        match retained.binary_search_by(|leaf| leaf.callable_identity.as_ref().cmp(callable)) {
             Ok(index) => leaves.push((*retained[index]).clone()),
             Err(_) => additional.push(id),
         }

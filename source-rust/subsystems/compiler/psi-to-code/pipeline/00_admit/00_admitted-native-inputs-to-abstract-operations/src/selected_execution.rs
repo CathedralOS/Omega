@@ -148,9 +148,13 @@ impl crate::SelectedProviderRealization {
                     artifact,
                 )
             })
-            .map_err(|reason| vec![format!("provider proposal for `{target}`: {reason}")]);
+            .map_err(|reason| {
+                vec![std::sync::Arc::from(format!(
+                    "provider proposal for `{target}`: {reason}"
+                ))]
+            });
         Some(target_provider_admission::TerminalTargetProviderProposal {
-            target: target.to_owned(),
+            target: std::sync::Arc::from(target),
             terminal_psi: artifact.identity(),
             optimization_selection,
             application_roots: None,

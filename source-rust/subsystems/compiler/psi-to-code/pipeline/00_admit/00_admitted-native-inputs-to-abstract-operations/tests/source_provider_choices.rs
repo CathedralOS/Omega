@@ -112,7 +112,7 @@ fn a_module_that_reaches_nothing_checks_against_its_settled_execution() {
             optimization_selections::OptimizationSelections::default().identity(),
         )
         .expect("the selected target has an actual provider proposal");
-    assert_eq!(proposal.target, TARGET);
+    assert_eq!(proposal.target.as_ref(), TARGET);
     assert_eq!(
         proposal
             .selection

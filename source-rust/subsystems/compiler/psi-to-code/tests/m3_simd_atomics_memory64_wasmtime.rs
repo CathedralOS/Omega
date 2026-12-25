@@ -549,7 +549,7 @@ fn simd_all_packed_variants_validate_and_execute_in_wasmtime() {
         imports: Vec::new(),
         functions: vec![DefinedFunction {
             type_idx: 0,
-            name: Some("simd_smoke".to_owned()),
+            name: Some("simd_smoke".into()),
             locals: sc.locals,
             body,
         }],
@@ -557,7 +557,7 @@ fn simd_all_packed_variants_validate_and_execute_in_wasmtime() {
         memories: vec![arena.memory_type(&layout)],
         globals: arena.globals(&layout),
         exports: vec![Export {
-            name: "simd_smoke".to_owned(),
+            name: "simd_smoke".into(),
             kind: ExportKind::Func,
             index: 0,
         }],
@@ -688,19 +688,19 @@ fn atomics_wait_wake_shared_memory_and_unaligned_trap_execute_in_wasmtime() {
         functions: vec![
             DefinedFunction {
                 type_idx: 0,
-                name: Some("__wasm_init_memory".to_owned()),
+                name: Some("__wasm_init_memory".into()),
                 locals: vec![ValType::I32],
                 body: init_body,
             },
             DefinedFunction {
                 type_idx: 1,
-                name: Some("atomics_ok".to_owned()),
+                name: Some("atomics_ok".into()),
                 locals: vec![ValType::I32, ValType::I32, ValType::I64, ValType::I64],
                 body: full_body,
             },
             DefinedFunction {
                 type_idx: 1,
-                name: Some("atomics_unaligned_trap".to_owned()),
+                name: Some("atomics_unaligned_trap".into()),
                 locals: vec![ValType::I32, ValType::I32, ValType::I64],
                 body: unaligned_body,
             },
@@ -710,17 +710,17 @@ fn atomics_wait_wake_shared_memory_and_unaligned_trap_execute_in_wasmtime() {
         globals: arena.globals(&layout),
         exports: vec![
             Export {
-                name: "memory".to_owned(),
+                name: "memory".into(),
                 kind: ExportKind::Memory,
                 index: 0,
             },
             Export {
-                name: "atomics_ok".to_owned(),
+                name: "atomics_ok".into(),
                 kind: ExportKind::Func,
                 index: 1,
             },
             Export {
-                name: "atomics_unaligned_trap".to_owned(),
+                name: "atomics_unaligned_trap".into(),
                 kind: ExportKind::Func,
                 index: 2,
             },
@@ -799,7 +799,7 @@ fn memory64_grow_and_wasm32_checked_narrowing_execute_in_wasmtime() {
         imports: Vec::new(),
         functions: vec![DefinedFunction {
             type_idx: 0,
-            name: Some("mem64_grow".to_owned()),
+            name: Some("mem64_grow".into()),
             locals: vec![ValType::I64, ValType::I64, ValType::I64],
             body: grow_body,
         }],
@@ -808,12 +808,12 @@ fn memory64_grow_and_wasm32_checked_narrowing_execute_in_wasmtime() {
         globals: arena64.globals(&layout64),
         exports: vec![
             Export {
-                name: "memory".to_owned(),
+                name: "memory".into(),
                 kind: ExportKind::Memory,
                 index: 0,
             },
             Export {
-                name: "mem64_grow".to_owned(),
+                name: "mem64_grow".into(),
                 kind: ExportKind::Func,
                 index: 0,
             },
@@ -861,7 +861,7 @@ fn memory64_grow_and_wasm32_checked_narrowing_execute_in_wasmtime() {
         imports: Vec::new(),
         functions: vec![DefinedFunction {
             type_idx: 0,
-            name: Some("narrow_u64".to_owned()),
+            name: Some("narrow_u64".into()),
             locals: vec![ValType::I64],
             body: narrow_body,
         }],
@@ -869,7 +869,7 @@ fn memory64_grow_and_wasm32_checked_narrowing_execute_in_wasmtime() {
         memories: vec![arena32.memory_type(&layout32)],
         globals: arena32.globals(&layout32),
         exports: vec![Export {
-            name: "narrow_u64".to_owned(),
+            name: "narrow_u64".into(),
             kind: ExportKind::Func,
             index: 0,
         }],
@@ -939,14 +939,14 @@ fn wasm32_shared_grow_returns_its_own_previous_page_count() {
         }],
         functions: vec![DefinedFunction {
             type_idx: 0,
-            name: Some("grow".to_owned()),
+            name: Some("grow".into()),
             locals: vec![ValType::I64, ValType::I32],
             body,
         }],
         memories: vec![arena.memory_type(&layout)],
         globals: arena.globals(&layout),
         exports: vec![Export {
-            name: "grow".to_owned(),
+            name: "grow".into(),
             kind: ExportKind::Func,
             index: 0,
         }],

@@ -16,7 +16,7 @@ use crate::synchronous_invocations::{
 /// reachable `invokes` entry ceilings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProviderRealizationInventory {
-    pub provider_slots: Vec<String>,
+    pub provider_slots: Vec<std::sync::Arc<str>>,
     pub synchronous_entries: Vec<SynchronousEntryIdentity>,
 }
 
@@ -24,8 +24,8 @@ pub struct ProviderRealizationInventory {
 pub struct IndependentProviderModule<'a> {
     pub plan_digest: build_providers::plans::ProviderPlanDigest, // Matches `SelectedProviderPlanFacts::plan_digest_for`.
     pub module: &'a terminal_psi::TerminalModule, // Independent component's own Terminal module.
-    pub candidates: Vec<(String, semantic_vocabulary::MachineId)>, // `(requirement_text, implementing_machine)` rows.
-    pub outgoing_requirements: Vec<String>, // Declared outgoing provider slots; any undeclared inventory edge fails closed.
+    pub candidates: Vec<(std::sync::Arc<str>, semantic_vocabulary::MachineId)>, // `(requirement_text, implementing_machine)` rows.
+    pub outgoing_requirements: Vec<std::sync::Arc<str>>, // Declared outgoing provider slots; any undeclared inventory edge fails closed.
 }
 
 fn derive_provider_realization_inventory_with_index(
@@ -50,7 +50,7 @@ fn derive_provider_realization_inventory_with_index(
             .text(declaration.identity)
             .filter(|text| !text.is_empty())
             .ok_or_else(|| "invoked boundary has no canonical identity".to_owned())?;
-        provider_slots.push(requirement.to_owned());
+        provider_slots.push(std::sync::Arc::from(requirement));
         service_ids.extend_from_slice(&declaration.published_synchronous_entries);
     }
     if service_ids.len() > 1 {
@@ -191,11 +191,11 @@ impl<'a> ServiceEntryIndex<'a> {
             .rows
             .binary_search_by_key(&application, |&(app, _, _)| app)
         {
-            Ok(pos) => (self.rows[pos].1.map(str::to_owned), self.rows[pos].2),
+            Ok(pos) => (self.rows[pos].1.map(std::sync::Arc::from), self.rows[pos].2),
             Err(_) => (None, None),
         };
         Ok(SynchronousEntryIdentity {
-            application: application.to_owned(),
+            application: std::sync::Arc::from(application),
             declaration: matched_declaration,
             package: matched_package,
         })
@@ -228,7 +228,7 @@ fn service_entry_identity(
             {
                 let trait_name = schema.surface.identity_text(receiver.trait_name);
                 if !trait_name.is_empty() && trait_name != application {
-                    matched_declaration = Some(trait_name.to_owned());
+                    matched_declaration = Some(std::sync::Arc::from(trait_name));
                 }
             }
             matched_package = receiver.trait_package_identity;
@@ -247,7 +247,7 @@ fn service_entry_identity(
             if unparameterized {
                 let trait_name = schema.surface.identity_text(schema.surface.trait_name);
                 if !trait_name.is_empty() && trait_name != application {
-                    matched_declaration = Some(trait_name.to_owned());
+                    matched_declaration = Some(std::sync::Arc::from(trait_name));
                 }
             }
             matched_package = schema.surface.trait_package_identity;
@@ -255,7 +255,7 @@ fn service_entry_identity(
         }
     }
     Ok(SynchronousEntryIdentity {
-        application: application.to_owned(),
+        application: std::sync::Arc::from(application),
         declaration: matched_declaration,
         package: matched_package,
     })
@@ -324,7 +324,7 @@ pub fn validate_provider_composition_with_analyses(
             .push(terminal_semantics::synchronous_calls::SynchronousCallGraph::new(entry.module)?);
         independent_service_indices.push(ServiceEntryIndex::build(entry.module));
         let outgoing_start = independent_outgoing_names.len();
-        independent_outgoing_names.extend(entry.outgoing_requirements.iter().map(String::as_str));
+        independent_outgoing_names.extend(entry.outgoing_requirements.iter().map(AsRef::as_ref));
         let tail = &mut independent_outgoing_names[outgoing_start..];
         if tail.len() > 1 && !tail.is_sorted() {
             tail.sort_unstable();
@@ -349,7 +349,7 @@ pub fn validate_provider_composition_with_analyses(
             .find(|(_, digest)| *digest == entry.plan_digest)
         {
             for (requirement, _) in &entry.candidates {
-                requirement_slots.push((requirement.as_str(), plan));
+                requirement_slots.push((requirement.as_ref(), plan));
             }
         }
     }
@@ -442,7 +442,7 @@ pub fn validate_provider_composition_with_analyses(
                 .candidates
                 .iter()
                 .filter(|(candidate_req, _)| {
-                    candidate_req == req || candidate_req == declared_req
+                    candidate_req.as_ref() == req || candidate_req.as_ref() == declared_req
                 })
                 .map(|(_, machine)| *machine)
                 .collect();
@@ -460,7 +460,7 @@ pub fn validate_provider_composition_with_analyses(
                 )
                 .map_err(&failure)?;
                 for slot in &inventory.provider_slots {
-                    if outgoing_sorted.binary_search(&slot.as_str()).is_err() {
+                    if outgoing_sorted.binary_search(&slot.as_ref()).is_err() {
                         return Err(failure(format!(
                             "independent provider realization inventory names requirement `{slot}` absent from the component's outgoing requirements"
                         )));
@@ -544,8 +544,8 @@ fn slot_target(
 ) -> SynchronousBoundaryTarget {
     SynchronousBoundaryTarget::Selected {
         plan: selected.plan_digest_for(plan),
-        requirement: Some(requirement.to_owned()),
-        label: plan.name.clone(),
+        requirement: Some(std::sync::Arc::from(requirement)),
+        label: std::sync::Arc::from(plan.name.as_str()),
     }
 }
 

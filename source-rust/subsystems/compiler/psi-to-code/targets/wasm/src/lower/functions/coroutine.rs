@@ -918,7 +918,7 @@ pub(in crate::wasm::lower) fn lower_worker_coroutine(
 
     let step_def = DefinedFunction {
         type_idx: step_type_idx,
-        name: Some(format!("worker_step_{}", func.machine.get())),
+        name: Some(format!("worker_step_{}", func.machine.get()).into()),
         locals: ctx.extra_locals,
         body: final_body,
     };

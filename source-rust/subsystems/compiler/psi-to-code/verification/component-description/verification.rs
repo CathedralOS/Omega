@@ -99,29 +99,29 @@ pub enum ComponentVerificationRejection {
         reconstructed: Box<TerminalPsiIdentity>,
         expected: Box<TerminalPsiIdentity>,
     },
-    ArtifactInvalid(String),
-    ProofSection(String),
-    ModuleVerification(String),
+    ArtifactInvalid(std::sync::Arc<str>),
+    ProofSection(std::sync::Arc<str>),
+    ModuleVerification(std::sync::Arc<str>),
     EarlyFrontier(DescriptionFrontier),
     UnacceptedAssumption([u8; 32]),
     UnboundAssumptionReference([u8; 32]),
-    MissingComponentEntry(String),
-    UnexpectedDerivedEntry(String),
-    MissingExport(String),
-    UnexpectedDerivedExport(String),
-    MissingOutgoingAuthority(String),
-    UnexpectedDerivedAuthority(String),
-    InvalidAuthorityEvidence(String),
-    UnsealedProvider(String),
-    SmuggledProviderRequirement(String),
-    UnboundRequirement(String),
-    SmuggledImport(String),
-    ImportContractMismatch(String),
-    MissingCustodyConstraint(String),
-    UnexpectedDerivedCustody(String),
-    MissingServiceBound(String),
-    UnexpectedServiceBound(String),
-    MissingObligation(String),
+    MissingComponentEntry(std::sync::Arc<str>),
+    UnexpectedDerivedEntry(std::sync::Arc<str>),
+    MissingExport(std::sync::Arc<str>),
+    UnexpectedDerivedExport(std::sync::Arc<str>),
+    MissingOutgoingAuthority(std::sync::Arc<str>),
+    UnexpectedDerivedAuthority(std::sync::Arc<str>),
+    InvalidAuthorityEvidence(std::sync::Arc<str>),
+    UnsealedProvider(std::sync::Arc<str>),
+    SmuggledProviderRequirement(std::sync::Arc<str>),
+    UnboundRequirement(std::sync::Arc<str>),
+    SmuggledImport(std::sync::Arc<str>),
+    ImportContractMismatch(std::sync::Arc<str>),
+    MissingCustodyConstraint(std::sync::Arc<str>),
+    UnexpectedDerivedCustody(std::sync::Arc<str>),
+    MissingServiceBound(std::sync::Arc<str>),
+    UnexpectedServiceBound(std::sync::Arc<str>),
+    MissingObligation(std::sync::Arc<str>),
     InconsistentProviderClosure(&'static str),
 }
 
@@ -451,13 +451,13 @@ impl VerifiedComponent {
         if self.description.exports.len() > 8 {
             self.description
                 .exports
-                .binary_search_by(|surface| surface.identity.as_str().cmp(export.as_str()))
+                .binary_search_by(|surface| surface.identity.as_ref().cmp(export.as_str()))
                 .is_ok()
         } else {
             self.description
                 .exports
                 .iter()
-                .any(|surface| surface.identity == export)
+                .any(|surface| surface.identity.as_ref() == export.as_str())
         }
     }
 }
@@ -479,8 +479,9 @@ pub fn verify_component(
         });
     }
     let module = artifact.semantic_module();
-    let reconstructed = terminal_codec::terminal_psi_identity(module)
-        .map_err(|error| ComponentVerificationRejection::ArtifactInvalid(error.to_string()))?;
+    let reconstructed = terminal_codec::terminal_psi_identity(module).map_err(|error| {
+        ComponentVerificationRejection::ArtifactInvalid(error.to_string().into())
+    })?;
     if reconstructed != request.expected_subject {
         return Err(ComponentVerificationRejection::WrongSubject {
             reconstructed: Box::new(reconstructed),
@@ -504,9 +505,9 @@ pub fn verify_component(
     }
 
     let inventory = derive_component_inventory(module).map_err(|error| {
-        ComponentVerificationRejection::ArtifactInvalid(format!(
-            "verified module did not admit a component inventory: {error}"
-        ))
+        ComponentVerificationRejection::ArtifactInvalid(
+            format!("verified module did not admit a component inventory: {error}").into(),
+        )
     })?;
 
     let assumption_roster = AssumptionRoster::new(&description.assumptions);
@@ -567,13 +568,13 @@ macro_rules! check_derived_roster {
             return Ok(());
         }
         let derived = SortedKeySet::from_slice(&$inventory.$rows, |row| {
-            (row.kind.tag(), row.identity.as_str())
+            (row.kind.tag(), row.identity.as_ref())
         });
         for row in &$description.$rows {
-            let key = (row.kind.tag(), row.identity.as_str());
+            let key = (row.kind.tag(), row.identity.as_ref());
             match row.evidence {
                 $evidence::ModuleDerived => {
-                    if !derived.contains(&key, |item| (item.kind.tag(), item.identity.as_str())) {
+                    if !derived.contains(&key, |item| (item.kind.tag(), item.identity.as_ref())) {
                         return Err(ComponentVerificationRejection::$unexpected(
                             row.identity.clone(),
                         ));
@@ -585,13 +586,13 @@ macro_rules! check_derived_roster {
             }
         }
         let seen = SortedKeySet::from_slice(&$description.$rows, |row| {
-            (row.kind.tag(), row.identity.as_str())
+            (row.kind.tag(), row.identity.as_ref())
         });
         match derived {
             SortedKeySet::Direct(rows) => {
                 for row in rows {
-                    let key = (row.kind.tag(), row.identity.as_str());
-                    if !seen.contains(&key, |item| (item.kind.tag(), item.identity.as_str())) {
+                    let key = (row.kind.tag(), row.identity.as_ref());
+                    if !seen.contains(&key, |item| (item.kind.tag(), item.identity.as_ref())) {
                         return Err(ComponentVerificationRejection::$missing(
                             row.identity.clone(),
                         ));
@@ -601,10 +602,10 @@ macro_rules! check_derived_roster {
             SortedKeySet::Owned(keys) => {
                 for (tag, identity) in keys {
                     if !seen.contains(&(tag, identity), |item| {
-                        (item.kind.tag(), item.identity.as_str())
+                        (item.kind.tag(), item.identity.as_ref())
                     }) {
                         return Err(ComponentVerificationRejection::$missing(
-                            identity.to_string(),
+                            std::sync::Arc::from(identity),
                         ));
                     }
                 }
@@ -638,11 +639,11 @@ fn check_exports(
         return Ok(());
     }
     let derived = SortedKeySet::from_slice(&inventory.export_contracts, |contract| {
-        contract.identity.as_str()
+        contract.identity.as_ref()
     });
     for export in &description.exports {
-        if !derived.contains(&export.identity.as_str(), |contract| {
-            contract.identity.as_str()
+        if !derived.contains(&export.identity.as_ref(), |contract| {
+            contract.identity.as_ref()
         }) {
             return Err(ComponentVerificationRejection::UnexpectedDerivedExport(
                 export.identity.clone(),
@@ -650,12 +651,12 @@ fn check_exports(
         }
     }
     let described =
-        SortedKeySet::from_slice(&description.exports, |export| export.identity.as_str());
+        SortedKeySet::from_slice(&description.exports, |export| export.identity.as_ref());
     match derived {
         SortedKeySet::Direct(contracts) => {
             for contract in contracts {
-                if !described.contains(&contract.identity.as_str(), |export| {
-                    export.identity.as_str()
+                if !described.contains(&contract.identity.as_ref(), |export| {
+                    export.identity.as_ref()
                 }) {
                     return Err(ComponentVerificationRejection::MissingExport(
                         contract.identity.clone(),
@@ -665,9 +666,9 @@ fn check_exports(
         }
         SortedKeySet::Owned(identities) => {
             for identity in identities {
-                if !described.contains(&identity, |export| export.identity.as_str()) {
+                if !described.contains(&identity, |export| export.identity.as_ref()) {
                     return Err(ComponentVerificationRejection::MissingExport(
-                        identity.to_string(),
+                        std::sync::Arc::from(identity),
                     ));
                 }
             }
@@ -680,7 +681,7 @@ fn check_exports(
 fn check_outgoing(
     description: &ComponentDescription,
     inventory: &DerivedInventory,
-) -> Result<Vec<(String, [u8; 32])>, ComponentVerificationRejection> {
+) -> Result<Vec<(std::sync::Arc<str>, [u8; 32])>, ComponentVerificationRejection> {
     let assumptions = AssumptionRoster::new(&description.assumptions);
     check_outgoing_with_roster(description, inventory, &assumptions)
 }
@@ -689,7 +690,7 @@ fn check_outgoing_with_roster(
     description: &ComponentDescription,
     inventory: &DerivedInventory,
     assumptions: &AssumptionRoster<'_>,
-) -> Result<Vec<(String, [u8; 32])>, ComponentVerificationRejection> {
+) -> Result<Vec<(std::sync::Arc<str>, [u8; 32])>, ComponentVerificationRejection> {
     use std::borrow::Cow;
     if description.outgoing.is_empty()
         && inventory.called_requirement_identities.is_empty()
@@ -706,7 +707,7 @@ fn check_outgoing_with_roster(
             let mut reqs: Vec<&str> = provider
                 .requirement_identities
                 .iter()
-                .map(String::as_str)
+                .map(AsRef::as_ref)
                 .collect();
             if reqs.len() > 1 && !reqs.is_sorted() {
                 reqs.sort_unstable();
@@ -753,7 +754,7 @@ fn check_outgoing_with_roster(
         derived_keys.push((
             (
                 OutgoingAuthorityClass::BoundaryRequirement,
-                Cow::Borrowed(requirement.as_str()),
+                Cow::Borrowed(requirement.as_ref()),
             ),
             None,
         ));
@@ -792,12 +793,12 @@ fn check_outgoing_with_roster(
     }
     derived_keys.dedup_by(|left, right| left.0 == right.0);
 
-    let mut sealed_by_identity: Vec<(String, [u8; 32])> = Vec::new();
+    let mut sealed_by_identity: Vec<(std::sync::Arc<str>, [u8; 32])> = Vec::new();
     for row in &description.outgoing {
         let expected = derived_keys
             .binary_search_by(|((c, id), _)| {
                 c.cmp(&row.class)
-                    .then_with(|| id.as_ref().cmp(row.identity.as_str()))
+                    .then_with(|| id.as_ref().cmp(row.identity.as_ref()))
             })
             .ok()
             .map(|idx| &derived_keys[idx].1);
@@ -820,7 +821,7 @@ fn check_outgoing_with_roster(
                     })?;
                 if provider_requirements[req_idx]
                     .1
-                    .binary_search(&row.identity.as_str())
+                    .binary_search(&row.identity.as_ref())
                     .is_err()
                 {
                     return Err(ComponentVerificationRejection::UnsealedProvider(
@@ -856,7 +857,7 @@ fn check_outgoing_with_roster(
     let mut described_keys: Vec<(OutgoingAuthorityClass, &str)> = description
         .outgoing
         .iter()
-        .map(|row| (row.class, row.identity.as_str()))
+        .map(|row| (row.class, row.identity.as_ref()))
         .collect();
     if described_keys.len() > 1 && !described_keys.is_sorted() {
         described_keys.sort_unstable();
@@ -868,7 +869,7 @@ fn check_outgoing_with_roster(
             .is_err()
         {
             return Err(ComponentVerificationRejection::MissingOutgoingAuthority(
-                identity.into_owned(),
+                std::sync::Arc::from(identity.as_ref()),
             ));
         }
     }
@@ -879,7 +880,7 @@ fn check_outgoing_with_roster(
         .outgoing
         .iter()
         .filter(|row| row.class == OutgoingAuthorityClass::BoundaryRequirement)
-        .map(|row| (row.identity.as_str(), row.evidence))
+        .map(|row| (row.identity.as_ref(), row.evidence))
         .collect();
     if !boundary_evidence_by_identity
         .windows(2)
@@ -891,7 +892,7 @@ fn check_outgoing_with_roster(
     let mut imported: Vec<&str> = description
         .imports
         .iter()
-        .map(|slot| slot.requirement_identity.as_str())
+        .map(|slot| slot.requirement_identity.as_ref())
         .collect();
     if !imported.is_sorted() {
         imported.sort_unstable();
@@ -899,13 +900,13 @@ fn check_outgoing_with_roster(
     imported.dedup();
     for requirement in &inventory.called_requirement_identities {
         let ev = boundary_evidence_by_identity
-            .binary_search_by_key(&requirement.as_str(), |&(id, _)| id)
+            .binary_search_by_key(&requirement.as_ref(), |&(id, _)| id)
             .ok()
             .map(|idx| boundary_evidence_by_identity[idx].1);
         match ev {
             Some(OutgoingEvidence::ProviderSealed(_)) => {}
             Some(OutgoingEvidence::ModuleDerived) => {
-                if imported.binary_search(&requirement.as_str()).is_err() {
+                if imported.binary_search(&requirement.as_ref()).is_err() {
                     return Err(ComponentVerificationRejection::UnboundRequirement(
                         requirement.clone(),
                     ));
@@ -945,9 +946,9 @@ fn check_providers(
     description: &ComponentDescription,
     module: &terminal_psi::TerminalModule,
     inventory: &DerivedInventory,
-    sealed: &[(String, [u8; 32])],
+    sealed: &[(std::sync::Arc<str>, [u8; 32])],
 ) -> Result<(), ComponentVerificationRejection> {
-    let called = SortedKeySet::from_slice(&inventory.called_requirement_identities, String::as_str);
+    let called = SortedKeySet::from_slice(&inventory.called_requirement_identities, AsRef::as_ref);
     let mut claimed_requirements: FlatUniqueSet<&str> =
         FlatUniqueSet::with_capacity(inventory.called_requirement_identities.len());
     let mut seen_plan_digests: FlatUniqueSet<[u8; 32]> =
@@ -983,7 +984,7 @@ fn check_providers(
             || provider
                 .requirement_identities
                 .iter()
-                .any(|requirement| planned.binary_search(&requirement.as_str()).is_err())
+                .any(|requirement| planned.binary_search(&requirement.as_ref()).is_err())
         {
             return Err(ComponentVerificationRejection::InconsistentProviderClosure(
                 "retained requirement claims are not a canonical subset of the complete committed plan",
@@ -994,13 +995,13 @@ fn check_providers(
         for row in plan.rows.iter().filter(|row| {
             provider
                 .requirement_identities
-                .binary_search_by(|claimed| claimed.as_str().cmp(row.requirement))
+                .binary_search_by(|claimed| claimed.as_ref().cmp(row.requirement))
                 .is_ok()
         }) {
             let requirement = row.requirement;
-            if called.contains(&requirement, String::as_str) {
+            if called.contains(&requirement, AsRef::as_ref) {
                 let sealed_digest = sealed
-                    .binary_search_by(|(id, _)| id.as_str().cmp(requirement))
+                    .binary_search_by(|(id, _)| id.as_ref().cmp(requirement))
                     .ok()
                     .map(|idx| sealed[idx].1);
                 match sealed_digest {
@@ -1019,7 +1020,7 @@ fn check_providers(
                 };
                 if !is_checked_export(module, &plan, row, indexed) {
                     return Err(ComponentVerificationRejection::SmuggledProviderRequirement(
-                        requirement.to_owned(),
+                        std::sync::Arc::from(requirement),
                     ));
                 }
             }
@@ -1330,7 +1331,7 @@ fn check_imports(description: &ComponentDescription) -> Result<(), ComponentVeri
             row.class == OutgoingAuthorityClass::BoundaryRequirement
                 && matches!(row.evidence, OutgoingEvidence::ModuleDerived)
         })
-        .map(|row| row.identity.as_str())
+        .map(|row| row.identity.as_ref())
         .collect();
     if unsealed.is_empty() && description.imports.is_empty() {
         return Ok(());
@@ -1342,7 +1343,7 @@ fn check_imports(description: &ComponentDescription) -> Result<(), ComponentVeri
     let mut slotted: Vec<&str> = Vec::with_capacity(description.imports.len());
     for slot in &description.imports {
         if unsealed
-            .binary_search(&slot.requirement_identity.as_str())
+            .binary_search(&slot.requirement_identity.as_ref())
             .is_err()
         {
             return Err(ComponentVerificationRejection::SmuggledImport(
@@ -1354,7 +1355,7 @@ fn check_imports(description: &ComponentDescription) -> Result<(), ComponentVeri
                 slot.requirement_identity.clone(),
             ));
         }
-        slotted.push(slot.requirement_identity.as_str());
+        slotted.push(slot.requirement_identity.as_ref());
     }
     if slotted.len() > 1 && !slotted.is_sorted() {
         slotted.sort_unstable();
@@ -1363,7 +1364,7 @@ fn check_imports(description: &ComponentDescription) -> Result<(), ComponentVeri
     for requirement in unsealed {
         if slotted.binary_search(&requirement).is_err() {
             return Err(ComponentVerificationRejection::UnboundRequirement(
-                requirement.to_string(),
+                std::sync::Arc::from(requirement),
             ));
         }
     }
@@ -1383,14 +1384,14 @@ fn check_obligations(
         return Ok(());
     }
     let present = SortedKeySet::from_slice(&description.obligations, |obligation| {
-        (obligation.kind.tag(), obligation.identity.as_str())
+        (obligation.kind.tag(), obligation.identity.as_ref())
     });
     let require = |kind: ObligationKind, identity: &str| {
         if !present.contains(&(kind.tag(), identity), |obligation| {
-            (obligation.kind.tag(), obligation.identity.as_str())
+            (obligation.kind.tag(), obligation.identity.as_ref())
         }) {
             return Err(ComponentVerificationRejection::MissingObligation(
-                identity.to_owned(),
+                std::sync::Arc::from(identity),
             ));
         }
         Ok(())
@@ -1398,7 +1399,7 @@ fn check_obligations(
     for slot in &description.imports {
         require(
             ObligationKind::ImportBinding,
-            slot.requirement_identity.as_str(),
+            slot.requirement_identity.as_ref(),
         )?;
     }
     if !description.providers.is_empty() {
@@ -1421,7 +1422,7 @@ fn check_obligations(
     if has_root_introduction {
         for row in &inventory.custody {
             if row.kind == CustodyKind::ProgramLocalRootIntroduction {
-                require(ObligationKind::ResourceAdmission, row.identity.as_str())?;
+                require(ObligationKind::ResourceAdmission, row.identity.as_ref())?;
             }
         }
     }
@@ -1480,7 +1481,7 @@ mod outgoing_premises {
         let exact = crate::inventory::port_mechanism_assumption(service, 7, 1);
         let other = crate::inventory::port_mechanism_assumption(service, 7, 2);
         description.assumptions.extend([exact, other]);
-        let identity = format!("port-write:{}:7:1", service.get());
+        let identity: std::sync::Arc<str> = format!("port-write:{}:7:1", service.get()).into();
         description.outgoing.push(OutgoingAuthority {
             class: OutgoingAuthorityClass::PortSpaceWrite,
             identity: identity.clone(),
@@ -1505,8 +1506,8 @@ mod outgoing_premises {
             decode_component_description_with_artifact(&crate::tests::provider_free_component())
                 .unwrap();
         let mut inventory = derive_component_inventory(artifact.semantic_module()).unwrap();
-        let req_a = "req::alpha".to_owned();
-        let req_b = "req::beta".to_owned();
+        let req_a: std::sync::Arc<str> = std::sync::Arc::from("req::alpha");
+        let req_b: std::sync::Arc<str> = std::sync::Arc::from("req::beta");
         let digest_first = [0x11; 32];
         let digest_second = [0x22; 32];
         inventory

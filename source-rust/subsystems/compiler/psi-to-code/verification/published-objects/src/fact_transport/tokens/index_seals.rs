@@ -196,7 +196,8 @@ pub(super) fn check_sealed_index_orders_across_stages(
                             expected_seal.length,
                             altered.index,
                             altered.length
-                        ),
+                        )
+                        .into(),
                     });
                 consume_exact_copy(altered, legalized_seals, &mut legalized_matched);
                 consume_exact_copy(altered, selected_seals, &mut selected_matched);
@@ -214,7 +215,8 @@ pub(super) fn check_sealed_index_orders_across_stages(
                             expected_seal.obligation,
                             expected_seal.index,
                             expected_seal.length
-                        ),
+                        )
+                        .into(),
                     });
             }
         }
@@ -233,7 +235,8 @@ pub(super) fn check_sealed_index_orders_across_stages(
                         detail: format!(
                             "forged Stage 02 SealedIndexOrder at op {:?} obligation {:?} absent from Stage 00 PSIOEVD",
                             seal.operation, seal.obligation
-                        ),
+                        )
+                        .into(),
                     });
                 consume_exact_copy(seal, legalized_seals, &mut legalized_matched);
                 consume_exact_copy(seal, selected_seals, &mut selected_matched);
@@ -258,7 +261,8 @@ pub(super) fn check_sealed_index_orders_across_stages(
                     detail: format!(
                         "upstream SealedIndexOrder at op {:?} obligation {:?} carries zero digest",
                         upstream.operation, upstream.obligation
-                    ),
+                    )
+                    .into(),
                 });
             consume_exact_copy(upstream, legalized_seals, &mut legalized_matched);
             consume_exact_copy(upstream, selected_seals, &mut selected_matched);
@@ -280,7 +284,8 @@ pub(super) fn check_sealed_index_orders_across_stages(
                     detail: format!(
                         "duplicate upstream SealedIndexOrder at op {:?} obligation {:?}",
                         upstream.operation, upstream.obligation
-                    ),
+                    )
+                    .into(),
                 });
             consume_exact_copy(upstream, legalized_seals, &mut legalized_matched);
             consume_exact_copy(upstream, selected_seals, &mut selected_matched);
@@ -311,7 +316,8 @@ pub(super) fn check_sealed_index_orders_across_stages(
                         upstream.length,
                         altered.index,
                         altered.length
-                    ),
+                    )
+                    .into(),
                 });
             consume_exact_copy(altered, selected_seals, &mut selected_matched);
             continue;
@@ -325,7 +331,8 @@ pub(super) fn check_sealed_index_orders_across_stages(
                     detail: format!(
                         "SealedIndexOrder at op {:?} obligation {:?} ({:?} < {:?}) dropped",
                         upstream.operation, upstream.obligation, upstream.index, upstream.length
-                    ),
+                    )
+                    .into(),
                 });
             continue;
         }
@@ -355,7 +362,8 @@ pub(super) fn check_sealed_index_orders_across_stages(
                         upstream.length,
                         altered.index,
                         altered.length
-                    ),
+                    )
+                    .into(),
                 });
         } else {
             report.sealed_index_orders_lost += 1;
@@ -367,7 +375,8 @@ pub(super) fn check_sealed_index_orders_across_stages(
                     detail: format!(
                         "SealedIndexOrder at op {:?} obligation {:?} ({:?} < {:?}) dropped",
                         upstream.operation, upstream.obligation, upstream.index, upstream.length
-                    ),
+                    )
+                    .into(),
                 });
         }
     }
@@ -385,7 +394,7 @@ pub(super) fn check_sealed_index_orders_across_stages(
             .push(FactTransportViolation::SilentSubstitution {
                 stage_boundary: "stage02_to_stage04",
                 machine: machine_id,
-                detail,
+                detail: detail.into(),
             });
         consume_exact_copy(downstream, selected_seals, &mut selected_matched);
     }
@@ -403,7 +412,7 @@ pub(super) fn check_sealed_index_orders_across_stages(
             .push(FactTransportViolation::SilentSubstitution {
                 stage_boundary: "stage04_to_stage06",
                 machine: machine_id,
-                detail,
+                detail: detail.into(),
             });
     }
 }

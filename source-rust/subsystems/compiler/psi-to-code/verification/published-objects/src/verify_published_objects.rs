@@ -1164,7 +1164,7 @@ pub mod physical {
     fn refused(stage: &'static str, error: impl std::fmt::Debug) -> VerificationError {
         VerificationError::Stage {
             stage,
-            detail: format!("{error:?}"),
+            detail: format!("{error:?}").into(),
         }
     }
 
@@ -1258,7 +1258,10 @@ pub mod physical {
         /// The current form names different original roots.
         RootMismatch,
         /// A validator refused this stage output or its retained original.
-        Stage { stage: &'static str, detail: String },
+        Stage {
+            stage: &'static str,
+            detail: std::sync::Arc<str>,
+        },
     }
 }
 

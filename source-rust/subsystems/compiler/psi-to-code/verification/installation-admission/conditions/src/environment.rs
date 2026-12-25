@@ -16,8 +16,8 @@ pub struct BootstrapEnvironmentAssumption {
     pub installation: semantic_vocabulary::OperationId,
     pub interval: BootstrapAssumptionInterval,
     pub environment_description_sha256: [u8; 32], // Must be non-zero; digest of the reviewed launch/environment description retained with the artifact.
-    pub source_provenance: String, // 1..=4096 bytes, non-whitespace, no control characters.
-    pub caller_provenance: String, // 1..=4096 bytes, non-whitespace, no control characters.
+    pub source_provenance: std::sync::Arc<str>, // 1..=4096 bytes, non-whitespace, no control characters.
+    pub caller_provenance: std::sync::Arc<str>, // 1..=4096 bytes, non-whitespace, no control characters.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,8 +44,8 @@ pub struct X86InterruptDeliveryAssumption {
     pub interval: InterruptDeliveryInterval,
     pub delivery: X86InterruptDeliveryProfile,
     pub environment_description_sha256: [u8; 32], // Must be non-zero; digest of the reviewed environment description.
-    pub source_provenance: String, // 1..=4096 bytes, non-whitespace, no control characters.
-    pub caller_provenance: String, // 1..=4096 bytes, non-whitespace, no control characters.
+    pub source_provenance: std::sync::Arc<str>, // 1..=4096 bytes, non-whitespace, no control characters.
+    pub caller_provenance: std::sync::Arc<str>, // 1..=4096 bytes, non-whitespace, no control characters.
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

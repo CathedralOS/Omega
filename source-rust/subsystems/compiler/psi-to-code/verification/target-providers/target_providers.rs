@@ -44,12 +44,12 @@ pub use synchronous_invocations::SynchronousEntryIdentity;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalTargetProviderProposal {
-    pub target: String, // Canonical deployment target name selected by caller.
+    pub target: std::sync::Arc<str>, // Canonical deployment target name selected by caller.
     pub terminal_psi: terminal_psi::TerminalPsiIdentity, // Semantic identity of the Terminal artifact.
     pub optimization_selection: optimization_selections::OptimizationSelectionIdentity,
     pub application_roots: Option<Vec<terminal_psi::ProofDeclarationId>>, // Root proof declarations when application-scoped.
     pub application_required: bool,
-    pub selection: Result<TerminalTargetProviderSelection, Vec<String>>, // Validated selection or accumulated refusal reasons.
+    pub selection: Result<TerminalTargetProviderSelection, Vec<std::sync::Arc<str>>>, // Validated selection or accumulated refusal reasons.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

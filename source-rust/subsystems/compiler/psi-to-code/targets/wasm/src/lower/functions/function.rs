@@ -191,7 +191,7 @@ pub(crate) fn lower_plan_functions(
             // `suspends?` worker functions are stepped solely via `worker_step_fn(ctrl_ptr)`.
             defined_funcs.push(DefinedFunction {
                 type_idx: meta.type_idx,
-                name: Some(format!("fn_{}", func.machine.get())),
+                name: Some(format!("fn_{}", func.machine.get()).into()),
                 locals: Vec::new(),
                 body: vec![Instruction::Unreachable],
             });
@@ -1097,7 +1097,7 @@ pub(in crate::wasm::lower) fn lower_single_function(
     Ok((
         DefinedFunction {
             type_idx: meta.type_idx,
-            name: Some(format!("fn_{}", func.machine.get())),
+            name: Some(format!("fn_{}", func.machine.get()).into()),
             locals: ctx.extra_locals,
             body: final_body,
         },

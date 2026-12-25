@@ -800,7 +800,7 @@ impl<'program> HostedTerminalProgram<'program> {
             .provider_proposal
             .map(|proposal| {
                 if proposal.terminal_psi != artifact.identity()
-                    || request.target != Some(proposal.target.as_str())
+                    || request.target != Some(proposal.target.as_ref())
                 {
                     return Err(TerminalRuntimeError::InvalidProvision(
                         "provider proposal names another Terminal artifact or deployment target",
