@@ -13,9 +13,9 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 /// Root grant subject keyed by Stage 02 [`SymbolId`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SideTableRootGrantSubject {
-    Provider { symbol: SymbolId, path: String }, // Named conformance alias in Product scope.
-    BoundaryRequirement { symbol: SymbolId, path: String }, // Non-bodyless machine or `BoundaryTrait::method` requirement.
-    AcceptedMachine { symbol: SymbolId, path: String }, // Bodyless `boundary machine` declaration.
+    Provider { symbol: SymbolId, path: Box<str> }, // Named conformance alias in Product scope.
+    BoundaryRequirement { symbol: SymbolId, path: Box<str> }, // Non-bodyless machine or `BoundaryTrait::method` requirement.
+    AcceptedMachine { symbol: SymbolId, path: Box<str> }, // Bodyless `boundary machine` declaration.
 }
 
 /// Authored root grant keyed by Stage 02 [`SymbolId`]s.
@@ -23,8 +23,8 @@ pub enum SideTableRootGrantSubject {
 pub struct SideTableAuthoredRootGrant {
     pub subject: SideTableRootGrantSubject,
     pub declaration_span: source_text::SourceSpan,
-    pub declaration_path: String,
-    pub application: Option<String>,
+    pub declaration_path: Box<str>,
+    pub application: Option<Box<str>>,
     pub selecting_machine: SymbolId, // Authenticated Build-scope machine that issued the grant.
     pub source_span: source_text::SourceSpan, // Original Build grant call span.
 }
@@ -121,12 +121,12 @@ fn resolve_root_grant_in_syntax(
                     let subject = if machine.bodyless && machine.boundary {
                         SideTableRootGrantSubject::AcceptedMachine {
                             symbol,
-                            path: path.to_owned(),
+                            path: Box::from(path),
                         }
                     } else {
                         SideTableRootGrantSubject::BoundaryRequirement {
                             symbol,
-                            path: path.to_owned(),
+                            path: Box::from(path),
                         }
                     };
                     Some((handle, subject, &machine.name, None))
@@ -142,7 +142,7 @@ fn resolve_root_grant_in_syntax(
                         handle,
                         SideTableRootGrantSubject::Provider {
                             symbol,
-                            path: path.to_owned(),
+                            path: Box::from(path),
                         },
                         alias,
                         None,
@@ -196,7 +196,7 @@ fn resolve_root_grant_in_syntax(
                         handle,
                         SideTableRootGrantSubject::BoundaryRequirement {
                             symbol,
-                            path: path.to_owned(),
+                            path: Box::from(path),
                         },
                         &definition.name,
                         Some(*method_name),
@@ -223,7 +223,7 @@ fn resolve_root_grant_in_syntax(
                         operand.source_span.source_id,
                         graph,
                     )?;
-                    Some(identity)
+                    Some(identity.into_boxed_str())
                 }
                 None => None,
             };
@@ -231,8 +231,8 @@ fn resolve_root_grant_in_syntax(
                 subject,
                 declaration_span: declaration.source_span(),
                 declaration_path: match member {
-                    Some(member) => format!("{name}::{member}"),
-                    None => name.to_owned(),
+                    Some(member) => format!("{name}::{member}").into_boxed_str(),
+                    None => Box::from(name),
                 },
                 application,
                 selecting_machine: row.author,
@@ -409,9 +409,9 @@ boundary trait HiddenClock { machine now() -> u64 reaches HiddenClock; }",
         )
         .expect("visible root grants succeed");
         assert_eq!(grants.len(), 2);
-        assert_eq!(grants[0].declaration_path, "LocalClock::now");
+        assert_eq!(grants[0].declaration_path.as_ref(), "LocalClock::now");
         assert_eq!(grants[0].declaration_span.source_id, prod_a);
-        assert_eq!(grants[1].declaration_path, "PublicClock::now");
+        assert_eq!(grants[1].declaration_path.as_ref(), "PublicClock::now");
         assert_eq!(grants[1].declaration_span.source_id, prod_b);
 
         // Negative twin: private cross-package boundary requirement refused fail-closed.

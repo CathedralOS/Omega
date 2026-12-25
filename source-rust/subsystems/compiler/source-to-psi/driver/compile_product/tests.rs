@@ -563,7 +563,7 @@ fn prepare_product_from_side_tables_runs_end_to_end_without_typed_trees() {
     assert_eq!(prepared.roster.provider_choices.selections.len(), 1);
 
     let scope = &prepared.roster.layout_scopes[0];
-    assert_eq!(scope.target, "linux_x86_64");
+    assert_eq!(scope.target.as_ref(), "linux_x86_64");
     assert_eq!(scope.providers, prepared.providers);
     assert!(
         scope

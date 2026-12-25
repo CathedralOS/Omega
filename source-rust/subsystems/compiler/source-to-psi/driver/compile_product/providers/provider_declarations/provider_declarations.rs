@@ -41,7 +41,7 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableOperatorFamilyCoordinate {
     pub symbol: SymbolId, // Stage 02 symbol of one bodyless boundary operator overload.
-    pub requirement_name: String, // Shared operator name across the family.
+    pub requirement_name: Box<str>, // Shared operator name across the family.
     pub static_parameter_count: usize, // Combined lifetime + type parameter count of this overload.
 }
 
@@ -132,7 +132,7 @@ pub(crate) fn operator_family_from_side_tables(
         };
         coordinates.push(SideTableOperatorFamilyCoordinate {
             symbol: member_symbol,
-            requirement_name: rep_name.to_owned(),
+            requirement_name: Box::from(rep_name),
             static_parameter_count: machine.lifetime_parameters.len()
                 + machine.type_parameters.len(),
         });

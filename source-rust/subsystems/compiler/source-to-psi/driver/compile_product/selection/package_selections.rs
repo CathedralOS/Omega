@@ -388,8 +388,8 @@ impl PackageHandoffDeclarations {
                 Ok((
                     SideTableProviderSelectionIdentity {
                         symbol,
-                        path: operand.path.clone(),
-                        application: application.as_ref().map(|(_, id)| id.clone()),
+                        path: Box::from(operand.path.as_str()),
+                        application: application.as_ref().map(|(_, id)| Box::from(id.as_str())),
                         application_graph: application
                             .as_ref()
                             .map(|(graph, _)| Box::new(graph.clone())),
@@ -2568,8 +2568,8 @@ impl crate::InterpretedProviderSelections {
             Ok((
                 SideTableProviderSelectionIdentity {
                     symbol,
-                    path: operand.path.clone(),
-                    application: application.as_ref().map(|(_, id)| id.clone()),
+                    path: Box::from(operand.path.as_str()),
+                    application: application.as_ref().map(|(_, id)| Box::from(id.as_str())),
                     application_graph: application
                         .as_ref()
                         .map(|(graph, _)| Box::new(graph.clone())),

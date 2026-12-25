@@ -24,7 +24,7 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableAdmittedNativeExportMachine {
     pub symbol: SymbolId, // Stage 02 symbol of the non-generic, non-boundary Product machine.
-    pub declaration_path: String, // Authored Build operand path kept for diagnostics and reporting.
+    pub declaration_path: Box<str>, // Authored Build operand path kept for diagnostics and reporting.
     pub target: semantic_vocabulary::source_selections::ProductTarget, // Target receiving the exported symbol.
     pub source_span: source_text::SourceSpan,                          // Build export request span.
 }
@@ -215,7 +215,7 @@ pub(in super::super) fn admit_product_policy_from_side_tables(
         } else {
             native_export_machines.push(SideTableAdmittedNativeExportMachine {
                 symbol,
-                declaration_path: path.clone(),
+                declaration_path: Box::from(path.as_str()),
                 target: export.target,
                 source_span,
             });

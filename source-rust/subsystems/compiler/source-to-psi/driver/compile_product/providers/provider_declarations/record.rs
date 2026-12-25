@@ -10,8 +10,8 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableProviderSelectionIdentity {
     pub symbol: SymbolId, // Stage 02 symbol of the resolved subject or provider declaration.
-    pub path: String,     // Authored Build operand path preserved for diagnostics.
-    pub application: Option<String>, // Canonical generic application identity when parameterized.
+    pub path: Box<str>,   // Authored Build operand path preserved for diagnostics.
+    pub application: Option<Box<str>>, // Canonical generic application identity when parameterized.
     pub application_graph:
         Option<Box<crate::declaration_selection::product_operands::ProductStaticOperandGraph>>, // Anchored static argument graph when parameterized.
 }
@@ -60,7 +60,7 @@ pub(crate) fn resolve_provider_operand_in_syntax(
     ) else {
         return Ok(None);
     };
-    found.path.clone_from(&operand.path);
+    found.path = Box::from(operand.path.as_str());
     if let Some(graph) = &operand.application
         && let Some((handle, _)) = item_in_scope(
             syntax,
@@ -84,7 +84,7 @@ pub(crate) fn resolve_provider_operand_in_syntax(
                 operand.source_span.source_id,
                 graph,
             )?;
-        found.application = Some(application);
+        found.application = Some(application.into_boxed_str());
         found.application_graph = Some(Box::new(captured_graph));
     }
     Ok(Some(found))
@@ -197,7 +197,7 @@ fn resolve_provider(
             }
             Some(SideTableProviderSelectionIdentity {
                 symbol,
-                path: path.to_owned(),
+                path: Box::from(path),
                 application: None,
                 application_graph: None,
             })

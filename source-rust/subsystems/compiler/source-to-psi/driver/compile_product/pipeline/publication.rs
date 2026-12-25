@@ -253,7 +253,7 @@ pub(in super::super) fn publish_side_table_behavior_exclusion(
         }
         SideTableBehaviorExclusionKind::Service { display_name, .. } => {
             build_model::behavior_exclusions::PublishedBehaviorExclusionKind::Service(
-                display_name.clone(),
+                display_name.to_string(),
             )
         }
     };
@@ -297,15 +297,15 @@ pub(in super::super) fn authored_root_grant_from_side_table<'a>(
             selected_targets.sort_unstable();
             selected_targets.dedup();
             (
-                std::sync::Arc::from(path.as_str()),
+                std::sync::Arc::from(path.as_ref()),
                 symbols::root_grants::RootGrantSubject::Provider {
-                    declaration: std::sync::Arc::from(grant.declaration_path.as_str()),
+                    declaration: std::sync::Arc::from(grant.declaration_path.as_ref()),
                     application: grant.application.as_deref().map(std::sync::Arc::from),
                 },
             )
         }
         SideTableRootGrantSubject::BoundaryRequirement { path, .. } => {
-            let path = std::sync::Arc::from(path.as_str());
+            let path = std::sync::Arc::from(path.as_ref());
             (
                 std::sync::Arc::clone(&path),
                 symbols::root_grants::RootGrantSubject::BoundaryRequirement {
@@ -315,7 +315,7 @@ pub(in super::super) fn authored_root_grant_from_side_table<'a>(
             )
         }
         SideTableRootGrantSubject::AcceptedMachine { symbol, path } => {
-            let path = std::sync::Arc::from(path.as_str());
+            let path = std::sync::Arc::from(path.as_ref());
             (
                 std::sync::Arc::clone(&path),
                 symbols::root_grants::RootGrantSubject::AcceptedMachine {
