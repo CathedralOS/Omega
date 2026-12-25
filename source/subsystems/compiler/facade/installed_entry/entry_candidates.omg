@@ -465,7 +465,7 @@ machine project_installed_entry_with_scratch(
                             workspace,
                             helpers,
                             scratch
-                        ) || !|provenance|::retain_source(workspace, helpers.binding.module_scope, input, shapes).ok)) {
+                        ) || !|provenance|::retain_source(workspace, |plans|::binding_module_scope(helpers), input, shapes).ok)) {
                         true -> {
                             |plans|::clear_shapes(helpers);
                             |identity|::clear(names);
@@ -631,7 +631,7 @@ machine project_installed_entry_in(
                             @mutable surface.types,
                             workspace,
                             helpers
-                        ) || !|provenance|::retain_source(workspace, helpers.binding.module_scope, input, shapes).ok)) {
+                        ) || !|provenance|::retain_source(workspace, |plans|::binding_module_scope(helpers), input, shapes).ok)) {
                         true -> {
                             |plans|::clear_shapes(helpers);
                             |identity|::clear(names);
