@@ -627,7 +627,6 @@
 84 source/subsystems/compiler/psi/artifact/callable-encoding/catalogs/catalogs.omg
 52 source/subsystems/compiler/psi/artifact/callable-encoding/contracts.omg
 92 source/subsystems/compiler/psi/artifact/callable-encoding/evidence_and_signatures/evidence.omg
-96 source/subsystems/compiler/psi/artifact/callable-encoding/reach_and_proof_declarations/reach_wire_codec.omg
 56 source/subsystems/compiler/psi/artifact/codec/envelope.omg
 72 source/subsystems/compiler/psi/artifact/codec/inspection/module_observation_profile.omg
 72 source/subsystems/compiler/psi/artifact/codec/inspection/module_psi_report.omg
@@ -693,7 +692,6 @@
 64 source/subsystems/compiler/psi/artifact/wire/observation_profile.omg
 68 source/subsystems/compiler/psi/artifact/wire/semantic_module/machines/machine_wire/machine_wire.omg
 76 source/subsystems/compiler/psi/artifact/wire/semantic_module/providers/provider_candidate_wire/provider_candidate_wire.omg
-96 source/subsystems/compiler/psi/artifact/wire/verification.omg
 72 source/subsystems/compiler/psi/artifact/wire/verification/proofs/obligation_evidence/obligation_evidence.omg
 88 source/subsystems/compiler/psi/artifact/wire/verification/values/identity_formations/identity_formations.omg
 76 source/subsystems/compiler/psi/execution-inputs/providers/bindings/memberships.omg
@@ -818,7 +816,6 @@
 56 source/subsystems/compiler/psi/semantics/structural/content_transformations/ancestry/frontier_and_producers.omg
 60 source/subsystems/compiler/psi/semantics/structural/content_transformations/partition-returns/partition_casts_and_bounds.omg
 80 source/subsystems/compiler/psi/semantics/structural/content_transformations/partition-returns/partition_measurements_and_returns.omg
-96 source/subsystems/compiler/psi/semantics/structural/content_transformations/quotient-operations/quotient_operations_and_catalog.omg
 56 source/subsystems/compiler/psi/semantics/structural/effects/structural_effect.omg
 72 source/subsystems/compiler/psi/semantics/structural/element-effects/element_extent.omg
 80 source/subsystems/compiler/psi/semantics/structural/nominal-cleanup-and-carriers/nominal_cleanup.omg
@@ -868,7 +865,6 @@
 56 source/subsystems/compiler/source-to-psi/compile_time_invocations/domain_access_plans/types/type_domains.omg
 84 source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/recasts/recasts.omg
 88 source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/schema/schema.omg
-96 source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/tagged/tagged.omg
 72 source/subsystems/compiler/source-to-psi/compile_time_invocations/fixed_layouts/validation/validation.omg
 72 source/subsystems/compiler/source-to-psi/compile_time_invocations/orchestration/constants.omg
 80 source/subsystems/compiler/source-to-psi/compile_time_invocations/orchestration/fixed_layouts.omg
@@ -1078,7 +1074,6 @@
 72 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/reaching/lattice_and_solver.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/reads/observations.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/reads/selectors_and_extents.omg
-96 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/structure/shapes.omg
 96 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/views/backing_and_writes.omg
 60 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/storage/places/views/origin_algebra.omg
 80 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/verdict/verdict_checks/examination_and_diagnostics.omg

@@ -125,6 +125,75 @@ machine find_unique_copy_adaptation_loop(
     }
 }
 
+machine check_copy_adaptation_license(
+    machine_id: u64,
+    ops: @[|origins|::ProducingOp],
+    copy_op: |origins|::ProducingOp,
+    call_args: @[CallStructuralArg],
+    input_relations: @[PositionalRelation],
+    operations: @[QuotientOperationRow],
+    row: QuotientAdaptationRow,
+    row_opt: |origins|::MaybeU64,
+    src_type: u64,
+    rep: QuotientRepresentationRow
+) -> |origins|::MaybeU64 {
+    match row.license_kind {
+        0u64 ->
+            match src_type == rep.carrier_type && copy_op.result_structural_type == rep.quotient_type {
+                true -> row_opt,
+                false -> |origins|::none_u64()
+            },
+        1u64 -> {
+            let op_index: u64 = row.license_operation;
+            let position: u64 = row.license_position;
+            match src_type == rep.quotient_type && copy_op.result_structural_type == rep.carrier_type && op_index < operations.length && position < call_args.length
+                    && position < input_relations.length {
+                false -> |origins|::none_u64(),
+                true -> {
+                    let owner: QuotientOperationRow = operations[op_index];
+                    let call_opt: |origins|::MaybeU64 = find_op_by_id_loop(ops, owner.call_op_id, 0u64);
+                    match call_opt.present && call_opt.value < ops.length {
+                        false -> |origins|::none_u64(),
+                        true -> {
+                            let call: |origins|::ProducingOp = ops[call_opt.value];
+                            let arg: CallStructuralArg = call_args[position];
+                            let rel: PositionalRelation = input_relations[position];
+                            match owner.public_machine == machine_id && call.kind == 5u64 && call.callee_machine == owner.representative_machine
+                                    && arg.place == copy_op.result_place && arg.path_empty && rel.kind == 0u64 && rel.formation == rep.formation {
+                                true -> row_opt,
+                                false -> |origins|::none_u64()
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        2u64 -> {
+            let op_index: u64 = row.license_operation;
+            match src_type == rep.carrier_type && copy_op.result_structural_type == rep.quotient_type && op_index < operations.length {
+                false -> |origins|::none_u64(),
+                true -> {
+                    let owner: QuotientOperationRow = operations[op_index];
+                    let call_opt: |origins|::MaybeU64 = find_op_by_id_loop(ops, owner.call_op_id, 0u64);
+                    match call_opt.present && call_opt.value < ops.length {
+                        false -> |origins|::none_u64(),
+                        true -> {
+                            let call: |origins|::ProducingOp = ops[call_opt.value];
+                            match owner.public_machine == machine_id && call.kind == 5u64 && call.callee_machine == owner.representative_machine
+                                    && call.has_structural_result && call.result_place == copy_op.source_place && owner.result_relation.kind == 0u64
+                                    && owner.result_relation.formation == rep.formation {
+                                true -> row_opt,
+                                false -> |origins|::none_u64()
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        _ -> |origins|::none_u64()
+    }
+}
+
 public machine quotient_copy_adaptation(
     machine_id: u64,
     params: @[|origins|::StructuralParam],
@@ -136,86 +205,32 @@ public machine quotient_copy_adaptation(
     operations: @[QuotientOperationRow],
     adaptations: @[QuotientAdaptationRow]
 ) -> |origins|::MaybeU64 {
-    transition (copy_op.kind == 1u64 && copy_op.source_path_empty && copy_op.has_structural_result) {
+    match copy_op.kind == 1u64 && copy_op.source_path_empty && copy_op.has_structural_result {
         false -> |origins|::none_u64(),
         true -> {
             let src_ty: |origins|::MaybeU64 = |origins|::quotient_place_type(params, ops, copy_op.source_place);
             let row_opt: |origins|::MaybeU64 = find_unique_copy_adaptation_loop(adaptations, machine_id, copy_op.op_id, 0u64, |origins|::none_u64(), 0u64);
-            transition (src_ty.present && row_opt.present && row_opt.value < adaptations.length) {
+            match src_ty.present && row_opt.present && row_opt.value < adaptations.length {
                 false -> |origins|::none_u64(),
                 true -> {
                     let row: QuotientAdaptationRow = adaptations[row_opt.value];
                     let endpoints_ok: bool8 = row.source_place == copy_op.source_place && row.result_place == copy_op.result_place && row.source_type == src_ty.value
                         && row.result_type == copy_op.result_structural_type && copy_op.result_unrestricted && copy_op.result_clean;
-                    transition (endpoints_ok) {
+                    match endpoints_ok && row.representation_idx < representations.length {
                         false -> |origins|::none_u64(),
-                        true -> {
-                            let rep_idx: u64 = row.representation_idx;
-                            transition (rep_idx < representations.length) {
-                                false -> |origins|::none_u64(),
-                                true -> {
-                                    let rep: QuotientRepresentationRow = representations[rep_idx];
-                                    transition (row.license_kind) {
-                                        0u64 -> {
-                                            transition (src_ty.value == rep.carrier_type && copy_op.result_structural_type == rep.quotient_type) {
-                                                true -> row_opt,
-                                                false -> |origins|::none_u64()
-                                            }
-                                        },
-                                        1u64 -> {
-                                            let op_i: u64 = row.license_operation;
-                                            let position: u64 = row.license_position;
-                                            transition (src_ty.value == rep.quotient_type && copy_op.result_structural_type == rep.carrier_type
-                                                    && op_i < operations.length && position < call_args.length && position < input_relations.length) {
-                                                false -> |origins|::none_u64(),
-                                                true -> {
-                                                    let owner: QuotientOperationRow = operations[op_i];
-                                                    let call_opt: |origins|::MaybeU64 = find_op_by_id_loop(ops, owner.call_op_id, 0u64);
-                                                    transition (call_opt.present && call_opt.value < ops.length) {
-                                                        false -> |origins|::none_u64(),
-                                                        true -> {
-                                                            let call: |origins|::ProducingOp = ops[call_opt.value];
-                                                            let arg: CallStructuralArg = call_args[position];
-                                                            let rel: PositionalRelation = input_relations[position];
-                                                            transition (owner.public_machine == machine_id && call.kind == 5u64 && call.callee_machine == owner.representative_machine
-                                                                    && arg.place == copy_op.result_place && arg.path_empty && rel.kind == 0u64
-                                                                    && rel.formation == rep.formation) {
-                                                                true -> row_opt,
-                                                                false -> |origins|::none_u64()
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        2u64 -> {
-                                            let op_i: u64 = row.license_operation;
-                                            transition (src_ty.value == rep.carrier_type && copy_op.result_structural_type == rep.quotient_type
-                                                    && op_i < operations.length) {
-                                                false -> |origins|::none_u64(),
-                                                true -> {
-                                                    let owner: QuotientOperationRow = operations[op_i];
-                                                    let call_opt: |origins|::MaybeU64 = find_op_by_id_loop(ops, owner.call_op_id, 0u64);
-                                                    transition (call_opt.present && call_opt.value < ops.length) {
-                                                        false -> |origins|::none_u64(),
-                                                        true -> {
-                                                            let call: |origins|::ProducingOp = ops[call_opt.value];
-                                                            transition (owner.public_machine == machine_id && call.kind == 5u64 && call.callee_machine == owner.representative_machine
-                                                                    && call.has_structural_result && call.result_place == copy_op.source_place
-                                                                    && owner.result_relation.kind == 0u64 && owner.result_relation.formation == rep.formation) {
-                                                                true -> row_opt,
-                                                                false -> |origins|::none_u64()
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        _ -> |origins|::none_u64()
-                                    }
-                                }
-                            }
-                        }
+                        true ->
+                            check_copy_adaptation_license(
+                                machine_id,
+                                ops,
+                                copy_op,
+                                call_args,
+                                input_relations,
+                                operations,
+                                row,
+                                row_opt,
+                                src_ty.value,
+                                representations[row.representation_idx]
+                            )
                     }
                 }
             }
@@ -325,6 +340,43 @@ machine escapes_through_terms_loop(
     }
 }
 
+machine validate_adapted_input(
+    op_index: u64,
+    row: QuotientOperationRow,
+    public_ops: @[|origins|::ProducingOp],
+    public_terms: @[BlockTerminatorRow],
+    actual: CallStructuralArg,
+    formal: |origins|::StructuralParam,
+    rel: PositionalRelation,
+    representations: @[QuotientRepresentationRow],
+    adaptations: @[QuotientAdaptationRow],
+    position: u64
+) -> ValidationOutcome {
+    let lookup: UniqueLookup = find_input_adaptation_loop(adaptations, op_index, position, 0u64, 0u64, 0u64);
+    match {
+        lookup.count == 0u64 -> outcome_rejected(10u64),
+        lookup.count > 1u64 || lookup.index >= adaptations.length -> outcome_rejected(11u64),
+        _ -> {
+            let adapt: QuotientAdaptationRow = adaptations[lookup.index];
+            match {
+                !(adapt.machine_id == row.public_machine && adapt.result_place == actual.place) -> outcome_rejected(12u64),
+                adapt.representation_idx >= representations.length -> outcome_rejected(13u64),
+                _ -> {
+                    let rep: QuotientRepresentationRow = representations[adapt.representation_idx];
+                    let types_ok: bool8 = adapt.source_type == rep.quotient_type && adapt.result_type == formal.structural_type && adapt.result_type == rep.carrier_type;
+                    match {
+                        !types_ok -> outcome_rejected(14u64),
+                        rep.formation != rel.formation -> outcome_rejected(15u64),
+                        escapes_through_ops_loop(public_ops, row.call_op_id, adapt.result_place, 0u64) -> outcome_rejected(17u64),
+                        escapes_through_terms_loop(public_terms, adapt.result_place, 0u64) -> outcome_rejected(18u64),
+                        _ -> outcome_valid()
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine validate_inputs_loop(
     op_idx: u64,
     row: QuotientOperationRow,
@@ -348,99 +400,36 @@ machine validate_inputs_loop(
             let actual: CallStructuralArg = call_args[position];
             let formal: |origins|::StructuralParam = rep_params[position];
             let mode_ok: bool8 = actual.path_empty && actual.access_owned == formal.access_owned && formal.unrestricted && formal.clean;
-            transition (mode_ok) {
+            match mode_ok {
                 false -> outcome_rejected(4u64),
                 true -> {
                     let rel: PositionalRelation = input_relations[position];
-                    transition (rel.kind == 0u64) {
+                    let step_outcome: ValidationOutcome = match rel.kind == 0u64 {
                         false -> {
-                            let ty: |origins|::MaybeU64 = |origins|::quotient_place_type(public_params, public_ops, actual.place);
-                            transition (ty.present && ty.value == formal.structural_type && rel.public_type == rel.representative_type) {
+                            let place_ty: |origins|::MaybeU64 = |origins|::quotient_place_type(public_params, public_ops, actual.place);
+                            match place_ty.present && place_ty.value == formal.structural_type && rel.public_type == rel.representative_type {
                                 false -> outcome_rejected(16u64),
-                                true ->
-                                    validate_inputs_loop(
-                                        op_idx,
-                                        row,
-                                        public_params,
-                                        public_ops,
-                                        public_terms,
-                                        rep_params,
-                                        call_args,
-                                        input_relations,
-                                        representations,
-                                        adaptations,
-                                        position + 1u64
-                                    )
+                                true -> outcome_valid()
                             }
                         },
-                        true -> {
-                            let lu: UniqueLookup = find_input_adaptation_loop(adaptations, op_idx, position, 0u64, 0u64, 0u64);
-                            transition (lu.count == 0u64) {
-                                true -> outcome_rejected(10u64),
-                                false -> {
-                                    transition (lu.count > 1u64 || lu.index >= adaptations.length) {
-                                        true -> outcome_rejected(11u64),
-                                        false -> {
-                                            let adapt: QuotientAdaptationRow = adaptations[lu.index];
-                                            transition (adapt.machine_id == row.public_machine && adapt.result_place == actual.place) {
-                                                false -> outcome_rejected(12u64),
-                                                true -> {
-                                                    transition (adapt.representation_idx >= representations.length) {
-                                                        true -> outcome_rejected(13u64),
-                                                        false -> {
-                                                            let rep: QuotientRepresentationRow = representations[adapt.representation_idx];
-                                                            let types_ok: bool8 = adapt.source_type == rep.quotient_type && adapt.result_type == formal.structural_type
-                                                                && adapt.result_type == rep.carrier_type;
-                                                            transition (types_ok) {
-                                                                false -> outcome_rejected(14u64),
-                                                                true -> {
-                                                                    transition (rep.formation == rel.formation) {
-                                                                        false -> outcome_rejected(15u64),
-                                                                        true -> {
-                                                                            transition (escapes_through_ops_loop(
-                                                                                    public_ops,
-                                                                                    row.call_op_id,
-                                                                                    adapt.result_place,
-                                                                                    0u64
-                                                                                )) {
-                                                                                true -> outcome_rejected(17u64),
-                                                                                false -> {
-                                                                                    transition (escapes_through_terms_loop(
-                                                                                            public_terms,
-                                                                                            adapt.result_place,
-                                                                                            0u64
-                                                                                        )) {
-                                                                                        true -> outcome_rejected(18u64),
-                                                                                        false ->
-                                                                                            validate_inputs_loop(
-                                                                                                op_idx,
-                                                                                                row,
-                                                                                                public_params,
-                                                                                                public_ops,
-                                                                                                public_terms,
-                                                                                                rep_params,
-                                                                                                call_args,
-                                                                                                input_relations,
-                                                                                                representations,
-                                                                                                adaptations,
-                                                                                                position + 1u64
-                                                                                            )
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        true -> validate_adapted_input(op_idx, row, public_ops, public_terms, actual, formal, rel, representations, adaptations, position)
+                    };
+                    match step_outcome.ok {
+                        false -> step_outcome,
+                        true ->
+                            validate_inputs_loop(
+                                op_idx,
+                                row,
+                                public_params,
+                                public_ops,
+                                public_terms,
+                                rep_params,
+                                call_args,
+                                input_relations,
+                                representations,
+                                adaptations,
+                                position + 1u64
+                            )
                     }
                 }
             }
