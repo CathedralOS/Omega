@@ -1009,3 +1009,204 @@ fn callee_containing_borrow_at_is_refused_from_abstract_inlining() {
         );
     }
 }
+
+#[test]
+fn call_site_reference_establishment_requires_unprojected_matching_root_type() {
+    let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+    let u8_ty = test_support::ty(1);
+    let record_ty = test_support::ty(2);
+    let ref_record_ty = test_support::ty(3);
+    let bytes_ty = test_support::ty(4);
+    let ref_bytes_ty = test_support::ty(5);
+    let types = vec![
+        primitive_decl(
+            &mut names,
+            u8_ty,
+            semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    8,
+                )
+                .unwrap(),
+            ),
+        ),
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: record_ty,
+            identity: names.intern("record"),
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+            shape: StructuralTypeShape::Record {
+                fields: vec![terminal_psi::StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: semantic_vocabulary::StructuralFieldId::new(1).unwrap(),
+                    identity: names.intern("byte"),
+                    field_type: terminal_psi::StructuralFieldType::Structural(u8_ty),
+                    storage: None,
+                    relevance: terminal_psi::BindingRelevance::Relevant,
+                }],
+                storage: terminal_psi::StructuralRecordStorage::Packed,
+            },
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: ref_record_ty,
+            identity: names.intern("ref_record"),
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+            shape: StructuralTypeShape::Reference {
+                access: StructuralAccess::SharedBorrow,
+                referent: record_ty,
+            },
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: bytes_ty,
+            identity: names.intern("bytes"),
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+            shape: StructuralTypeShape::FixedArray {
+                element: u8_ty,
+                length: terminal_psi::ArrayExtent::Literal(1),
+            },
+        },
+        StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            quotient_carrier: None,
+            id: ref_bytes_ty,
+            identity: names.intern("ref_bytes"),
+            owns_linear_claim: false,
+            multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+            requires: Vec::new(),
+            shape: StructuralTypeShape::Reference {
+                access: StructuralAccess::SharedBorrow,
+                referent: bytes_ty,
+            },
+        },
+    ];
+
+    let mut param = test_support::parameter_at(1, record_ty);
+    param.access = StructuralAccess::SharedBorrow;
+    let source = StructuralArgument {
+        place: test_support::place(1),
+        path: Vec::new(),
+        access: StructuralAccess::SharedBorrow,
+    };
+    let make_callee = |op: AbstractOperation| {
+        test_support::function_with_body(
+            vec![param.clone()],
+            vec![test_support::entry(
+                1,
+                vec![
+                    op,
+                    AbstractOperation::ReturnUnit {
+                        psi_edge: test_support::edge(1),
+                        cleanup_actions: Vec::new(),
+                    },
+                ],
+            )],
+        )
+    };
+    let establish_ref_callee = make_callee(AbstractOperation::EstablishReference {
+        psi_operation: test_support::op(1),
+        result: test_support::structural_result(test_support::place(2), ref_bytes_ty),
+        source: source.clone(),
+        storage: Some(terminal_psi::ReferenceStorageView {
+            byte_offset: test_support::val(1),
+            stored_scalar: None,
+            window_end: None,
+        }),
+    });
+    let plain_ref_callee = make_callee(AbstractOperation::EstablishReference {
+        psi_operation: test_support::op(1),
+        result: test_support::structural_result(test_support::place(2), ref_record_ty),
+        source: source.clone(),
+        storage: None,
+    });
+    let upgrade_callee = make_callee(AbstractOperation::UpgradeMutability {
+        psi_operation: test_support::op(1),
+        result: test_support::structural_result(test_support::place(2), ref_record_ty),
+        source,
+    });
+
+    let mut direct_caller = test_support::parameter_at(10, record_ty);
+    direct_caller.access = StructuralAccess::SharedBorrow;
+    let mut ref_caller = test_support::parameter_at(11, ref_record_ty);
+    ref_caller.access = StructuralAccess::Owned;
+    let mut roots = DenseIdMap::new();
+    roots.insert(
+        test_support::place(10),
+        StructuralWindowRoot::Parameter(direct_caller),
+    );
+    roots.insert(
+        test_support::place(11),
+        StructuralWindowRoot::Parameter(ref_caller),
+    );
+
+    let direct_arg = StructuralArgument {
+        place: test_support::place(10),
+        path: Vec::new(),
+        access: StructuralAccess::SharedBorrow,
+    };
+    let projected_referent_arg = StructuralArgument {
+        place: test_support::place(11),
+        path: vec![StructuralPathSegment::Referent],
+        access: StructuralAccess::SharedBorrow,
+    };
+    let mismatched_root_arg = StructuralArgument {
+        place: test_support::place(11),
+        path: Vec::new(),
+        access: StructuralAccess::SharedBorrow,
+    };
+
+    for callee in [&establish_ref_callee, &plain_ref_callee, &upgrade_callee] {
+        assert!(call_site_arguments_compatible(
+            callee,
+            std::slice::from_ref(&direct_arg),
+            None,
+            &roots,
+            &types,
+        ));
+        assert!(!call_site_arguments_compatible(
+            callee,
+            std::slice::from_ref(&projected_referent_arg),
+            None,
+            &roots,
+            &types,
+        ));
+        assert!(!call_site_arguments_compatible(
+            callee,
+            std::slice::from_ref(&mismatched_root_arg),
+            None,
+            &roots,
+            &types,
+        ));
+    }
+}

@@ -1665,14 +1665,23 @@ pub(super) fn call_site_arguments_compatible(
                 | AbstractOperation::IntegerShift { .. }
                 | AbstractOperation::IntegerArithmetic { .. }
                 | AbstractOperation::TrappingInteger { .. }
-                | AbstractOperation::EstablishAccessReference { .. }
                 | AbstractOperation::BorrowAt { .. }
-                | AbstractOperation::UpgradeMutability { .. }
-                | AbstractOperation::EstablishReference { .. }
                 | AbstractOperation::EliminateEmpty { .. }
                 | AbstractOperation::InvokeNoNormal { .. }
                 | AbstractOperation::Crash { .. }
                 | AbstractOperation::PrivilegeExit { .. } => {}
+                AbstractOperation::EstablishReference { source, .. }
+                | AbstractOperation::EstablishAccessReference { source, .. }
+                | AbstractOperation::UpgradeMutability { source, .. } => {
+                    if let Some((param, arg)) = param_arg_by_place.get(&source.place)
+                        && (!arg.path.is_empty()
+                            || caller_roots
+                                .get(&arg.place)
+                                .is_none_or(|root| root.structural_type() != param.structural_type))
+                    {
+                        return false;
+                    }
+                }
                 AbstractOperation::PackedIntegerUnary { source, .. }
                 | AbstractOperation::PackedFloatUnary { source, .. } => {
                     if let Some((_, arg)) = param_arg_by_place.get(&source.place)
