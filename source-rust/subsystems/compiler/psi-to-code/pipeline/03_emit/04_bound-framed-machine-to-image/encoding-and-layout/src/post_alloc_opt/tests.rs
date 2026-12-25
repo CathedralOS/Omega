@@ -1019,7 +1019,7 @@ fn aarch64_spill_reload_elides_same_reg_and_forwards_cross_reg() {
     );
 }
 
-fn make_x86_single_block_fragment(insns: &[&[u8]]) -> FunctionFragment {
+pub(super) fn make_x86_single_block_fragment(insns: &[&[u8]]) -> FunctionFragment {
     let mut bytes = Vec::new();
     let mut instructions = Vec::new();
     let mut offset = 0u64;

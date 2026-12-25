@@ -1237,19 +1237,25 @@ impl StackEscapeInfo {
     }
 
     #[inline]
-    fn is_slot_non_escaping(&self, slot: SlotKey) -> bool {
+    pub(super) fn is_range_non_escaping(&self, offset: i64, size: u8) -> bool {
         if !self.any_escape {
             return true;
         }
-        if self.unknown_escape {
+        if self.unknown_escape || size == 0 {
             return false;
         }
-        let start = i64::from(slot.offset);
-        let end = start.saturating_add(i64::from(slot.size.get()));
+        let Some(end) = offset.checked_add(i64::from(size)) else {
+            return false;
+        };
         let position = self
             .non_escaping_ranges
-            .partition_point(|&(range_low, _)| range_low <= start);
+            .partition_point(|&(range_low, _)| range_low <= offset);
         position > 0 && end <= self.non_escaping_ranges[position - 1].1
+    }
+
+    #[inline]
+    fn is_slot_non_escaping(&self, slot: SlotKey) -> bool {
+        self.is_range_non_escaping(i64::from(slot.offset), slot.size.get())
     }
 }
 
