@@ -18,9 +18,10 @@
 //   without materializing per-element rows.
 // - `loans` captures borrowed fixed-array and element-view loans over packed
 //   arrays or projected structural storage.
-// - `packed_ternary_widen` handles ternary, widening, 256-bit integer, and
-//   extended wave-z2 SIMD operations plus deterministic IEEE `minNum`/`maxNum`
-//   and binary16 codecs.
+// - `packed_lanes` owns shared operand validation, lane decoding, streaming
+//   publication, generic lane combinators, and pure scalar/IEEE-754 helpers.
+// - `packed_integer`, `packed_integer_unary_ternary`, and `packed_float`
+//   dispatch every packed SIMD variant in a single exhaustive match.
 //
 // Unit tests for storage metering, resident detachment, and lane arithmetic
 // live in `tests.rs` and `bindings.rs`.
@@ -44,15 +45,13 @@ pub(crate) mod bindings;
 pub(crate) mod initialization;
 pub(crate) mod loans;
 mod packed_float;
-mod packed_int256;
 mod packed_integer;
-mod packed_ternary_widen;
-mod packed_wave_z2;
+mod packed_integer_unary_ternary;
+mod packed_lanes;
 #[cfg(test)]
-use packed_integer::{packed_binary_lanes, packed_unary_lanes};
-use packed_ternary_widen::{
-    ieee_max_num_f32, ieee_max_num_f64, ieee_min_num_f32, ieee_min_num_f64,
-};
+use packed_integer::packed_binary_lanes;
+#[cfg(test)]
+use packed_integer_unary_ternary::packed_unary_lanes;
 pub(crate) mod storage;
 #[cfg(test)]
 pub(crate) mod tests;
