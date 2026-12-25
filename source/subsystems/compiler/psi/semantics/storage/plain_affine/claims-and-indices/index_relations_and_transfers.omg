@@ -2265,43 +2265,50 @@ public machine value_index_map_put(
                             }
                     }
                 },
-                false -> {
-                    let start_slot: u64 = hash_value_key(value_id) & INDEX_OPEN_SLOT_MASK;
-                    let slot: u64 = value_map_probe_slot(@map.entries[..], @map.slots[..], value_id, start_slot, INDEX_OPEN_SLOT_COUNT);
-                    match slot < INDEX_OPEN_SLOT_COUNT {
+                false -> value_map_insert_open_slot(map, value_id, payload, overwrite)
+            }
+    }
+}
+
+machine value_map_insert_open_slot(
+    map: @mutable ValueIndexMap,
+    value_id: u64,
+    payload: u64,
+    overwrite: bool8
+) -> bool8 {
+    let start_slot: u64 = hash_value_key(value_id) & INDEX_OPEN_SLOT_MASK;
+    let slot: u64 = value_map_probe_slot(@map.entries[..], @map.slots[..], value_id, start_slot, INDEX_OPEN_SLOT_COUNT);
+    match slot < INDEX_OPEN_SLOT_COUNT {
+        false -> false,
+        true -> {
+            let encoded: u64 = map.slots[slot] as u64;
+            match encoded > 0u64 {
+                true ->
+                    match encoded - 1u64 < INDEX_OPEN_MAX_ENTRIES {
+                        true -> {
+                            match overwrite {
+                                true -> {
+                                    map.entries[encoded - 1u64].payload = payload;
+                                },
+                                false -> {}
+                            };
+                            true
+                        },
+                        false -> false
+                    },
+                false ->
+                    match map.entry_count < INDEX_OPEN_MAX_ENTRIES {
                         false -> false,
                         true -> {
-                            let encoded: u64 = map.slots[slot] as u64;
-                            match encoded > 0u64 {
-                                true ->
-                                    match encoded - 1u64 < INDEX_OPEN_MAX_ENTRIES {
-                                        true -> {
-                                            match overwrite {
-                                                true -> {
-                                                    map.entries[encoded - 1u64].payload = payload;
-                                                },
-                                                false -> {}
-                                            };
-                                            true
-                                        },
-                                        false -> false
-                                    },
-                                false ->
-                                    match map.entry_count < INDEX_OPEN_MAX_ENTRIES {
-                                        false -> false,
-                                        true -> {
-                                            let entry_index: u64 = map.entry_count;
-                                            map.entries[entry_index] = ValueIndexEntry { value_id: value_id, payload: payload };
-                                            map.entry_count = entry_index + 1u64;
-                                            map.slots[slot] = (entry_index + 1u64) as u16;
-                                            true
-                                        }
-                                    }
-                            }
+                            let entry_index: u64 = map.entry_count;
+                            map.entries[entry_index] = ValueIndexEntry { value_id: value_id, payload: payload };
+                            map.entry_count = entry_index + 1u64;
+                            map.slots[slot] = (entry_index + 1u64) as u16;
+                            true
                         }
                     }
-                }
             }
+        }
     }
 }
 
@@ -2455,75 +2462,82 @@ public machine atom_rep_map_record_equal(
                     };
                     let hash_value: u64 = hash_atom_key(alias);
                     match !map.promoted {
-                        true -> {
-                            let existing_index: u64 = atom_rep_find_inline(@map.hashes[..], @map.entries[..], map.entry_count, hash_value, alias, 0u64);
-                            match existing_index < INDEX_OPEN_MAX_ENTRIES {
-                                true -> {
-                                    map.entries[existing_index].right = chosen_rep;
-                                    false
-                                },
-                                false ->
-                                    match map.entry_count < INDEX_OPEN_MAX_ENTRIES {
-                                        false -> false,
-                                        true -> {
-                                            let entry_index: u64 = map.entry_count;
-                                            map.hashes[entry_index] = hash_value;
-                                            map.entries[entry_index] = AtomPair { left: alias, right: chosen_rep };
-                                            map.entry_count = entry_index + 1u64;
-                                            match map.entry_count > INDEX_OPEN_INLINE_LIMIT {
-                                                true -> {
-                                                    map.promoted = true;
-                                                    atom_rep_promote_loop(map, 0u64);
-                                                },
-                                                false -> {}
-                                            };
-                                            true
-                                        }
-                                    }
-                            }
-                        },
-                        false -> {
-                            let start_slot: u64 = hash_value & INDEX_OPEN_SLOT_MASK;
-                            let slot: u64 = atom_rep_probe_slot(
-                                @map.hashes[..],
-                                @map.entries[..],
-                                @map.slots[..],
-                                hash_value,
-                                alias,
-                                start_slot,
-                                INDEX_OPEN_SLOT_COUNT
-                            );
-                            match slot < INDEX_OPEN_SLOT_COUNT {
-                                false -> false,
-                                true -> {
-                                    let encoded: u64 = map.slots[slot] as u64;
-                                    match encoded > 0u64 {
-                                        true ->
-                                            match encoded - 1u64 < INDEX_OPEN_MAX_ENTRIES {
-                                                true -> {
-                                                    map.entries[encoded - 1u64].right = chosen_rep;
-                                                    false
-                                                },
-                                                false -> false
-                                            },
-                                        false ->
-                                            match map.entry_count < INDEX_OPEN_MAX_ENTRIES {
-                                                false -> false,
-                                                true -> {
-                                                    let entry_index: u64 = map.entry_count;
-                                                    map.hashes[entry_index] = hash_value;
-                                                    map.entries[entry_index] = AtomPair { left: alias, right: chosen_rep };
-                                                    map.entry_count = entry_index + 1u64;
-                                                    map.slots[slot] = (entry_index + 1u64) as u16;
-                                                    true
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                        }
+                        true -> atom_rep_insert_inline(map, hash_value, alias, chosen_rep),
+                        false -> atom_rep_insert_open(map, hash_value, alias, chosen_rep)
                     }
                 }
+            }
+        }
+    }
+}
+
+machine atom_rep_insert_inline(
+    map: @mutable AtomRepMap,
+    hash_value: u64,
+    alias: Atom,
+    chosen_rep: Atom
+) -> bool8
+    requires map.entry_count <= INDEX_OPEN_MAX_ENTRIES {
+    let existing_index: u64 = atom_rep_find_inline(@map.hashes[..], @map.entries[..], map.entry_count, hash_value, alias, 0u64);
+    match existing_index < INDEX_OPEN_MAX_ENTRIES {
+        true -> {
+            map.entries[existing_index].right = chosen_rep;
+            false
+        },
+        false ->
+            match map.entry_count < INDEX_OPEN_MAX_ENTRIES {
+                false -> false,
+                true -> {
+                    let entry_index: u64 = map.entry_count;
+                    map.hashes[entry_index] = hash_value;
+                    map.entries[entry_index] = AtomPair { left: alias, right: chosen_rep };
+                    map.entry_count = entry_index + 1u64;
+                    match map.entry_count > INDEX_OPEN_INLINE_LIMIT {
+                        true -> {
+                            map.promoted = true;
+                            atom_rep_promote_loop(map, 0u64);
+                        },
+                        false -> {}
+                    };
+                    true
+                }
+            }
+    }
+}
+
+machine atom_rep_insert_open(
+    map: @mutable AtomRepMap,
+    hash_value: u64,
+    alias: Atom,
+    chosen_rep: Atom
+) -> bool8 {
+    let start_slot: u64 = hash_value & INDEX_OPEN_SLOT_MASK;
+    let slot: u64 = atom_rep_probe_slot(@map.hashes[..], @map.entries[..], @map.slots[..], hash_value, alias, start_slot, INDEX_OPEN_SLOT_COUNT);
+    match slot < INDEX_OPEN_SLOT_COUNT {
+        false -> false,
+        true -> {
+            let encoded: u64 = map.slots[slot] as u64;
+            match encoded > 0u64 {
+                true ->
+                    match encoded - 1u64 < INDEX_OPEN_MAX_ENTRIES {
+                        true -> {
+                            map.entries[encoded - 1u64].right = chosen_rep;
+                            false
+                        },
+                        false -> false
+                    },
+                false ->
+                    match map.entry_count < INDEX_OPEN_MAX_ENTRIES {
+                        false -> false,
+                        true -> {
+                            let entry_index: u64 = map.entry_count;
+                            map.hashes[entry_index] = hash_value;
+                            map.entries[entry_index] = AtomPair { left: alias, right: chosen_rep };
+                            map.entry_count = entry_index + 1u64;
+                            map.slots[slot] = (entry_index + 1u64) as u16;
+                            true
+                        }
+                    }
             }
         }
     }

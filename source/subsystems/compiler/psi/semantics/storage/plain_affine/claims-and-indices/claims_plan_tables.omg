@@ -253,6 +253,48 @@ machine frontier_find_row_slice(
 
 // Caller-owned slice variant of `plan_record_frontier` supporting arbitrary capacities
 // and non-power-of-two open-addressing `slots` slices.
+machine frontier_append_slice(
+    state: @mutable PlanTableSliceState,
+    frontiers: @mutable [FrontierRow],
+    slots: @mutable [u64],
+    row_count: u64,
+    site: InvocationSiteKey,
+    claim_count: u64,
+    first_claim_id: u64
+) -> bool8
+    requires row_count < frontiers.length
+    reaches none {
+    let next_count: u64 = row_count + 1u64;
+    let needs_open: bool8 = state.using_open_slots || next_count > PLAN_INLINE_LIMIT;
+    match needs_open && slots.length <= next_count {
+        true -> false,
+        false -> {
+            frontiers[row_count] = FrontierRow {
+                site: site,
+                claim_count: claim_count,
+                first_claim_id: first_claim_id
+            };
+            state.len = next_count;
+            match state.using_open_slots {
+                true -> {
+                    let start_slot: u64 = site_key_hash(site) % slots.length;
+                    place_plan_slot_slice(slots, 0u64, start_slot, row_count);
+                },
+                false ->
+                    match next_count > PLAN_INLINE_LIMIT {
+                        true -> {
+                            clear_plan_slots_slice(slots, 0u64);
+                            frontier_rebuild_slots_slice(@frontiers[..], slots, 0u64, next_count);
+                            state.using_open_slots = true;
+                        },
+                        false -> {}
+                    }
+            };
+            true
+        }
+    }
+}
+
 public machine plan_record_frontier_slice(
     state: @mutable PlanTableSliceState,
     frontiers: @mutable [FrontierRow],
@@ -279,37 +321,7 @@ public machine plan_record_frontier_slice(
                 false ->
                     match row_count < frontiers.length {
                         false -> false,
-                        true -> {
-                            let next_count: u64 = row_count + 1u64;
-                            let needs_open: bool8 = state.using_open_slots || next_count > PLAN_INLINE_LIMIT;
-                            match needs_open && slots.length <= next_count {
-                                true -> false,
-                                false -> {
-                                    frontiers[row_count] = FrontierRow {
-                                        site: site,
-                                        claim_count: claim_count,
-                                        first_claim_id: first_claim_id
-                                    };
-                                    state.len = next_count;
-                                    match state.using_open_slots {
-                                        true -> {
-                                            let start_slot: u64 = site_key_hash(site) % slots.length;
-                                            place_plan_slot_slice(slots, 0u64, start_slot, row_count);
-                                        },
-                                        false ->
-                                            match next_count > PLAN_INLINE_LIMIT {
-                                                true -> {
-                                                    clear_plan_slots_slice(slots, 0u64);
-                                                    frontier_rebuild_slots_slice(@frontiers[..], slots, 0u64, next_count);
-                                                    state.using_open_slots = true;
-                                                },
-                                                false -> {}
-                                            }
-                                    };
-                                    true
-                                }
-                            }
-                        }
+                        true -> frontier_append_slice(state, frontiers, slots, row_count, site, claim_count, first_claim_id)
                     }
             }
         }
@@ -440,6 +452,42 @@ public machine plan_call_is_unreachable_slice(
     }
 }
 
+machine unreachable_append_slice(
+    state: @mutable PlanTableSliceState,
+    unreachable: @mutable [InvocationSiteKey],
+    slots: @mutable [u64],
+    row_count: u64,
+    site: InvocationSiteKey
+) -> bool8
+    requires row_count < unreachable.length
+    reaches none {
+    let next_count: u64 = row_count + 1u64;
+    let needs_open: bool8 = state.using_open_slots || next_count > PLAN_INLINE_LIMIT;
+    match needs_open && slots.length <= next_count {
+        true -> false,
+        false -> {
+            unreachable[row_count] = site;
+            state.len = next_count;
+            match state.using_open_slots {
+                true -> {
+                    let start_slot: u64 = site_key_hash(site) % slots.length;
+                    place_plan_slot_slice(slots, 0u64, start_slot, row_count);
+                },
+                false ->
+                    match next_count > PLAN_INLINE_LIMIT {
+                        true -> {
+                            clear_plan_slots_slice(slots, 0u64);
+                            unreachable_rebuild_slots_slice(@unreachable[..], slots, 0u64, next_count);
+                            state.using_open_slots = true;
+                        },
+                        false -> {}
+                    }
+            };
+            true
+        }
+    }
+}
+
 // Caller-owned slice variant of `plan_mark_unreachable`.
 public machine plan_mark_unreachable_slice(
     state: @mutable PlanTableSliceState,
@@ -458,33 +506,7 @@ public machine plan_mark_unreachable_slice(
                 false ->
                     match row_count < unreachable.length {
                         false -> false,
-                        true -> {
-                            let next_count: u64 = row_count + 1u64;
-                            let needs_open: bool8 = state.using_open_slots || next_count > PLAN_INLINE_LIMIT;
-                            match needs_open && slots.length <= next_count {
-                                true -> false,
-                                false -> {
-                                    unreachable[row_count] = site;
-                                    state.len = next_count;
-                                    match state.using_open_slots {
-                                        true -> {
-                                            let start_slot: u64 = site_key_hash(site) % slots.length;
-                                            place_plan_slot_slice(slots, 0u64, start_slot, row_count);
-                                        },
-                                        false ->
-                                            match next_count > PLAN_INLINE_LIMIT {
-                                                true -> {
-                                                    clear_plan_slots_slice(slots, 0u64);
-                                                    unreachable_rebuild_slots_slice(@unreachable[..], slots, 0u64, next_count);
-                                                    state.using_open_slots = true;
-                                                },
-                                                false -> {}
-                                            }
-                                    };
-                                    true
-                                }
-                            }
-                        }
+                        true -> unreachable_append_slice(state, unreachable, slots, row_count, site)
                     }
             }
         }
@@ -652,50 +674,60 @@ public machine roster_check_and_insert_slice(
                                 }
                             }
                         },
+                        false -> roster_register_sparse_slice(state, sparse_slots, id, max_sparse)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine roster_register_sparse_slice(
+    state: @mutable AssignedClaimRosterSliceState,
+    sparse_slots: @mutable [u64],
+    id: u64,
+    max_sparse: u64
+) -> u8
+    requires id < U64_MAX_VAL
+    reaches none {
+    match sparse_slots.length == 0u64 {
+        true -> ROSTER_ERR_FULL,
+        false -> {
+            let max_by_slots: u64 = sparse_slots.length - 1u64;
+            let eff_max_sparse: u64 = match max_sparse <= max_by_slots {
+                true -> max_sparse,
+                false -> max_by_slots
+            };
+            let start_slot: u64 = roster_sparse_hash(id) % sparse_slots.length;
+            let found_slot: u64 = roster_sparse_probe_slice(@sparse_slots[..], start_slot, 0u64, id);
+            match found_slot < sparse_slots.length {
+                false -> ROSTER_ERR_FULL,
+                true ->
+                    match sparse_slots[found_slot] == id {
+                        true -> ROSTER_ERR_DUPLICATE,
                         false ->
-                            match sparse_slots.length == 0u64 {
-                                true -> ROSTER_ERR_FULL,
-                                false -> {
-                                    let max_by_slots: u64 = sparse_slots.length - 1u64;
-                                    let eff_max_sparse: u64 = match max_sparse <= max_by_slots {
-                                        true -> max_sparse,
-                                        false -> max_by_slots
-                                    };
-                                    let start_slot: u64 = roster_sparse_hash(id) % sparse_slots.length;
-                                    let found_slot: u64 = roster_sparse_probe_slice(@sparse_slots[..], start_slot, 0u64, id);
-                                    match found_slot < sparse_slots.length {
-                                        false -> ROSTER_ERR_FULL,
-                                        true ->
-                                            match sparse_slots[found_slot] == id {
-                                                true -> ROSTER_ERR_DUPLICATE,
-                                                false ->
-                                                    match state.sparse_len < eff_max_sparse {
-                                                        false -> ROSTER_ERR_FULL,
-                                                        true -> {
-                                                            sparse_slots[found_slot] = id;
-                                                            state.sparse_len = state.sparse_len + 1u64;
-                                                            let next_len: u64 = match
-                                                            state.len < U64_MAX_VAL {
-                                                                true -> state.len + 1u64, false -> state.len
-                                                            }
-                                                            ;
-                                                            state.len = next_len;
-                                                            let candidate_next: u64 = id + 1u64;
-                                                            transition candidate_next > state.next_id {
-                                                                true -> {
-                                                                    state.next_id = candidate_next;
-                                                                    ROSTER_OK
-                                                                },
-                                                                false -> ROSTER_OK
-                                                            }
-                                                        }
-                                                    }
-                                            }
+                            match state.sparse_len < eff_max_sparse {
+                                false -> ROSTER_ERR_FULL,
+                                true -> {
+                                    sparse_slots[found_slot] = id;
+                                    state.sparse_len = state.sparse_len + 1u64;
+                                    let next_len: u64 = match
+                                    state.len < U64_MAX_VAL {
+                                        true -> state.len + 1u64, false -> state.len
+                                    }
+                                    ;
+                                    state.len = next_len;
+                                    let candidate_next: u64 = id + 1u64;
+                                    transition candidate_next > state.next_id {
+                                        true -> {
+                                            state.next_id = candidate_next;
+                                            ROSTER_OK
+                                        },
+                                        false -> ROSTER_OK
                                     }
                                 }
                             }
                     }
-                }
             }
         }
     }
@@ -814,6 +846,43 @@ machine site_rows_find_row_slice(
     }
 }
 
+machine site_rows_append_slice(
+    state: @mutable PlanTableSliceState,
+    rows: @mutable [SiteRowsSummary],
+    slots: @mutable [u64],
+    current_len: u64,
+    site: InvocationSiteKey,
+    row: SiteRowsSummary
+) -> bool8
+    requires current_len < rows.length
+    reaches none {
+    let next_len: u64 = current_len + 1u64;
+    let needs_open: bool8 = state.using_open_slots || next_len > PLAN_INLINE_LIMIT;
+    match needs_open && slots.length <= next_len {
+        true -> false,
+        false -> {
+            rows[current_len] = row;
+            state.len = next_len;
+            match state.using_open_slots {
+                true -> {
+                    let start_slot: u64 = site_key_hash(site) % slots.length;
+                    place_plan_slot_slice(slots, 0u64, start_slot, current_len);
+                },
+                false ->
+                    match next_len > PLAN_INLINE_LIMIT {
+                        true -> {
+                            clear_plan_slots_slice(slots, 0u64);
+                            site_rows_rebuild_slots_slice(@rows[..], slots, 0u64, next_len);
+                            state.using_open_slots = true;
+                        },
+                        false -> {}
+                    }
+            };
+            true
+        }
+    }
+}
+
 // Caller-owned slice variant of `site_rows_record`.
 public machine site_rows_record_slice(
     state: @mutable PlanTableSliceState,
@@ -844,33 +913,7 @@ public machine site_rows_record_slice(
                 false ->
                     match current_len < rows.length {
                         false -> false,
-                        true -> {
-                            let next_len: u64 = current_len + 1u64;
-                            let needs_open: bool8 = state.using_open_slots || next_len > PLAN_INLINE_LIMIT;
-                            match needs_open && slots.length <= next_len {
-                                true -> false,
-                                false -> {
-                                    rows[current_len] = row;
-                                    state.len = next_len;
-                                    match state.using_open_slots {
-                                        true -> {
-                                            let start_slot: u64 = site_key_hash(site) % slots.length;
-                                            place_plan_slot_slice(slots, 0u64, start_slot, current_len);
-                                        },
-                                        false ->
-                                            match next_len > PLAN_INLINE_LIMIT {
-                                                true -> {
-                                                    clear_plan_slots_slice(slots, 0u64);
-                                                    site_rows_rebuild_slots_slice(@rows[..], slots, 0u64, next_len);
-                                                    state.using_open_slots = true;
-                                                },
-                                                false -> {}
-                                            }
-                                    };
-                                    true
-                                }
-                            }
-                        }
+                        true -> site_rows_append_slice(state, rows, slots, current_len, site, row)
                     }
             }
         }

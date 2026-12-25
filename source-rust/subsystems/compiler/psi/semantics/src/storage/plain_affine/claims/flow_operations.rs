@@ -1,0 +1,769 @@
+// Operation, branch, terminal, cleanup, and unreachable-block claim flow transitions.
+
+use super::*;
+
+impl<'shared, 'types> Flow<'shared, 'types> {
+    #[cfg(test)]
+    pub fn operation(
+        &mut self,
+        state: &mut ClaimsState,
+        operation: &Operation,
+        types: &[StructuralTypeDeclaration],
+        roots: &[Option<super::super::Root>],
+        window: Option<&(PlaceId, Vec<Path>)>,
+        settled: bool,
+    ) -> Result<(), Error> {
+        let index = crate::descriptor_lifetimes::StructuralTypeIndex::new(types);
+        self.operation_with_indices(state, operation, &index, roots, window, settled, |_| None)
+    }
+
+    pub fn operation_with_indices(
+        &mut self,
+        state: &mut ClaimsState,
+        operation: &Operation,
+        types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+        roots: &[Option<super::super::Root>],
+        window: Option<&(PlaceId, Vec<Path>)>,
+        settled: bool,
+        mut fixed_index: impl FnMut(semantic_vocabulary::ValueId) -> Option<u64>,
+    ) -> Result<(), Error> {
+        fn resolve_argument_cow<'arg>(
+            argument: &'arg StructuralArgument,
+            fixed_index: &mut impl FnMut(semantic_vocabulary::ValueId) -> Option<u64>,
+        ) -> std::borrow::Cow<'arg, StructuralArgument> {
+            if !argument
+                .path
+                .iter()
+                .any(|part| matches!(part, Path::RuntimeIndex { .. }))
+            {
+                return std::borrow::Cow::Borrowed(argument);
+            }
+            let path = argument
+                .path
+                .iter()
+                .map(|part| match part {
+                    Path::RuntimeIndex { index, .. } => fixed_index(*index)
+                        .map(Path::FixedIndex)
+                        .unwrap_or_else(|| part.clone()),
+                    other => other.clone(),
+                })
+                .collect();
+            std::borrow::Cow::Owned(StructuralArgument {
+                place: argument.place,
+                path,
+                access: argument.access,
+            })
+        }
+        fn resolve_path_slice(
+            path: &[Path],
+            fixed_index: &mut impl FnMut(semantic_vocabulary::ValueId) -> Option<u64>,
+        ) -> Vec<Path> {
+            path.iter()
+                .map(|part| match part {
+                    Path::RuntimeIndex { index, .. } => fixed_index(*index)
+                        .map(Path::FixedIndex)
+                        .unwrap_or_else(|| part.clone()),
+                    other => other.clone(),
+                })
+                .collect()
+        }
+        let root = |place: PlaceId| {
+            roots
+                .get(super::super::index(place.get())?)
+                .map(Option::as_ref)
+                .ok_or_else(|| Error::malformed("claim place is outside the machine"))
+        };
+        // Storage reached through a reference belongs to the reference's
+        // backing (`window`), not to the carrier that spells the access.
+        let lent_input = |place: PlaceId| -> Result<bool, Error> {
+            Ok(root(place)?.is_some_and(|root| root.parameter && root.exclusive))
+        };
+        let root_type = |place: PlaceId| {
+            roots
+                .get(super::super::index(place.get())?)
+                .and_then(Option::as_ref)
+                .map(|row| row.structural_type)
+                .ok_or_else(|| Error::malformed("claim field has no exact owned carrier"))
+        };
+        let site = InvocationSite::Operation(operation.id);
+        // Releasing an activation claim consumes exactly the one claim its
+        // owned descriptor holds (resources/activation_storage.md, "Custody").
+        if let Op::ReleaseActivationClaim { source, claim } = &operation.kind {
+            let source = resolve_argument_cow(source, &mut fixed_index);
+            let taken = state.take(source.as_ref())?;
+            let [released] = taken.as_slice() else {
+                return Err(Error::malformed(
+                    "activation release must consume exactly one claim",
+                ));
+            };
+            if !released.path.is_empty() {
+                return Err(Error::malformed(
+                    "activation release must consume its descriptor's own claim",
+                ));
+            }
+            if self.mode == Mode::Verify && *claim != released.identity {
+                return Err(Error::malformed(
+                    "activation release names another claim than the one it consumes",
+                ));
+            }
+            if settled {
+                self.plan.record_released_claim(site, released.identity);
+            }
+            return self.record_result(operation, state);
+        }
+        // An admitted claim is a fresh debt of the established outcome only
+        // (resources/activation_storage.md, "The bounded claim").
+        if let Op::EstablishActivationClaim { .. } = &operation.kind {
+            if let Some(result) = operation.result.as_structural() {
+                for binding in self.fresh_result(operation.id).into_iter().flatten() {
+                    state.put(ClaimLocation {
+                        identity: binding.claim,
+                        place: result.place,
+                        path: binding.path.clone(),
+                    })?;
+                }
+            }
+            return self.record_result(operation, state);
+        }
+        let is_call = matches!(
+            operation.kind,
+            Op::Call { .. }
+                | Op::CallUnit { .. }
+                | Op::CallStructuralScalar { .. }
+                | Op::CallStructural { .. }
+                | Op::CallStructuralWithScalarArguments { .. }
+                | Op::CallMachine { .. }
+                | Op::BoundaryCall { .. }
+        );
+        if is_call {
+            self.snapshot(site, state, settled);
+            let mut transfers = Vec::new();
+            if state.has_any() {
+                let raw_arguments = terminal_psi::call_structural_arguments(&operation.kind);
+                if raw_arguments
+                    .iter()
+                    .any(|arg| arg.access == StructuralAccess::Owned && state.has_place(arg.place))
+                {
+                    let call_arguments: std::borrow::Cow<'_, [StructuralArgument]> =
+                        if raw_arguments.iter().any(|arg| {
+                            arg.path
+                                .iter()
+                                .any(|part| matches!(part, Path::RuntimeIndex { .. }))
+                        }) {
+                            std::borrow::Cow::Owned(
+                                raw_arguments
+                                    .iter()
+                                    .map(|arg| {
+                                        resolve_argument_cow(arg, &mut fixed_index).into_owned()
+                                    })
+                                    .collect(),
+                            )
+                        } else {
+                            std::borrow::Cow::Borrowed(raw_arguments)
+                        };
+                    transfers = state.take_call_transfers(&call_arguments)?;
+                }
+            }
+            if matches!(operation.kind, Op::BoundaryCall { .. }) {
+                let receipts = transfers
+                    .iter()
+                    .map(|row| CompletionReceipt {
+                        claim: row.claim,
+                        argument_index: row.argument_index,
+                        path: row.path.clone(),
+                    })
+                    .collect::<Vec<_>>();
+                if self.mode == Mode::Verify {
+                    let Op::BoundaryCall {
+                        completion_receipts,
+                        ..
+                    } = &operation.kind
+                    else {
+                        unreachable!()
+                    };
+                    if completion_receipts != &receipts {
+                        return Err(Error::malformed(
+                            "boundary completion receipts differ from exact transferred custody",
+                        ));
+                    }
+                }
+                if settled {
+                    self.plan.record_completion_receipts(site, receipts);
+                }
+            } else {
+                if self.mode == Mode::Verify && operation.kind.claim_transfers() != transfers {
+                    return Err(Error::malformed(
+                        "call transfers differ from exact incoming custody",
+                    ));
+                }
+                if settled {
+                    self.plan.record_call_transfers(site, transfers);
+                }
+            }
+            let completions = &self.plan.loan_completions;
+            let first = if completions.is_empty() {
+                0
+            } else {
+                completions.partition_point(|row| row.operation < operation.id)
+            };
+            for completion in completions[first..]
+                .iter()
+                .take_while(|row| row.operation == operation.id)
+            {
+                // Only the borrowed region changes hands. The ordinary loan and
+                // availability judgments still require an intact return.
+                state.take(&StructuralArgument {
+                    place: completion.place,
+                    path: completion.path.clone(),
+                    access: StructuralAccess::Owned,
+                })?;
+                for binding in &completion.claims {
+                    state.put(ClaimLocation {
+                        identity: binding.claim,
+                        place: completion.place,
+                        path: binding.path.clone(),
+                    })?;
+                }
+            }
+            if let Some(result) = operation.result.as_structural() {
+                for binding in self.fresh_result(operation.id).into_iter().flatten() {
+                    state.put(ClaimLocation {
+                        identity: binding.claim,
+                        place: result.place,
+                        path: binding.path.clone(),
+                    })?;
+                }
+            }
+        } else {
+            match &operation.kind {
+                Op::DecomposeStructuralValue { subject } => {
+                    let selected = crate::runtime_structural_path_tip(
+                        types,
+                        root_type(subject.place)?,
+                        &subject.path,
+                    )
+                    .ok_or_else(|| Error::malformed("decomposition has no exact claim carrier"))?;
+                    // Only the declaration's own wrapper obligation ends here.
+                    // Its component claims remain at their original paths.
+                    if selected.owns_linear_claim {
+                        if state.at(subject.place).any(|claim| {
+                            subject.path.starts_with(&claim.path) && claim.path != subject.path
+                        }) {
+                            return Err(Error::Violation {
+                                detail: "decomposition crosses an intact logical claim",
+                                site: None,
+                            });
+                        }
+                        let retired =
+                            state.take_at(subject.place, |claim| claim.path == subject.path);
+                        if retired.len() != 1 {
+                            return Err(Error::malformed(
+                                "decomposition has no unique intrinsic wrapper claim",
+                            ));
+                        }
+                    }
+                }
+                Op::MoveStructuralValue { source } | Op::TransformContent { source, .. } => {
+                    if let Some(result) = operation.result.as_structural()
+                        && state.has_place(source.place)
+                    {
+                        let source = resolve_argument_cow(source, &mut fixed_index);
+                        Self::relocate(state, &source, result.place, &[])?;
+                    }
+                }
+                Op::MoveStructuralField {
+                    source,
+                    path,
+                    field,
+                } => {
+                    let Some(result) = operation.result.as_structural() else {
+                        return self.finish_operation(operation, state, settled);
+                    };
+                    let carried = !self.catalogues.paths(result.structural_type)?.is_empty();
+                    let (source, path) = match backing(*source, path, window) {
+                        Some(found) => found,
+                        None if carried => {
+                            return Err(Error::unsupported(
+                                "a claim moved through a reference has no exact backing",
+                            ));
+                        }
+                        None => return self.finish_operation(operation, state, settled),
+                    };
+                    if lent_input(source)? {
+                        // A move through an exclusive input brings the selected
+                        // payload into this activation for the first time.
+                        let bindings = self.fresh_result(operation.id).unwrap_or_default().to_vec();
+                        validate_bindings(
+                            self.catalogues.paths(result.structural_type)?,
+                            &bindings,
+                        )?;
+                        for binding in bindings {
+                            state.put(ClaimLocation {
+                                identity: binding.claim,
+                                place: result.place,
+                                path: binding.path,
+                            })?;
+                        }
+                        return self.record_result(operation, state);
+                    }
+                    if state.at(source).next().is_some() {
+                        let selected = resolve_path_slice(
+                            &super::super::field_path(types, root_type(source)?, path, *field)?,
+                            &mut fixed_index,
+                        );
+                        Self::relocate(
+                            state,
+                            &StructuralArgument {
+                                place: source,
+                                path: selected,
+                                access: StructuralAccess::Owned,
+                            },
+                            result.place,
+                            &[],
+                        )?;
+                    }
+                }
+                Op::StoreStructuralField {
+                    destination,
+                    path,
+                    field,
+                    value,
+                    ..
+                } => {
+                    let carried = state.has_claims_at(value.place);
+                    let value = if carried || !state.windows.is_empty() {
+                        resolve_argument_cow(value, &mut fixed_index)
+                    } else {
+                        std::borrow::Cow::Borrowed(value)
+                    };
+                    let (destination, path) = match backing(*destination, path, window) {
+                        Some(found) => found,
+                        None if carried => {
+                            return Err(Error::unsupported(
+                                "a claim stored through a reference has no exact backing",
+                            ));
+                        }
+                        None => return self.finish_operation(operation, state, settled),
+                    };
+                    if lent_input(destination)? {
+                        // The checked store restores the caller's storage. Its
+                        // replacement claims leave this activation with it.
+                        state.take(&value)?;
+                        return Ok(());
+                    }
+                    if carried {
+                        let selected = resolve_path_slice(
+                            &super::super::field_path(
+                                types,
+                                root_type(destination)?,
+                                path,
+                                *field,
+                            )?,
+                            &mut fixed_index,
+                        );
+                        Self::relocate(state, &value, destination, &selected)?;
+                    }
+                }
+                Op::EstablishRecord { fields } | Op::EstablishStructuralCase { fields, .. } => {
+                    if let Some(result) = operation.result.as_structural() {
+                        let owner = types.find(result.structural_type).ok_or_else(|| {
+                            Error::malformed("claim constructor has no declared carrier")
+                        })?;
+                        let (case, _) = operation
+                            .kind
+                            .constructor_fields()
+                            .expect("matched constructor");
+                        let mut members =
+                            terminal_psi::structural_initializer_declarations(&owner.shape, case)
+                                .ok_or_else(|| {
+                                Error::malformed("claim constructor has no field roster")
+                            })?;
+                        for field in fields {
+                            let (namespace, member) = members.next().filter(|(_, member)| member.id == field.field)
+                                .ok_or_else(|| Error::malformed("claim constructor field does not belong to its declared carrier"))?;
+                            let RecordFieldValue::Structural(argument) = &field.value else {
+                                continue;
+                            };
+                            if !state.has_place(argument.place) {
+                                continue;
+                            }
+                            let mut prefix_buf =
+                                [Path::Field(member.identity), Path::Field(member.identity)];
+                            let prefix: &[Path] = if let Some(case_id) = namespace {
+                                prefix_buf[0] = Path::Case(case_id);
+                                &prefix_buf[..2]
+                            } else {
+                                &prefix_buf[..1]
+                            };
+                            let argument = resolve_argument_cow(argument, &mut fixed_index);
+                            Self::relocate(state, &argument, result.place, prefix)?;
+                        }
+                        if members.next().is_some() {
+                            return Err(Error::malformed(
+                                "claim constructor field roster is incomplete",
+                            ));
+                        }
+                        if owner.owns_linear_claim {
+                            let row = self
+                                .fresh_result(operation.id)
+                                .and_then(|rows| rows.iter().find(|row| row.path.is_empty()))
+                                .ok_or_else(|| {
+                                    Error::malformed(
+                                        "logical constructor has no exact intrinsic root binding",
+                                    )
+                                })?;
+                            state.put(ClaimLocation {
+                                identity: row.claim,
+                                place: result.place,
+                                path: Vec::new(),
+                            })?;
+                        }
+                    }
+                }
+                Op::EstablishStructuralArray { elements } => {
+                    if let Some(result) = operation.result.as_structural() {
+                        for (index, argument) in elements.iter().enumerate() {
+                            if !state.has_place(argument.place) {
+                                continue;
+                            }
+                            let argument = resolve_argument_cow(argument, &mut fixed_index);
+                            Self::relocate(
+                                state,
+                                &argument,
+                                result.place,
+                                &[Path::FixedIndex(u64::try_from(index).map_err(|_| {
+                                    Error::malformed("claim array index overflows")
+                                })?)],
+                            )?;
+                        }
+                    }
+                }
+                Op::EstablishZeroedStructural { .. } => {
+                    if let Some(result) = operation.result.as_structural()
+                        && self
+                            .catalogues
+                            .zero_establishes_linear_claim(result.structural_type)?
+                    {
+                        return Err(Error::Violation {
+                            detail: "implicit zero-filled storage establishes no linear claim",
+                            site: None,
+                        });
+                    }
+                }
+                Op::StructuralLeafCopy { source, path } => {
+                    for claim in state.at(*source) {
+                        let overlaps = crate::structural_claim_paths_may_overlap(
+                            types,
+                            root_type(*source)?,
+                            &claim.path,
+                            path,
+                        )
+                        .ok_or_else(|| {
+                            Error::malformed("claim copy has an invalid storage path")
+                        })?;
+                        if overlaps {
+                            return Err(Error::malformed(
+                                "a copy duplicates logical claim custody",
+                            ));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.finish_operation(operation, state, settled)
+    }
+    fn finish_operation(
+        &mut self,
+        operation: &Operation,
+        state: &ClaimsState,
+        settled: bool,
+    ) -> Result<(), Error> {
+        if settled {
+            self.record_result(operation, state)?;
+        }
+        Ok(())
+    }
+    pub(crate) fn select_case(
+        &self,
+        state: &mut ClaimsState,
+        terminator: &Terminator,
+        edge: EdgeId,
+    ) -> Result<(), Error> {
+        let Terminator::StructuralCase {
+            source,
+            path,
+            cases,
+            ..
+        } = terminator
+        else {
+            return Ok(());
+        };
+        let Some(selected) = cases.iter().find(|case| case.edge == edge) else {
+            return Ok(());
+        };
+        state.take_at(*source, |claim| {
+            claim.path.starts_with(path)
+                && matches!(claim.path.get(path.len()), Some(Path::Case(case)) if *case != selected.case)
+        });
+        Ok(())
+    }
+    pub fn successor(
+        &mut self,
+        state: &mut ClaimsState,
+        machine: &TerminalMachine,
+        target: BlockId,
+        arguments: &[StructuralArgument],
+    ) -> Result<(), Error> {
+        let block = machine
+            .block(&target)
+            .ok_or_else(|| Error::malformed("claim successor block is absent"))?;
+        let captured = arguments
+            .iter()
+            .zip(&block.structural_parameters)
+            .map(|(argument, formal)| {
+                // An owned argument may lend to a borrowed destination. That
+                // attenuation preserves its owner's custody at the source.
+                if formal.access == StructuralAccess::Owned {
+                    state.take(argument)
+                } else {
+                    Ok(Vec::new())
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        for (formal, claims) in block.structural_parameters.iter().zip(captured) {
+            for mut claim in claims {
+                let binding = self
+                    .plan
+                    .block_entry_claims
+                    .iter()
+                    .find(|binding| binding.input == formal.place && binding.path == claim.path)
+                    .ok_or_else(|| {
+                        Error::malformed("claim arrival has no exact destination binding")
+                    })?;
+                claim.identity = binding.claim;
+                claim.place = formal.place;
+                state.put(claim)?;
+            }
+        }
+        Ok(())
+    }
+    pub fn terminal(
+        &mut self,
+        state: &mut ClaimsState,
+        terminator: &Terminator,
+        settled: bool,
+    ) -> Result<(), Error> {
+        if let Terminator::InvokeNoNormal {
+            edge,
+            structural_arguments,
+            claim_transfers,
+            ..
+        } = terminator
+        {
+            let site = InvocationSite::InvokeNoNormal(*edge);
+            self.snapshot(site, state, settled);
+            let mut rows = Vec::new();
+            for (ordinal, argument) in structural_arguments.iter().enumerate() {
+                for claim in state.take(argument)? {
+                    rows.push(ClaimTransfer {
+                        claim: claim.identity,
+                        argument_index: u32::try_from(ordinal)
+                            .map_err(|_| Error::malformed("terminal claim ordinal overflows"))?,
+                        path: claim.path,
+                    });
+                }
+            }
+            if rows.len() > 1 && !rows.is_sorted_by_key(|row| row.claim) {
+                rows.sort_by_key(|row| row.claim);
+            }
+            if self.mode == Mode::Verify && &rows != claim_transfers {
+                return Err(Error::malformed(
+                    "terminal call claim rows differ from actual custody",
+                ));
+            }
+            if settled {
+                self.plan.record_call_transfers(site, rows);
+            }
+        }
+        if let Terminator::ExternalCompletion {
+            edge,
+            structural_arguments,
+            ..
+        } = terminator
+        {
+            self.snapshot(InvocationSite::ExternalCompletion(*edge), state, settled);
+            for argument in structural_arguments {
+                if !state.take(argument)?.is_empty() {
+                    return Err(Error::unsupported(
+                        "external completion with owned claims needs its declared custody handoff",
+                    ));
+                }
+            }
+        }
+        if let Terminator::ReturnStructural {
+            edge,
+            source,
+            returned_claims,
+            ..
+        } = terminator
+        {
+            let returned = state
+                .take(&StructuralArgument::whole(*source, StructuralAccess::Owned))?
+                .into_iter()
+                .map(|claim| Binding {
+                    claim: claim.identity,
+                    path: claim.path,
+                })
+                .collect::<Vec<_>>();
+            if self.mode == Mode::Verify && returned != *returned_claims {
+                return Err(Error::malformed(
+                    "return claims differ from actual returned custody",
+                ));
+            }
+            if settled {
+                let position = self
+                    .plan
+                    .returned_claims
+                    .binary_search_by_key(edge, |row| row.edge)
+                    .map_err(|_| Error::malformed("claim return names an undeclared edge"))?;
+                self.plan.returned_claims[position].bindings = Some(returned);
+            }
+        }
+        Ok(())
+    }
+    pub fn cleanup(
+        &mut self,
+        state: &mut ClaimsState,
+        edge: EdgeId,
+        actions: &[TerminalAffineCleanupAction],
+        settled: bool,
+    ) -> Result<(), Error> {
+        for (ordinal, action) in actions.iter().enumerate() {
+            if let TerminalAffineCleanupAction::DiscardRoot(place) = action {
+                if self.disposable_type_parameters.binary_search(place).is_ok() {
+                    let _ = state.take_at(*place, |claim| claim.path.is_empty());
+                }
+                continue;
+            }
+            if let TerminalAffineCleanupAction::DiscardResidual(discard) = action {
+                if terminal_psi::find_structural_type(
+                    self.catalogues.declarations(),
+                    discard.structural_type,
+                )
+                .is_some_and(is_disposable_type_parameter)
+                {
+                    let _ = state.take_at(discard.place, |claim| claim.path == discard.path);
+                }
+                continue;
+            }
+            let TerminalAffineCleanupAction::InvokeOwned(cleanup) = action else {
+                continue;
+            };
+            let site = InvocationSite::Cleanup {
+                edge,
+                action_ordinal: u32::try_from(ordinal)
+                    .map_err(|_| Error::malformed("cleanup claim ordinal overflows"))?,
+            };
+            self.snapshot(site, state, settled);
+            let mut transfers = state
+                .take(&cleanup.subject)?
+                .into_iter()
+                .map(|claim| ClaimTransfer {
+                    claim: claim.identity,
+                    argument_index: 0,
+                    path: claim.path,
+                })
+                .collect::<Vec<_>>();
+            if transfers.len() > 1 && !transfers.is_sorted_by_key(|row| row.claim) {
+                transfers.sort_by_key(|row| row.claim);
+            }
+            if self.mode == Mode::Verify && transfers != cleanup.claim_transfers {
+                return Err(Error::malformed(
+                    "cleanup transfers differ from exact incoming custody",
+                ));
+            }
+            if settled {
+                self.plan.record_call_transfers(site, transfers);
+            }
+        }
+        Ok(())
+    }
+    pub(crate) fn unreachable_block(&mut self, block: &terminal_psi::Block) {
+        for operation in &block.operations {
+            if let Ok(position) = self
+                .fresh_results
+                .binary_search_by_key(&operation.id, |row| row.operation)
+            {
+                self.plan.operation_results[position]
+                    .bindings
+                    .clone_from(&self.fresh_results[position].bindings);
+            }
+            if matches!(
+                operation.kind,
+                Op::Call { .. }
+                    | Op::CallUnit { .. }
+                    | Op::CallStructuralScalar { .. }
+                    | Op::CallStructural { .. }
+                    | Op::CallStructuralWithScalarArguments { .. }
+                    | Op::CallMachine { .. }
+                    | Op::BoundaryCall { .. }
+            ) {
+                self.plan
+                    .mark_unreachable(InvocationSite::Operation(operation.id));
+            }
+        }
+        match &block.terminator {
+            Terminator::InvokeNoNormal { edge, .. } => {
+                self.plan
+                    .mark_unreachable(InvocationSite::InvokeNoNormal(*edge));
+            }
+            Terminator::ExternalCompletion { edge, .. } => {
+                self.plan
+                    .mark_unreachable(InvocationSite::ExternalCompletion(*edge));
+            }
+            _ => {}
+        }
+        for (edge, actions) in block.terminator.cleanup_rosters() {
+            for (ordinal, action) in actions.iter().enumerate() {
+                if matches!(action, TerminalAffineCleanupAction::InvokeOwned(_))
+                    && let Ok(action_ordinal) = u32::try_from(ordinal)
+                {
+                    self.plan.mark_unreachable(InvocationSite::Cleanup {
+                        edge,
+                        action_ordinal,
+                    });
+                }
+            }
+        }
+    }
+    pub fn finish(mut self, machine: &TerminalMachine) -> Result<ClaimsPlan, Error> {
+        self.verify_catalogues(machine)?;
+        if self
+            .indexed_published
+            .iter()
+            .any(|row| !self.plan.loan_completions.contains(row))
+        {
+            return Err(Error::malformed(
+                "an indexed completion has no runtime-indexed stable transfer",
+            ));
+        }
+        Ok(self.plan)
+    }
+    fn verify_catalogues(&mut self, machine: &TerminalMachine) -> Result<(), Error> {
+        if let Some(result) = machine.result.structural() {
+            let paths = self.catalogues.paths(result.structural_type)?;
+            let returns = self
+                .plan
+                .returned_claims
+                .iter()
+                .filter_map(|row| row.bindings.as_deref());
+            if !crate::result_claim_paths_match_returns(paths, returns) {
+                return Err(Error::malformed(
+                    "normal result claim paths differ from the guarded declared result type",
+                ));
+            }
+        }
+        Ok(())
+    }
+}

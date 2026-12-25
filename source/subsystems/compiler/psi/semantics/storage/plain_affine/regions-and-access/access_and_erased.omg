@@ -114,6 +114,41 @@ public data PlacedCheckResult [copy] {
     code: u64;
 }
 
+machine check_placed_store_target(
+    store_target: u64,
+    settled: bool8,
+    value_linear: bool8,
+    value_discardable: bool8
+) -> PlacedCheckResult {
+    transition (store_target) {
+        1u64 -> PlacedCheckResult { ok: true, code: 0u64 },
+        0u64 -> {
+            transition (settled && value_linear) {
+                true -> PlacedCheckResult { ok: false, code: 6u64 },
+                false -> {
+                    transition (settled && (!value_discardable)) {
+                        true -> PlacedCheckResult { ok: false, code: 7u64 },
+                        false -> PlacedCheckResult { ok: true, code: 0u64 }
+                    }
+                }
+            }
+        },
+        2u64 -> {
+            transition (settled) {
+                true -> PlacedCheckResult { ok: false, code: 8u64 },
+                false -> PlacedCheckResult { ok: true, code: 0u64 }
+            }
+        },
+        3u64 -> {
+            transition (settled) {
+                true -> PlacedCheckResult { ok: false, code: 9u64 },
+                false -> PlacedCheckResult { ok: true, code: 0u64 }
+            }
+        },
+        _ -> PlacedCheckResult { ok: true, code: 0u64 }
+    }
+}
+
 public machine check_placed_accessor(
     accessor_kind: u64,
     receiver_exclusive: bool8,
@@ -151,35 +186,7 @@ public machine check_placed_accessor(
                         1u64 -> {
                             transition ((!region_base) || region_contains_partition) {
                                 true -> PlacedCheckResult { ok: false, code: 5u64 },
-                                false -> {
-                                    transition (store_target) {
-                                        1u64 -> PlacedCheckResult { ok: true, code: 0u64 },
-                                        0u64 -> {
-                                            transition (settled && value_linear) {
-                                                true -> PlacedCheckResult { ok: false, code: 6u64 },
-                                                false -> {
-                                                    transition (settled && (!value_discardable)) {
-                                                        true -> PlacedCheckResult { ok: false, code: 7u64 },
-                                                        false -> PlacedCheckResult { ok: true, code: 0u64 }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        2u64 -> {
-                                            transition (settled) {
-                                                true -> PlacedCheckResult { ok: false, code: 8u64 },
-                                                false -> PlacedCheckResult { ok: true, code: 0u64 }
-                                            }
-                                        },
-                                        3u64 -> {
-                                            transition (settled) {
-                                                true -> PlacedCheckResult { ok: false, code: 9u64 },
-                                                false -> PlacedCheckResult { ok: true, code: 0u64 }
-                                            }
-                                        },
-                                        _ -> PlacedCheckResult { ok: true, code: 0u64 }
-                                    }
-                                }
+                                false -> check_placed_store_target(store_target, settled, value_linear, value_discardable)
                             }
                         },
                         _ -> PlacedCheckResult { ok: true, code: 0u64 }
