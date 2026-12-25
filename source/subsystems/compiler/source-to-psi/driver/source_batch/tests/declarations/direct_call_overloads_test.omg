@@ -48,18 +48,21 @@ machine calls(
 )
     crashes? Trap {
     match |envelope|::stage04_workspace_create() {
-        |envelope|::Stage04WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage04WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage04WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage04Workspace = move workspace_init;
-    check(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
-    let count: u64 = workspace.parsed.roots.tables.expressions.count;
-    check(count <= |prepared|::MAX_PREPARED_EXPRS);
-    check(count <= |types|::MAX_EXPR_TYPES);
-    check(scan(@workspace, 0, count, 0, byte_index, bool_index) == expected);
+            check(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::Complete);
+            let count: u64 = workspace.parsed.roots.tables.expressions.count;
+            check(count <= |prepared|::MAX_PREPARED_EXPRS);
+            check(count <= |types|::MAX_EXPR_TYPES);
+            check(scan(@workspace, 0, count, 0, byte_index, bool_index) == expected);
 
             |envelope|::stage04_workspace_release(move workspace);
         }
     };
+
     machine scan(
         workspace: @|envelope|::Stage04Workspace,
         slot: u64,
@@ -106,11 +109,13 @@ machine refused(
 )
     crashes? Trap {
     match |envelope|::stage04_workspace_create() {
-        |envelope|::Stage04WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage04WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage04WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage04Workspace = move workspace_init;
-    check(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::TypeRefused);
-    check(workspace.typed.refusal.kind == kind);
+            check(|envelope|::parse_through_prepare_text(source, @mutable workspace) in |envelope|::ParseThroughPrepareResult::TypeRefused);
+            check(workspace.typed.refusal.kind == kind);
             |envelope|::stage04_workspace_release(move workspace);
         }
     };
@@ -123,25 +128,27 @@ public machine test_structural_case_membership_selects_a_scalar_payload(
     crashes? Trap {
     let source: @[u8] = "data Packet { case Miss; case Hit(flag: bool8, value: u64); } machine main(x: @Packet) -> u64 { transition x { Packet::Hit { value, .. } -> value, _ -> 0u64 } }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(publication.input.struct_op_count == 2);
-    check(publication.input.path_seg_count == 1);
-    check(publication.input.struct_ops[0].id_b == publication.input.structural_cases[1].id);
-    check(publication.input.path_segs[0].tag == 7u8);
-    check(publication.input.path_segs[0].u64_a == publication.input.struct_ops[0].id_b);
-    check(publication.input.struct_ops[1].id_b == publication.input.structural_fields[1].id);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(publication.input.struct_op_count == 2);
+            check(publication.input.path_seg_count == 1);
+            check(publication.input.struct_ops[0].id_b == publication.input.structural_cases[1].id);
+            check(publication.input.path_segs[0].tag == 7u8);
+            check(publication.input.path_segs[0].u64_a == publication.input.struct_ops[0].id_b);
+            check(publication.input.struct_ops[1].id_b == publication.input.structural_fields[1].id);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -154,27 +161,29 @@ public machine test_structural_case_membership_captures_a_shared_byte_payload(
     crashes? Trap {
     let source: @[u8] = "data Source<'s> { case Other; case Bundled(flag: bool8, name: @'s[u8]); } machine use_bytes(x: @[u8]) {} machine main(x: @Source) { match x { Source::Bundled { name, .. } -> use_bytes(name), Source::Other -> use_bytes(\"\") } }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(publication.input.struct_arg_count == 2);
-    check(publication.input.struct_op_result_count == 1);
-    check(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
-    check(publication.input.path_seg_count == 2);
-    check(publication.input.path_segs[1].field_index == publication.scratch.structural_field_id_idx[1]);
-    check(publication.input.path_segs[1].u64_a == publication.input.structural_fields[1].id);
-    check(publication.input.path_segs[0].tag == 7u8);
-    check(publication.input.path_segs[0].u64_a == publication.input.structural_cases[1].id);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(publication.input.struct_arg_count == 2);
+            check(publication.input.struct_op_result_count == 1);
+            check(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
+            check(publication.input.path_seg_count == 2);
+            check(publication.input.path_segs[1].field_index == publication.scratch.structural_field_id_idx[1]);
+            check(publication.input.path_segs[1].u64_a == publication.input.structural_fields[1].id);
+            check(publication.input.path_segs[0].tag == 7u8);
+            check(publication.input.path_segs[0].u64_a == publication.input.structural_cases[1].id);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -187,28 +196,30 @@ public machine test_structural_case_membership_captures_the_last_remaining_paylo
     crashes? Trap {
     let source: @[u8] = "data Source<'s> { case Other; case Bundled(flag: bool8, name: @'s[u8]); } machine use_bytes(x: @[u8]) {} machine main(x: @Source) { match x { Source::Other -> use_bytes(\"default\"), Source::Bundled { name, .. } -> use_bytes(name) } }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(publication.input.struct_arg_count == 2);
-    check(publication.input.struct_op_result_count == 1);
-    check(publication.input.struct_args[1].place_id == publication.input.struct_op_results[0].place_id);
-    check(publication.input.path_seg_count == 2);
-    check(publication.input.path_segs[1].u64_a == publication.input.structural_fields[1].id);
-    check(publication.input.path_segs[1].field_index != 0);
-    check(publication.input.path_segs[1].field_index == publication.scratch.structural_field_id_idx[1]);
-    check(publication.input.path_segs[0].tag == 7u8);
-    check(publication.input.path_segs[0].u64_a == publication.input.structural_cases[1].id);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(publication.input.struct_arg_count == 2);
+            check(publication.input.struct_op_result_count == 1);
+            check(publication.input.struct_args[1].place_id == publication.input.struct_op_results[0].place_id);
+            check(publication.input.path_seg_count == 2);
+            check(publication.input.path_segs[1].u64_a == publication.input.structural_fields[1].id);
+            check(publication.input.path_segs[1].field_index != 0);
+            check(publication.input.path_segs[1].field_index == publication.scratch.structural_field_id_idx[1]);
+            check(publication.input.path_segs[0].tag == 7u8);
+            check(publication.input.path_segs[0].u64_a == publication.input.structural_cases[1].id);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -221,26 +232,28 @@ public machine test_structural_case_membership_preserves_the_subject_path(
     crashes? Trap {
     let source: @[u8] = "data Status { case Pending; case Ready; } data Item { id: u64; status: Status; } machine main(item: @Item) -> bool8 { item.status in Status::Ready }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(publication.input.struct_op_count == 1);
-    check(publication.input.structural_case_count == 2);
-    check(publication.input.struct_ops[0].op_tag == 66u8);
-    check(publication.input.struct_ops[0].id_a == publication.input.structural_params[0].place_id);
-    check(publication.input.struct_ops[0].id_b == publication.input.structural_cases[1].id);
-    check(publication.input.struct_ops[0].count_a == 1);
-    check(publication.input.path_segs[0].field_index == publication.scratch.structural_field_id_idx[1]);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(publication.input.struct_op_count == 1);
+            check(publication.input.structural_case_count == 2);
+            check(publication.input.struct_ops[0].op_tag == 66u8);
+            check(publication.input.struct_ops[0].id_a == publication.input.structural_params[0].place_id);
+            check(publication.input.struct_ops[0].id_b == publication.input.structural_cases[1].id);
+            check(publication.input.struct_ops[0].count_a == 1);
+            check(publication.input.path_segs[0].field_index == publication.scratch.structural_field_id_idx[1]);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -253,28 +266,30 @@ public machine test_borrowed_direct_call_captures_shared_byte_fields_and_literal
     crashes? Trap {
     let source: @[u8] = "data Options<'s> { enabled: bool8; alias: @'s[u8]; } machine use_bytes(x: @[u8]) {} machine main(options: @Options) { use_bytes(options.alias); use_bytes(\"test\"); }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(publication.input.struct_arg_count == 2);
-    check(publication.input.struct_op_result_count == 1);
-    check(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
-    check(publication.input.struct_args[0].seg_count == 0);
-    check(publication.input.struct_args[1].seg_count == 0);
-    check(publication.input.struct_args[0].access == publication.input.struct_args[1].access);
-    check(publication.input.struct_args[0].place_id != publication.input.struct_args[1].place_id);
-    check(publication.input.path_seg_count == 1);
-    check(publication.input.path_segs[0].field_index == publication.scratch.structural_field_id_idx[1]);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(publication.input.struct_arg_count == 2);
+            check(publication.input.struct_op_result_count == 1);
+            check(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
+            check(publication.input.struct_args[0].seg_count == 0);
+            check(publication.input.struct_args[1].seg_count == 0);
+            check(publication.input.struct_args[0].access == publication.input.struct_args[1].access);
+            check(publication.input.struct_args[0].place_id != publication.input.struct_args[1].place_id);
+            check(publication.input.path_seg_count == 1);
+            check(publication.input.path_segs[0].field_index == publication.scratch.structural_field_id_idx[1]);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -287,28 +302,30 @@ public machine test_measure_shared_list_from_record_argument(
     crashes? Trap {
     let source: @[u8] = "data Options<'s> { arguments: @'s[@'s[u8]]; } machine main(options: @Options) -> u64 { options.arguments.length }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(publication.input.struct_op_count == 2);
-    check(publication.input.struct_ops[1].op_tag == 112u8);
-    check(publication.input.struct_arg_count == 1);
-    check(publication.input.struct_op_result_count == 1);
-    check(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
-    check(publication.input.path_seg_count == 1);
-    check(publication.input.path_segs[0].u64_a == 1);
-    check(publication.input.path_segs[0].field_index != 0);
-    check(publication.input.path_segs[0].field_index == publication.scratch.structural_field_id_idx[0]);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(publication.input.struct_op_count == 2);
+            check(publication.input.struct_ops[1].op_tag == 112u8);
+            check(publication.input.struct_arg_count == 1);
+            check(publication.input.struct_op_result_count == 1);
+            check(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
+            check(publication.input.path_seg_count == 1);
+            check(publication.input.path_segs[0].u64_a == 1);
+            check(publication.input.path_segs[0].field_index != 0);
+            check(publication.input.path_segs[0].field_index == publication.scratch.structural_field_id_idx[0]);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -321,28 +338,30 @@ public machine test_indexed_argument_length_uses_the_observed_list(
     crashes? Trap {
     let source: @[u8] = "data Options<'s> { arguments: @'s[@'s[u8]]; } machine main(options: @mutable Options) -> u64 { transition options.arguments.length > 1 { true -> options.arguments[1].length, false -> 0u64 } }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(publication.input.evidence_seal_count == 1);
-    check(publication.input.evidence_seals[0].obligation_id != 0);
-    check(publication.input.struct_op_count == 6);
-    check(publication.input.struct_ops[3].op_tag == 112);
-    check(publication.input.struct_ops[4].op_tag == 84);
-    check(publication.input.struct_ops[5].op_tag == 115);
-    check(publication.input.struct_ops[4].id_a == publication.input.struct_args[1].place_id);
-    check(publication.input.path_seg_count == 3);
-    check(publication.input.path_segs[2].u64_b == publication.input.evidence_seals[0].obligation_id);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(publication.input.evidence_seal_count == 1);
+            check(publication.input.evidence_seals[0].obligation_id != 0);
+            check(publication.input.struct_op_count == 6);
+            check(publication.input.struct_ops[3].op_tag == 112);
+            check(publication.input.struct_ops[4].op_tag == 84);
+            check(publication.input.struct_ops[5].op_tag == 115);
+            check(publication.input.struct_ops[4].id_a == publication.input.struct_args[1].place_id);
+            check(publication.input.path_seg_count == 3);
+            check(publication.input.path_segs[2].u64_b == publication.input.evidence_seals[0].obligation_id);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -355,28 +374,30 @@ public machine test_read_byte_after_guarding_both_argument_extents(
     crashes? Trap {
     let source: @[u8] = "data Options<'s> { arguments: @'s[@'s[u8]]; } machine main(options: @mutable Options) -> u8 { transition options.arguments.length > 1 { true -> { transition options.arguments[1].length > 0 { true -> options.arguments[1][0], false -> 0u8 } }, false -> 0u8 } }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    // Two projections of the second argument and a byte read from it.
-    check(publication.input.evidence_seal_count == 3);
-    let count: u64 = publication.input.struct_op_count;
-    check(count >= 2);
-    check(count <= publication.input.struct_ops.length);
-    check(publication.input.struct_ops[count - 2].op_tag == 115);
-    check(publication.input.struct_ops[count - 1].op_tag == 151);
-    check(publication.input.struct_ops[count - 2].first_a == publication.input.struct_ops[count - 1].first_a);
-    check(publication.input.struct_ops[count - 1].id_c == publication.input.evidence_seals[2].obligation_id);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            // Two projections of the second argument and a byte read from it.
+            check(publication.input.evidence_seal_count == 3);
+            let count: u64 = publication.input.struct_op_count;
+            check(count >= 2);
+            check(count <= publication.input.struct_ops.length);
+            check(publication.input.struct_ops[count - 2].op_tag == 115);
+            check(publication.input.struct_ops[count - 1].op_tag == 151);
+            check(publication.input.struct_ops[count - 2].first_a == publication.input.struct_ops[count - 1].first_a);
+            check(publication.input.struct_ops[count - 1].id_c == publication.input.evidence_seals[2].obligation_id);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -389,31 +410,33 @@ public machine test_borrowed_direct_call_preserves_nested_fields(
     crashes? Trap {
     let source: @[u8] = "data Leaf { code: u64; } data Branch { leaf: Leaf; } data Tree { branch: Branch; } machine read(value: @Leaf) -> u64 { value.code } machine main(tree: @Tree) -> u64 { read(@tree.branch.leaf) }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(result.machine_count == 2);
-    check(result.entry_machine_id == 2);
-    check(publication.input.struct_arg_count == 1);
-    check(publication.input.path_seg_count == 2);
-    check(publication.input.struct_args[0].place_id == publication.input.structural_params[1].place_id);
-    check(publication.input.struct_args[0].first_seg == 0);
-    check(publication.input.struct_args[0].seg_count == 2);
-    check(publication.input.path_segs[0].u64_a == 3);
-    check(publication.input.path_segs[1].u64_a == 2);
-    check(publication.input.path_segs[0].field_index == publication.scratch.structural_field_id_idx[2]);
-    check(publication.input.path_segs[1].field_index == publication.scratch.structural_field_id_idx[1]);
-    check(publication.input.path_segs[0].field_index != publication.input.path_segs[1].field_index);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(result.machine_count == 2);
+            check(result.entry_machine_id == 2);
+            check(publication.input.struct_arg_count == 1);
+            check(publication.input.path_seg_count == 2);
+            check(publication.input.struct_args[0].place_id == publication.input.structural_params[1].place_id);
+            check(publication.input.struct_args[0].first_seg == 0);
+            check(publication.input.struct_args[0].seg_count == 2);
+            check(publication.input.path_segs[0].u64_a == 3);
+            check(publication.input.path_segs[1].u64_a == 2);
+            check(publication.input.path_segs[0].field_index == publication.scratch.structural_field_id_idx[2]);
+            check(publication.input.path_segs[1].field_index == publication.scratch.structural_field_id_idx[1]);
+            check(publication.input.path_segs[0].field_index != publication.input.path_segs[1].field_index);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -426,49 +449,51 @@ public machine test_affine_record_arguments_settle_only_the_selected_case(
     crashes? Trap {
     let source: @[u8] = "data Ticket { code: u64; } data Bundle { case Single(item: Ticket); case Pair(left: Ticket, right: Ticket); case Nothing; } machine read(t: Ticket) -> u64 { t.code } machine main(b: Bundle) -> u64 { transition b { Bundle::Single { item } -> read(item), Bundle::Nothing -> 0u64, Bundle::Pair { right, .. } -> read(right) } }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(publication.input.struct_op_result_count == 2);
-    check(publication.input.cleanup_action_count == 3);
-    check(publication.input.struct_arg_count == 4);
-    check(publication.input.path_seg_count == 6);
-    check(publication.input.struct_args[0].seg_count == 2);
-    check(publication.input.struct_args[2].seg_count == 2);
-    check(publication.input.struct_args[1].place_id == publication.input.struct_op_results[0].place_id);
-    check(publication.input.struct_args[3].place_id == publication.input.struct_op_results[1].place_id);
-    // The callee retires its parameter. The empty case retires its
-    // whole bundle. Only the pair leaves a projected sibling.
-    check(publication.input.cleanup_actions[0].tag == 1);
-    check(publication.input.cleanup_actions[0].seg_count == 0);
-    check(publication.input.cleanup_actions[1].tag == 1);
-    check(publication.input.cleanup_actions[1].place_id == publication.input.struct_args[2].place_id);
-    check(publication.input.cleanup_actions[2].tag == 2);
-    check(publication.input.cleanup_actions[2].place_id == publication.input.struct_args[2].place_id);
-    check(publication.input.cleanup_actions[2].first_seg == 4);
-    check(publication.input.cleanup_actions[2].seg_count == 2);
-    let pair: u64 = publication.input.structural_cases[1].first_field;
-    check(pair < publication.scratch.structural_field_id_idx.length);
-    check(pair + 1 < publication.scratch.structural_field_id_idx.length);
-    let left: u32 = publication.scratch.structural_field_id_idx[pair];
-    let right: u32 = publication.scratch.structural_field_id_idx[pair + 1];
-    check(left != 0);
-    check(right != 0);
-    check(left != right);
-    check(publication.input.path_segs[2].u64_a == publication.input.structural_cases[1].id);
-    check(publication.input.path_segs[3].field_index == right);
-    check(publication.input.path_segs[4].u64_a == publication.input.structural_cases[1].id);
-    check(publication.input.path_segs[5].field_index == left);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(publication.input.struct_op_result_count == 2);
+            check(publication.input.cleanup_action_count == 3);
+            check(publication.input.struct_arg_count == 4);
+            check(publication.input.path_seg_count == 6);
+            check(publication.input.struct_args[0].seg_count == 2);
+            check(publication.input.struct_args[2].seg_count == 2);
+            check(publication.input.struct_args[1].place_id == publication.input.struct_op_results[0].place_id);
+            check(publication.input.struct_args[3].place_id == publication.input.struct_op_results[1].place_id);
+            // The callee retires its parameter. The empty case retires its
+            // whole bundle. Only the pair leaves a projected sibling.
+            check(publication.input.cleanup_actions[0].tag == 1);
+            check(publication.input.cleanup_actions[0].seg_count == 0);
+            check(publication.input.cleanup_actions[1].tag == 1);
+            check(publication.input.cleanup_actions[1].place_id == publication.input.struct_args[2].place_id);
+            check(publication.input.cleanup_actions[2].tag == 2);
+            check(publication.input.cleanup_actions[2].place_id == publication.input.struct_args[2].place_id);
+            check(publication.input.cleanup_actions[2].first_seg == 4);
+            check(publication.input.cleanup_actions[2].seg_count == 2);
+            let pair: u64 = publication.input.structural_cases[1].first_field;
+            check(pair < publication.scratch.structural_field_id_idx.length);
+            check(pair + 1 < publication.scratch.structural_field_id_idx.length);
+            let left: u32 = publication.scratch.structural_field_id_idx[pair];
+            let right: u32 = publication.scratch.structural_field_id_idx[pair + 1];
+            check(left != 0);
+            check(right != 0);
+            check(left != right);
+            check(publication.input.path_segs[2].u64_a == publication.input.structural_cases[1].id);
+            check(publication.input.path_segs[3].field_index == right);
+            check(publication.input.path_segs[4].u64_a == publication.input.structural_cases[1].id);
+            check(publication.input.path_segs[5].field_index == left);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -481,47 +506,49 @@ public machine test_affine_record_arguments_settle_the_unmoved_siblings(
     crashes? Trap {
     let source: @[u8] = "data Ticket { code: u64; } data Bundle { left: Ticket; middle: Ticket; right: Ticket; } machine read(t: Ticket, sibling: @Ticket) -> u64 { t.code } machine main(b: Bundle) -> u64 { read(b.middle, @b.right) }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(publication.input.struct_op_result_count == 1);
-    check(publication.input.cleanup_action_count == 3);
-    check(publication.input.struct_args[0].seg_count == 1);
-    check(publication.input.struct_args[1].seg_count == 0);
-    check(publication.input.struct_args[1].place_id == publication.input.struct_op_results[0].place_id);
-    check(publication.input.cleanup_actions[0].tag == 1);
-    check(publication.input.cleanup_actions[0].seg_count == 0);
-    check(publication.input.cleanup_actions[1].tag == 2);
-    check(publication.input.cleanup_actions[1].place_id == publication.input.struct_args[0].place_id);
-    check(publication.input.cleanup_actions[2].tag == 2);
-    check(publication.input.cleanup_actions[2].place_id == publication.input.struct_args[0].place_id);
-    check(publication.input.cleanup_actions[1].first_seg == 2);
-    check(publication.input.cleanup_actions[1].seg_count == 1);
-    check(publication.input.cleanup_actions[2].first_seg == 3);
-    check(publication.input.cleanup_actions[2].seg_count == 1);
-    let left: u32 = publication.scratch.structural_field_id_idx[1];
-    let middle: u32 = publication.scratch.structural_field_id_idx[2];
-    let right: u32 = publication.scratch.structural_field_id_idx[3];
-    check(left != 0);
-    check(middle != 0);
-    check(right != 0);
-    check(left != middle);
-    check(middle != right);
-    check(left != right);
-    check(publication.input.path_segs[0].field_index == middle);
-    check(publication.input.path_segs[1].field_index == right);
-    check(publication.input.path_segs[2].field_index == right);
-    check(publication.input.path_segs[3].field_index == left);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(publication.input.struct_op_result_count == 1);
+            check(publication.input.cleanup_action_count == 3);
+            check(publication.input.struct_args[0].seg_count == 1);
+            check(publication.input.struct_args[1].seg_count == 0);
+            check(publication.input.struct_args[1].place_id == publication.input.struct_op_results[0].place_id);
+            check(publication.input.cleanup_actions[0].tag == 1);
+            check(publication.input.cleanup_actions[0].seg_count == 0);
+            check(publication.input.cleanup_actions[1].tag == 2);
+            check(publication.input.cleanup_actions[1].place_id == publication.input.struct_args[0].place_id);
+            check(publication.input.cleanup_actions[2].tag == 2);
+            check(publication.input.cleanup_actions[2].place_id == publication.input.struct_args[0].place_id);
+            check(publication.input.cleanup_actions[1].first_seg == 2);
+            check(publication.input.cleanup_actions[1].seg_count == 1);
+            check(publication.input.cleanup_actions[2].first_seg == 3);
+            check(publication.input.cleanup_actions[2].seg_count == 1);
+            let left: u32 = publication.scratch.structural_field_id_idx[1];
+            let middle: u32 = publication.scratch.structural_field_id_idx[2];
+            let right: u32 = publication.scratch.structural_field_id_idx[3];
+            check(left != 0);
+            check(middle != 0);
+            check(right != 0);
+            check(left != middle);
+            check(middle != right);
+            check(left != right);
+            check(publication.input.path_segs[0].field_index == middle);
+            check(publication.input.path_segs[1].field_index == right);
+            check(publication.input.path_segs[2].field_index == right);
+            check(publication.input.path_segs[3].field_index == left);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -534,23 +561,25 @@ public machine test_affine_record_arguments_move_through_a_call(
     crashes? Trap {
     let source: @[u8] = "data Ticket { code: u64; } machine relay(t: Ticket) -> Ticket { t } machine read(t: Ticket) -> u64 { t.code } machine main() -> u64 { let t: Ticket = relay(Ticket { code: 17u64 }); read(t) }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(publication.input.struct_arg_count == 2);
-    check(publication.input.struct_op_result_count == 2);
-    check(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
-    check(publication.input.struct_args[1].place_id == publication.input.struct_op_results[1].place_id);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(publication.input.struct_arg_count == 2);
+            check(publication.input.struct_op_result_count == 2);
+            check(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
+            check(publication.input.struct_args[1].place_id == publication.input.struct_op_results[1].place_id);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -563,27 +592,29 @@ public machine test_owned_record_arguments_use_the_producing_places(
     crashes? Trap {
     let source: @[u8] = "data Counter [copy] { value: u64; } machine echo(c: Counter) -> Counter { c } machine read(c: Counter) -> u64 { c.value } machine main() -> u64 { let c: Counter = echo(Counter { value: 42u64 }); read(c) }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(result.machine_count == 3);
-    check(result.entry_machine_id == 3);
-    check(publication.input.struct_arg_count == 2);
-    check(publication.input.arg_count == 0);
-    check(publication.input.struct_op_result_count == 2);
-    check(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
-    check(publication.input.struct_args[1].place_id == publication.input.struct_op_results[1].place_id);
-    check(publication.input.struct_args[0].place_id != publication.input.struct_args[1].place_id);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(result.machine_count == 3);
+            check(result.entry_machine_id == 3);
+            check(publication.input.struct_arg_count == 2);
+            check(publication.input.arg_count == 0);
+            check(publication.input.struct_op_result_count == 2);
+            check(publication.input.struct_args[0].place_id == publication.input.struct_op_results[0].place_id);
+            check(publication.input.struct_args[1].place_id == publication.input.struct_op_results[1].place_id);
+            check(publication.input.struct_args[0].place_id != publication.input.struct_args[1].place_id);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -596,26 +627,28 @@ public machine test_structural_return_flows_through_a_local(
     crashes? Trap {
     let source: @[u8] = "data Counter { value: u64; } machine make(value: u64) -> Counter { Counter { value: value } } machine main() -> u64 { let c: Counter = make(42u64); c.value }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(result.machine_count == 2);
-    check(result.entry_machine_id == 2);
-    check(publication.input.machines[0].result_structural_type != 0);
-    check(publication.input.machines[0].block_ext_count == 1);
-    check(publication.input.arg_count == 1);
-    check(publication.input.struct_op_result_count == 2);
-    check(publication.input.struct_ops[2].id_a == publication.input.struct_op_results[1].place_id);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(result.machine_count == 2);
+            check(result.entry_machine_id == 2);
+            check(publication.input.machines[0].result_structural_type != 0);
+            check(publication.input.machines[0].block_ext_count == 1);
+            check(publication.input.arg_count == 1);
+            check(publication.input.struct_op_result_count == 2);
+            check(publication.input.struct_ops[2].id_a == publication.input.struct_op_results[1].place_id);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -628,28 +661,30 @@ public machine test_borrowed_direct_call_roundtrips_the_caller_place(
     crashes? Trap {
     let source: @[u8] = "machine echo(view: @u64, value: u64) -> u64 { value } machine main(view: @u64) -> u64 { echo(view, 5u64) }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(result.machine_count == 2);
-    check(result.entry_machine_id == 2);
-    check(publication.input.struct_arg_count == 1);
-    check(publication.input.arg_count == 1);
-    check(publication.input.structural_param_count == 2);
-    check(publication.input.struct_args[0].place_id == publication.input.structural_params[1].place_id);
-    check(publication.input.struct_args[0].place_id != publication.input.structural_params[0].place_id);
-    check(publication.input.struct_ops[0].id_a == 1);
-    check(publication.input.boundary_machine_count == 0);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(result.machine_count == 2);
+            check(result.entry_machine_id == 2);
+            check(publication.input.struct_arg_count == 1);
+            check(publication.input.arg_count == 1);
+            check(publication.input.structural_param_count == 2);
+            check(publication.input.struct_args[0].place_id == publication.input.structural_params[1].place_id);
+            check(publication.input.struct_args[0].place_id != publication.input.structural_params[0].place_id);
+            check(publication.input.struct_ops[0].id_a == 1);
+            check(publication.input.boundary_machine_count == 0);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -725,30 +760,32 @@ public machine test_boundary_requirement_retains_its_argument_and_result()
     crashes? Trap {
     let source: @[u8] = "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { Device::read(index) }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    check(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-    let owner: u32 = |symbols|::find_child_by_name_and_kind(
-        @workspace.resolved,
-        |symbols|::ROOT_SYMBOL,
-        |symbols|::lookup_name_id(@workspace.resolved.names, "Device"),
-        |symbols|::KIND_TRAIT
-    );
-    let requirement: u32 = |symbols|::find_child_by_decl_and_kind(@workspace.resolved, owner, 0, |symbols|::KIND_STATE);
-    let count: u64 = workspace.lowered.inst_count as u64;
-    check(requirement != 0);
-    check(count > 0);
-    check(count <= workspace.lowered.insts.length);
-    let insts: @[|lowered|::LoweredInst] = @workspace.lowered.insts[..];
-    let call: |lowered|::LoweredInst = insts[count - 1];
-    check(call.op == |lowered|::OP_BOUNDARY_CALL);
-    check(call.arg_a == 1);
-    check(workspace.typed.boundary_count == 1);
-    check(|types|::boundary_applications_get(@workspace.typed, 0).symbol == requirement);
-    check(call.imm_u64 == 1);
-    check(call.type_id == |types|::TYPE_U64);
-    check(workspace.lowered.machine_count == 1);
+            check(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+            let owner: u32 = |symbols|::find_child_by_name_and_kind(
+                @workspace.resolved,
+                |symbols|::ROOT_SYMBOL,
+                |symbols|::lookup_name_id(@workspace.resolved.names, "Device"),
+                |symbols|::KIND_TRAIT
+            );
+            let requirement: u32 = |symbols|::find_child_by_decl_and_kind(@workspace.resolved, owner, 0, |symbols|::KIND_STATE);
+            let count: u64 = workspace.lowered.inst_count as u64;
+            check(requirement != 0);
+            check(count > 0);
+            check(count <= workspace.lowered.insts.length);
+            let insts: @[|lowered|::LoweredInst] = |lowered|::insts_slice(@workspace.lowered);
+            let call: |lowered|::LoweredInst = insts[count - 1];
+            check(call.op == |lowered|::OP_BOUNDARY_CALL);
+            check(call.arg_a == 1);
+            check(workspace.typed.boundary_count == 1);
+            check(|types|::boundary_applications_get(@workspace.typed, 0).symbol == requirement);
+            check(call.imm_u64 == 1);
+            check(call.type_id == |types|::TYPE_U64);
+            check(workspace.lowered.machine_count == 1);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -761,30 +798,32 @@ public machine test_publication_settles_private_termination(
     crashes? Trap {
     let source: @[u8] = "public machine external() terminates? {} machine helper() terminates? { external(); } machine finite() terminates? {} machine caller() { finite(); } machine repeat() terminates? { repeat(); }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(publication.input.machine_count == 5);
-    check(!publication.input.machines[0].promises.termination);
-    check(!publication.input.machines[0].derived_termination);
-    check(!publication.input.machines[1].promises.termination);
-    check(!publication.input.machines[1].derived_termination);
-    check(publication.input.machines[2].derived_termination);
-    check(!publication.input.machines[2].promises.termination);
-    check(!publication.input.machines[3].derived_termination);
-    check(publication.input.machines[3].promises.termination);
-    check(!publication.input.machines[4].promises.termination);
-    check(!publication.input.machines[4].derived_termination);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(publication.input.machine_count == 5);
+            check(!publication.input.machines[0].promises.termination);
+            check(!publication.input.machines[0].derived_termination);
+            check(!publication.input.machines[1].promises.termination);
+            check(!publication.input.machines[1].derived_termination);
+            check(publication.input.machines[2].derived_termination);
+            check(!publication.input.machines[2].promises.termination);
+            check(!publication.input.machines[3].derived_termination);
+            check(publication.input.machines[3].promises.termination);
+            check(!publication.input.machines[4].promises.termination);
+            check(!publication.input.machines[4].derived_termination);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -797,25 +836,27 @@ public machine test_boundary_calls_preserve_record_results_in_psi(
     crashes? Trap {
     let source: @[u8] = "data Ticket { code: u64; } boundary trait Device { machine issue(index: u64) -> Ticket reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { let t: Ticket = Device::issue(index); t.code }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(publication.input.boundary_machine_count == 1);
-    check(publication.input.service_count == 1);
-    check(publication.input.struct_op_result_count == 1);
-    check(publication.input.struct_op_count == 2);
-    check(publication.input.struct_op_results[0].structural_type == publication.input.boundary_machines[0].result.structural_type);
-    check(publication.input.struct_op_results[0].place_id == publication.input.struct_ops[1].id_a);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(publication.input.boundary_machine_count == 1);
+            check(publication.input.service_count == 1);
+            check(publication.input.struct_op_result_count == 1);
+            check(publication.input.struct_op_count == 2);
+            check(publication.input.struct_op_results[0].structural_type == publication.input.boundary_machines[0].result.structural_type);
+            check(publication.input.struct_op_results[0].place_id == publication.input.struct_ops[1].id_a);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -828,27 +869,29 @@ public machine test_boundary_calls_preserve_scalar_and_borrowed_arguments_in_psi
     crashes? Trap {
     let source: @[u8] = "boundary trait Device { machine read(index: u64, value: @u64) -> u64 reaches none; } machine fetch(index: u64, value: @mutable u64) -> u64 reaches Device invokes Device { Device::read(index, value) }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(publication.input.boundary_machine_count == 1);
-    check(publication.input.service_count == 1);
-    check(publication.input.boundary_machines[0].scalar_param_count == 1);
-    check(publication.input.boundary_machines[0].struct_param_count == 1);
-    check(publication.input.args[0] == publication.input.params[0].value.id);
-    check(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
-    check(result.machine_count == 1);
-    check(result.entry_machine_id == 1);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(publication.input.boundary_machine_count == 1);
+            check(publication.input.service_count == 1);
+            check(publication.input.boundary_machines[0].scalar_param_count == 1);
+            check(publication.input.boundary_machines[0].struct_param_count == 1);
+            check(publication.input.args[0] == publication.input.params[0].value.id);
+            check(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
+            check(result.machine_count == 1);
+            check(result.entry_machine_id == 1);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -860,48 +903,55 @@ public machine test_boundary_input_lifetimes_keep_arguments_and_owned_results(
     satisfies DirectCallPublicationTests::run
     crashes? Trap {
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let scalar: @[u8] = "boundary trait Device { machine read<'a>(index: u64, value: @'a u64) -> u64 reaches none; } machine fetch(index: u64, value: @mutable u64) -> u64 reaches Device invokes Device { Device::read(index, value) }";
-    let read: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(scalar, @mutable workspace, publication, @mutable bytes[..]);
-    check(read.ok);
-    check(read.written > 0);
-    check(read.written <= bytes.length);
-    check(publication.input.boundary_machine_count == 1);
-    check(publication.input.boundary_machines[0].scalar_param_count == 1);
-    check(publication.input.boundary_machines[0].struct_param_count == 1);
-    check(publication.input.args[0] == publication.input.params[0].value.id);
-    check(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
+            mutable bytes: [u8; 16384];
+            let scalar: @[u8] = "boundary trait Device { machine read<'a>(index: u64, value: @'a u64) -> u64 reaches none; } machine fetch(index: u64, value: @mutable u64) -> u64 reaches Device invokes Device { Device::read(index, value) }";
+            let read: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                scalar,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(read.ok);
+            check(read.written > 0);
+            check(read.written <= bytes.length);
+            check(publication.input.boundary_machine_count == 1);
+            check(publication.input.boundary_machines[0].scalar_param_count == 1);
+            check(publication.input.boundary_machines[0].struct_param_count == 1);
+            check(publication.input.args[0] == publication.input.params[0].value.id);
+            check(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
 
-    // Like DependencyRegistration, the returned ticket carries neither input lifetime.
-    let ticket: @[u8] = "data Ticket [copy] {} boundary trait Device { machine issue<'a, 'b>(left: @'a u64, right: @'b u64) -> Ticket reaches none; } machine fetch(left: @u64, right: @u64) -> Ticket reaches Device invokes Device { Device::issue(left, right) }";
-    let issued: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        ticket,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(issued.ok);
-    check(issued.written > 0);
-    check(issued.written <= bytes.length);
-    check(publication.input.boundary_machine_count == 1);
-    check(publication.input.boundary_machines[0].struct_param_count == 2);
-    check(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
-    check(publication.input.struct_args[1].place_id == publication.input.structural_params[1].place_id);
-    check(publication.input.boundary_machines[0].result.structural_type != 0);
-    check(publication.input.struct_op_results[0].structural_type == publication.input.boundary_machines[0].result.structural_type);
+            // Like DependencyRegistration, the returned ticket carries neither input lifetime.
+            let ticket: @[u8] = "data Ticket [copy] {} boundary trait Device { machine issue<'a, 'b>(left: @'a u64, right: @'b u64) -> Ticket reaches none; } machine fetch(left: @u64, right: @u64) -> Ticket reaches Device invokes Device { Device::issue(left, right) }";
+            let issued: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                ticket,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(issued.ok);
+            check(issued.written > 0);
+            check(issued.written <= bytes.length);
+            check(publication.input.boundary_machine_count == 1);
+            check(publication.input.boundary_machines[0].struct_param_count == 2);
+            check(publication.input.struct_args[0].place_id == publication.input.structural_params[0].place_id);
+            check(publication.input.struct_args[1].place_id == publication.input.structural_params[1].place_id);
+            check(publication.input.boundary_machines[0].result.structural_type != 0);
+            check(publication.input.struct_op_results[0].structural_type == publication.input.boundary_machines[0].result.structural_type);
 
-    let borrowed: @[u8] = "boundary trait Device { machine read<'a>(value: @'a u64) -> @'a u64 reaches none; } machine fetch<'b>(value: @'b u64) -> @'b u64 reaches Device invokes Device { Device::read(value) }";
-    let unsupported: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        borrowed,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(!unsupported.ok);
-    check(unsupported.written == 0);
+            let borrowed: @[u8] = "boundary trait Device { machine read<'a>(value: @'a u64) -> @'a u64 reaches none; } machine fetch<'b>(value: @'b u64) -> @'b u64 reaches Device invokes Device { Device::read(value) }";
+            let unsupported: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                borrowed,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(!unsupported.ok);
+            check(unsupported.written == 0);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -913,69 +963,71 @@ public machine test_service_reach_follows_direct_calls_and_checks_the_caller(
     satisfies DirectCallPublicationTests::run
     crashes? Trap {
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let source: @[u8] = "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { Device::read(index) } machine caller(index: u64) -> u64 { fetch(index) } machine main() reaches none {}";
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.written > 0);
-    check(result.written <= bytes.length);
-    check(publication.input.machine_count == 3);
-    check(publication.input.service_count == 1);
-    check(publication.input.machines[0].promises.authored_reaches);
-    check(publication.input.machines[0].service_reach_count == 1);
-    check(!publication.input.machines[1].promises.authored_reaches);
-    check(publication.input.machines[1].service_reach_count == 1);
-    check(publication.input.machines[2].promises.authored_reaches);
-    check(publication.input.machines[2].service_reach_count == 0);
-    check(publication.input.machines[0].promises.authored_invokes);
-    check(publication.input.machines[0].synchronous_entry_count == 1);
-    check(!publication.input.machines[1].promises.authored_invokes);
-    check(publication.input.machines[1].synchronous_entry_count == 1);
-    check(publication.input.machine_service_id_count == 4);
-    check(publication.input.machine_service_ids[0] == 1);
-    check(publication.input.machine_service_ids[1] == 1);
-    check(publication.input.machine_service_ids[2] == 1);
-    check(publication.input.machine_service_ids[3] == 1);
-    // The selected main has no reach, even when other machines do.
-    check(result.entry_machine_id == 3);
-    check(publication.input.root_service_reach_concrete_count == 0);
+            mutable bytes: [u8; 16384];
+            let source: @[u8] = "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { Device::read(index) } machine caller(index: u64) -> u64 { fetch(index) } machine main() reaches none {}";
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.written > 0);
+            check(result.written <= bytes.length);
+            check(publication.input.machine_count == 3);
+            check(publication.input.service_count == 1);
+            check(publication.input.machines[0].promises.authored_reaches);
+            check(publication.input.machines[0].service_reach_count == 1);
+            check(!publication.input.machines[1].promises.authored_reaches);
+            check(publication.input.machines[1].service_reach_count == 1);
+            check(publication.input.machines[2].promises.authored_reaches);
+            check(publication.input.machines[2].service_reach_count == 0);
+            check(publication.input.machines[0].promises.authored_invokes);
+            check(publication.input.machines[0].synchronous_entry_count == 1);
+            check(!publication.input.machines[1].promises.authored_invokes);
+            check(publication.input.machines[1].synchronous_entry_count == 1);
+            check(publication.input.machine_service_id_count == 4);
+            check(publication.input.machine_service_ids[0] == 1);
+            check(publication.input.machine_service_ids[1] == 1);
+            check(publication.input.machine_service_ids[2] == 1);
+            check(publication.input.machine_service_ids[3] == 1);
+            // The selected main has no reach, even when other machines do.
+            check(result.entry_machine_id == 3);
+            check(publication.input.root_service_reach_concrete_count == 0);
 
-    let narrow: @[u8] = "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { Device::read(index) } machine caller(index: u64) -> u64 reaches none { fetch(index) }";
-    check(|envelope|::parse_through_check_text(narrow, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            let narrow: @[u8] = "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { Device::read(index) } machine caller(index: u64) -> u64 reaches none { fetch(index) }";
+            check(|envelope|::parse_through_check_text(narrow, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
 
-    // Opposite source orders and repeated names yield the same canonical set.
-    let sorted: @[u8] = "boundary trait Log { machine open() reaches none; } boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device + Log invokes Device { Device::read(index) } machine main() reaches Log + Device + Log { }";
-    let again: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        sorted,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(again.ok);
-    check(publication.input.machine_count == 2);
-    check(publication.input.service_count == 2);
-    check(publication.input.machine_service_id_count == 5);
-    check(publication.input.machine_service_ids[0] == 1);
-    check(publication.input.machine_service_ids[1] == 2);
-    check(publication.input.machines[0].first_synchronous_entry == 2);
-    check(publication.input.machines[0].synchronous_entry_count == 1);
-    check(publication.input.machine_service_ids[2] == 1);
-    check(publication.input.machines[1].first_service_reach == 3);
-    check(publication.input.machines[1].synchronous_entry_count == 0);
-    check(publication.input.machine_service_ids[3] == 1);
-    check(publication.input.machine_service_ids[4] == 2);
-    check(again.entry_machine_id == 2);
-    check(publication.input.root_service_reach_concrete_count == 2);
-    check(publication.input.root_service_reach_concrete[0] == 1);
-    check(publication.input.root_service_reach_concrete[1] == 2);
+            // Opposite source orders and repeated names yield the same canonical set.
+            let sorted: @[u8] = "boundary trait Log { machine open() reaches none; } boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device + Log invokes Device { Device::read(index) } machine main() reaches Log + Device + Log { }";
+            let again: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                sorted,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(again.ok);
+            check(publication.input.machine_count == 2);
+            check(publication.input.service_count == 2);
+            check(publication.input.machine_service_id_count == 5);
+            check(publication.input.machine_service_ids[0] == 1);
+            check(publication.input.machine_service_ids[1] == 2);
+            check(publication.input.machines[0].first_synchronous_entry == 2);
+            check(publication.input.machines[0].synchronous_entry_count == 1);
+            check(publication.input.machine_service_ids[2] == 1);
+            check(publication.input.machines[1].first_service_reach == 3);
+            check(publication.input.machines[1].synchronous_entry_count == 0);
+            check(publication.input.machine_service_ids[3] == 1);
+            check(publication.input.machine_service_ids[4] == 2);
+            check(again.entry_machine_id == 2);
+            check(publication.input.root_service_reach_concrete_count == 2);
+            check(publication.input.root_service_reach_concrete[0] == 1);
+            check(publication.input.root_service_reach_concrete[1] == 2);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -987,37 +1039,39 @@ public machine test_invocations_propagate_independently_of_reach(
     satisfies DirectCallPublicationTests::run
     crashes? Trap {
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let source: @[u8] = "boundary trait Device { machine read() reaches none; } machine leaf() invokes Device {} machine relay() reaches none { leaf(); } machine peer() reaches Device {} machine main() { relay(); }";
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.entry_machine_id == 4);
-    check(publication.input.machine_count == 4);
-    check(publication.input.service_count == 1);
-    check(publication.input.root_service_reach_concrete_count == 0);
-    check(publication.input.machines[0].promises.authored_invokes);
-    check(publication.input.machines[0].synchronous_entry_count == 1);
-    check(publication.input.machines[1].promises.authored_reaches);
-    check(publication.input.machines[1].service_reach_count == 0);
-    check(!publication.input.machines[1].promises.authored_invokes);
-    check(publication.input.machines[1].synchronous_entry_count == 1);
-    check(publication.input.machines[2].service_reach_count == 1);
-    check(publication.input.machines[2].synchronous_entry_count == 0);
-    check(publication.input.machines[3].service_reach_count == 0);
-    check(publication.input.machines[3].synchronous_entry_count == 1);
-    check(publication.input.machine_service_id_count == 4);
-    check(publication.input.machine_service_ids[3] == 1);
+            mutable bytes: [u8; 16384];
+            let source: @[u8] = "boundary trait Device { machine read() reaches none; } machine leaf() invokes Device {} machine relay() reaches none { leaf(); } machine peer() reaches Device {} machine main() { relay(); }";
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.entry_machine_id == 4);
+            check(publication.input.machine_count == 4);
+            check(publication.input.service_count == 1);
+            check(publication.input.root_service_reach_concrete_count == 0);
+            check(publication.input.machines[0].promises.authored_invokes);
+            check(publication.input.machines[0].synchronous_entry_count == 1);
+            check(publication.input.machines[1].promises.authored_reaches);
+            check(publication.input.machines[1].service_reach_count == 0);
+            check(!publication.input.machines[1].promises.authored_invokes);
+            check(publication.input.machines[1].synchronous_entry_count == 1);
+            check(publication.input.machines[2].service_reach_count == 1);
+            check(publication.input.machines[2].synchronous_entry_count == 0);
+            check(publication.input.machines[3].service_reach_count == 0);
+            check(publication.input.machines[3].synchronous_entry_count == 1);
+            check(publication.input.machine_service_id_count == 4);
+            check(publication.input.machine_service_ids[3] == 1);
 
-    let narrow: @[u8] = "boundary trait Device { machine read() reaches none; } boundary trait Log { machine write() reaches none; } machine leaf() invokes Device {} machine main() invokes Log { leaf(); }";
-    check(|envelope|::parse_through_check_text(narrow, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            let narrow: @[u8] = "boundary trait Device { machine read() reaches none; } boundary trait Log { machine write() reaches none; } machine leaf() invokes Device {} machine main() invokes Log { leaf(); }";
+            check(|envelope|::parse_through_check_text(narrow, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -1029,29 +1083,31 @@ public machine test_builtin_service_requires_a_use(
     satisfies DirectCallPublicationTests::run
     crashes? Trap {
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let plain: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        "machine main() {}",
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(plain.ok);
-    check(workspace.lowered.service_closure_count == 0);
-    check(publication.input.service_count == 0);
-    let used: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        "machine main() reaches MachineControl {}",
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(used.ok);
-    check(workspace.lowered.service_closure_count == 1);
-    check(publication.input.service_count == 1);
-    check(publication.input.root_service_reach_concrete_count == 1);
+            mutable bytes: [u8; 16384];
+            let plain: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                "machine main() {}",
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(plain.ok);
+            check(workspace.lowered.service_closure_count == 0);
+            check(publication.input.service_count == 0);
+            let used: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                "machine main() reaches MachineControl {}",
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(used.ok);
+            check(workspace.lowered.service_closure_count == 1);
+            check(publication.input.service_count == 1);
+            check(publication.input.root_service_reach_concrete_count == 1);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -1063,66 +1119,73 @@ public machine test_boundary_parents_close_reach_but_not_invocations(
     satisfies DirectCallPublicationTests::run
     crashes? Trap {
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let source: @[u8] = "boundary trait Base {} boundary trait Left: Base {} boundary trait Right: Base {} boundary trait Child: Left + Right {} machine leaf() reaches Child invokes Child {} machine main() { leaf(); }";
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.entry_machine_id == 2);
-    check(publication.input.service_count == 4);
-    check(publication.input.service_parent_count == 5);
-    check(publication.input.services[3].parent_count == 3);
-    check(publication.input.service_parents[2] == 1);
-    check(publication.input.service_parents[3] == 2);
-    check(publication.input.service_parents[4] == 3);
-    check(publication.input.root_service_reach_concrete_count == 4);
-    check(publication.input.machine_service_id_count == 10);
-    check(publication.input.machines[0].service_reach_count == 4);
-    check(publication.input.machines[1].service_reach_count == 4);
-    check(publication.input.machines[0].synchronous_entry_count == 1);
-    check(publication.input.machines[1].synchronous_entry_count == 1);
-    check(publication.input.machine_service_ids[4] == 4);
-    check(publication.input.machine_service_ids[9] == 4);
+            mutable bytes: [u8; 16384];
+            let source: @[u8] = "boundary trait Base {} boundary trait Left: Base {} boundary trait Right: Base {} boundary trait Child: Left + Right {} machine leaf() reaches Child invokes Child {} machine main() { leaf(); }";
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.entry_machine_id == 2);
+            check(publication.input.service_count == 4);
+            check(publication.input.service_parent_count == 5);
+            check(publication.input.services[3].parent_count == 3);
+            check(publication.input.service_parents[2] == 1);
+            check(publication.input.service_parents[3] == 2);
+            check(publication.input.service_parents[4] == 3);
+            check(publication.input.root_service_reach_concrete_count == 4);
+            check(publication.input.machine_service_id_count == 10);
+            check(publication.input.machines[0].service_reach_count == 4);
+            check(publication.input.machines[1].service_reach_count == 4);
+            check(publication.input.machines[0].synchronous_entry_count == 1);
+            check(publication.input.machines[1].synchronous_entry_count == 1);
+            check(publication.input.machine_service_ids[4] == 4);
+            check(publication.input.machine_service_ids[9] == 4);
 
-    let bare: @[u8] = "boundary trait Child: Parent { machine read() reaches none; } boundary trait Parent {} machine leaf() { Child::read(); }";
-    let again: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(bare, @mutable workspace, publication, @mutable bytes[..]);
-    check(again.ok);
-    check(publication.input.service_count == 2);
-    check(publication.input.machine_service_id_count == 0);
-    check(publication.input.services[0].parent_count == 1);
-    check(publication.input.service_parent_count == 1);
-    check(publication.input.service_parents[0] == 2);
+            let bare: @[u8] = "boundary trait Child: Parent { machine read() reaches none; } boundary trait Parent {} machine leaf() { Child::read(); }";
+            let again: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                bare,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(again.ok);
+            check(publication.input.service_count == 2);
+            check(publication.input.machine_service_id_count == 0);
+            check(publication.input.services[0].parent_count == 1);
+            check(publication.input.service_parent_count == 1);
+            check(publication.input.service_parents[0] == 2);
 
-    let unused: @[u8] = "boundary trait Parent {} boundary trait Child: Parent {} boundary trait Other {} machine leaf() invokes Other {}";
-    let subjects: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        unused,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    // Only Other is named by a machine. Publishing that invocation
-    // must not pull the unrelated Child and Parent into the catalog.
-    check(subjects.ok);
-    check(publication.input.service_count == 1);
-    check(publication.input.service_parent_count == 0);
-    check(publication.input.machine_service_id_count == 1);
-    check(publication.input.machine_service_ids[0] == publication.input.services[0].id);
-    check(publication.input.machines[0].service_reach_count == 0);
-    check(publication.input.machines[0].synchronous_entry_count == 1);
+            let unused: @[u8] = "boundary trait Parent {} boundary trait Child: Parent {} boundary trait Other {} machine leaf() invokes Other {}";
+            let subjects: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                unused,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            // Only Other is named by a machine. Publishing that invocation
+            // must not pull the unrelated Child and Parent into the catalog.
+            check(subjects.ok);
+            check(publication.input.service_count == 1);
+            check(publication.input.service_parent_count == 0);
+            check(publication.input.machine_service_id_count == 1);
+            check(publication.input.machine_service_ids[0] == publication.input.services[0].id);
+            check(publication.input.machines[0].service_reach_count == 0);
+            check(publication.input.machines[0].synchronous_entry_count == 1);
 
-    let permitted: @[u8] = "boundary trait Parent {} boundary trait Child: Parent {} machine leaf() reaches Parent {} machine top() reaches Child { leaf(); }";
-    check(|envelope|::parse_through_check_text(permitted, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-    let narrow: @[u8] = "boundary trait Parent {} boundary trait Child: Parent {} machine leaf() reaches Child {} machine top() reaches Parent { leaf(); }";
-    check(|envelope|::parse_through_check_text(narrow, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
-    let exact: @[u8] = "boundary trait Parent {} boundary trait Child: Parent {} machine leaf() invokes Parent {} machine top() invokes Child { leaf(); }";
-    check(|envelope|::parse_through_check_text(exact, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            let permitted: @[u8] = "boundary trait Parent {} boundary trait Child: Parent {} machine leaf() reaches Parent {} machine top() reaches Child { leaf(); }";
+            check(|envelope|::parse_through_check_text(permitted, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+            let narrow: @[u8] = "boundary trait Parent {} boundary trait Child: Parent {} machine leaf() reaches Child {} machine top() reaches Parent { leaf(); }";
+            check(|envelope|::parse_through_check_text(narrow, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            let exact: @[u8] = "boundary trait Parent {} boundary trait Child: Parent {} machine leaf() invokes Parent {} machine top() invokes Child { leaf(); }";
+            check(|envelope|::parse_through_check_text(exact, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -1134,39 +1197,41 @@ public machine test_boundary_requirement_contributes_its_fixed_reach(
     satisfies DirectCallPublicationTests::run
     crashes? Trap {
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let source: @[u8] = "boundary trait Parent {} boundary trait Child: Parent {} boundary trait Device { machine read() reaches Child; } machine leaf() { Device::read(); } machine main() { leaf(); leaf(); }";
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(result.entry_machine_id == 2);
-    check(publication.input.service_count == 3);
-    check(publication.input.boundary_machine_count == 1);
-    check(publication.input.boundary_machines[0].owning_service == 1);
-    check(publication.input.boundary_machines[0].fixed_reach_count == 2);
-    check(publication.input.boundary_machines[0].service_ceiling_count == 2);
-    check(publication.input.boundary_service_id_count == 2);
-    check(publication.input.boundary_service_ids[0] == 2);
-    check(publication.input.boundary_service_ids[1] == 3);
-    check(publication.input.machines[0].service_reach_count == 2);
-    check(publication.input.machines[1].service_reach_count == 2);
-    check(publication.input.machines[0].synchronous_entry_count == 0);
-    check(publication.input.machines[1].synchronous_entry_count == 0);
-    check(publication.input.root_service_reach_concrete_count == 2);
-    check(publication.input.root_service_reach_concrete[0] == 2);
-    check(publication.input.root_service_reach_concrete[1] == 3);
+            mutable bytes: [u8; 16384];
+            let source: @[u8] = "boundary trait Parent {} boundary trait Child: Parent {} boundary trait Device { machine read() reaches Child; } machine leaf() { Device::read(); } machine main() { leaf(); leaf(); }";
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(result.entry_machine_id == 2);
+            check(publication.input.service_count == 3);
+            check(publication.input.boundary_machine_count == 1);
+            check(publication.input.boundary_machines[0].owning_service == 1);
+            check(publication.input.boundary_machines[0].fixed_reach_count == 2);
+            check(publication.input.boundary_machines[0].service_ceiling_count == 2);
+            check(publication.input.boundary_service_id_count == 2);
+            check(publication.input.boundary_service_ids[0] == 2);
+            check(publication.input.boundary_service_ids[1] == 3);
+            check(publication.input.machines[0].service_reach_count == 2);
+            check(publication.input.machines[1].service_reach_count == 2);
+            check(publication.input.machines[0].synchronous_entry_count == 0);
+            check(publication.input.machines[1].synchronous_entry_count == 0);
+            check(publication.input.root_service_reach_concrete_count == 2);
+            check(publication.input.root_service_reach_concrete[0] == 2);
+            check(publication.input.root_service_reach_concrete[1] == 3);
 
-    let narrow: @[u8] = "boundary trait Parent {} boundary trait Child: Parent {} boundary trait Device { machine read() reaches Child; } machine leaf() reaches Parent { Device::read(); }";
-    check(|envelope|::parse_through_check_text(narrow, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
-    let indirect: @[u8] = "boundary trait Service {} boundary trait Device { machine read() reaches Service; } machine leaf() { Device::read(); } machine main() reaches none { leaf(); }";
-    check(|envelope|::parse_through_check_text(indirect, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            let narrow: @[u8] = "boundary trait Parent {} boundary trait Child: Parent {} boundary trait Device { machine read() reaches Child; } machine leaf() reaches Parent { Device::read(); }";
+            check(|envelope|::parse_through_check_text(narrow, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            let indirect: @[u8] = "boundary trait Service {} boundary trait Device { machine read() reaches Service; } machine leaf() { Device::read(); } machine main() reaches none { leaf(); }";
+            check(|envelope|::parse_through_check_text(indirect, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -1177,14 +1242,16 @@ public machine test_boundary_argument_lends_shared_access_only()
     crashes? Trap {
     let source: @[u8] = "boundary trait Reader { machine read(x: @u64) -> u64 reaches none; } machine fetch(x: @mutable u64) -> u64 reaches Reader invokes Reader { Reader::read(x) }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    check(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-    refused(
-        "boundary trait Writer { machine write(x: @mutable u64) -> u64 reaches none; } machine store(x: @u64) -> u64 reaches Writer invokes Writer { Writer::write(x) }",
-        |types|::TYPE_REFUSAL_TYPE_MISMATCH
-    );
+            check(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+            refused(
+                "boundary trait Writer { machine write(x: @mutable u64) -> u64 reaches none; } machine store(x: @u64) -> u64 reaches Writer invokes Writer { Writer::write(x) }",
+                |types|::TYPE_REFUSAL_TYPE_MISMATCH
+            );
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -1195,24 +1262,26 @@ public machine test_boundary_arguments_use_the_applied_signature()
     crashes? Trap {
     let source: @[u8] = "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine number(x: u64) -> u64 { Reader::<u64>::read(x) } machine flag(x: bool8) -> bool8 { Reader::<bool8>::read(x) }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    check(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-    check(workspace.typed.boundary_count == 2);
-    check(workspace.lowered.machine_count == 2);
-    let count: u64 = workspace.lowered.inst_count as u64;
-    check(count > 0);
-    check(count <= workspace.lowered.insts.length);
-    let insts: @[|lowered|::LoweredInst] = @workspace.lowered.insts[..];
-    let call: |lowered|::LoweredInst = insts[count - 1];
-    check(call.op == |lowered|::OP_BOUNDARY_CALL);
-    check(call.arg_a == 2);
-    check(call.type_id == |types|::find_boolean(@workspace.typed.pool, 8));
-    refused(
-        "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine flag(x: u64) -> bool8 { Reader::<bool8>::read(x) }",
-        |types|::TYPE_REFUSAL_TYPE_MISMATCH
-    );
+            check(|envelope|::parse_through_check_text(source, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+            check(workspace.typed.boundary_count == 2);
+            check(workspace.lowered.machine_count == 2);
+            let count: u64 = workspace.lowered.inst_count as u64;
+            check(count > 0);
+            check(count <= workspace.lowered.insts.length);
+            let insts: @[|lowered|::LoweredInst] = |lowered|::insts_slice(@workspace.lowered);
+            let call: |lowered|::LoweredInst = insts[count - 1];
+            check(call.op == |lowered|::OP_BOUNDARY_CALL);
+            check(call.arg_a == 2);
+            check(call.type_id == |types|::find_boolean(@workspace.typed.pool, 8));
+            refused(
+                "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine flag(x: u64) -> bool8 { Reader::<bool8>::read(x) }",
+                |types|::TYPE_REFUSAL_TYPE_MISMATCH
+            );
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -1227,19 +1296,22 @@ public machine test_boundary_receiver_in_a_closed_caller()
     let direct: @[u8] = "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine relay<T>(x: T) -> T { Reader::<T>::read(x) } machine run(x: @u64) -> @u64 { Reader::<@u64>::read(x) }";
     let borrowed: @[u8] = "boundary trait Reader<T> { machine read(x: T) -> T reaches none; } machine relay<T>(x: T) -> T { Reader::<T>::read(x) } machine run(x: @u64) -> @u64 { relay::<@u64>(x) }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    verify(source, |types|::TY_KIND_INT, @mutable workspace);
-    verify(boxed, |types|::TY_KIND_GENERIC_INSTANCE, @mutable workspace);
-    check(|envelope|::parse_through_check_text(borrowed, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
-    check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_BINDER_CONTRACT);
-    check(|envelope|::parse_through_check_text(direct, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
-    check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_BINDER_CONTRACT);
+            verify(source, |types|::TY_KIND_INT, @mutable workspace);
+            verify(boxed, |types|::TY_KIND_GENERIC_INSTANCE, @mutable workspace);
+            check(|envelope|::parse_through_check_text(borrowed, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+            check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_BINDER_CONTRACT);
+            check(|envelope|::parse_through_check_text(direct, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+            check(workspace.prepared.refusal.kind == |prepared|::PREP_REFUSAL_BINDER_CONTRACT);
 
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
+
     machine verify(
         source: @[u8],
         kind: u8,
@@ -1293,45 +1365,47 @@ public machine test_boundary_waiting_contracts()
     satisfies DirectCallOverloadTests::run
     crashes? Trap {
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    check(|envelope|::parse_through_check_text(
-        "boundary trait Device { machine read(index: u64) -> u64 reaches none suspends? blocks?; } machine fetch(index: u64) -> u64 reaches Device invokes Device suspends? blocks? { suspends? blocks? Device::read(index) }",
-        @mutable workspace
-    ) in |envelope|::ParseThroughCheckResult::Complete);
-    check(|envelope|::parse_through_check_text(
-        "boundary trait Device { machine read(index: u64) -> u64 reaches none blocks; } machine fetch(index: u64) -> u64 reaches Device invokes Device blocks { blocks Device::read(index) }",
-        @mutable workspace
-    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
-    check(|envelope|::parse_through_check_text(
-        "boundary trait Device { machine read(index: u64) -> u64 reaches none blocks; } machine fetch(index: u64) -> u64 reaches Device invokes Device blocks? { blocks? Device::read(index) }",
-        @mutable workspace
-    ) in |envelope|::ParseThroughCheckResult::Complete);
-    check(|envelope|::parse_through_check_text(
-        "boundary trait Device { machine read(index: u64) -> u64 reaches none suspends?; } machine fetch(index: u64) -> u64 reaches Device invokes Device suspends? { Device::read(index) }",
-        @mutable workspace
-    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
-    check(|envelope|::parse_through_check_text(
-        "boundary trait Device { machine read(index: u64) -> u64 reaches none suspends? blocks?; } machine fetch(index: u64) -> u64 reaches Device invokes Device suspends? blocks? { blocks? Device::read(index) }",
-        @mutable workspace
-    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
-    check(|envelope|::parse_through_check_text(
-        "boundary trait Device { machine read(index: u64) -> u64 reaches none blocks?; } machine fetch(index: u64) -> u64 reaches Device invokes Device blocks? { blocks Device::read(index) }",
-        @mutable workspace
-    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
-    check(|envelope|::parse_through_check_text(
-        "boundary trait Device { machine read(index: u64) -> u64 reaches none suspends?; } machine fetch(index: u64) -> u64 reaches Device invokes Device { suspends? Device::read(index) }",
-        @mutable workspace
-    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
-    check(|envelope|::parse_through_check_text(
-        "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { blocks? Device::read(index) }",
-        @mutable workspace
-    ) in |envelope|::ParseThroughCheckResult::Complete);
-    check(|envelope|::parse_through_check_text(
-        "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { blocks Device::read(index) }",
-        @mutable workspace
-    ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+            check(|envelope|::parse_through_check_text(
+                "boundary trait Device { machine read(index: u64) -> u64 reaches none suspends? blocks?; } machine fetch(index: u64) -> u64 reaches Device invokes Device suspends? blocks? { suspends? blocks? Device::read(index) }",
+                @mutable workspace
+            ) in |envelope|::ParseThroughCheckResult::Complete);
+            check(|envelope|::parse_through_check_text(
+                "boundary trait Device { machine read(index: u64) -> u64 reaches none blocks; } machine fetch(index: u64) -> u64 reaches Device invokes Device blocks { blocks Device::read(index) }",
+                @mutable workspace
+            ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+            check(|envelope|::parse_through_check_text(
+                "boundary trait Device { machine read(index: u64) -> u64 reaches none blocks; } machine fetch(index: u64) -> u64 reaches Device invokes Device blocks? { blocks? Device::read(index) }",
+                @mutable workspace
+            ) in |envelope|::ParseThroughCheckResult::Complete);
+            check(|envelope|::parse_through_check_text(
+                "boundary trait Device { machine read(index: u64) -> u64 reaches none suspends?; } machine fetch(index: u64) -> u64 reaches Device invokes Device suspends? { Device::read(index) }",
+                @mutable workspace
+            ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+            check(|envelope|::parse_through_check_text(
+                "boundary trait Device { machine read(index: u64) -> u64 reaches none suspends? blocks?; } machine fetch(index: u64) -> u64 reaches Device invokes Device suspends? blocks? { blocks? Device::read(index) }",
+                @mutable workspace
+            ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+            check(|envelope|::parse_through_check_text(
+                "boundary trait Device { machine read(index: u64) -> u64 reaches none blocks?; } machine fetch(index: u64) -> u64 reaches Device invokes Device blocks? { blocks Device::read(index) }",
+                @mutable workspace
+            ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+            check(|envelope|::parse_through_check_text(
+                "boundary trait Device { machine read(index: u64) -> u64 reaches none suspends?; } machine fetch(index: u64) -> u64 reaches Device invokes Device { suspends? Device::read(index) }",
+                @mutable workspace
+            ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+            check(|envelope|::parse_through_check_text(
+                "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { blocks? Device::read(index) }",
+                @mutable workspace
+            ) in |envelope|::ParseThroughCheckResult::Complete);
+            check(|envelope|::parse_through_check_text(
+                "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine fetch(index: u64) -> u64 reaches Device invokes Device { blocks Device::read(index) }",
+                @mutable workspace
+            ) in |envelope|::ParseThroughCheckResult::PrepareRefused);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -1341,32 +1415,39 @@ public machine test_standalone_waiting_transfers()
     satisfies DirectCallOverloadTests::run
     crashes? Trap {
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    // The callee and caller agree on the effect in each case. Whether an
-    // ordinary entry can supply the required transfers is a separate check.
-    expect(
-        "boundary trait Device { machine read() -> u64 reaches none suspends?; } machine relay() -> u64 reaches Device invokes Device suspends? { suspends? Device::read() } machine main() {}",
-        false,
-        @mutable workspace
-    );
-    expect("boundary trait Device { machine read() -> u64 reaches none suspends?; } machine unused() suspends? {} machine main() {}", true, @mutable workspace);
-    expect(
-        "boundary trait Device { machine read() -> u64 reaches none blocks?; } machine relay() -> u64 reaches Device invokes Device blocks? { blocks? Device::read() } machine main() {}",
-        true,
-        @mutable workspace
-    );
-    expect(
-        "boundary trait Device { machine read() -> u64 reaches none; } machine relay() -> u64 reaches Device invokes Device { Device::read() } machine unused() suspends? {} machine main() {}",
-        false,
-        @mutable workspace
-    );
-    expect("machine leaf() suspends? {} machine main() suspends? { suspends? leaf(); }", true, @mutable workspace);
+            // The callee and caller agree on the effect in each case. Whether an
+            // ordinary entry can supply the required transfers is a separate check.
+            expect(
+                "boundary trait Device { machine read() -> u64 reaches none suspends?; } machine relay() -> u64 reaches Device invokes Device suspends? { suspends? Device::read() } machine main() {}",
+                false,
+                @mutable workspace
+            );
+            expect(
+                "boundary trait Device { machine read() -> u64 reaches none suspends?; } machine unused() suspends? {} machine main() {}",
+                true,
+                @mutable workspace
+            );
+            expect(
+                "boundary trait Device { machine read() -> u64 reaches none blocks?; } machine relay() -> u64 reaches Device invokes Device blocks? { blocks? Device::read() } machine main() {}",
+                true,
+                @mutable workspace
+            );
+            expect(
+                "boundary trait Device { machine read() -> u64 reaches none; } machine relay() -> u64 reaches Device invokes Device { Device::read() } machine unused() suspends? {} machine main() {}",
+                false,
+                @mutable workspace
+            );
+            expect("machine leaf() suspends? {} machine main() suspends? { suspends? leaf(); }", true, @mutable workspace);
 
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
+
     machine expect(
         source: @[u8],
         admitted: bool8,
@@ -1382,21 +1463,23 @@ public machine test_unproved_waiting_guarantees()
     satisfies DirectCallOverloadTests::run
     crashes? Trap {
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    // Each call is acknowledged and within the caller's ceiling. The
-    // called machine still needs to establish its own guarantee.
-    let blocking: @[u8] = "machine read() -> u64 blocks { 42u64 } machine main() blocks? { let y: u64 = blocks? read(); }";
-    check(|envelope|::parse_through_check_text(blocking, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
-    check(!workspace.verdict.admitted);
-    check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_BLOCK);
-    check(workspace.verdict.refusal.machine_index == 1);
-    let suspension: @[u8] = "machine read() -> u64 suspends { 42u64 } machine main() suspends? { let y: u64 = suspends? read(); }";
-    check(|envelope|::parse_through_check_text(suspension, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
-    check(!workspace.verdict.admitted);
-    check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_SUSPEND);
-    check(workspace.verdict.refusal.machine_index == 1);
+            // Each call is acknowledged and within the caller's ceiling. The
+            // called machine still needs to establish its own guarantee.
+            let blocking: @[u8] = "machine read() -> u64 blocks { 42u64 } machine main() blocks? { let y: u64 = blocks? read(); }";
+            check(|envelope|::parse_through_check_text(blocking, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(!workspace.verdict.admitted);
+            check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_BLOCK);
+            check(workspace.verdict.refusal.machine_index == 1);
+            let suspension: @[u8] = "machine read() -> u64 suspends { 42u64 } machine main() suspends? { let y: u64 = suspends? read(); }";
+            check(|envelope|::parse_through_check_text(suspension, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(!workspace.verdict.admitted);
+            check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_SUSPEND);
+            check(workspace.verdict.refusal.machine_index == 1);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -1406,27 +1489,29 @@ public machine test_waiting_through_direct_calls()
     satisfies DirectCallOverloadTests::run
     crashes? Trap {
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    let pure: @[u8] = "machine leaf() -> u64 { 42u64 } machine read() -> u64 blocks { leaf() }";
-    check(|envelope|::parse_through_check_text(pure, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
-    check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_BLOCK);
-    check(workspace.verdict.refusal.machine_index == 2);
-    // The initially possible callee follows the caller, so a second pass must revisit read.
-    let indirect: @[u8] = "machine read() -> u64 suspends { suspends? relay() } machine relay() -> u64 suspends? { suspends? leaf() } machine leaf() -> u64 suspends? { 2u64 }";
-    check(|envelope|::parse_through_check_text(indirect, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
-    check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_SUSPEND);
-    check(workspace.verdict.refusal.machine_index == 1);
-    let branch: @[u8] = "machine plain() -> u64 { 2u64 } machine read(flag: bool8) -> u64 blocks { match flag { true -> plain(), false -> 9u64 } }";
-    check(|envelope|::parse_through_check_text(branch, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
-    check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_BLOCK);
-    let cycle: @[u8] = "machine again() blocks terminates? { blocks? more(); } machine more() blocks terminates? { blocks? again(); }";
-    check(|envelope|::parse_through_check_text(cycle, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
-    check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_BLOCK);
-    let boundary_call: @[u8] = "boundary trait Device { machine read() -> u64 reaches none blocks; } machine relay() -> u64 reaches Device invokes Device blocks? { blocks Device::read() }";
-    check(|envelope|::parse_through_check_text(boundary_call, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
-    check(|envelope|::parse_through_check_text("machine leaf() -> u64 { 42u64 } machine read() -> u64 blocks? { leaf() }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+            let pure: @[u8] = "machine leaf() -> u64 { 42u64 } machine read() -> u64 blocks { leaf() }";
+            check(|envelope|::parse_through_check_text(pure, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_BLOCK);
+            check(workspace.verdict.refusal.machine_index == 2);
+            // The initially possible callee follows the caller, so a second pass must revisit read.
+            let indirect: @[u8] = "machine read() -> u64 suspends { suspends? relay() } machine relay() -> u64 suspends? { suspends? leaf() } machine leaf() -> u64 suspends? { 2u64 }";
+            check(|envelope|::parse_through_check_text(indirect, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_SUSPEND);
+            check(workspace.verdict.refusal.machine_index == 1);
+            let branch: @[u8] = "machine plain() -> u64 { 2u64 } machine read(flag: bool8) -> u64 blocks { match flag { true -> plain(), false -> 9u64 } }";
+            check(|envelope|::parse_through_check_text(branch, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_BLOCK);
+            let cycle: @[u8] = "machine again() blocks terminates? { blocks? more(); } machine more() blocks terminates? { blocks? again(); }";
+            check(|envelope|::parse_through_check_text(cycle, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
+            check(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_MUST_BLOCK);
+            let boundary_call: @[u8] = "boundary trait Device { machine read() -> u64 reaches none blocks; } machine relay() -> u64 reaches Device invokes Device blocks? { blocks Device::read() }";
+            check(|envelope|::parse_through_check_text(boundary_call, @mutable workspace) in |envelope|::ParseThroughCheckResult::PrepareRefused);
+            check(|envelope|::parse_through_check_text("machine leaf() -> u64 { 42u64 } machine read() -> u64 blocks? { leaf() }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -1439,21 +1524,23 @@ public machine test_nested_call_formation_positions(
     crashes? Trap {
     let source: @[u8] = "boundary trait Device { machine read(index: u64) -> u64 reaches none; } machine identity(x: u64) -> u64 { x } machine fetch(index: u64) -> u64 reaches Device invokes Device { Device::read(identity(index)) }";
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    mutable bytes: [u8; 16384];
-    let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
-        source,
-        @mutable workspace,
-        publication,
-        @mutable bytes[..]
-    );
-    check(result.ok);
-    check(publication.input.op_count == 2);
-    // Evaluation visits the argument first. Only the returned call is a suspension position.
-    check(!publication.input.ops[0].suspension_position);
-    check(publication.input.ops[1].suspension_position);
+            mutable bytes: [u8; 16384];
+            let result: |envelope|::CanonicalPsiartResult = |envelope|::compile_source_to_canonical_psiart_v4(
+                source,
+                @mutable workspace,
+                publication,
+                @mutable bytes[..]
+            );
+            check(result.ok);
+            check(publication.input.op_count == 2);
+            // Evaluation visits the argument first. Only the returned call is a suspension position.
+            check(!publication.input.ops[0].suspension_position);
+            check(publication.input.ops[1].suspension_position);
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
@@ -1463,28 +1550,31 @@ public machine test_suspension_positions()
     satisfies DirectCallOverloadTests::run
     crashes? Trap {
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    let initial: @[u8] = "machine pure(value: u32) -> u32 { value } machine build_entry(value: u32) -> u32 { let result: u32 = suspends? pure(value); result }";
-    check(|envelope|::parse_through_check_text(initial, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-    reject("machine pure(value: u32) -> u32 { value } machine build_entry(value: u32) -> u32 { pure(suspends? pure(value)) }", @mutable workspace);
-    reject(
-        "machine pure(value: u32) -> u32 { value } machine read(value: u32) -> u32 { mutable result: u32 = value; result = suspends? pure(value); result }",
-        @mutable workspace
-    );
-    reject(
-        "machine flag(value: bool8) -> bool8 { value } machine read(value: bool8) -> bool8 { match suspends? flag(value) { true -> true, false -> false } }",
-        @mutable workspace
-    );
-    let subject: @[u8] = "machine flag(value: bool8) -> bool8 { value } machine read(value: bool8) -> bool8 { transition suspends? flag(value) { true -> suspends? flag(value), false -> false } }";
-    check(|envelope|::parse_through_check_text(subject, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-    let nested: @[u8] = "machine pure(value: u32) -> u32 { value } machine read(value: u32) -> u32 { pure(blocks? pure(value)) }";
-    check(|envelope|::parse_through_check_text(nested, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+            let initial: @[u8] = "machine pure(value: u32) -> u32 { value } machine build_entry(value: u32) -> u32 { let result: u32 = suspends? pure(value); result }";
+            check(|envelope|::parse_through_check_text(initial, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+            reject("machine pure(value: u32) -> u32 { value } machine build_entry(value: u32) -> u32 { pure(suspends? pure(value)) }", @mutable workspace);
+            reject(
+                "machine pure(value: u32) -> u32 { value } machine read(value: u32) -> u32 { mutable result: u32 = value; result = suspends? pure(value); result }",
+                @mutable workspace
+            );
+            reject(
+                "machine flag(value: bool8) -> bool8 { value } machine read(value: bool8) -> bool8 { match suspends? flag(value) { true -> true, false -> false } }",
+                @mutable workspace
+            );
+            let subject: @[u8] = "machine flag(value: bool8) -> bool8 { value } machine read(value: bool8) -> bool8 { transition suspends? flag(value) { true -> suspends? flag(value), false -> false } }";
+            check(|envelope|::parse_through_check_text(subject, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+            let nested: @[u8] = "machine pure(value: u32) -> u32 { value } machine read(value: u32) -> u32 { pure(blocks? pure(value)) }";
+            check(|envelope|::parse_through_check_text(nested, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
 
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
+
     machine reject(
         source: @[u8],
         workspace: @mutable |envelope|::Stage06Workspace
@@ -1501,34 +1591,37 @@ public machine test_direct_waiting_contracts()
     satisfies DirectCallOverloadTests::run
     crashes? Trap {
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as workspace_init } -> {
             mutable workspace: |envelope|::Stage06Workspace = move workspace_init;
-    // A conservative acknowledgement of a nonblocking call needs no ceiling.
-    check(|envelope|::parse_through_check_text("machine read(x: u64) -> u64 { x } machine relay(x: u64) -> u64 { blocks? read(x) }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
-    // A declared possibility applies even when the body itself never waits.
-    check(|envelope|::parse_through_check_text(
-        "machine read(x: u64) -> u64 blocks? { x } machine relay(x: u64) -> u64 blocks? { blocks? read(x) }",
-        @mutable workspace
-    ) in |envelope|::ParseThroughCheckResult::Complete);
-    reject("machine read(x: u64) -> u64 blocks? { x } machine relay(x: u64) -> u64 blocks? { read(x) }", @mutable workspace);
-    reject("machine read(x: u64) -> u64 blocks? { x } machine relay(x: u64) -> u64 { blocks? read(x) }", @mutable workspace);
-    reject("machine read(x: u64) -> u64 blocks? { x } machine relay(x: u64) -> u64 blocks? { blocks read(x) }", @mutable workspace);
-    reject("machine read(x: u64) -> u64 { x } machine relay(x: u64) -> u64 { blocks read(x) }", @mutable workspace);
+            // A conservative acknowledgement of a nonblocking call needs no ceiling.
+            check(|envelope|::parse_through_check_text("machine read(x: u64) -> u64 { x } machine relay(x: u64) -> u64 { blocks? read(x) }", @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+            // A declared possibility applies even when the body itself never waits.
+            check(|envelope|::parse_through_check_text(
+                "machine read(x: u64) -> u64 blocks? { x } machine relay(x: u64) -> u64 blocks? { blocks? read(x) }",
+                @mutable workspace
+            ) in |envelope|::ParseThroughCheckResult::Complete);
+            reject("machine read(x: u64) -> u64 blocks? { x } machine relay(x: u64) -> u64 blocks? { read(x) }", @mutable workspace);
+            reject("machine read(x: u64) -> u64 blocks? { x } machine relay(x: u64) -> u64 { blocks? read(x) }", @mutable workspace);
+            reject("machine read(x: u64) -> u64 blocks? { x } machine relay(x: u64) -> u64 blocks? { blocks read(x) }", @mutable workspace);
+            reject("machine read(x: u64) -> u64 { x } machine relay(x: u64) -> u64 { blocks read(x) }", @mutable workspace);
 
-    // Two calls to the same specialization owe separate acknowledgements.
-    reject("machine step() blocks? {} machine main() blocks? { blocks? step(); step(); }", @mutable workspace);
-    // Acknowledging the requirement inside fetch does not cover callers of fetch.
-    reject(
-        "boundary trait Device { machine read(x: u64) -> u64 reaches none blocks?; } machine fetch(x: u64) -> u64 reaches Device invokes Device blocks? { blocks? Device::read(x) } machine relay(x: u64) -> u64 reaches Device invokes Device blocks? { fetch(x) }",
-        @mutable workspace
-    );
-    // A blocking acknowledgement cannot cover the suspension axis.
-    reject("machine read(x: u64) -> u64 suspends? blocks? { x } machine relay(x: u64) -> u64 suspends? blocks? { blocks? read(x) }", @mutable workspace);
+            // Two calls to the same specialization owe separate acknowledgements.
+            reject("machine step() blocks? {} machine main() blocks? { blocks? step(); step(); }", @mutable workspace);
+            // Acknowledging the requirement inside fetch does not cover callers of fetch.
+            reject(
+                "boundary trait Device { machine read(x: u64) -> u64 reaches none blocks?; } machine fetch(x: u64) -> u64 reaches Device invokes Device blocks? { blocks? Device::read(x) } machine relay(x: u64) -> u64 reaches Device invokes Device blocks? { fetch(x) }",
+                @mutable workspace
+            );
+            // A blocking acknowledgement cannot cover the suspension axis.
+            reject("machine read(x: u64) -> u64 suspends? blocks? { x } machine relay(x: u64) -> u64 suspends? blocks? { blocks? read(x) }", @mutable workspace);
 
             |envelope|::stage06_workspace_release(move workspace);
         }
     };
+
     machine reject(
         source: @[u8],
         workspace: @mutable |envelope|::Stage06Workspace

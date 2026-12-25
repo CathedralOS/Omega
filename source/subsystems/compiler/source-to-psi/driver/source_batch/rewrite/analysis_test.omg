@@ -92,7 +92,8 @@ machine set_helper_declaration(
 
 machine prepare_helper(
     workspace: @mutable TestWorkspace
-) {
+)
+    reaches |vm|::OsPageMemory {
     workspace.parsed.roots.count = 1;
     set_helper_declaration(workspace, |machines|::Machine { .. });
     mutable row_w_73: |rel|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@workspace.resolved, 0);
@@ -106,10 +107,16 @@ machine prepare_helper(
     let helper_name: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "helper");
     |symbols|::symbol_name_set(@mutable workspace.resolved, 0, helper_name);
     workspace.program.machine_count = 1;
-    workspace.program.machines[0].sym_id = 1;
-    workspace.program.machines[0].block_count = 1;
+    mutable updated_row_110: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 0);
+    updated_row_110.sym_id = 1;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 0, updated_row_110);
+    mutable updated_row_111: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 0);
+    updated_row_111.block_count = 1;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 0, updated_row_111);
     workspace.program.block_count = 1;
-    workspace.program.blocks[0].terminator_kind = |lowered|::TERM_RETURN;
+    mutable updated_row_113: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 0);
+    updated_row_113.terminator_kind = |lowered|::TERM_RETURN;
+    _ = |lowered|::set_blocks_at(@mutable workspace.program, 0, updated_row_113);
 }
 
 machine plan_helper(
@@ -223,12 +230,22 @@ public machine test_same_spelling_on_an_imported_page(
     mns1.source_id = 1;
     |symbols|::machine_name_spans_set(@mutable workspace.resolved, 1, mns1);
     workspace.program.machine_count = 2;
-    workspace.program.machines[1].sym_id = 2;
-    workspace.program.machines[1].block_start = 1;
-    workspace.program.machines[1].block_count = 1;
+    mutable updated_row_227: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 1);
+    updated_row_227.sym_id = 2;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 1, updated_row_227);
+    mutable updated_row_228: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 1);
+    updated_row_228.block_start = 1;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 1, updated_row_228);
+    mutable updated_row_229: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 1);
+    updated_row_229.block_count = 1;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 1, updated_row_229);
     workspace.program.block_count = 2;
-    workspace.program.blocks[1].terminator_kind = |lowered|::TERM_RETURN;
-    workspace.program.progress[1].may_diverge = true;
+    mutable updated_row_231: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 1);
+    updated_row_231.terminator_kind = |lowered|::TERM_RETURN;
+    _ = |lowered|::set_blocks_at(@mutable workspace.program, 1, updated_row_231);
+    mutable progress_row_232: |lowered|::MachineProgress = |lowered|::progress_at(@workspace.program, 1);
+    progress_row_232.may_diverge = true;
+    _ = |lowered|::set_progress(@mutable workspace.program, 1, progress_row_232);
     match plan_helper(workspace) {
         |analysis|::Outcome::Changed { edit_count,.. } -> require_true(edit_count == 1),
         _ -> {
@@ -251,26 +268,47 @@ public machine test_ambiguous_declaration_across_machine_pages(
     prepare_helper(workspace);
     // A duplicate beyond the former 512-machine cutoff makes this declaration ambiguous.
     workspace.program.machine_count = 513;
-    workspace.program.machines[512].sym_id = 1;
-    workspace.program.machines[512].block_count = 1;
+    mutable updated_row_255: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 512);
+    updated_row_255.sym_id = 1;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 512, updated_row_255);
+    mutable updated_row_256: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 512);
+    updated_row_256.block_count = 1;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 512, updated_row_256);
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
 }
 
 machine prepare_call(
     workspace: @mutable TestWorkspace
-) {
+)
+    reaches |vm|::OsPageMemory {
     prepare_helper(workspace);
-    workspace.program.machines[0].spec_id = 19;
-    workspace.program.blocks[0].inst_count = 1;
+    mutable updated_row_265: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 0);
+    updated_row_265.spec_id = 19;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 0, updated_row_265);
+    mutable updated_row_266: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 0);
+    updated_row_266.inst_count = 1;
+    _ = |lowered|::set_blocks_at(@mutable workspace.program, 0, updated_row_266);
     workspace.program.inst_count = 1;
-    workspace.program.insts[0].op = |lowered|::OP_CALL;
-    workspace.program.insts[0].arg_a = 1;
+    mutable updated_row_268: |lowered|::LoweredInst = |lowered|::insts_at(@workspace.program, 0);
+    updated_row_268.op = |lowered|::OP_CALL;
+    _ = |lowered|::set_insts_at(@mutable workspace.program, 0, updated_row_268);
+    mutable updated_row_269: |lowered|::LoweredInst = |lowered|::insts_at(@workspace.program, 0);
+    updated_row_269.arg_a = 1;
+    _ = |lowered|::set_insts_at(@mutable workspace.program, 0, updated_row_269);
     workspace.program.machine_count = 2;
-    workspace.program.machines[1].spec_id = 1;
-    workspace.program.machines[1].block_start = 1;
-    workspace.program.machines[1].block_count = 1;
+    mutable updated_row_271: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 1);
+    updated_row_271.spec_id = 1;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 1, updated_row_271);
+    mutable updated_row_272: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 1);
+    updated_row_272.block_start = 1;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 1, updated_row_272);
+    mutable updated_row_273: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 1);
+    updated_row_273.block_count = 1;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 1, updated_row_273);
     workspace.program.block_count = 2;
-    workspace.program.blocks[1].terminator_kind = |lowered|::TERM_RETURN;
+    mutable updated_row_275: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 1);
+    updated_row_275.terminator_kind = |lowered|::TERM_RETURN;
+    _ = |lowered|::set_blocks_at(@mutable workspace.program, 1, updated_row_275);
 }
 
 public machine test_direct_calls_use_specialization_identity(
@@ -282,15 +320,25 @@ public machine test_direct_calls_use_specialization_identity(
     prepare_call(workspace);
     // Specialization 1 belongs to the second machine. A slot lookup would
     // mistake the call for a self-edge and miss the callee's effect.
-    workspace.program.progress[1].may_diverge = true;
+    mutable progress_row_287: |lowered|::MachineProgress = |lowered|::progress_at(@workspace.program, 1);
+    progress_row_287.may_diverge = true;
+    _ = |lowered|::set_progress(@mutable workspace.program, 1, progress_row_287);
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
 
     // A sparse specialization can still identify a terminating body.
-    workspace.program.progress[1].may_diverge = false;
-    workspace.program.machines[1].spec_id = 37;
-    workspace.program.insts[0].arg_a = 37;
+    mutable progress_row_291: |lowered|::MachineProgress = |lowered|::progress_at(@workspace.program, 1);
+    progress_row_291.may_diverge = false;
+    _ = |lowered|::set_progress(@mutable workspace.program, 1, progress_row_291);
+    mutable updated_row_292: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 1);
+    updated_row_292.spec_id = 37;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 1, updated_row_292);
+    mutable updated_row_293: |lowered|::LoweredInst = |lowered|::insts_at(@workspace.program, 0);
+    updated_row_293.arg_a = 37;
+    _ = |lowered|::set_insts_at(@mutable workspace.program, 0, updated_row_293);
     require_true(plan_helper(workspace) in |analysis|::Outcome::Changed);
-    workspace.program.insts[0].arg_a = 2;
+    mutable updated_row_295: |lowered|::LoweredInst = |lowered|::insts_at(@workspace.program, 0);
+    updated_row_295.arg_a = 2;
+    _ = |lowered|::set_insts_at(@mutable workspace.program, 0, updated_row_295);
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
 }
 
@@ -301,13 +349,21 @@ public machine test_incomplete_calls_preserve_termination_opt_out(
     reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_call(workspace);
-    workspace.program.machines[1].block_count = 0;
+    mutable updated_row_306: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 1);
+    updated_row_306.block_count = 0;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 1, updated_row_306);
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
-    workspace.program.insts[0].op = |lowered|::OP_BOUNDARY_CALL;
+    mutable updated_row_308: |lowered|::LoweredInst = |lowered|::insts_at(@workspace.program, 0);
+    updated_row_308.op = |lowered|::OP_BOUNDARY_CALL;
+    _ = |lowered|::set_insts_at(@mutable workspace.program, 0, updated_row_308);
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
-    workspace.program.insts[0].op = |lowered|::OP_INDIRECT_CALL;
+    mutable updated_row_310: |lowered|::LoweredInst = |lowered|::insts_at(@workspace.program, 0);
+    updated_row_310.op = |lowered|::OP_INDIRECT_CALL;
+    _ = |lowered|::set_insts_at(@mutable workspace.program, 0, updated_row_310);
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
-    workspace.program.insts[0].op = |lowered|::OP_CONST_UINT;
+    mutable updated_row_312: |lowered|::LoweredInst = |lowered|::insts_at(@workspace.program, 0);
+    updated_row_312.op = |lowered|::OP_CONST_UINT;
+    _ = |lowered|::set_insts_at(@mutable workspace.program, 0, updated_row_312);
     workspace.program.inst_count = 0;
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
     workspace.program.inst_count = 1;
@@ -414,10 +470,16 @@ public machine test_free_call_uses_resolved_callee(
     let helper: u32 = |symbols|::lookup_lexical(@workspace.resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::NS_VALUE);
     require_true(helper != |symbols|::SYMBOL_NONE);
     workspace.program.machine_count = 1;
-    workspace.program.machines[0].sym_id = helper;
-    workspace.program.machines[0].block_count = 1;
+    mutable updated_row_419: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 0);
+    updated_row_419.sym_id = helper;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 0, updated_row_419);
+    mutable updated_row_420: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 0);
+    updated_row_420.block_count = 1;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 0, updated_row_420);
     workspace.program.block_count = 1;
-    workspace.program.blocks[0].terminator_kind = |lowered|::TERM_RETURN;
+    mutable updated_row_422: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 0);
+    updated_row_422.terminator_kind = |lowered|::TERM_RETURN;
+    _ = |lowered|::set_blocks_at(@mutable workspace.program, 0, updated_row_422);
     let outcome: |analysis|::Outcome = |analysis|::plan(
         source,
         |source|::REWRITE_MASK_CALL_MARKERS,
@@ -449,10 +511,18 @@ public machine test_call_markers_follow_the_remaining_contract(
     // Bind the second declaration and its direct edge to the public
     // helper. The caller must inherit the retained blocking requirement.
     prepare_call(workspace);
-    workspace.program.blocks[0].inst_count = 0;
-    workspace.program.blocks[1].inst_count = 1;
-    workspace.program.insts[0].arg_a = 19;
-    workspace.program.machines[1].sym_id = 2;
+    mutable updated_row_454: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 0);
+    updated_row_454.inst_count = 0;
+    _ = |lowered|::set_blocks_at(@mutable workspace.program, 0, updated_row_454);
+    mutable updated_row_455: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 1);
+    updated_row_455.inst_count = 1;
+    _ = |lowered|::set_blocks_at(@mutable workspace.program, 1, updated_row_455);
+    mutable updated_row_456: |lowered|::LoweredInst = |lowered|::insts_at(@workspace.program, 0);
+    updated_row_456.arg_a = 19;
+    _ = |lowered|::set_insts_at(@mutable workspace.program, 0, updated_row_456);
+    mutable updated_row_457: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 1);
+    updated_row_457.sym_id = 2;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 1, updated_row_457);
     workspace.resolved.symbol_count = 2;
     |symbols|::symbol_kind_set(@mutable workspace.resolved, 1, |symbols|::KIND_MACHINE);
     |symbols|::symbol_decl_index_set(@mutable workspace.resolved, 1, 1);
@@ -486,7 +556,9 @@ public machine test_call_markers_require_a_resolved_ordinary_call(
     require_true(plan_marker(workspace, program_text, markers, 0) in |analysis|::Outcome::Unchanged);
     let generic: @[u8] = "machine helper() { }\nmachine caller<const Count: u64>() { blocks? helper(); }";
     require_true(plan_marker(workspace, generic, markers, 1) in |analysis|::Outcome::Unchanged);
-    workspace.program.blocks[0].terminator_kind = |lowered|::TERM_NONE;
+    mutable updated_row_491: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 0);
+    updated_row_491.terminator_kind = |lowered|::TERM_NONE;
+    _ = |lowered|::set_blocks_at(@mutable workspace.program, 0, updated_row_491);
     require_true(plan_marker(workspace, program_text, markers, 1) in |analysis|::Outcome::Unchanged);
 }
 
@@ -499,21 +571,23 @@ public machine test_invokes_uses_callee_entries_and_callback_bindings(
     prepare_call(workspace);
     let header: @[u8] = "machine helper() invokes Notice { }";
     let rule: u8 = |source|::REWRITE_MASK_INVOKES;
-    workspace.program.entries.authored[0] = true;
-    workspace.program.entries.counts[0] = 1;
-    workspace.program.entries.counts[1] = 1;
+    _ = |lowered|::set_service_row_authored(@mutable workspace.program.entries, 0, true);
+    _ = |lowered|::set_service_row_count(@mutable workspace.program.entries, 0, 1);
+    _ = |lowered|::set_service_row_count(@mutable workspace.program.entries, 1, 1);
     require_true(plan_header(workspace, header, rule) in |analysis|::Outcome::Unchanged);
-    workspace.program.entries.counts[1] = 0;
-    workspace.program.entries.authored[1] = true;
+    _ = |lowered|::set_service_row_count(@mutable workspace.program.entries, 1, 0);
+    _ = |lowered|::set_service_row_authored(@mutable workspace.program.entries, 1, true);
     require_true(plan_header(workspace, header, rule) in |analysis|::Outcome::Unchanged);
-    workspace.program.entries.authored[1] = false;
-    workspace.program.machines[1].sym_id = 2;
-    workspace.program.callback_symbols[0] = 2;
+    _ = |lowered|::set_service_row_authored(@mutable workspace.program.entries, 1, false);
+    mutable updated_row_512: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 1);
+    updated_row_512.sym_id = 2;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 1, updated_row_512);
+    _ = |lowered|::set_callback_symbol(@mutable workspace.program, 0, 2);
     require_true(plan_header(workspace, header, rule) in |analysis|::Outcome::Unchanged);
 
     // The caller's own clause and the callee's reach grant no entry.
-    workspace.program.callback_symbols[0] = 0;
-    workspace.program.reach.counts[1] = 1;
+    _ = |lowered|::set_callback_symbol(@mutable workspace.program, 0, 0);
+    _ = |lowered|::set_service_row_count(@mutable workspace.program.reach, 1, 1);
     transition plan_header(workspace, header, rule) {
         |analysis|::Outcome::Changed { edit_count, written_length } -> {
             require_true(edit_count == 1);
@@ -558,15 +632,27 @@ public machine test_only_unreachable_crash_causes_are_removed(
     reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_call(workspace);
-    workspace.program.blocks[1].terminator_kind = |lowered|::TERM_CRASH;
-    workspace.program.blocks[1].term_val_a = |lowered|::CRASH_TRAP;
+    mutable updated_row_563: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 1);
+    updated_row_563.terminator_kind = |lowered|::TERM_CRASH;
+    _ = |lowered|::set_blocks_at(@mutable workspace.program, 1, updated_row_563);
+    mutable updated_row_564: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 1);
+    updated_row_564.term_val_a = |lowered|::CRASH_TRAP;
+    _ = |lowered|::set_blocks_at(@mutable workspace.program, 1, updated_row_564);
     require_one_crash_clause(workspace, "machine helper() crashes? Trap { }");
-    workspace.program.blocks[1].term_val_a = |lowered|::CRASH_ABORT;
+    mutable updated_row_566: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 1);
+    updated_row_566.term_val_a = |lowered|::CRASH_ABORT;
+    _ = |lowered|::set_blocks_at(@mutable workspace.program, 1, updated_row_566);
     require_one_crash_clause(workspace, "machine helper() crashes? Abort { }");
-    workspace.program.blocks[0].terminator_kind = |lowered|::TERM_CRASH;
-    workspace.program.blocks[0].term_val_a = |lowered|::CRASH_TRAP;
+    mutable updated_row_568: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 0);
+    updated_row_568.terminator_kind = |lowered|::TERM_CRASH;
+    _ = |lowered|::set_blocks_at(@mutable workspace.program, 0, updated_row_568);
+    mutable updated_row_569: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 0);
+    updated_row_569.term_val_a = |lowered|::CRASH_TRAP;
+    _ = |lowered|::set_blocks_at(@mutable workspace.program, 0, updated_row_569);
     require_true(plan_crash_clauses(workspace) in |analysis|::Outcome::Unchanged);
-    workspace.program.blocks[0].term_val_a = 0;
+    mutable updated_row_571: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 0);
+    updated_row_571.term_val_a = 0;
+    _ = |lowered|::set_blocks_at(@mutable workspace.program, 0, updated_row_571);
     require_true(plan_crash_clauses(workspace) in |analysis|::Outcome::Unchanged);
 }
 
@@ -602,11 +688,19 @@ public machine test_trapping_arithmetic_keeps_trap_only(
     crashes? Trap {
     prepare_helper(workspace);
     workspace.program.inst_count = 1;
-    workspace.program.blocks[0].inst_count = 1;
-    workspace.program.insts[0].op = |lowered|::OP_ADD;
-    workspace.program.insts[0].imm_u64 = 3;
+    mutable updated_row_607: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 0);
+    updated_row_607.inst_count = 1;
+    _ = |lowered|::set_blocks_at(@mutable workspace.program, 0, updated_row_607);
+    mutable updated_row_608: |lowered|::LoweredInst = |lowered|::insts_at(@workspace.program, 0);
+    updated_row_608.op = |lowered|::OP_ADD;
+    _ = |lowered|::set_insts_at(@mutable workspace.program, 0, updated_row_608);
+    mutable updated_row_609: |lowered|::LoweredInst = |lowered|::insts_at(@workspace.program, 0);
+    updated_row_609.imm_u64 = 3;
+    _ = |lowered|::set_insts_at(@mutable workspace.program, 0, updated_row_609);
     require_one_crash_clause(workspace, "machine helper() crashes? Trap { }");
-    workspace.program.insts[0].op = |lowered|::OP_CONST_UINT;
+    mutable updated_row_611: |lowered|::LoweredInst = |lowered|::insts_at(@workspace.program, 0);
+    updated_row_611.op = |lowered|::OP_CONST_UINT;
+    _ = |lowered|::set_insts_at(@mutable workspace.program, 0, updated_row_611);
     transition plan_crash_clauses(workspace) {
         |analysis|::Outcome::Changed { edit_count,.. } -> require_true(edit_count == 2),
         _ -> {
@@ -622,7 +716,9 @@ public machine test_refuse_incomplete_analysis(
     reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_helper(workspace);
-    workspace.program.machines[0].block_count = 0;
+    mutable updated_row_627: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 0);
+    updated_row_627.block_count = 0;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 0, updated_row_627);
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
     workspace.program.machine_count = (|lowered|::MAX_LOWERED_MACHINES + 1u64) as u32;
     transition plan_helper(workspace) {
@@ -712,11 +808,19 @@ public machine test_direct_call_does_not_hide_later_effects(
     crashes? Trap {
     prepare_call(workspace);
     workspace.program.inst_count = 2;
-    workspace.program.blocks[0].inst_count = 2;
-    workspace.program.insts[1].op = |lowered|::OP_ADD;
-    workspace.program.insts[1].imm_u64 = 3;
+    mutable updated_row_717: |lowered|::LoweredBlock = |lowered|::blocks_at(@workspace.program, 0);
+    updated_row_717.inst_count = 2;
+    _ = |lowered|::set_blocks_at(@mutable workspace.program, 0, updated_row_717);
+    mutable updated_row_718: |lowered|::LoweredInst = |lowered|::insts_at(@workspace.program, 1);
+    updated_row_718.op = |lowered|::OP_ADD;
+    _ = |lowered|::set_insts_at(@mutable workspace.program, 1, updated_row_718);
+    mutable updated_row_719: |lowered|::LoweredInst = |lowered|::insts_at(@workspace.program, 1);
+    updated_row_719.imm_u64 = 3;
+    _ = |lowered|::set_insts_at(@mutable workspace.program, 1, updated_row_719);
     require_one_crash_clause(workspace, "machine helper() crashes? Trap { }");
-    workspace.program.insts[1].op = |lowered|::OP_INDIRECT_CALL;
+    mutable updated_row_721: |lowered|::LoweredInst = |lowered|::insts_at(@workspace.program, 1);
+    updated_row_721.op = |lowered|::OP_INDIRECT_CALL;
+    _ = |lowered|::set_insts_at(@mutable workspace.program, 1, updated_row_721);
     require_true(plan_helper(workspace) in |analysis|::Outcome::Unchanged);
 }
 

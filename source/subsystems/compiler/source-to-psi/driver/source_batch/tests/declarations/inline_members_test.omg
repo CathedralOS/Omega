@@ -48,13 +48,15 @@ public machine test_same_member_name_in_distinct_provider_scopes()
     satisfies InlineMemberTests::run
     crashes? Trap {
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
-    let valid: @[u8] = "public boundary trait Required { machine get() -> u32 reaches none; } public First satisfies Required { machine get() -> u32 { 0u32 } } public Second satisfies Required { machine get() -> u32 { let table: [u32; 2] = [7, 11]; table[1] } } machine main() reaches Required { _ = Required::get(); }";
-    check(|envelope|::parse_through_check_text(valid, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    let invalid: @[u8] = "public boundary trait Required { machine get() -> u32 reaches none; } public First satisfies Required { machine get() -> u32 { 0u32 } } public Second satisfies Required { machine get() -> u32 { let table: [u32; 2] = [7, 11]; table[2] } } machine main() reaches Required { _ = Required::get(); }";
-    require_index_refusal(invalid, @mutable work);
+            let valid: @[u8] = "public boundary trait Required { machine get() -> u32 reaches none; } public First satisfies Required { machine get() -> u32 { 0u32 } } public Second satisfies Required { machine get() -> u32 { let table: [u32; 2] = [7, 11]; table[1] } } machine main() reaches Required { _ = Required::get(); }";
+            check(|envelope|::parse_through_check_text(valid, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+            let invalid: @[u8] = "public boundary trait Required { machine get() -> u32 reaches none; } public First satisfies Required { machine get() -> u32 { 0u32 } } public Second satisfies Required { machine get() -> u32 { let table: [u32; 2] = [7, 11]; table[2] } } machine main() reaches Required { _ = Required::get(); }";
+            require_index_refusal(invalid, @mutable work);
             |envelope|::stage06_workspace_release(move work);
         }
     };
@@ -64,13 +66,15 @@ public machine test_check_nested_state_in_provider()
     satisfies InlineMemberTests::run
     crashes? Trap {
     match |envelope|::stage06_workspace_create() {
-        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |envelope|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
-    let valid: @[u8] = "public boundary trait Required { machine get() -> u32 reaches none; } public Actual satisfies Required { machine get() -> u32 { read() machine read() -> u32 { let table: [u32; 2] = [7, 11]; table[1] } } } machine main() reaches Required { _ = Required::get(); }";
-    check(|envelope|::parse_through_check_text(valid, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-    let invalid: @[u8] = "public boundary trait Required { machine get() -> u32 reaches none; } public Actual satisfies Required { machine get() -> u32 { read() machine read() -> u32 { let table: [u32; 2] = [7, 11]; table[2] } } } machine main() reaches Required { _ = Required::get(); }";
-    require_index_refusal(invalid, @mutable work);
+            let valid: @[u8] = "public boundary trait Required { machine get() -> u32 reaches none; } public Actual satisfies Required { machine get() -> u32 { read() machine read() -> u32 { let table: [u32; 2] = [7, 11]; table[1] } } } machine main() reaches Required { _ = Required::get(); }";
+            check(|envelope|::parse_through_check_text(valid, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
+            let invalid: @[u8] = "public boundary trait Required { machine get() -> u32 reaches none; } public Actual satisfies Required { machine get() -> u32 { read() machine read() -> u32 { let table: [u32; 2] = [7, 11]; table[2] } } } machine main() reaches Required { _ = Required::get(); }";
+            require_index_refusal(invalid, @mutable work);
             |envelope|::stage06_workspace_release(move work);
         }
     };
@@ -80,29 +84,36 @@ public machine test_inline_signature_and_refined_trait_argument_are_both_checked
     satisfies InlineMemberTests::run
     crashes? Trap {
     match |envelope|::stage03_workspace_create() {
-        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> { crash Trap; },
-        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
-            mutable work: |envelope|::Stage03Workspace = move work_init;
-    let valid: @[u8] = "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}";
-    check(|envelope|::parse_resolve_and_type_text(valid, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
-    let owner: u32 = |side|::find_child_by_name_and_kind(
-        @work.resolved,
-        |side|::ROOT_SYMBOL,
-        |side|::lookup_name_id(@work.resolved.names, "Selected"),
-        |side|::KIND_CONFORMANCE
-    );
-    let member: u32 = |side|::find_child_by_name_and_kind(@work.resolved, owner, |side|::lookup_name_id(@work.resolved.names, "flush"), |side|::KIND_MACHINE);
-    let id: u64 = member as u64;
-    match id > 0 && id <= work.typed.sym_types.length {
-        false -> {
+        |envelope|::Stage03WorkspaceCreateOutcome::Failed -> {
             crash Trap;
         },
-        true -> check(owner != 0 && |types|::type_kind(@work.typed.pool, |types|::sym_types_get(@work.typed, id - 1)) == |types|::TY_KIND_MACHINE)
-    };
+        |envelope|::Stage03WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
+            mutable work: |envelope|::Stage03Workspace = move work_init;
+            let valid: @[u8] = "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() reaches none {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}";
+            check(|envelope|::parse_resolve_and_type_text(valid, @mutable work) in |envelope|::ParseResolveAndTypeResult::Complete);
+            let owner: u32 = |side|::find_child_by_name_and_kind(
+                @work.resolved,
+                |side|::ROOT_SYMBOL,
+                |side|::lookup_name_id(@work.resolved.names, "Selected"),
+                |side|::KIND_CONFORMANCE
+            );
+            let member: u32 = |side|::find_child_by_name_and_kind(
+                @work.resolved,
+                owner,
+                |side|::lookup_name_id(@work.resolved.names, "flush"),
+                |side|::KIND_MACHINE
+            );
+            let id: u64 = member as u64;
+            match id > 0 && id <= work.typed.sym_types.length {
+                false -> {
+                    crash Trap;
+                },
+                true -> check(owner != 0 && |types|::type_kind(@work.typed.pool, |types|::sym_types_get(@work.typed, id - 1)) == |types|::TY_KIND_MACHINE)
+            };
 
-    let invalid: @[u8] = "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() reaches none blocks? {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}";
-    check(|envelope|::parse_resolve_and_type_text(invalid, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
-    check(work.typed.refusal.kind == |types|::TYPE_REFUSAL_REFINED_BLOCKING);
+            let invalid: @[u8] = "trait Logger { machine flush() reaches none blocks?; } trait LocalLogger = Logger { machine * blocks false; } Selected satisfies Logger { machine flush() reaches none blocks? {} } trait RequiresLocal<const Log: LocalLogger> {} ApplicationLog satisfies RequiresLocal<Selected> {} machine main() {}";
+            check(|envelope|::parse_resolve_and_type_text(invalid, @mutable work) in |envelope|::ParseResolveAndTypeResult::TypeRefused);
+            check(work.typed.refusal.kind == |types|::TYPE_REFUSAL_REFINED_BLOCKING);
             |envelope|::stage03_workspace_release(move work);
         }
     };
@@ -145,45 +156,62 @@ machine imported(
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
     match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
             mutable pages: |packed|::Block = move pages_init;
             match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    |packed|::block_release(move pages);
+                    crash Trap;
+                },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
                     mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-    mutable first: |resolve_batch|::ResolvedPage;
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-    check(limit <= storage.length);
-    let bytes: @[u8] = @storage[..limit];
-    check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
-    check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-    let res: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
-        entry,
-        files[0],
-        @pages_entry.roots,
-        bytes,
-        |packed|::tail(|packed|::view(@pages)),
-        |sources|::SourceRoots {
-            deferred_bodies: match demand {
-                true -> |sources|::DeferredBodies::Imported,
-                false -> |sources|::DeferredBodies::None
-            },
-            ..
-        },
-        @imports[..],
-        @mutable first,
-        @mutable bindings[..],
-        @mutable symbols
-    );
-    check_inline_res(res, valid, entry, bytes, @pages_entry, @first, |packed|::tail(|packed|::view(@pages)), @bindings[..], @mutable symbols);
-            |side|::resolved_syntax_side_table_release(move symbols);
-        }
-    };
+                    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+                    mutable first: |resolve_batch|::ResolvedPage;
+                    match |side|::resolved_syntax_side_table_create() {
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                            check(limit <= storage.length);
+                            let bytes: @[u8] = @storage[..limit];
+                            check(|batch|::parse_selected(@files[..], bytes, @all, 7, @mutable pages) in |batch|::BatchResult::Complete);
+                            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+                            let res: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+                                entry,
+                                files[0],
+                                @pages_entry.roots,
+                                bytes,
+                                |packed|::tail(|packed|::view(@pages)),
+                                |sources|::SourceRoots {
+                                    deferred_bodies: match demand {
+                                        true -> |sources|::DeferredBodies::Imported,
+                                        false -> |sources|::DeferredBodies::None
+                                    },
+                                    ..
+                                },
+                                @imports[..],
+                                @mutable first,
+                                @mutable bindings[..],
+                                @mutable symbols
+                            );
+                            check_inline_res(
+                                res,
+                                valid,
+                                entry,
+                                bytes,
+                                @pages_entry,
+                                @first,
+                                |packed|::tail(|packed|::view(@pages)),
+                                @bindings[..],
+                                @mutable symbols
+                            );
+                            |side|::resolved_syntax_side_table_release(move symbols);
+                        }
+                    };
                     |syntax|::parsed_text_release(move pages_entry);
                 }
             };
@@ -217,7 +245,9 @@ machine imported(
                 check(picked != 0 && unused != 0 && first_early != 0 && |side|::body_deferred(symbols, unused));
                 check(!|side|::body_deferred(symbols, picked) && !|side|::body_deferred(symbols, first_early));
                 transition |types|::typed_syntax_side_table_create() {
-                    |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+                    |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                        crash Trap;
+                    },
                     |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
                         mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
                         mutable output: [|type_batch|::TypedPage; 2];
@@ -268,8 +298,8 @@ machine imported(
                                     @mutable program
                                 ) in |lowering|::ModuleResult::Complete);
                                 check(program.machine_count == 3);
-                                check(program.machines[0].sym_id == first.root_syms[2]);
-                                check(program.machines[1].sym_id == first_early && program.machines[2].sym_id == picked);
+                                check(|ir|::machines_at(@program, 0).sym_id == first.root_syms[2]);
+                                check(|ir|::machines_at(@program, 1).sym_id == first_early && |ir|::machines_at(@program, 2).sym_id == picked);
                                 |prepared|::prepared_syntax_side_table_release(move facts);
                                 |types|::typed_syntax_side_table_release(move typed);
                             }

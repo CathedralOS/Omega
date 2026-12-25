@@ -20,7 +20,9 @@ public data SelectionTest = machine(workspace: @mutable Workspace) crashes? Trap
 public machine with_workspace<const Test: SelectionTest>()
     crashes? Trap {
     match |symbols|::resolved_syntax_side_table_create() {
-        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> {
             mutable workspace: Workspace = Workspace { resolved: move resolved, .. };
             Test(@mutable workspace);
@@ -73,16 +75,28 @@ public machine test_declaring_symbol_distinguishes_overloads_from_specialization
     |symbols|::symbol_name_set(@mutable workspace.resolved, 3, name);
     |symbols|::symbol_parent_set(@mutable workspace.resolved, 3, 2);
     workspace.program.machine_count = 3;
-    workspace.program.machines[0].sym_id = 4;
-    workspace.program.machines[1].sym_id = 3;
-    workspace.program.machines[1].block_count = 1;
-    workspace.program.machines[2].sym_id = 3;
-    workspace.program.machines[2].block_count = 1;
+    mutable updated_row_76: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 0);
+    updated_row_76.sym_id = 4;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 0, updated_row_76);
+    mutable updated_row_77: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 1);
+    updated_row_77.sym_id = 3;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 1, updated_row_77);
+    mutable updated_row_78: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 1);
+    updated_row_78.block_count = 1;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 1, updated_row_78);
+    mutable updated_row_79: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 2);
+    updated_row_79.sym_id = 3;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 2, updated_row_79);
+    mutable updated_row_80: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 2);
+    updated_row_80.block_count = 1;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 2, updated_row_80);
     expect(selects(workspace, "math::step", 2, 3));
     expect(|selection|::named(@workspace.resolved, @workspace.program, "step") in |selection|::Selection::NotFound);
     expect(|selection|::named(@workspace.resolved, @workspace.program, "math:step") in |selection|::Selection::NotFound);
     expect(|selection|::named(@workspace.resolved, @workspace.program, "") in |selection|::Selection::NotFound);
-    workspace.program.machines[0].block_count = 1;
+    mutable updated_row_85: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 0);
+    updated_row_85.block_count = 1;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 0, updated_row_85);
     expect(|selection|::named(@workspace.resolved, @workspace.program, "math::step") in |selection|::Selection::Ambiguous);
     |symbols|::module_is_toolchain_set(@mutable workspace.resolved, 1, true);
     expect(|selection|::named(@workspace.resolved, @workspace.program, "math::step") in |selection|::Selection::NotFound);
@@ -108,8 +122,12 @@ public machine test_packed_names_never_turn_a_longer_name_into_its_prefix(
     |symbols|::symbol_parent_set(@mutable workspace.resolved, 3, 2);
     |symbols|::symbol_name_set(@mutable workspace.resolved, 3, long);
     workspace.program.machine_count = 2;
-    workspace.program.machines[0].sym_id = 3;
-    workspace.program.machines[1].sym_id = 4;
+    mutable updated_row_111: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 0);
+    updated_row_111.sym_id = 3;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 0, updated_row_111);
+    mutable updated_row_112: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 1);
+    updated_row_112.sym_id = 4;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 1, updated_row_112);
 
     mutable bytes: [u8; 21];
     mutable starts: [u64; 2];
@@ -160,8 +178,12 @@ public machine test_deep_path_requires_a_complete_parent_chain(
     |symbols|::symbol_name_set(@mutable workspace.resolved, 18, leaf);
     |symbols|::symbol_parent_set(@mutable workspace.resolved, 18, 18);
     workspace.program.machine_count = 1;
-    workspace.program.machines[0].sym_id = 19;
-    workspace.program.machines[0].block_count = 1;
+    mutable updated_row_163: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 0);
+    updated_row_163.sym_id = 19;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 0, updated_row_163);
+    mutable updated_row_164: |lowered|::LoweredMachine = |lowered|::machines_at(@workspace.program, 0);
+    updated_row_164.block_count = 1;
+    _ = |lowered|::set_machines_at(@mutable workspace.program, 0, updated_row_164);
     let path: @[u8] = "scope::scope::scope::scope::scope::scope::scope::scope::scope::scope::scope::scope::scope::scope::scope::scope::scope::leaf";
     expect(selects(workspace, path, 1, 19));
     // An anonymous scope with a cyclic parent cannot provide a partial name.

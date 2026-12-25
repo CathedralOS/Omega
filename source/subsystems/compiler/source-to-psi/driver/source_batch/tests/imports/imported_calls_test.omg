@@ -18,6 +18,7 @@ use {symbol_table}/source_selection.omg as sources;
 use {symbol_table}/resolved_syntax_side_table.omg as side;
 use driver/source_batch/stages/parse_source_batch.omg as batch;
 use driver/source_batch/stages/resolve_source_batch.omg as resolve_batch;
+use {lowered_program_names}/publication_facts.omg as pub_facts;
 
 public trait ImportedCallsTests {
     machine run()
@@ -388,49 +389,72 @@ machine run_import(
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
     match |packed|::block_create() {
-        |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
             mutable pages: |packed|::Block = move pages_init;
             match |syntax|::parsed_text_create() {
-                |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    |packed|::block_release(move pages);
+                    crash Trap;
+                },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
                     mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
-    mutable first: |resolve_batch|::ResolvedPage;
-    match |side|::resolved_syntax_side_table_create() {
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-    match |types|::typed_syntax_side_table_create() {
-        |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-            mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-    mutable output: [|type_batch|::TypedPage; 2];
-    let entry: @[u8] = @bytes[..split];
-    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
-            check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-    let res: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
-            entry,
-            files[0],
-            @pages_entry.roots,
-            bytes,
-            |packed|::tail(|packed|::view(@pages)),
-            |sources|::SourceRoots { deferred_bodies: policy, .. },
-            @imports[..],
-            @mutable first,
-            @mutable bindings[..],
-            @mutable symbols
-        );
-    let _wrap_res_typed: Result = check_import_res(res, policy, expected, helper, entry, bytes, @pages_entry, @first, |packed|::tail(|packed|::view(@pages)), @bindings[..], @mutable symbols, @mutable typed, @mutable output[..]);
-            |types|::typed_syntax_side_table_release(move typed);
-            |side|::resolved_syntax_side_table_release(move symbols);
-            |syntax|::parsed_text_release(move pages_entry);
-            |packed|::block_release(move pages);
-            _wrap_res_typed
-        }
-    }
-        }
-    }
+                    mutable bindings: [|resolve_batch|::ResolvedPage; 1];
+                    mutable first: |resolve_batch|::ResolvedPage;
+                    match |side|::resolved_syntax_side_table_create() {
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                            crash Trap;
+                        },
+                        |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                            mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                            match |types|::typed_syntax_side_table_create() {
+                                |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                                    crash Trap;
+                                },
+                                |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                                    mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
+                                    mutable output: [|type_batch|::TypedPage; 2];
+                                    let entry: @[u8] = @bytes[..split];
+                                    check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
+                                    check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+                                    let res: |resolve_batch|::ModuleResult = |resolve_batch|::resolve_imported_with_entry(
+                                        entry,
+                                        files[0],
+                                        @pages_entry.roots,
+                                        bytes,
+                                        |packed|::tail(|packed|::view(@pages)),
+                                        |sources|::SourceRoots { deferred_bodies: policy, .. },
+                                        @imports[..],
+                                        @mutable first,
+                                        @mutable bindings[..],
+                                        @mutable symbols
+                                    );
+                                    let _wrap_res_typed: Result = check_import_res(
+                                        res,
+                                        policy,
+                                        expected,
+                                        helper,
+                                        entry,
+                                        bytes,
+                                        @pages_entry,
+                                        @first,
+                                        |packed|::tail(|packed|::view(@pages)),
+                                        @bindings[..],
+                                        @mutable symbols,
+                                        @mutable typed,
+                                        @mutable output[..]
+                                    );
+                                    |types|::typed_syntax_side_table_release(move typed);
+                                    |side|::resolved_syntax_side_table_release(move symbols);
+                                    |syntax|::parsed_text_release(move pages_entry);
+                                    |packed|::block_release(move pages);
+                                    _wrap_res_typed
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -467,23 +491,15 @@ machine run_import(
                 }
             },
             |resolve_batch|::ModuleResult::Complete -> {
-                transition |type_batch|::type_with_entry(
-                        entry,
-                        @entry_page.roots,
-                        first,
-                        bytes,
-                        tail,
-                        bindings,
-                        symbols,
-                        typed,
-                        output
-                    ) {
+                transition |type_batch|::type_with_entry(entry, @entry_page.roots, first, bytes, tail, bindings, symbols, typed, output) {
                     |type_batch|::ModuleResult::Complete -> {
                         match expected > 0 {
                             false -> {},
                             true -> {
                                 match |prepared|::prepared_syntax_side_table_create() {
-                                    |prepared|::PreparedCreateOutcome::Failed -> { crash Trap; },
+                                    |prepared|::PreparedCreateOutcome::Failed -> {
+                                        crash Trap;
+                                    },
                                     |prepared|::PreparedCreateOutcome::Ok { prepared as facts_init } -> {
                                         mutable facts: |prepared|::PreparedSyntaxSideTable = move facts_init;
                                         mutable saved: [|preparation|::PreparedPage; 2];
@@ -523,12 +539,12 @@ machine run_import(
                                         check(program.machine_count == expected);
                                         check(helper < 2);
                                         // The entry file starts with the use declaration.
-                                        check(program.machines[0].sym_id == first.root_syms[1]);
+                                        check(|ir|::machines_at(@program, 0).sym_id == first.root_syms[1]);
                                         let roots0: @[u32] = @bindings[0].root_syms[..];
-                                        check(program.machines[1].sym_id == roots0[helper]);
+                                        check(|ir|::machines_at(@program, 1).sym_id == roots0[helper]);
                                         match expected == 3 {
                                             false -> {},
-                                            true -> check(program.machines[2].sym_id == roots0[helper + 2])
+                                            true -> check(|ir|::machines_at(@program, 2).sym_id == roots0[helper + 2])
                                         };
                                         |prepared|::prepared_syntax_side_table_release(move facts);
                                     }
@@ -650,152 +666,165 @@ public machine test_publication_uses_declaring_file_across_alias_changes()
             }
         ];
         match |packed|::block_create() {
-            |packed|::BlockCreateOutcome::Failed -> { crash Trap; },
+            |packed|::BlockCreateOutcome::Failed -> {
+                crash Trap;
+            },
             |packed|::BlockCreateOutcome::Ok { block as pages_init } -> {
                 mutable pages: |packed|::Block = move pages_init;
                 match |syntax|::parsed_text_create() {
-                    |syntax|::ParsedTextCreateOutcome::Failed -> { |packed|::block_release(move pages); crash Trap; },
+                    |syntax|::ParsedTextCreateOutcome::Failed -> {
+                        |packed|::block_release(move pages);
+                        crash Trap;
+                    },
                     |syntax|::ParsedTextCreateOutcome::Ok { parsed as pages_entry_init } -> {
                         mutable pages_entry: |syntax|::ParsedText = move pages_entry_init;
-        mutable first: |resolve_batch|::ResolvedPage;
-        mutable bindings: [|resolve_batch|::ResolvedPage; 2];
-        match |side|::resolved_syntax_side_table_create() {
-            |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-            |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
-                mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
-        match |types|::typed_syntax_side_table_create() {
-            |types|::TypedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-            |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
-                mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
-        mutable output: [|type_batch|::TypedPage; 3];
-        match |prepared|::prepared_syntax_side_table_create() {
-            |prepared|::PreparedCreateOutcome::Failed -> { crash Trap; },
-            |prepared|::PreparedCreateOutcome::Ok { prepared as facts_init } -> {
-                mutable facts: |prepared|::PreparedSyntaxSideTable = move facts_init;
-        mutable saved: [|preparation|::PreparedPage; 3];
-        mutable program: |ir|::LoweredProgram;
-        check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
-                check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
-        check(|resolve_batch|::resolve_imported_with_entry(
-            entry,
-            files[0],
-            @pages_entry.roots,
-            bytes,
-            |packed|::tail(|packed|::view(@pages)),
-            |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
-            @imports[..],
-            @mutable first,
-            @mutable bindings[..],
-            @mutable symbols
-        ) in |resolve_batch|::ModuleResult::Complete);
-        check(|type_batch|::type_with_entry(
-            entry,
-            @pages_entry.roots,
-            @first,
-            bytes,
-            |packed|::tail(|packed|::view(@pages)),
-            @bindings[..],
-            @mutable symbols,
-            @mutable typed,
-            @mutable output[..]
-        ) in |type_batch|::ModuleResult::Complete);
-        check(|preparation|::prepare_with_entry(
-            @pages_entry.roots,
-            @first,
-            |packed|::tail(|packed|::view(@pages)),
-            @bindings[..],
-            @output[..],
-            @mutable symbols,
-            @mutable typed,
-            @mutable facts,
-            @mutable saved[..]
-        ) in |preparation|::ModuleResult::Complete);
-        check(|lowering|::lower_with_entry(
-            entry,
-            @pages_entry,
-            @first,
-            bytes,
-            |packed|::tail(|packed|::view(@pages)),
-            @bindings[..],
-            @output[..],
-            @saved[..],
-            @mutable symbols,
-            @mutable typed,
-            @mutable facts,
-            @mutable program
-        ) in |lowering|::ModuleResult::Complete);
-        check(program.machine_count == 3);
-        check(program.inst_count >= 2);
-        check(program.machines[1].sym_id == bindings[0].root_syms[0]);
-        check(program.machines[2].sym_id == bindings[1].root_syms[0]);
-        check(program.insts[0].op == |ir|::OP_CALL);
-        check(program.insts[0].arg_a == program.machines[1].spec_id);
-        check(program.insts[1].op == |ir|::OP_CALL);
-        check(program.insts[1].arg_a == program.machines[2].spec_id);
+                        mutable first: |resolve_batch|::ResolvedPage;
+                        mutable bindings: [|resolve_batch|::ResolvedPage; 2];
+                        match |side|::resolved_syntax_side_table_create() {
+                            |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                                crash Trap;
+                            },
+                            |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols_init } -> {
+                                mutable symbols: |side|::ResolvedSyntaxSideTable = move symbols_init;
+                                match |types|::typed_syntax_side_table_create() {
+                                    |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+                                        crash Trap;
+                                    },
+                                    |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed as typed_init } -> {
+                                        mutable typed: |types|::TypedSyntaxSideTable = move typed_init;
+                                        mutable output: [|type_batch|::TypedPage; 3];
+                                        match |prepared|::prepared_syntax_side_table_create() {
+                                            |prepared|::PreparedCreateOutcome::Failed -> {
+                                                crash Trap;
+                                            },
+                                            |prepared|::PreparedCreateOutcome::Ok { prepared as facts_init } -> {
+                                                mutable facts: |prepared|::PreparedSyntaxSideTable = move facts_init;
+                                                mutable saved: [|preparation|::PreparedPage; 3];
+                                                mutable program: |ir|::LoweredProgram;
+                                                check(|batch|::parse_selected(@files[..], bytes, @all, 1, @mutable pages) in |batch|::BatchResult::Complete);
+                                                check(|packed|::read(|packed|::view(@pages), 0, @mutable pages_entry));
+                                                check(|resolve_batch|::resolve_imported_with_entry(
+                                                    entry,
+                                                    files[0],
+                                                    @pages_entry.roots,
+                                                    bytes,
+                                                    |packed|::tail(|packed|::view(@pages)),
+                                                    |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
+                                                    @imports[..],
+                                                    @mutable first,
+                                                    @mutable bindings[..],
+                                                    @mutable symbols
+                                                ) in |resolve_batch|::ModuleResult::Complete);
+                                                check(|type_batch|::type_with_entry(
+                                                    entry,
+                                                    @pages_entry.roots,
+                                                    @first,
+                                                    bytes,
+                                                    |packed|::tail(|packed|::view(@pages)),
+                                                    @bindings[..],
+                                                    @mutable symbols,
+                                                    @mutable typed,
+                                                    @mutable output[..]
+                                                ) in |type_batch|::ModuleResult::Complete);
+                                                check(|preparation|::prepare_with_entry(
+                                                    @pages_entry.roots,
+                                                    @first,
+                                                    |packed|::tail(|packed|::view(@pages)),
+                                                    @bindings[..],
+                                                    @output[..],
+                                                    @mutable symbols,
+                                                    @mutable typed,
+                                                    @mutable facts,
+                                                    @mutable saved[..]
+                                                ) in |preparation|::ModuleResult::Complete);
+                                                check(|lowering|::lower_with_entry(
+                                                    entry,
+                                                    @pages_entry,
+                                                    @first,
+                                                    bytes,
+                                                    |packed|::tail(|packed|::view(@pages)),
+                                                    @bindings[..],
+                                                    @output[..],
+                                                    @saved[..],
+                                                    @mutable symbols,
+                                                    @mutable typed,
+                                                    @mutable facts,
+                                                    @mutable program
+                                                ) in |lowering|::ModuleResult::Complete);
+                                                check(program.machine_count == 3);
+                                                check(program.inst_count >= 2);
+                                                check(|ir|::machines_at(@program, 1).sym_id == bindings[0].root_syms[0]);
+                                                check(|ir|::machines_at(@program, 2).sym_id == bindings[1].root_syms[0]);
+                                                check(|ir|::insts_at(@program, 0).op == |ir|::OP_CALL);
+                                                check(|ir|::insts_at(@program, 0).arg_a == |ir|::machines_at(@program, 1).spec_id);
+                                                check(|ir|::insts_at(@program, 1).op == |ir|::OP_CALL);
+                                                check(|ir|::insts_at(@program, 1).arg_a == |ir|::machines_at(@program, 2).spec_id);
 
-        mutable verdict: |checked|::CheckedProgramVerdict;
-        |stage06|::check_lowered_program(@program, @mutable verdict);
-        check(|stage06|::is_admitted(@verdict));
-        let custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
-        mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
-        mutable artifact: [u8; 32768];
-        let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
-            @program,
-            @verdict,
-            @custody,
-            "main",
-            @mutable publication,
-            @mutable artifact[..]
-        );
-        check(published.result.ok);
-        check(published.result.written > 0);
-        check(published.result.entry_machine_id == 1);
-        check(publication.input.machine_count == 3);
-        check_name(@publication, 0, "main.omg::main");
-        check(|stage07|::select_entry(@program, "main") == 1);
-        check(|stage07|::select_entry(@program, "main.omg::main") == 0);
-        check_name(@publication, 1, "left/lib.omg::value");
-        check_name(@publication, 2, "right/lib.omg::value");
+                                                mutable verdict: |checked|::CheckedProgramVerdict;
+                                                |stage06|::check_lowered_program(@program, @mutable verdict);
+                                                check(|stage06|::is_admitted(@verdict));
+                                                let custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
+                                                mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
+                                                mutable artifact: [u8; 32768];
+                                                let published: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
+                                                    @program,
+                                                    @verdict,
+                                                    @custody,
+                                                    "main",
+                                                    @mutable publication,
+                                                    @mutable artifact[..]
+                                                );
+                                                check(published.result.ok);
+                                                check(published.result.written > 0);
+                                                check(published.result.entry_machine_id == 1);
+                                                check(publication.input.machine_count == 3);
+                                                check_name(@publication, 0, "main.omg::main");
+                                                check(|stage07|::select_entry(@program, "main") == 1);
+                                                check(|stage07|::select_entry(@program, "main.omg::main") == 0);
+                                                check_name(@publication, 1, "left/lib.omg::value");
+                                                check_name(@publication, 2, "right/lib.omg::value");
 
-        // Reuse the publication workspace. A stale filename must never
-        // silently fall back to an ambiguous root name.
-        program.types.publication.module_filename[0] = program.types.publication.names.count +| 1;
-        let stale: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
-            @program,
-            @verdict,
-            @custody,
-            "main",
-            @mutable publication,
-            @mutable artifact[..]
-        );
-        check(!stale.result.ok);
+                                                // Reuse the publication workspace. A stale filename must never
+                                                // silently fall back to an ambiguous root name.
+                                                let module_filenames: @mutable [u32] = |pub_facts|::module_filename_mut_slice(@mutable program.types.publication);
+                                                check(module_filenames.length > 0);
+                                                module_filenames[0] = program.types.publication.names.count +| 1;
+                                                let stale: |stage07|::CanonicalPsiCustodyPublishResult = |stage07|::publish_for_entry(
+                                                    @program,
+                                                    @verdict,
+                                                    @custody,
+                                                    "main",
+                                                    @mutable publication,
+                                                    @mutable artifact[..]
+                                                );
+                                                check(!stale.result.ok);
 
-        // Distinct source IDs cannot claim the same logical path in
-        // one Product, even if the importer gives each a unique alias.
-        mutable sf2: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
-        sf2.path = files[1].path;
-        |packed|::set_source_file(@mutable pages, 2, sf2);
-        check(|resolve_batch|::resolve_imported_with_entry(
-            entry,
-            files[0],
-            @pages_entry.roots,
-            bytes,
-            |packed|::tail(|packed|::view(@pages)),
-            |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
-            @imports[..],
-            @mutable first,
-            @mutable bindings[..],
-            @mutable symbols
-        ) in |resolve_batch|::ModuleResult::InvalidPage);
-                |prepared|::prepared_syntax_side_table_release(move facts);
-            }
-        };
-                |types|::typed_syntax_side_table_release(move typed);
-            }
-        };
-                |side|::resolved_syntax_side_table_release(move symbols);
-            }
-        };
+                                                // Distinct source IDs cannot claim the same logical path in
+                                                // one Product, even if the importer gives each a unique alias.
+                                                mutable sf2: |custody|::SourceFile = |packed|::source_file(|packed|::view(@pages), 2);
+                                                sf2.path = files[1].path;
+                                                |packed|::set_source_file(@mutable pages, 2, sf2);
+                                                check(|resolve_batch|::resolve_imported_with_entry(
+                                                    entry,
+                                                    files[0],
+                                                    @pages_entry.roots,
+                                                    bytes,
+                                                    |packed|::tail(|packed|::view(@pages)),
+                                                    |sources|::SourceRoots { deferred_bodies: |sources|::DeferredBodies::Imported, .. },
+                                                    @imports[..],
+                                                    @mutable first,
+                                                    @mutable bindings[..],
+                                                    @mutable symbols
+                                                ) in |resolve_batch|::ModuleResult::InvalidPage);
+                                                |prepared|::prepared_syntax_side_table_release(move facts);
+                                            }
+                                        };
+                                        |types|::typed_syntax_side_table_release(move typed);
+                                    }
+                                };
+                                |side|::resolved_syntax_side_table_release(move symbols);
+                            }
+                        };
                         |syntax|::parsed_text_release(move pages_entry);
                     }
                 };

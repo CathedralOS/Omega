@@ -2,6 +2,8 @@ use driver/source_batch/inspection.omg;
 use source_to_psi_envelope.omg as frontend;
 use {checked_program_to_psi}/publish_canonical_psiart.omg as stage;
 use {checked_program_to_psi}/retained_program_test.omg as verify;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {checked_program}/checked_program_verdict.omg as verdict;
 
 public trait RetainedProgramTests {
     machine run(
@@ -17,10 +19,12 @@ public data RetainedProgramTest = machine(work: @mutable |frontend|::Stage06Work
 public machine with_checked_source<const Test: RetainedProgramTest>()
     crashes? Trap {
     match |frontend|::stage06_workspace_create() {
-        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> { crash Trap; },
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |frontend|::Stage06Workspace = move work_init;
-    Test(@mutable work);
+            Test(@mutable work);
             |frontend|::stage06_workspace_release(move work);
         }
     };
@@ -128,8 +132,8 @@ public machine preserves_entry_and_local_call_graph(
     crashes? Trap {
     mutable storage: Storage;
     prepare(work, @mutable storage, "machine echo(n: u64) -> u64 { n } machine forward(n: u64) -> u64 { echo(n) }");
-    let symbol: u32 = work.lowered.machines[1].sym_id;
-    let other: u32 = work.lowered.machines[0].sym_id;
+    let symbol: u32 = |ir|::machines_at(@work.lowered, 1).sym_id;
+    let other: u32 = |ir|::machines_at(@work.lowered, 0).sym_id;
     check(append(work, @mutable storage, 3, symbol) in |stage|::RetainedCallable::Refused);
     check(append(work, @mutable storage, 2, other) in |stage|::RetainedCallable::Refused);
     work.verdict.checked_machine_count = 1;
@@ -142,7 +146,9 @@ public machine preserves_entry_and_local_call_graph(
     |verify|::verify_scalar(@mutable storage.application.publication, @mutable storage.bytes[..]);
 
     // A late failure in the second body must not leave the first one publishable.
-    work.lowered.machines[1].entry_block = 0;
+    mutable updated_row_147: |ir|::LoweredMachine = |ir|::machines_at(@work.lowered, 1);
+    updated_row_147.entry_block = 0;
+    _ = |ir|::set_machines_at(@mutable work.lowered, 1, updated_row_147);
     check(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Refused);
     check(storage.application.publication.input.machine_count == 0 && storage.application.publication.input.op_count == 0);
     check(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Refused);
@@ -159,7 +165,7 @@ public machine recursive_site_follows_the_ordinary_call(
         @mutable storage,
         "machine step() {} machine fill(remaining: u64) terminates by remaining { step(); transition remaining > 0 { true -> fill(remaining - 1), false -> {} } }"
     );
-    let symbol: u32 = work.lowered.machines[1].sym_id;
+    let symbol: u32 = |ir|::machines_at(@work.lowered, 1).sym_id;
     check(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
     // One component, zero conditions, member 3 and call 3[1] -> 3.
     let expected: [u8; 8] = [1, 0, 1, 3, 1, 3, 1, 3];
@@ -181,11 +187,13 @@ public machine recursive_site_follows_the_ordinary_call(
         terminates by work.verdict.progress_calls.count - slot
         crashes? Trap {
         transition {
-            slot == work.verdict.progress_calls.count || slot >= work.verdict.progress_calls.values.length -> {
+            slot == work.verdict.progress_calls.count || slot >= |verdict|::progress_calls_count(@work.verdict) -> {
                 crash Trap;
             },
-            work.verdict.progress_calls.values[slot].component != 0u32 -> {
-                work.verdict.progress_calls.values[slot].callee = 1u32;
+            |verdict|::progress_call_entry_at(@work.verdict, slot).component != 0u32 -> {
+                mutable updated_call: |verdict|::ProgressCall = |verdict|::progress_call_entry_at(@work.verdict, slot);
+                updated_call.callee = 1u32;
+                _ = |verdict|::set_progress_call_entry(@mutable work.verdict, slot, updated_call);
             },
             _ -> change_target(work, slot + 1u64)
         }
@@ -203,13 +211,13 @@ public machine preserves_mutual_progress_and_clears_opt_out(
         @mutable storage,
         "machine first(count: u64) -> u64 terminates by count { second(count) } machine second(count: u64) -> u64 terminates by count { transition count > 0 { true -> first(count - 1), false -> 0 } }"
     );
-    let symbol: u32 = work.lowered.machines[1].sym_id;
+    let symbol: u32 = |ir|::machines_at(@work.lowered, 1).sym_id;
     check(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
     // The preserving and decreasing edges belong to one component.
     let expected: [u8; 12] = [1, 0, 2, 2, 3, 2, 2, 0, 3, 3, 0, 2];
     |verify|::verify_progress(@mutable storage.application.publication, @mutable storage.bytes[..], @expected[..]);
     prepare(work, @mutable storage, "machine first() terminates? { second(); } machine second() terminates? { first(); }");
-    let second: u32 = work.lowered.machines[1].sym_id;
+    let second: u32 = |ir|::machines_at(@work.lowered, 1).sym_id;
     check(append(work, @mutable storage, 2, second) in |stage|::RetainedCallable::Appended);
     let empty: [u8; 2] = [0, 0];
     |verify|::verify_progress(@mutable storage.application.publication, @mutable storage.bytes[..], @empty[..]);
@@ -222,7 +230,7 @@ public machine preserves_structural_call_target(
     crashes? Trap {
     mutable storage: Storage;
     prepare(work, @mutable storage, "data Record { marker: u64; } machine read(r: @Record) -> u64 { r.marker } machine forward(r: @Record) -> u64 { read(r) }");
-    let symbol: u32 = work.lowered.machines[1].sym_id;
+    let symbol: u32 = |ir|::machines_at(@work.lowered, 1).sym_id;
     check(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
     |verify|::verify_structural(@mutable storage.application.publication, @mutable storage.bytes[..]);
 }
@@ -234,7 +242,7 @@ public machine appends_guarantee_to_its_own_machine(
     crashes? Trap {
     mutable storage: Storage;
     prepare(work, @mutable storage, "machine pick() -> u8 ensures result <= 4u8 { 4u8 } machine read() -> u8 { pick() }");
-    let symbol: u32 = work.lowered.machines[1].sym_id;
+    let symbol: u32 = |ir|::machines_at(@work.lowered, 1).sym_id;
     check(append(work, @mutable storage, 2, symbol) in |stage|::RetainedCallable::Appended);
     |verify|::verify_appended_guarantee(@mutable storage.application.publication, @mutable storage.bytes[..]);
 }
