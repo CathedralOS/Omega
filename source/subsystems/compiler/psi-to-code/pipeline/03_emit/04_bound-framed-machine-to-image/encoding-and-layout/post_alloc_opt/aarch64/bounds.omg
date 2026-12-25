@@ -171,3 +171,131 @@ public machine collect_single_use_registers(
         }
     }
 }
+
+public data BoundsBlockRow [copy] {
+    block_id: u64;
+    has_jump: bool8;
+    jump_target_block: u64;
+    has_guard: bool8;
+    guard_word: u32;
+    predicate_tag: u8;
+    when_taken_block: u64;
+    when_fallthrough_block: u64;
+    ends_with_return: bool8;
+}
+
+public data FoundEntryBound [copy] {
+    matched: bool8;
+    input_register: u32;
+    maximum: u64;
+    accepted_block_index: u64;
+}
+
+// Mirrors `bounds.rs::jumps_to_next`.
+public machine jumps_to_next_block(
+    blocks: @[BoundsBlockRow],
+    index: u64
+) -> bool8 {
+    let next_idx: u64 = index +% 1u64;
+    transition next_idx < index || index >= blocks.length || next_idx >= blocks.length {
+        true -> false,
+        false -> blocks[index].has_jump && blocks[index].jump_target_block == blocks[next_idx].block_id
+    }
+}
+
+// Mirrors `bounds.rs::entry_bound` including distinct-target and rejected-must-return guards.
+public machine find_entry_bound(
+    blocks: @[BoundsBlockRow]
+) -> FoundEntryBound {
+    let none_res: FoundEntryBound = FoundEntryBound {
+        matched: false,
+        input_register: 0u32,
+        maximum: 0u64,
+        accepted_block_index: 0u64
+    };
+    let first_idx: u64 = find_non_fallthrough(blocks, 0u64);
+    transition first_idx >= blocks.length {
+        true -> none_res,
+        false -> check_guard(blocks, first_idx, none_res)
+    }
+
+    machine find_non_fallthrough(
+        bs: @[BoundsBlockRow],
+        index: u64
+    ) -> u64
+        requires index <= bs.length
+        terminates by bs.length - index {
+        transition index >= bs.length {
+            true -> bs.length,
+            false -> {
+                transition !jumps_to_next_block(bs, index) {
+                    true -> index,
+                    false -> find_non_fallthrough(bs, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine find_block_pos(
+        bs: @[BoundsBlockRow],
+        target_id: u64,
+        index: u64
+    ) -> u64
+        requires index <= bs.length
+        terminates by bs.length - index {
+        transition index >= bs.length {
+            true -> bs.length,
+            false -> {
+                transition bs[index].block_id == target_id {
+                    true -> index,
+                    false -> find_block_pos(bs, target_id, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_guard(
+        bs: @[BoundsBlockRow],
+        index: u64,
+        fail_out: FoundEntryBound
+    ) -> FoundEntryBound
+        requires index < bs.length {
+        let row: BoundsBlockRow = bs[index];
+        transition !row.has_guard {
+            true -> fail_out,
+            false -> {
+                let bound: A64EntryBound = decode_entry_cmp_bound(row.guard_word, row.predicate_tag);
+                transition !bound.matched {
+                    true -> fail_out,
+                    false -> {
+                        let accepted_id: u64 = match bound.accepted_on_taken {
+                            true -> row.when_taken_block,
+                            false -> row.when_fallthrough_block
+                        };
+                        let rejected_id: u64 = match bound.accepted_on_taken {
+                            true -> row.when_fallthrough_block,
+                            false -> row.when_taken_block
+                        };
+                        transition accepted_id == rejected_id {
+                            true -> fail_out,
+                            false -> {
+                                let rej_pos: u64 = find_block_pos(bs, rejected_id, 0u64);
+                                let acc_pos: u64 = find_block_pos(bs, accepted_id, 0u64);
+                                transition rej_pos >= bs.length || !bs[rej_pos].ends_with_return || acc_pos >= bs.length || acc_pos <= index {
+                                    true -> fail_out,
+                                    false ->
+                                        FoundEntryBound {
+                                            matched: true,
+                                            input_register: bound.input_register,
+                                            maximum: bound.maximum,
+                                            accepted_block_index: acc_pos
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

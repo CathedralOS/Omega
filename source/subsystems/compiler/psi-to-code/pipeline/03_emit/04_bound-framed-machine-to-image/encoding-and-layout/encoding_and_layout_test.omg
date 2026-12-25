@@ -9,11 +9,16 @@ use post_alloc_opt/post_alloc_scheduler.omg as pas;
 use post_alloc_opt/spill_reload.omg as sr;
 use {encoding_and_layout_aarch64_opt}/arguments.omg as aarg;
 use {encoding_and_layout_aarch64_opt}/arithmetic.omg as aa;
+use {encoding_and_layout_aarch64_opt}/borrow.omg as aborrow;
 use {encoding_and_layout_aarch64_opt}/bounds.omg as abnd;
 use {encoding_and_layout_aarch64_opt}/control.omg as actl;
+use {encoding_and_layout_aarch64_opt}/lanes.omg as alanes;
 use {encoding_and_layout_aarch64_opt}/ldpstp.omg as ldp;
 use {encoding_and_layout_aarch64_opt}/neon.omg as aneon;
 use {encoding_and_layout_aarch64_opt}/pairwise.omg as apair;
+use {encoding_and_layout_aarch64_opt}/ramp.omg as aramp;
+use {encoding_and_layout_aarch64_opt}/records.omg as arec;
+use {encoding_and_layout_aarch64_opt}/vector_copy.omg as avcopy;
 use post_alloc_opt/post_alloc_decode_and_liveness.omg as pdl;
 use encoding/publication_and_control_encoding.omg as pce;
 use resolve_layout.omg as rl;
@@ -5181,4 +5186,370 @@ public machine test_spill_reload_pure_return_exit_and_loop_hoist()
         @mutable out_rewrites[..]
     );
     require_true(h_esc.ok && !h_esc.changed && h_esc.hoist_count == 0u64);
+}
+
+public machine test_aarch64_lanes_ramp_and_vector_copy()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap {
+    // 1. ramp.rs::ramp positive and negative twins (from Rust unit test).
+    let ramp_words: [u32; 6] = [
+        0xd340_3d09u32, 0x9100_0528u32, 0xaa08_8128u32, 0x9100_092au32, 0x9100_0d29u32, 0xaa09_8149u32
+    ];
+    let r_ok: |aramp|::RampMatch = |aramp|::match_ramp(@ramp_words[..], 0x9e67_0101u32, 0x4e18_1d21u32);
+    require_true(r_ok.matched && r_ok.offset_one == 1u32 && r_ok.offset_two == 2u32 && r_ok.offset_three == 3u32);
+    let mut_bad_words: [u32; 6] = [
+        0xd340_7d09u32, 0x9100_0528u32, 0xaa08_8128u32, 0x9100_092au32, 0x9100_0d29u32, 0xaa09_8149u32
+    ];
+    require_true(!|aramp|::match_ramp(@mut_bad_words[..], 0x9e67_0101u32, 0x4e18_1d21u32).matched);
+    require_true(!|aramp|::match_ramp(@ramp_words[..], 0x9e67_0102u32, 0x4e18_1d21u32).matched);
+
+    // 2. ramp.rs::plan rejects non-terminal return row.
+    let plan_blocks: [|aramp|::RampBlockSpec; 1] = [|aramp|::RampBlockSpec { row_start: 0u64, row_len: 2u64 }];
+    let plan_blocks_bad: [|aramp|::RampBlockSpec; 1] = [|aramp|::RampBlockSpec { row_start: 0u64, row_len: 3u64 }];
+    let plan_words: [u32; 3] = [0x9100_0400u32, 0xd65f_03c0u32, 0x9100_0400u32];
+    let plan_rows: [|aramp|::RampRowSpec; 3] = [
+        |aramp|::RampRowSpec {
+            has_fixup_or_site: false,
+            is_boundary: false,
+            has_branch: false,
+            is_jump_branch: false,
+            cond_reads_empty: false,
+            jump_targets_next_block: false,
+            is_return: false,
+            word_start: 0u64,
+            word_len: 1u64,
+            byte_len_mod4_zero: true
+        },
+        |aramp|::RampRowSpec {
+            has_fixup_or_site: false,
+            is_boundary: false,
+            has_branch: false,
+            is_jump_branch: false,
+            cond_reads_empty: false,
+            jump_targets_next_block: false,
+            is_return: true,
+            word_start: 1u64,
+            word_len: 1u64,
+            byte_len_mod4_zero: true
+        },
+        |aramp|::RampRowSpec {
+            has_fixup_or_site: false,
+            is_boundary: false,
+            has_branch: false,
+            is_jump_branch: false,
+            cond_reads_empty: false,
+            jump_targets_next_block: false,
+            is_return: false,
+            word_start: 2u64,
+            word_len: 1u64,
+            byte_len_mod4_zero: true
+        }
+    ];
+    let p_ok: |aramp|::RampPlanResult = |aramp|::plan_ramp_hoist(
+        @plan_blocks[..],
+        @plan_rows[..],
+        @plan_words[..],
+        0u64,
+        0u64,
+        0u32,
+        0x3fe00u32,
+        1u32 <<% 20u32,
+        0x3fe00u32,
+        1u32 <<% 20u32
+    );
+    require_true(p_ok.ok && p_ok.has_hoist);
+    let p_bad: |aramp|::RampPlanResult = |aramp|::plan_ramp_hoist(
+        @plan_blocks_bad[..],
+        @plan_rows[..],
+        @plan_words[..],
+        0u64,
+        0u64,
+        0u32,
+        0x3fe00u32,
+        1u32 <<% 20u32,
+        0x3fe00u32,
+        1u32 <<% 20u32
+    );
+    require_true(!p_bad.ok);
+
+    // 3. lanes.rs::lower lowers Q load consumed as two GPR lanes to integer LDP, and packed store to STP.
+    let q_load: u32 = 0x3dc0_0420u32; // ldr q0, [x1, #16]
+    let fmov_lo: u32 = 0x9e66_0002u32; // fmov x2, d0
+    let umov_hi: u32 = 0x4e18_3c03u32; // mov x3, v0.d[1]
+    let cfg_blks: [|aneon|::NeonCfgBlock; 1] = [|aneon|::NeonCfgBlock { word_start: 0u64, word_count: 4u64, succ_start: 0u64, succ_count: 0u64, ends_with_return: true, ends_with_branch: false, has_blocking_fixup: false }];
+    let empty_succ: [u64; 0] = [];
+    let lane_words: [u32; 4] = [q_load, fmov_lo, umov_hi, 0xd65f_03c0u32];
+    let l_res: |alanes|::LaneLoadRewrite = |alanes|::plan_vector_load_to_ldp(
+        @cfg_blks[..],
+        @lane_words[..],
+        @empty_succ[..],
+        0u64,
+        @lane_words[..],
+        0u64,
+        0u32,
+        1u32
+    );
+    require_true(l_res.changed && !l_res.has_prefix && l_res.has_low && l_res.has_high && l_res.low_move == |ldp|::WORD_ELIDED && l_res.high_move == |ldp|::WORD_ELIDED);
+    let q_store: u32 = 0x3d80_0420u32; // str q0, [x1, #16]
+    let pack_lo: u32 = 0x9e67_0040u32; // fmov d0, x2
+    let pack_hi: u32 = 0x4e18_1c60u32; // ins v0.d[1], x3
+    let st_words: [u32; 2] = [q_store, 0xd65f_03c0u32];
+    let st_blks: [|aneon|::NeonCfgBlock; 1] = [|aneon|::NeonCfgBlock { word_start: 0u64, word_count: 2u64, succ_start: 0u64, succ_count: 0u64, ends_with_return: true, ends_with_branch: false, has_blocking_fixup: false }];
+    let s_res: |alanes|::LaneStoreRewrite = |alanes|::plan_vector_store_to_stp(
+        @st_blks[..],
+        @st_words[..],
+        @empty_succ[..],
+        0u64,
+        pack_lo,
+        pack_hi,
+        q_store,
+        1u64,
+        1u32
+    );
+    require_true(s_res.changed && !s_res.has_prefix);
+    // Negative: wrong vector register in pack_hi fails closed.
+    require_true(!|alanes|::plan_vector_store_to_stp(@st_blks[..], @st_words[..], @empty_succ[..], 0u64, pack_lo, 0x4e18_1c61u32, q_store, 1u64, 1u32).changed);
+
+    // 4. vector_copy.rs CFG meet propagates agreeing constant (x2 = 64) and drops differing constant (x3).
+    let vc_words: [u32; 5] = [
+        0xd280_0802u32, // movz x2, #64
+        0xd280_0203u32, // movz x3, #16
+        0x1400_0002u32, // b +8 (direct branch)
+        0xd280_0403u32, // movz x3, #32
+        0xd65f_03c0u32 // ret
+    ];
+    let vc_rows: [|avcopy|::VcopyRowDesc; 4] = [
+        |avcopy|::VcopyRowDesc {
+            kind: |avcopy|::VCOPY_ROW_ORDINARY,
+            word_start: 0u64,
+            word_len: 2u64,
+            clobbered_gpr_mask: 0u32,
+            has_loop_spec: false
+        },
+        |avcopy|::VcopyRowDesc {
+            kind: |avcopy|::VCOPY_ROW_DIRECT_BRANCH,
+            word_start: 2u64,
+            word_len: 1u64,
+            clobbered_gpr_mask: 0u32,
+            has_loop_spec: false
+        },
+        |avcopy|::VcopyRowDesc {
+            kind: |avcopy|::VCOPY_ROW_ORDINARY,
+            word_start: 3u64,
+            word_len: 1u64,
+            clobbered_gpr_mask: 0u32,
+            has_loop_spec: false
+        },
+        |avcopy|::VcopyRowDesc {
+            kind: |avcopy|::VCOPY_ROW_ORDINARY,
+            word_start: 4u64,
+            word_len: 1u64,
+            clobbered_gpr_mask: 0u32,
+            has_loop_spec: false
+        }
+    ];
+    let vc_blks: [|avcopy|::VcopyBlockDesc; 3] = [
+        |avcopy|::VcopyBlockDesc {
+            row_start: 0u64,
+            row_len: 2u64,
+            succ_start: 0u64,
+            succ_len: 2u64
+        },
+        |avcopy|::VcopyBlockDesc {
+            row_start: 2u64,
+            row_len: 1u64,
+            succ_start: 2u64,
+            succ_len: 1u64
+        },
+        |avcopy|::VcopyBlockDesc {
+            row_start: 3u64,
+            row_len: 1u64,
+            succ_start: 3u64,
+            succ_len: 0u64
+        }
+    ];
+    let vc_succs: [u64; 3] = [1u64, 2u64, 2u64];
+    mutable e_has: [bool8; 3];
+    mutable e_masks: [u32; 3];
+    mutable e_vals: [u64; 93];
+    mutable scratch: [u64; 31];
+    mutable wl: [u64; 3];
+    mutable in_wl: [bool8; 3];
+    require_true(|avcopy|::propagate_vector_copy_constants(
+        @vc_blks[..],
+        @vc_succs[..],
+        @vc_rows[..],
+        @vc_words[..],
+        @mutable e_has[..],
+        @mutable e_masks[..],
+        @mutable e_vals[..],
+        @mutable scratch[..],
+        @mutable wl[..],
+        @mutable in_wl[..]
+    ));
+    require_true(e_has[2u64] && |avcopy|::const_state_is_known(e_masks[2u64], 2u64) && e_vals[64u64] == 64u64);
+    require_true(!|avcopy|::const_state_is_known(e_masks[2u64], 3u64));
+}
+
+public machine test_aarch64_borrow_records_arith_control_and_bounds()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap {
+    // 1. borrow.rs transfers encode LDP+STR for 3 fields, validate resident prefix, and coalesce MOV copy.
+    let b_fields: [u32; 3] = [9u32, 10u32, 11u32];
+    mutable b_words: [u32; 2];
+    let b_enc: |aborrow|::BorrowEncodeResult = |aborrow|::encode_borrow_transfers(true, 0u32, @b_fields[..], @mutable b_words[..]);
+    require_true(b_enc.ok && b_enc.word_count == 2u64);
+    mutable b_scratch: [u32; 2];
+    require_true(|aborrow|::is_valid_resident_prefix(0u32, @b_fields[..], @b_words[..], 0u32, @mutable b_scratch[..]));
+    require_true(!|aborrow|::is_valid_resident_prefix(0u32, @b_fields[..], @b_words[..], 1u32 <<% 9u32, @mutable b_scratch[..]));
+    mutable coal_ops: [u32; 2] = [|aborrow|::encode_borrow_mov(12u32, 9u32), 0x8b0c_014bu32]; // mov x12,x9; add x11,x10,x12
+    mutable keep_flags: [bool8; 2];
+    let coal_res: |aborrow|::BorrowCoalesceResult = |aborrow|::coalesce_borrow_block_copies(@mutable coal_ops[..], 1u32 <<% 12u32, @mutable keep_flags[..]);
+    require_true(coal_res.ok && coal_res.out_len == 1u64 && coal_ops[0u64] == 0x8b09_014bu32);
+
+    // 2. records.rs DAG: EOR + LSR#32 fuses to 0xca40_8000 and CSE reuses identical ALU op.
+    mutable r_ops: [|arec|::RecordOp; 8];
+    mutable r_slots: [|arec|::RecordSlot; 8];
+    mutable r_vregs: [|arec|::RecordVecReg; 4];
+    let r_lsr: |arec|::RecordEmitResult = |arec|::record_graph_alu(@mutable r_ops[..], 0u64, 0u64, 0u64, 0u64, 0xd360_fc00u32, 100u64, false, 0u64);
+    let r_eor: |arec|::RecordEmitResult = |arec|::record_graph_alu(
+        @mutable r_ops[..],
+        r_lsr.next_op_len,
+        r_lsr.next_count,
+        0u64,
+        1u64,
+        0xca00_0000u32,
+        200u64,
+        true,
+        r_lsr.id
+    );
+    require_true(r_eor.ok && r_ops[1u64].word_or_reg == 0xca40_8000u32 && r_ops[1u64].second_operand == 100u64);
+    let r_cse: |arec|::RecordEmitResult = |arec|::record_graph_alu(
+        @mutable r_ops[..],
+        r_eor.next_op_len,
+        r_eor.next_count,
+        0u64,
+        2u64,
+        0xd360_fc00u32,
+        100u64,
+        false,
+        0u64
+    );
+    require_true(r_cse.ok && r_cse.id == r_lsr.id && r_cse.next_op_len == r_eor.next_op_len);
+    require_true(|arec|::record_graph_write(@mutable r_slots[..], 0u64, r_eor.id));
+    let r_rd: |arec|::RecordEmitResult = |arec|::record_graph_read(@mutable r_ops[..], r_cse.next_op_len, r_cse.next_count, 0u64, 3u64, @r_slots[..], 0u64);
+    require_true(r_rd.ok && r_rd.id == r_eor.id);
+    mutable g_regs: [u64; 32];
+    let r_sp_st: |arec|::RecordEmitResult = |arec|::record_graph_vector_transfer(
+        @mutable r_ops[..],
+        r_rd.next_op_len,
+        r_rd.next_count,
+        0u64,
+        4u64,
+        false,
+        0u64,
+        31u64,
+        0i64,
+        @g_regs[..],
+        @mutable r_vregs[..],
+        @mutable r_slots[..]
+    );
+    require_true(!r_sp_st.ok); // unset vector register fails closed.
+
+    // 3. arithmetic.rs zero-store folding, redundant zero stores, and add-memory-offset folding.
+    mutable z_words: [u32; 3] = [0x5280_0008u32, 0xf900_0028u32, 0xd280_0028u32]; // movz w8,#0; str x8,[x1]; movz x8,#1
+    require_true(|aa|::fold_zero_stores(@mutable z_words[..]));
+    require_true(z_words[0u64] == |ldp|::WORD_ELIDED && z_words[1u64] == 0xf900_003fu32);
+    mutable rz_words: [u32; 2] = [0xa900_7c3fu32, 0xf900_043fu32]; // stp xzr,xzr,[x1]; str xzr,[x1,#8]
+    require_true(|aa|::fold_redundant_zero_stores(@mutable rz_words[..]));
+    require_true(rz_words[1u64] == |ldp|::WORD_ELIDED);
+    mutable am_words: [u32; 2] = [0x9100_4028u32, 0xf940_0108u32]; // add x8,x1,#16; ldr x8,[x8]
+    mutable am_pos: [u64; 4];
+    mutable am_rew: [u32; 4];
+    require_true(|aa|::fold_add_memory_offsets(@mutable am_words[..], @mutable am_pos[..], @mutable am_rew[..]));
+    require_true(am_words[0u64] == |ldp|::WORD_ELIDED && am_words[1u64] == 0xf940_0828u32);
+    mutable anchors: [|aa|::AnchorSlot; 31];
+    mutable an_words: [u32; 2] = [0x9100_43e8u32, 0x9100_43e8u32]; // redundant add x8,sp,#16
+    require_true(|aa|::fold_address_anchors(@mutable an_words[..], @mutable anchors[..]));
+    require_true(an_words[1u64] == |ldp|::WORD_ELIDED);
+
+    // 4. control.rs redirect planning & bounds.rs entry_bound (positive + degenerate negative).
+    let rd_ok: |actl|::RepeatedTestPlan = |actl|::plan_repeated_test_redirect(
+        0xf100_201fu32,
+        1u8,
+        10u64,
+        0xf100_201fu32,
+        1u8,
+        20u64,
+        30u64,
+        2u8,
+        false,
+        1u8,
+        true,
+        true,
+        true
+    );
+    require_true(rd_ok.redirect && rd_ok.new_taken_block == 20u64);
+    let b_ok_rows: [|abnd|::BoundsBlockRow; 3] = [
+        |abnd|::BoundsBlockRow {
+            block_id: 0u64,
+            has_jump: false,
+            jump_target_block: 0u64,
+            has_guard: true,
+            guard_word: 0xf100_201fu32,
+            predicate_tag: |abnd|::A64_PRED_U64_LT,
+            when_taken_block: 2u64,
+            when_fallthrough_block: 1u64,
+            ends_with_return: false
+        },
+        |abnd|::BoundsBlockRow {
+            block_id: 1u64,
+            has_jump: false,
+            jump_target_block: 0u64,
+            has_guard: false,
+            guard_word: 0u32,
+            predicate_tag: 0u8,
+            when_taken_block: 0u64,
+            when_fallthrough_block: 0u64,
+            ends_with_return: true
+        },
+        |abnd|::BoundsBlockRow {
+            block_id: 2u64,
+            has_jump: false,
+            jump_target_block: 0u64,
+            has_guard: false,
+            guard_word: 0u32,
+            predicate_tag: 0u8,
+            when_taken_block: 0u64,
+            when_fallthrough_block: 0u64,
+            ends_with_return: true
+        }
+    ];
+    let eb_ok: |abnd|::FoundEntryBound = |abnd|::find_entry_bound(@b_ok_rows[..]);
+    require_true(eb_ok.matched && eb_ok.input_register == 0u32 && eb_ok.maximum == 7u64 && eb_ok.accepted_block_index == 2u64);
+    let b_bad_rows: [|abnd|::BoundsBlockRow; 2] = [
+        |abnd|::BoundsBlockRow {
+            block_id: 0u64,
+            has_jump: false,
+            jump_target_block: 0u64,
+            has_guard: true,
+            guard_word: 0xf100_201fu32,
+            predicate_tag: |abnd|::A64_PRED_U64_LT,
+            when_taken_block: 1u64,
+            when_fallthrough_block: 1u64,
+            ends_with_return: false
+        },
+        |abnd|::BoundsBlockRow {
+            block_id: 1u64,
+            has_jump: false,
+            jump_target_block: 0u64,
+            has_guard: false,
+            guard_word: 0u32,
+            predicate_tag: 0u8,
+            when_taken_block: 0u64,
+            when_fallthrough_block: 0u64,
+            ends_with_return: true
+        }
+    ];
+    require_true(!|abnd|::find_entry_bound(@b_bad_rows[..]).matched);
 }

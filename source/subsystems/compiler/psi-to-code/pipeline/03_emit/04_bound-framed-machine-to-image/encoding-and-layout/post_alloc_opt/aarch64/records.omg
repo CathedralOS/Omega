@@ -1,0 +1,682 @@
+// 1:1 port of the value-DAG core of `post_alloc_opt/aarch64/ir/records.rs`:
+// Tracks word slices of stack doublewords over caller-owned flat dynamic slices
+// (zero bare Vecs, zero fixed arrays in data declarations), performs EOR+LSR#32
+// fusion and CSE, tracks narrow 32-bit values, and validates external vector
+// loads/stores while keeping SP-based stack slots scalarized.
+
+public const REC_ZERO_ID: u64 = 31u64;
+public const REC_NO_ID: u64 = 18446744073709551615u64;
+
+public const REC_OP_ALU: u8 = 0u8;
+public const REC_OP_LOAD: u8 = 1u8;
+public const REC_OP_STORE: u8 = 2u8;
+
+public data RecordOp [copy] {
+    kind: u8;
+    block_idx: u64;
+    row_idx: u64;
+    word_or_reg: u32;
+    offset: i64;
+    first_operand: u64;
+    has_second: bool8;
+    second_operand: u64;
+    third_operand: u64;
+    out_id: u64;
+}
+
+public data RecordSlot [copy] {
+    present: bool8;
+    id: u64;
+    is_high: bool8;
+}
+
+public data RecordVecReg [copy] {
+    present: bool8;
+    lane0: u64;
+    lane1: u64;
+}
+
+public data RecordEmitResult [copy] {
+    ok: bool8;
+    id: u64;
+    next_op_len: u64;
+    next_count: u64;
+}
+
+public data RecordDefLookup [copy] {
+    found: bool8;
+    word: u32;
+    first_operand: u64;
+    has_second: bool8;
+    second_operand: u64;
+}
+
+// Mirrors `Graph::emit`.
+public machine record_graph_emit(
+    ops: @mutable [RecordOp],
+    op_len: u64,
+    next_count: u64,
+    block_idx: u64,
+    row_idx: u64,
+    kind: u8,
+    word_or_reg: u32,
+    offset: i64,
+    first_operand: u64,
+    has_second: bool8,
+    second_operand: u64,
+    third_operand: u64,
+    value_count: u64
+) -> RecordEmitResult {
+    let added: u64 = next_count +% value_count;
+    transition op_len >= ops.length || added < next_count {
+        true -> RecordEmitResult {
+                ok: false,
+                id: 0u64,
+                next_op_len: op_len,
+                next_count: next_count
+            },
+        false -> {
+            ops[op_len] = RecordOp {
+                kind: kind,
+                block_idx: block_idx,
+                row_idx: row_idx,
+                word_or_reg: word_or_reg,
+                offset: offset,
+                first_operand: first_operand,
+                has_second: has_second,
+                second_operand: second_operand,
+                third_operand: third_operand,
+                out_id: next_count
+            };
+            RecordEmitResult {
+                ok: true,
+                id: next_count,
+                next_op_len: op_len + 1u64,
+                next_count: added
+            }
+        }
+    }
+}
+
+// Mirrors `Graph::def`.
+public machine record_graph_def(
+    ops: @[RecordOp],
+    op_len: u64,
+    target_id: u64
+) -> RecordDefLookup {
+    let fail_res: RecordDefLookup = RecordDefLookup {
+        found: false,
+        word: 0u32,
+        first_operand: 0u64,
+        has_second: false,
+        second_operand: 0u64
+    };
+    transition op_len <= ops.length {
+        false -> fail_res,
+        true -> scan(ops, op_len, target_id, 0u64, fail_res)
+    }
+
+    machine scan(
+        rows: @[RecordOp],
+        len: u64,
+        id: u64,
+        index: u64,
+        fail_out: RecordDefLookup
+    ) -> RecordDefLookup
+        requires len <= rows.length && index <= len
+        terminates by len - index {
+        transition index >= len {
+            true -> fail_out,
+            false -> {
+                let row: RecordOp = rows[index];
+                transition row.kind == REC_OP_ALU && row.out_id == id {
+                    true ->
+                        RecordDefLookup {
+                            found: true,
+                            word: row.word_or_reg,
+                            first_operand: row.first_operand,
+                            has_second: row.has_second,
+                            second_operand: row.second_operand
+                        },
+                    false -> scan(rows, len, id, index + 1u64, fail_out)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Graph::alu` (including `EOR` + `LSR #32` fusion into `EOR Xd, Xn, Xm, LSR #32`
+// and structural CSE over existing operations).
+public machine record_graph_alu(
+    ops: @mutable [RecordOp],
+    op_len: u64,
+    next_count: u64,
+    block_idx: u64,
+    row_idx: u64,
+    instruction_word: u32,
+    first_operand: u64,
+    has_second: bool8,
+    second_operand: u64
+) -> RecordEmitResult {
+    transition op_len > ops.length {
+        true -> RecordEmitResult {
+                ok: false,
+                id: 0u64,
+                next_op_len: op_len,
+                next_count: next_count
+            },
+        false -> try_fuse_or_cse(ops, op_len, next_count, block_idx, row_idx, instruction_word, first_operand, has_second, second_operand)
+    }
+
+    machine try_fuse_or_cse(
+        rows: @mutable [RecordOp],
+        len: u64,
+        cnt: u64,
+        blk: u64,
+        row_i: u64,
+        word: u32,
+        first: u64,
+        has_sec: bool8,
+        second: u64
+    ) -> RecordEmitResult
+        requires len <= rows.length {
+        transition word == 0xca00_0000u32 && has_sec {
+            true -> {
+                let right_def: RecordDefLookup = record_graph_def(@rows[..], len, second);
+                transition right_def.found && right_def.word == 0xd360_fc00u32 && !right_def.has_second {
+                    true -> record_graph_emit(rows, len, cnt, blk, row_i, REC_OP_ALU, 0xca40_8000u32, 0i64, first, true, right_def.first_operand, 0u64, 1u64),
+                    false -> {
+                        let left_def: RecordDefLookup = record_graph_def(@rows[..], len, first);
+                        transition left_def.found && left_def.word == 0xd360_fc00u32 && !left_def.has_second {
+                            true ->
+                                record_graph_emit(
+                                    rows,
+                                    len,
+                                    cnt,
+                                    blk,
+                                    row_i,
+                                    REC_OP_ALU,
+                                    0xca40_8000u32,
+                                    0i64,
+                                    second,
+                                    true,
+                                    left_def.first_operand,
+                                    0u64,
+                                    1u64
+                                ),
+                            false -> find_cse_or_emit(rows, len, cnt, blk, row_i, word, first, has_sec, second)
+                        }
+                    }
+                }
+            },
+            false -> find_cse_or_emit(rows, len, cnt, blk, row_i, word, first, has_sec, second)
+        }
+    }
+
+    machine find_cse_or_emit(
+        rows: @mutable [RecordOp],
+        len: u64,
+        cnt: u64,
+        blk: u64,
+        row_i: u64,
+        word: u32,
+        first: u64,
+        has_sec: bool8,
+        second: u64
+    ) -> RecordEmitResult
+        requires len <= rows.length {
+        let hit: u64 = find_existing(@rows[..], len, word, first, has_sec, second, 0u64);
+        transition hit != REC_NO_ID {
+            true -> RecordEmitResult { ok: true, id: hit, next_op_len: len, next_count: cnt },
+            false -> record_graph_emit(rows, len, cnt, blk, row_i, REC_OP_ALU, word, 0i64, first, has_sec, second, 0u64, 1u64)
+        }
+    }
+
+    machine find_existing(
+        rows: @[RecordOp],
+        len: u64,
+        word: u32,
+        first: u64,
+        has_sec: bool8,
+        second: u64,
+        index: u64
+    ) -> u64
+        requires len <= rows.length && index <= len
+        terminates by len - index {
+        transition index >= len {
+            true -> REC_NO_ID,
+            false -> {
+                let row: RecordOp = rows[index];
+                let sec_ok: bool8 = row.has_second == has_sec && (!has_sec || row.second_operand == second);
+                transition row.kind == REC_OP_ALU && row.word_or_reg == word && row.first_operand == first && sec_ok {
+                    true -> row.out_id,
+                    false -> find_existing(rows, len, word, first, has_sec, second, index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Graph::write`: writes low and high 32-bit halves of a 64-bit value.
+public machine record_graph_write(
+    slots: @mutable [RecordSlot],
+    index: u64,
+    id: u64
+) -> bool8 {
+    transition index >= slots.length {
+        true -> false,
+        false -> {
+            let next: u64 = index + 1u64;
+            transition next >= slots.length {
+                true -> false,
+                false -> {
+                    slots[index] = RecordSlot { present: true, id: id, is_high: false };
+                    slots[next] = RecordSlot { present: true, id: id, is_high: true };
+                    true
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Graph::narrow` with explicit recursion budget.
+public machine record_graph_narrow(
+    ops: @[RecordOp],
+    op_len: u64,
+    id: u64,
+    budget: u8
+) -> bool8
+    terminates by budget {
+    transition budget == 0u8 || op_len > ops.length {
+        true -> false,
+        false -> {
+            let def: RecordDefLookup = record_graph_def(ops, op_len, id);
+            transition !def.found {
+                true -> false,
+                false -> {
+                    let rem_budget: u8 = budget - 1u8;
+                    let word: u32 = def.word;
+                    let imms: u32 = (word >> 10u32) & 63u32;
+                    let immr: u32 = (word >> 16u32) & 63u32;
+                    let is_low_ubfx: bool8 = !def.has_second && (word & 0xffc0_0000u32) == 0xd340_0000u32 && imms < 32u32 && immr <= imms;
+                    transition {
+                        is_low_ubfx -> true,
+                        word == 0xd360_fc00u32 && !def.has_second -> true,
+                        word == 0xca40_8000u32 && def.has_second -> record_graph_narrow(ops, op_len, def.first_operand, rem_budget),
+                        (word == 0xca00_0000u32 || word == 0xaa00_0000u32) && def.has_second ->
+                            record_graph_narrow(ops, op_len, def.first_operand, rem_budget) && record_graph_narrow(ops, op_len, def.second_operand, rem_budget),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Graph::read32`.
+public machine record_graph_read32(
+    ops: @mutable [RecordOp],
+    op_len: u64,
+    next_count: u64,
+    block_idx: u64,
+    row_idx: u64,
+    slots: @[RecordSlot],
+    index: u64
+) -> RecordEmitResult {
+    let fail_res: RecordEmitResult = RecordEmitResult {
+        ok: false,
+        id: 0u64,
+        next_op_len: op_len,
+        next_count: next_count
+    };
+    transition index >= slots.length || op_len > ops.length {
+        true -> fail_res,
+        false -> {
+            let slot: RecordSlot = slots[index];
+            transition !slot.present {
+                true -> fail_res,
+                false -> read_slot(ops, op_len, next_count, block_idx, row_idx, slot)
+            }
+        }
+    }
+
+    machine find_packed_eor(
+        rows: @[RecordOp],
+        len: u64,
+        base_id: u64,
+        mask_id: u64,
+        cursor: u64
+    ) -> u64
+        requires len <= rows.length && cursor <= len
+        terminates by len - cursor {
+        transition cursor >= len {
+            true -> REC_NO_ID,
+            false -> {
+                let row: RecordOp = rows[cursor];
+                transition row.kind == REC_OP_ALU && row.word_or_reg == 0xca00_0000u32 && row.has_second && row.first_operand == base_id && row.second_operand == mask_id {
+                    true -> row.out_id,
+                    false -> find_packed_eor(rows, len, base_id, mask_id, cursor + 1u64)
+                }
+            }
+        }
+    }
+
+    machine read_slot(
+        rows: @mutable [RecordOp],
+        len: u64,
+        cnt: u64,
+        blk: u64,
+        row_i: u64,
+        slot: RecordSlot
+    ) -> RecordEmitResult
+        requires len <= rows.length {
+        transition !slot.is_high {
+            true -> read_low_slot(rows, len, cnt, blk, row_i, slot.id),
+            false -> record_graph_alu(rows, len, cnt, blk, row_i, 0xd360_fc00u32, slot.id, false, 0u64)
+        }
+    }
+
+    machine read_low_slot(
+        rows: @mutable [RecordOp],
+        len: u64,
+        cnt: u64,
+        blk: u64,
+        row_i: u64,
+        id: u64
+    ) -> RecordEmitResult
+        requires len <= rows.length {
+        let def: RecordDefLookup = record_graph_def(@rows[..], len, id);
+        transition def.found && def.word == 0xca40_8000u32 && def.has_second {
+            true -> {
+                let packed: u64 = find_packed_eor(@rows[..], len, def.second_operand, def.first_operand, 0u64);
+                transition packed != REC_NO_ID {
+                    true -> record_graph_alu(rows, len, cnt, blk, row_i, 0xd360_fc00u32, packed, false, 0u64),
+                    false -> fallback_low(rows, len, cnt, blk, row_i, id)
+                }
+            },
+            false -> fallback_low(rows, len, cnt, blk, row_i, id)
+        }
+    }
+
+    machine fallback_low(
+        rows: @mutable [RecordOp],
+        len: u64,
+        cnt: u64,
+        blk: u64,
+        row_i: u64,
+        id: u64
+    ) -> RecordEmitResult
+        requires len <= rows.length {
+        transition record_graph_narrow(@rows[..], len, id, 4u8) {
+            true -> RecordEmitResult { ok: true, id: id, next_op_len: len, next_count: cnt },
+            false -> record_graph_alu(rows, len, cnt, blk, row_i, 0xd340_7c00u32, id, false, 0u64)
+        }
+    }
+}
+
+// Mirrors `Graph::read`: reconstructs a 64-bit value from two consecutive 32-bit slots.
+public machine record_graph_read(
+    ops: @mutable [RecordOp],
+    op_len: u64,
+    next_count: u64,
+    block_idx: u64,
+    row_idx: u64,
+    slots: @[RecordSlot],
+    index: u64
+) -> RecordEmitResult {
+    let fail_res: RecordEmitResult = RecordEmitResult {
+        ok: false,
+        id: 0u64,
+        next_op_len: op_len,
+        next_count: next_count
+    };
+    transition index >= slots.length || op_len > ops.length {
+        true -> fail_res,
+        false -> {
+            let next: u64 = index + 1u64;
+            transition next >= slots.length {
+                true -> fail_res,
+                false -> read_pair(ops, op_len, next_count, block_idx, row_idx, slots, index, next, fail_res)
+            }
+        }
+    }
+
+    machine read_pair(
+        rows: @mutable [RecordOp],
+        len: u64,
+        cnt: u64,
+        blk: u64,
+        row_i: u64,
+        sl: @[RecordSlot],
+        idx: u64,
+        next_idx: u64,
+        fail: RecordEmitResult
+    ) -> RecordEmitResult
+        requires len <= rows.length && idx < sl.length && next_idx < sl.length {
+        let lo: RecordSlot = sl[idx];
+        let hi: RecordSlot = sl[next_idx];
+        transition !lo.present || !hi.present {
+            true -> fail,
+            false -> {
+                transition lo.id == hi.id && !lo.is_high && hi.is_high {
+                    true -> RecordEmitResult { ok: true, id: lo.id, next_op_len: len, next_count: cnt },
+                    false -> combine_halves(rows, len, cnt, blk, row_i, sl, idx, next_idx, hi, fail)
+                }
+            }
+        }
+    }
+
+    machine combine_halves(
+        rows: @mutable [RecordOp],
+        len: u64,
+        cnt: u64,
+        blk: u64,
+        row_i: u64,
+        sl: @[RecordSlot],
+        idx: u64,
+        next_idx: u64,
+        hi: RecordSlot,
+        fail_out: RecordEmitResult
+    ) -> RecordEmitResult
+        requires len <= rows.length {
+        let low_res: RecordEmitResult = record_graph_read32(rows, len, cnt, blk, row_i, sl, idx);
+        transition !low_res.ok {
+            true -> fail_out,
+            false -> {
+                let high_res: RecordEmitResult = match hi.is_high {
+                    true -> record_graph_read32(rows, low_res.next_op_len, low_res.next_count, blk, row_i, sl, next_idx),
+                    false -> RecordEmitResult {
+                            ok: true,
+                            id: hi.id,
+                            next_op_len: low_res.next_op_len,
+                            next_count: low_res.next_count
+                        }
+                };
+                transition !high_res.ok || high_res.next_op_len > rows.length {
+                    true -> fail_out,
+                    false -> {
+                        let low_def: RecordDefLookup = record_graph_def(@rows[..], high_res.next_op_len, low_res.id);
+                        let high_def: RecordDefLookup = record_graph_def(@rows[..], high_res.next_op_len, high_res.id);
+                        let xor_pair: bool8 = low_def.found && low_def.word == 0xd340_7c00u32 && !low_def.has_second && high_def.found && high_def.word == 0xca40_8000u32
+                            && high_def.has_second && high_def.second_operand == low_def.first_operand;
+                        transition xor_pair {
+                            true ->
+                                record_graph_alu(
+                                    rows,
+                                    high_res.next_op_len,
+                                    high_res.next_count,
+                                    blk,
+                                    row_i,
+                                    0xca00_0000u32,
+                                    low_def.first_operand,
+                                    true,
+                                    high_def.first_operand
+                                ),
+                            false ->
+                                record_graph_alu(rows, high_res.next_op_len, high_res.next_count, blk, row_i, 0xaa00_8000u32, low_res.id, true, high_res.id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Graph::vector` for SP-scalarized or external Q loads and stores.
+public machine record_graph_vector_transfer(
+    ops: @mutable [RecordOp],
+    op_len: u64,
+    next_count: u64,
+    block_idx: u64,
+    row_idx: u64,
+    is_load: bool8,
+    vector_reg: u64,
+    base_reg: u64,
+    byte_offset: i64,
+    general_regs: @[u64],
+    vector_regs: @mutable [RecordVecReg],
+    slots: @mutable [RecordSlot]
+) -> RecordEmitResult {
+    let fail_res: RecordEmitResult = RecordEmitResult {
+        ok: false,
+        id: 0u64,
+        next_op_len: op_len,
+        next_count: next_count
+    };
+    transition vector_reg >= vector_regs.length || base_reg >= general_regs.length || byte_offset < 0i64 || (byte_offset % 4i64) != 0i64 {
+        true -> fail_res,
+        false -> {
+            transition base_reg != 31u64 && general_regs[base_reg] == REC_ZERO_ID {
+                true -> fail_res,
+                false -> {
+                    let slot_idx: u64 = (byte_offset / 4i64) as u64;
+                    transition is_load {
+                        true ->
+                            handle_load(
+                                ops,
+                                op_len,
+                                next_count,
+                                block_idx,
+                                row_idx,
+                                vector_reg,
+                                base_reg,
+                                byte_offset,
+                                slot_idx,
+                                general_regs,
+                                vector_regs,
+                                slots,
+                                fail_res
+                            ),
+                        false ->
+                            handle_store(
+                                ops,
+                                op_len,
+                                next_count,
+                                block_idx,
+                                row_idx,
+                                vector_reg,
+                                base_reg,
+                                byte_offset,
+                                slot_idx,
+                                general_regs,
+                                vector_regs,
+                                slots,
+                                fail_res
+                            )
+                    }
+                }
+            }
+        }
+    }
+
+    machine handle_load(
+        rows: @mutable [RecordOp],
+        len: u64,
+        cnt: u64,
+        blk: u64,
+        row_i: u64,
+        vreg: u64,
+        breg: u64,
+        off: i64,
+        sidx: u64,
+        gregs: @[u64],
+        vregs: @mutable [RecordVecReg],
+        sl: @[RecordSlot],
+        fail_out: RecordEmitResult
+    ) -> RecordEmitResult
+        requires vreg < vregs.length && breg < gregs.length {
+        transition breg == 31u64 {
+            true -> {
+                let sidx2: u64 = sidx +% 2u64;
+                transition sidx2 < sidx {
+                    true -> fail_out,
+                    false -> {
+                        let r0: RecordEmitResult = record_graph_read(rows, len, cnt, blk, row_i, sl, sidx);
+                        transition !r0.ok {
+                            true -> fail_out,
+                            false -> {
+                                let r1: RecordEmitResult = record_graph_read(rows, r0.next_op_len, r0.next_count, blk, row_i, sl, sidx2);
+                                transition !r1.ok {
+                                    true -> fail_out,
+                                    false -> {
+                                        vregs[vreg] = RecordVecReg { present: true, lane0: r0.id, lane1: r1.id };
+                                        RecordEmitResult {
+                                            ok: true,
+                                            id: r0.id,
+                                            next_op_len: r1.next_op_len,
+                                            next_count: r1.next_count
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            false -> {
+                let emitted: RecordEmitResult = record_graph_emit(rows, len, cnt, blk, row_i, REC_OP_LOAD, 0u32, off, gregs[breg], false, 0u64, 0u64, 2u64);
+                transition !emitted.ok {
+                    true -> fail_out,
+                    false -> {
+                        vregs[vreg] = RecordVecReg { present: true, lane0: emitted.id, lane1: emitted.id +% 1u64 };
+                        emitted
+                    }
+                }
+            }
+        }
+    }
+
+    machine handle_store(
+        rows: @mutable [RecordOp],
+        len: u64,
+        cnt: u64,
+        blk: u64,
+        row_i: u64,
+        vreg: u64,
+        breg: u64,
+        off: i64,
+        sidx: u64,
+        gregs: @[u64],
+        vregs: @[RecordVecReg],
+        sl: @mutable [RecordSlot],
+        fail_out: RecordEmitResult
+    ) -> RecordEmitResult
+        requires vreg < vregs.length && breg < gregs.length {
+        let vr: RecordVecReg = vregs[vreg];
+        transition !vr.present {
+            true -> fail_out,
+            false -> {
+                transition breg == 31u64 {
+                    true -> {
+                        let sidx2: u64 = sidx +% 2u64;
+                        transition sidx2 < sidx || !record_graph_write(sl, sidx, vr.lane0) || !record_graph_write(sl, sidx2, vr.lane1) {
+                            true -> fail_out,
+                            false -> RecordEmitResult { ok: true, id: vr.lane0, next_op_len: len, next_count: cnt }
+                        }
+                    },
+                    false -> record_graph_emit(rows, len, cnt, blk, row_i, REC_OP_STORE, 0u32, off, gregs[breg], true, vr.lane0, vr.lane1, 0u64)
+                }
+            }
+        }
+    }
+}

@@ -597,3 +597,40 @@ public machine case_projection_admissible(
         }
     }
 }
+
+// StructuralFieldType tags for reference-source leaf resolution (matching `599c206e` in `reference_geometry.rs`).
+public const FIELD_TYPE_SCALAR_LEAF: u8 = 0u8;
+public const FIELD_TYPE_ATOMIC_CELL: u8 = 1u8;
+public const FIELD_TYPE_ATOMIC_BOUNDED_INT: u8 = 2u8;
+public const FIELD_TYPE_STRUCTURAL: u8 = 3u8;
+public const FIELD_TYPE_OTHER: u8 = 4u8;
+
+public data OptFieldTypeTag [copy] {
+    has: bool8;
+    kind: u8;
+}
+
+// Mirrors `StructuralFieldType::canonical_leaf_type`: atomic cells remain non-copyable by value.
+public machine canonical_leaf_type_tag(
+    field_kind: u8
+) -> OptFieldTypeTag {
+    transition field_kind == FIELD_TYPE_SCALAR_LEAF {
+        true -> OptFieldTypeTag { has: true, kind: FIELD_TYPE_SCALAR_LEAF },
+        false -> OptFieldTypeTag { has: false, kind: FIELD_TYPE_OTHER }
+    }
+}
+
+// Mirrors `reference_geometry.rs::reference_source_geometry` (`599c206e`):
+// resolves supported `Atomic` / `AtomicBoundedInteger` fields to themselves for
+// borrowed field projections and address joins, failing closed on unsupported or unknown tags.
+public machine resolve_reference_source_leaf_type(
+    field_kind: u8,
+    atomic_supported: bool8
+) -> OptFieldTypeTag {
+    transition {
+        field_kind == FIELD_TYPE_ATOMIC_CELL && atomic_supported -> OptFieldTypeTag { has: true, kind: FIELD_TYPE_ATOMIC_CELL },
+        field_kind == FIELD_TYPE_ATOMIC_BOUNDED_INT && atomic_supported -> OptFieldTypeTag { has: true, kind: FIELD_TYPE_ATOMIC_BOUNDED_INT },
+        field_kind == FIELD_TYPE_SCALAR_LEAF -> OptFieldTypeTag { has: true, kind: FIELD_TYPE_SCALAR_LEAF },
+        _ -> OptFieldTypeTag { has: false, kind: FIELD_TYPE_OTHER }
+    }
+}

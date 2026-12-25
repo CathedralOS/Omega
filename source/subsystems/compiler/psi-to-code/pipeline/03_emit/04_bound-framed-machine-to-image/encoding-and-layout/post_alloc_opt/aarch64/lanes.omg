@@ -1,0 +1,561 @@
+// 1:1 port of `post_alloc_opt/aarch64/simd/lanes.rs`:
+// Lowers a Q vector read consumed only as two integer lanes to an integer `LDP`
+// (sending any dead lane to `XZR`), and lowers a packed two-lane `INS` + Q store
+// to an integer `STP`, keeping the first Q transfer when splitting a Q pair.
+
+use ldpstp.omg as ldp;
+use neon.omg;
+use ramp.omg;
+
+public data QTransferMatch [copy] {
+    matched: bool8;
+    has_prefix: bool8;
+    prefix_word: u32;
+    vector_reg: u32;
+    byte_offset: i64;
+}
+
+public data LaneLoadRewrite [copy] {
+    changed: bool8;
+    has_prefix: bool8;
+    prefix_word: u32;
+    pair_word: u32;
+    has_low: bool8;
+    low_index: u64;
+    low_move: u32;
+    has_high: bool8;
+    high_index: u64;
+    high_move: u32;
+    remaining_free: u32;
+}
+
+public data LaneStoreRewrite [copy] {
+    changed: bool8;
+    has_prefix: bool8;
+    prefix_word: u32;
+    pair_word: u32;
+}
+
+machine lanes_simd_bit(
+    register: u32
+) -> u64 {
+    1u64 <<% (32u64 + ((register & 31u32) as u64))
+}
+
+machine first_set_bit_u32(
+    value: u32
+) -> u32 {
+    scan(value, 0u32)
+
+    machine scan(
+        mask: u32,
+        bit: u32
+    ) -> u32
+        requires bit <= 32u32
+        terminates by 32u32 - bit {
+        transition bit >= 32u32 {
+            true -> 32u32,
+            false -> {
+                transition (mask & (1u32 <<% bit)) != 0u32 {
+                    true -> bit,
+                    false -> scan(mask, bit + 1u32)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `lanes.rs::transfer`: matches single Q load/store or nonnegative Q pair.
+public machine match_q_transfer(
+    instruction_word: u32,
+    is_load: bool8
+) -> QTransferMatch {
+    let fail_res: QTransferMatch = QTransferMatch {
+        matched: false,
+        has_prefix: false,
+        prefix_word: 0u32,
+        vector_reg: 0u32,
+        byte_offset: 0i64
+    };
+    let opcode: u32 = instruction_word & (0x0040_0000u32 ^ 0xffff_ffffu32);
+    transition (instruction_word != opcode) != is_load {
+        true -> fail_res,
+        false -> {
+            transition (opcode & 0xffc0_0000u32) == 0x3d80_0000u32 {
+                true ->
+                    QTransferMatch {
+                        matched: true,
+                        has_prefix: false,
+                        prefix_word: 0u32,
+                        vector_reg: instruction_word & 31u32,
+                        byte_offset: (((instruction_word >> 10u32) & 4095u32) as i64) * 16i64
+                    },
+                false -> match_pair_transfer(instruction_word, opcode, fail_res)
+            }
+        }
+    }
+
+    machine match_pair_transfer(
+        word: u32,
+        op: u32,
+        fail_out: QTransferMatch
+    ) -> QTransferMatch {
+        let vec_reg: u32 = (word >> 10u32) & 31u32;
+        transition (op & 0xffe0_0000u32) != 0xad00_0000u32 || vec_reg == (word & 31u32) {
+            true -> fail_out,
+            false -> {
+                let index: u32 = (word >> 15u32) & 63u32;
+                let prefix: u32 = 0x3d80_0000u32 | (word & 0x0040_03ffu32) | (index <<% 10u32);
+                QTransferMatch {
+                    matched: true,
+                    has_prefix: true,
+                    prefix_word: prefix,
+                    vector_reg: vec_reg,
+                    byte_offset: ((index as i64) + 1i64) * 16i64
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `lanes.rs::lower` decision and rewrite plan for a single Q load row.
+public machine plan_vector_load_to_ldp(
+    blocks: @[|neon|::NeonCfgBlock],
+    block_words: @[u32],
+    succs: @[u64],
+    block_index: u64,
+    row_words: @[u32],
+    row_index: u64,
+    free_mask: u32,
+    vectors: u32
+) -> LaneLoadRewrite
+    requires block_index <
+    blocks.length {
+    let fail_res: LaneLoadRewrite = LaneLoadRewrite {
+        changed: false,
+        has_prefix: false,
+        prefix_word: 0u32,
+        pair_word: 0u32,
+        has_low: false,
+        low_index: 0u64,
+        low_move: 0u32,
+        has_high: false,
+        high_index: 0u64,
+        high_move: 0u32,
+        remaining_free: free_mask
+    };
+    transition row_index >= row_words.length {
+        true -> fail_res,
+        false -> {
+            let load_word: u32 = row_words[row_index];
+            let xfer: QTransferMatch = match_q_transfer(load_word, true);
+            transition !xfer.matched {
+                true -> fail_res,
+                false -> scan_extracts(blocks, block_words, succs, block_index, row_words, row_index, load_word, xfer, free_mask, vectors, fail_res)
+            }
+        }
+    }
+
+    machine scan_extracts(
+        blks: @[|neon|::NeonCfgBlock],
+        bwords: @[u32],
+        suc: @[u64],
+        blk_idx: u64,
+        rwords: @[u32],
+        load_idx: u64,
+        load_word: u32,
+        xfer: QTransferMatch,
+        free_bits: u32,
+        vecs: u32,
+        fail_out: LaneLoadRewrite
+    ) -> LaneLoadRewrite
+        requires blk_idx < blks.length && load_idx < rwords.length {
+        let state: LaneScanState = walk_extracts(
+            rwords,
+            load_idx + 1u64,
+            0u64,
+            xfer.vector_reg,
+            0u64,
+            free_bits,
+            false,
+            0u64,
+            31u32,
+            31u32,
+            false,
+            0u64,
+            31u32,
+            31u32
+        );
+        transition !state.has_low && !state.has_high {
+            true -> fail_out,
+            false -> finish_load_plan(blks, bwords, suc, blk_idx, load_idx, load_word, xfer, state, vecs, fail_out)
+        }
+    }
+
+    machine walk_extracts(
+        rwords: @[u32],
+        cursor: u64,
+        seen: u64,
+        vec_reg: u32,
+        busy: u64,
+        scratch: u32,
+        has_lo: bool8,
+        lo_idx: u64,
+        lo_src: u32,
+        lo_dst: u32,
+        has_hi: bool8,
+        hi_idx: u64,
+        hi_src: u32,
+        hi_dst: u32
+    ) -> LaneScanState
+        requires cursor <= rwords.length && seen <= 32u64
+        terminates by 32u64 - seen {
+        transition seen == 32u64 || cursor >= rwords.length || (has_lo && has_hi) {
+            true ->
+                LaneScanState {
+                    has_low: has_lo,
+                    low_index: lo_idx,
+                    low_src: lo_src,
+                    low_dst: lo_dst,
+                    has_high: has_hi,
+                    high_index: hi_idx,
+                    high_src: hi_src,
+                    high_dst: hi_dst,
+                    scratch: scratch
+                },
+            false -> {
+                let word: u32 = rwords[cursor];
+                transition word == |ldp|::WORD_ELIDED {
+                    true ->
+                        walk_extracts(
+                            rwords,
+                            cursor + 1u64,
+                            seen + 1u64,
+                            vec_reg,
+                            busy,
+                            scratch,
+                            has_lo,
+                            lo_idx,
+                            lo_src,
+                            lo_dst,
+                            has_hi,
+                            hi_idx,
+                            hi_src,
+                            hi_dst
+                        ),
+                    false -> step_extract(rwords, cursor, seen, word, vec_reg, busy, scratch, has_lo, lo_idx, lo_src, lo_dst, has_hi, hi_idx, hi_src, hi_dst)
+                }
+            }
+        }
+    }
+
+    machine step_extract(
+        rwords: @[u32],
+        cursor: u64,
+        seen: u64,
+        word: u32,
+        vec_reg: u32,
+        busy: u64,
+        scratch: u32,
+        has_lo: bool8,
+        lo_idx: u64,
+        lo_src: u32,
+        lo_dst: u32,
+        has_hi: bool8,
+        hi_idx: u64,
+        hi_src: u32,
+        hi_dst: u32
+    ) -> LaneScanState
+        requires cursor < rwords.length && seen < 32u64 {
+        let stop: LaneScanState = LaneScanState {
+            has_low: has_lo,
+            low_index: lo_idx,
+            low_src: lo_src,
+            low_dst: lo_dst,
+            has_high: has_hi,
+            high_index: hi_idx,
+            high_src: hi_src,
+            high_dst: hi_dst,
+            scratch: scratch
+        };
+        let eff: |ramp|::RampRegEffects = |ramp|::ramp_registers(word);
+        transition !eff.valid {
+            true -> stop,
+            false -> {
+                let touches: bool8 = ((eff.reads | eff.writes) & lanes_simd_bit(vec_reg)) != 0u64;
+                transition !touches {
+                    true ->
+                        walk_extracts(
+                            rwords,
+                            cursor + 1u64,
+                            seen + 1u64,
+                            vec_reg,
+                            busy | eff.reads | eff.writes,
+                            scratch,
+                            has_lo,
+                            lo_idx,
+                            lo_src,
+                            lo_dst,
+                            has_hi,
+                            hi_idx,
+                            hi_src,
+                            hi_dst
+                        ),
+                    false ->
+                        record_extract(
+                            rwords,
+                            cursor,
+                            seen,
+                            word,
+                            vec_reg,
+                            busy,
+                            busy | eff.reads | eff.writes,
+                            scratch,
+                            has_lo,
+                            lo_idx,
+                            lo_src,
+                            lo_dst,
+                            has_hi,
+                            hi_idx,
+                            hi_src,
+                            hi_dst,
+                            stop
+                        )
+                }
+            }
+        }
+    }
+
+    machine record_extract(
+        rwords: @[u32],
+        cursor: u64,
+        seen: u64,
+        word: u32,
+        vec_reg: u32,
+        prior_busy: u64,
+        next_busy: u64,
+        scratch: u32,
+        has_lo: bool8,
+        lo_idx: u64,
+        lo_src: u32,
+        lo_dst: u32,
+        has_hi: bool8,
+        hi_idx: u64,
+        hi_src: u32,
+        hi_dst: u32,
+        stop: LaneScanState
+    ) -> LaneScanState
+        requires cursor < rwords.length && seen < 32u64 {
+        let tag: u32 = word & 0xffff_fc00u32;
+        let dst: u32 = word & 31u32;
+        let is_lo: bool8 = tag == 0x9e66_0000u32;
+        let is_hi: bool8 = tag == 0x4e18_3c00u32;
+        let dup_or_zr: bool8 = dst == 31u32 || (is_lo && has_lo) || (is_hi && has_hi);
+        transition (!is_lo && !is_hi) || dup_or_zr {
+            true -> stop,
+            false -> {
+                let dst_busy: bool8 = (prior_busy & (1u64 <<% (dst as u64))) != 0u64;
+                let use_self: bool8 = !dst_busy;
+                let picked_src: u32 = match use_self {
+                    true -> dst,
+                    false -> first_set_bit_u32(scratch)
+                };
+                transition !use_self && scratch == 0u32 {
+                    true -> stop,
+                    false -> {
+                        let next_scratch: u32 = match use_self {
+                            true -> scratch,
+                            false -> scratch & (scratch - 1u32)
+                        };
+                        let n_lo: bool8 = has_lo || is_lo;
+                        let n_lo_i: u64 = match is_lo {
+                            true -> cursor,
+                            false -> lo_idx
+                        };
+                        let n_lo_s: u32 = match is_lo {
+                            true -> picked_src,
+                            false -> lo_src
+                        };
+                        let n_lo_d: u32 = match is_lo {
+                            true -> dst,
+                            false -> lo_dst
+                        };
+                        let n_hi: bool8 = has_hi || is_hi;
+                        let n_hi_i: u64 = match is_hi {
+                            true -> cursor,
+                            false -> hi_idx
+                        };
+                        let n_hi_s: u32 = match is_hi {
+                            true -> picked_src,
+                            false -> hi_src
+                        };
+                        let n_hi_d: u32 = match is_hi {
+                            true -> dst,
+                            false -> hi_dst
+                        };
+                        walk_extracts(
+                            rwords,
+                            cursor + 1u64,
+                            seen + 1u64,
+                            vec_reg,
+                            next_busy,
+                            next_scratch,
+                            n_lo,
+                            n_lo_i,
+                            n_lo_s,
+                            n_lo_d,
+                            n_hi,
+                            n_hi_i,
+                            n_hi_s,
+                            n_hi_d
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    machine finish_load_plan(
+        blks: @[|neon|::NeonCfgBlock],
+        bwords: @[u32],
+        suc: @[u64],
+        blk_idx: u64,
+        load_idx: u64,
+        load_word: u32,
+        xfer: QTransferMatch,
+        state: LaneScanState,
+        vecs: u32,
+        fail_out: LaneLoadRewrite
+    ) -> LaneLoadRewrite
+        requires blk_idx < blks.length {
+        let lo_src: u32 = match
+        state.has_low {
+            true -> state.low_src, false -> 31u32
+        }
+        ;
+        let hi_src: u32 = match
+        state.has_high {
+            true -> state.high_src, false -> 31u32
+        }
+        ;
+        let pair_opt: |ldp|::OptWord = |ldp|::encode_ldp_stp(true, |ldp|::PREG_X, lo_src, hi_src, (load_word >> 5u32) & 31u32, xfer.byte_offset);
+        let lo_pos: u64 = match
+        state.has_low {
+            true -> state.low_index, false -> load_idx
+        }
+        ;
+        let hi_pos: u64 = match
+        state.has_high {
+            true -> state.high_index, false -> load_idx
+        }
+        ;
+        let after_pos: u64 = match lo_pos >= hi_pos {
+            true -> lo_pos +% 1u64,
+            false -> hi_pos +% 1u64
+        };
+        let dead: bool8 = pair_opt.some && after_pos != 0u64 && |neon|::vector_unused_in_cfg(
+            blks,
+            bwords,
+            suc,
+            blk_idx,
+            after_pos,
+            xfer.vector_reg,
+            (vecs & (1u32 <<% xfer.vector_reg)) != 0u32
+        );
+        transition dead {
+            false -> fail_out,
+            true ->
+                LaneLoadRewrite {
+                    changed: true,
+                    has_prefix: xfer.has_prefix,
+                    prefix_word: xfer.prefix_word,
+                    pair_word: pair_opt.word,
+                    has_low: state.has_low,
+                    low_index: state.low_index,
+                    low_move: move_or_elide(state.low_src, state.low_dst),
+                    has_high: state.has_high,
+                    high_index: state.high_index,
+                    high_move: move_or_elide(state.high_src, state.high_dst),
+                    remaining_free: state.scratch
+                }
+        }
+    }
+
+    machine move_or_elide(
+        src: u32,
+        dst: u32
+    ) -> u32 {
+        match src == dst {
+            true -> |ldp|::WORD_ELIDED,
+            false -> 0xaa00_03e0u32 | (src <<% 16u32) | dst
+        }
+    }
+}
+
+data LaneScanState [copy] {
+    has_low: bool8;
+    low_index: u64;
+    low_src: u32;
+    low_dst: u32;
+    has_high: bool8;
+    high_index: u64;
+    high_src: u32;
+    high_dst: u32;
+    scratch: u32;
+}
+
+// Mirrors `lanes.rs::stores`: lowers a packed `(fmov d, xn; ins vd.d[1], xm)` + Q store to `STP`.
+public machine plan_vector_store_to_stp(
+    blocks: @[|neon|::NeonCfgBlock],
+    block_words: @[u32],
+    succs: @[u64],
+    block_index: u64,
+    pack_low_word: u32,
+    pack_high_word: u32,
+    store_word: u32,
+    after_store_offset: u64,
+    vectors: u32
+) -> LaneStoreRewrite
+    requires block_index <
+    blocks.length {
+    let fail_res: LaneStoreRewrite = LaneStoreRewrite {
+        changed: false,
+        has_prefix: false,
+        prefix_word: 0u32,
+        pair_word: 0u32
+    };
+    let xfer: QTransferMatch = match_q_transfer(store_word, false);
+    let vec_reg: u32 = xfer.vector_reg;
+    let pack_ok: bool8 = xfer.matched && (pack_low_word & (0x3e0u32 ^ 0xffff_ffffu32)) == (0x9e67_0000u32 | vec_reg) && (pack_high_word & (0x3e0u32 ^ 0xffff_ffffu32)) == (0x4e18_1c00u32 | vec_reg);
+    transition !pack_ok {
+        true -> fail_res,
+        false -> {
+            let pair_opt: |ldp|::OptWord = |ldp|::encode_ldp_stp(
+                false,
+                |ldp|::PREG_X,
+                (pack_low_word >> 5u32) & 31u32,
+                (pack_high_word >> 5u32) & 31u32,
+                (store_word >> 5u32) & 31u32,
+                xfer.byte_offset
+            );
+            let dead: bool8 = pair_opt.some && |neon|::vector_unused_in_cfg(
+                blocks,
+                block_words,
+                succs,
+                block_index,
+                after_store_offset,
+                vec_reg,
+                (vectors & (1u32 <<% vec_reg)) != 0u32
+            );
+            transition dead {
+                false -> fail_res,
+                true -> LaneStoreRewrite {
+                        changed: true,
+                        has_prefix: xfer.has_prefix,
+                        prefix_word: xfer.prefix_word,
+                        pair_word: pair_opt.word
+                    }
+            }
+        }
+    }
+}
