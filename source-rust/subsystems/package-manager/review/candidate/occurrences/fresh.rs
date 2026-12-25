@@ -108,7 +108,7 @@ impl PackageReviewRound<'_> {
             resolution: occurrence.resolution.clone(),
             source_consumption_commitment,
             handoff_source_consumption_commitment,
-            selected_build_machine_identity: checked.selected_build_machine_identity,
+            selected_build_machine_identity: checked.selected_build_machine_identity.to_string(),
             build_evaluation_usage: build.evaluation_usage,
             build_observation_summary: build.observation_summary.clone(),
             restricted_build_requests: checked.restricted_build_requests,

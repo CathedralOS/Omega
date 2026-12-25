@@ -77,9 +77,9 @@ fn check_expectations(run: &EngineRun, expected: &TestExpectations) -> Result<()
         | EngineError::Unavailable(reason),
     ) = termination
     {
-        mismatches.push(reason);
+        mismatches.push(reason.to_string());
     }
-    Err(EngineError::Failed(mismatches.join("; ")))
+    Err(EngineError::Failed(mismatches.join("; ").into()))
 }
 
 // Fast-path endpoints before binary search because observed file rosters are

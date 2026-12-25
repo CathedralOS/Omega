@@ -530,7 +530,7 @@ impl ImmutableSourceParseCheckpoint {
             None,
             predecessors
                 .iter()
-                .cloned()
+                .map(|path| path.to_path_buf())
                 .chain(project.build.iter().map(|(path, _)| path.clone())),
         );
         let mut imports = ImportQueue::default();

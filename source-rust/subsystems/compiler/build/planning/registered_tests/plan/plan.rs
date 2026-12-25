@@ -25,14 +25,14 @@ mod bindings;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct PlannedTestAdapter {
-    pub(super) path: String,
+    pub(super) path: Arc<str>,
     pub(super) source_span: source_text::SourceSpan,
 }
 
 pub(super) struct PlannedTestRoot {
-    pub(super) group: String,
-    pub(super) tags: Vec<String>,
-    pub(super) name: String,
+    pub(super) group: Arc<str>,
+    pub(super) tags: Vec<Arc<str>>,
+    pub(super) name: Arc<str>,
     pub(super) declaration: source_admission::RetainedDeclaration,
     pub(super) adapter: Option<PlannedTestAdapter>,
     pub(super) inputs: TestInvocationInputs,
@@ -130,14 +130,14 @@ pub(super) struct PlannedTest {
 pub(super) struct PreparedProduct {
     pub(super) cohort_entry: semantic_vocabulary::MachineId,
     pub(super) native: Option<super::native::PreparedNativeTest>,
-    bindings: String, // Pre-formatted binding receipt captured before dropping `CompletedProduct`.
+    bindings: Arc<str>, // Pre-formatted binding receipt captured before dropping `CompletedProduct`.
 }
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct CohortKey {
     policy: Arc<[source_declarations::declaration_selection::ExecutedProductSelection]>,
     target: TargetProfile,
-    tags: Vec<String>,
+    tags: Vec<Arc<str>>,
     adapted: bool,
     private_filesystem: bool,
     finite_input: bool,
@@ -261,9 +261,9 @@ impl Destination {
         };
         match (self.policy, outcome) {
             (TestEnginePolicy::Required, Err(EngineError::Unavailable(reason))) => {
-                Err(EngineError::Incomplete(format!(
-                    "required by the Build group but unavailable: {reason}"
-                )))
+                Err(EngineError::Incomplete(
+                    format!("required by the Build group but unavailable: {reason}").into(),
+                ))
             }
             (_, outcome) => outcome,
         }
@@ -348,12 +348,14 @@ impl PlannedTest {
             let report =
                 compiler::compile_registered_tests(program, &entries, engine, preparation.timings)?;
             let compile_time = started.elapsed();
-            let bindings = bindings::describe(&report).map_err(|reason| {
-                vec![
-                    Diagnostic::error(reason)
-                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
-                ]
-            })?;
+            let bindings: Arc<str> =
+                bindings::describe(&report)
+                    .map_err(|reason| {
+                        vec![Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::BuildRefusalKind::ProductPlanningInvalid,
+                        )]
+                    })?
+                    .into();
             let layouts = cohort
                 .run_psi
                 .then(|| super::psi::prepare_layouts(&report, target));
@@ -402,7 +404,7 @@ impl PlannedTest {
                             product: Ok(PreparedProduct {
                                 cohort_entry: entry,
                                 native,
-                                bindings: bindings.clone(),
+                                bindings: Arc::clone(&bindings),
                             }),
                         }
                     })
@@ -643,7 +645,7 @@ mod tests {
         assert!(!optional_unavailable.scheduled());
         assert!(matches!(
             optional_unavailable.run(|| unreachable!("unavailable engine must not run")),
-            Err(EngineError::Unavailable(message)) if message == "cross target"
+            Err(EngineError::Unavailable(message)) if &*message == "cross target"
         ));
 
         let disabled = Destination {

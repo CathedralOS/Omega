@@ -308,10 +308,10 @@ struct BuildPreparations {
         package_compilation::build_declarations::BuildEntryPath,
         EvaluatedBuild,
     )>,
-    files: Vec<std::path::PathBuf>, // Build files retained from earlier stages in the same package directory.
+    files: Vec<std::sync::Arc<std::path::Path>>, // Build files retained from earlier stages in the same package directory.
     entries: Vec<(
-        std::path::PathBuf,
-        String,
+        std::sync::Arc<std::path::Path>,
+        std::sync::Arc<str>,
         Vec<package_compilation::source_imports::SuppliedBuildLibrary>,
         source_compiler::InterpretedProviderSelections,
         language_core::core_vocabulary::UnsafeAtomSet,
@@ -326,7 +326,7 @@ pub struct PreparedSuccessor {
     source_owner: Option<package_compilation::CompletedAnonymousSource>,
     providers: source_compiler::InterpretedProviderSelections,
     capture: package_compilation::CapturedLocalSource,
-    path: std::path::PathBuf,
+    path: std::sync::Arc<std::path::Path>,
     libraries: Vec<package_compilation::source_imports::SuppliedBuildLibrary>,
     preparations: BuildPreparations,
 }
@@ -403,7 +403,8 @@ impl ReturnedPlanningStage {
                 capture
             }
         };
-        let path = capture.canonical_live_root().join(entry.as_str());
+        let path: std::sync::Arc<std::path::Path> =
+            capture.canonical_live_root().join(entry.as_str()).into();
         let identity = &capture.normalized().content_identity;
         let (providers, source_owner) =
             source.successor_provider_selections(&entry, &libraries, &evaluated)?;
@@ -413,7 +414,7 @@ impl ReturnedPlanningStage {
             .iter()
             .any(|(file, content, inputs, choices, atoms)| {
                 file == &path
-                    && content == identity
+                    && content.as_ref() == identity.as_str()
                     && inputs == &libraries
                     && choices == &providers
                     && atoms == &enabled_unsafe_atoms
@@ -426,8 +427,8 @@ impl ReturnedPlanningStage {
         }
         preparations.stages.push((entry, evaluated));
         preparations.entries.push((
-            path.clone(),
-            identity.clone(),
+            std::sync::Arc::clone(&path),
+            std::sync::Arc::from(identity.as_str()),
             libraries.clone(),
             providers.clone(),
             enabled_unsafe_atoms,

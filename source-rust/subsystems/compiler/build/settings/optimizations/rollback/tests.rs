@@ -40,7 +40,7 @@ fn exact_names_reject_aliases_and_duplicates() {
     assert_eq!(
         OptimizationRollback::from_exact_names(["control_flow_cleanup"]),
         Err(OptimizationRollbackInputError::UnknownName(
-            "control_flow_cleanup".to_owned()
+            "control_flow_cleanup".into()
         ))
     );
     assert_eq!(

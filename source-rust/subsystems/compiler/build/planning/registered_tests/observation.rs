@@ -1,12 +1,13 @@
 // Defines the shared observation and termination-matching model used by Psi, native, and Wasm registered test engines.
 use crate::observations::ProcessExitObservation;
+use std::sync::Arc;
 use terminal_psi::CrashCause;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum EngineError {
-    Failed(String),      // Definitive test or harness failure.
-    Incomplete(String),  // Resource/timeout/ambiguity prevented a verdict.
-    Unavailable(String), // Engine cannot run this target or host configuration.
+    Failed(Arc<str>),      // Definitive test or harness failure.
+    Incomplete(Arc<str>),  // Resource/timeout/ambiguity prevented a verdict.
+    Unavailable(Arc<str>), // Engine cannot run this target or host configuration.
 }
 
 /// Explicit distinction between an absent file and a present (possibly empty) file.
@@ -64,10 +65,13 @@ impl PsiTermination {
     pub(super) fn expect_return(&self) -> Result<(), EngineError> {
         match self {
             Self::Returned => Ok(()),
-            Self::Exited(code) => Err(EngineError::Failed(format!(
-                "exited the process with status {code} instead of returning to the runner"
-            ))),
-            Self::Crashed(cause) => Err(EngineError::Failed(format!("crashed with {cause:?}"))),
+            Self::Exited(code) => Err(EngineError::Failed(
+                format!("exited the process with status {code} instead of returning to the runner")
+                    .into(),
+            )),
+            Self::Crashed(cause) => Err(EngineError::Failed(
+                format!("crashed with {cause:?}").into(),
+            )),
         }
     }
 }
@@ -110,15 +114,14 @@ impl NativeTermination {
                 "exit 0 cannot distinguish a normal return from explicit process exit".into(),
             )),
             ProcessExitObservation::Exited(0) => Ok(()),
-            ProcessExitObservation::Exited(code) => Err(EngineError::Failed(format!(
-                "terminated with status {code} instead of returning normally"
-            ))),
+            ProcessExitObservation::Exited(code) => Err(EngineError::Failed(
+                format!("terminated with status {code} instead of returning normally").into(),
+            )),
             other @ ProcessExitObservation::Signaled(_)
             | other @ ProcessExitObservation::Terminated
-            | other @ ProcessExitObservation::WasmTrap => Err(EngineError::Failed(format!(
-                "terminated abnormally: {}",
-                other.describe()
-            ))),
+            | other @ ProcessExitObservation::WasmTrap => Err(EngineError::Failed(
+                format!("terminated abnormally: {}", other.describe()).into(),
+            )),
         }
     }
 }

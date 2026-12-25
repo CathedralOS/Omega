@@ -76,7 +76,7 @@ pub enum CapturedBuildEntry<'source> {
     },
     Successor {
         path: &'source Path,
-        previous_build_files: &'source [PathBuf],
+        previous_build_files: &'source [std::sync::Arc<Path>],
         /// Identity issued from this capture after its anonymous Build returned.
         source_owner: Option<&'source crate::CompletedAnonymousSource>,
     },

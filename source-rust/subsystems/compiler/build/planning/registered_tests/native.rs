@@ -10,6 +10,7 @@ use bounded_process::{
 };
 use product_publication::CompletedProduct;
 use source_compiler::registered_tests::{TestExpectations, TestInvocationInputs};
+use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
 use target::TargetProfile;
@@ -22,14 +23,14 @@ pub(super) struct NativeCapture {
 
 pub(super) struct SharedCohortExecutable {
     _directory: platform_custody::temporary_directory::TemporaryDirectory, // Owns the shared cohort runner executable until every test in the cohort finishes.
-    executable: std::path::PathBuf,
+    executable: Arc<Path>,
     limits: NativeEntryLimits,
 }
 
 pub(super) enum StagedNativeTest {
     Native {
         directory: platform_custody::temporary_directory::TemporaryDirectory, // Owns the published binary and `fixture/` subdir until execution finishes.
-        executable: std::path::PathBuf,
+        executable: Arc<Path>,
         limits: NativeEntryLimits,
         can_exit: bool, // True if the checked Psi module can invoke explicit process exit (makes exit 0 ambiguous).
     },
@@ -70,22 +71,24 @@ fn stage_single(
     let limits = NativeEntryLimits::for_native_entry(mapping_bytes).ok_or_else(|| {
         EngineError::Failed("native test stack exceeds the address-space limit".into())
     })?;
-    let directory =
-        platform_custody::temporary_directory::TemporaryDirectory::create("test", false).map_err(
-            |error| EngineError::Unavailable(format!("cannot create a test directory: {error}")),
-        )?;
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "test", false,
+    )
+    .map_err(|error| {
+        EngineError::Unavailable(format!("cannot create a test directory: {error}").into())
+    })?;
     let published = report
         .publish(directory.path(), directory.path())
-        .map_err(|reason| EngineError::Failed(format!("cannot be published: {reason}")))?;
-    let executable = published
+        .map_err(|reason| EngineError::Failed(format!("cannot be published: {reason}").into()))?;
+    let executable: Arc<Path> = published
         .checked_native_executable_path()
-        .map(std::path::Path::to_path_buf)
+        .map(Arc::from)
         .ok_or_else(|| {
             EngineError::Failed("test publication has no checked native executable".into())
         })?;
     published
         .validate_component_process_inputs(&executable)
-        .map_err(EngineError::Failed)?;
+        .map_err(|reason| EngineError::Failed(reason.into()))?;
     Ok(StagedNativeTest::Native {
         directory,
         executable,
@@ -125,20 +128,24 @@ pub(super) fn stage_cohort(
         let directory =
             platform_custody::temporary_directory::TemporaryDirectory::create("test-cohort", false)
                 .map_err(|error| {
-                    EngineError::Unavailable(format!("cannot create a test directory: {error}"))
+                    EngineError::Unavailable(
+                        format!("cannot create a test directory: {error}").into(),
+                    )
                 })?;
         let published = report
             .publish(directory.path(), directory.path())
-            .map_err(|reason| EngineError::Failed(format!("cannot be published: {reason}")))?;
-        let executable = published
+            .map_err(|reason| {
+                EngineError::Failed(format!("cannot be published: {reason}").into())
+            })?;
+        let executable: Arc<Path> = published
             .checked_native_executable_path()
-            .map(std::path::Path::to_path_buf)
+            .map(Arc::from)
             .ok_or_else(|| {
                 EngineError::Failed("test publication has no checked native executable".into())
             })?;
         published
             .validate_component_process_inputs(&executable)
-            .map_err(EngineError::Failed)?;
+            .map_err(|reason| EngineError::Failed(reason.into()))?;
         Ok((
             Arc::new(SharedCohortExecutable {
                 _directory: directory,
@@ -190,9 +197,10 @@ pub(super) fn execute(
             } => {
                 let working = directory.path().join("fixture");
                 std::fs::create_dir(&working).map_err(|error| {
-                    EngineError::Unavailable(format!(
-                        "cannot create the test's private working directory: {error}"
-                    ))
+                    EngineError::Unavailable(
+                        format!("cannot create the test's private working directory: {error}")
+                            .into(),
+                    )
                 })?;
                 (
                     Some(directory),
@@ -215,12 +223,13 @@ pub(super) fn execute(
                         false,
                     )
                     .map_err(|error| {
-                        EngineError::Unavailable(format!(
-                            "cannot create the test's private working directory: {error}"
-                        ))
+                        EngineError::Unavailable(
+                            format!("cannot create the test's private working directory: {error}")
+                                .into(),
+                        )
                     })?;
                 let working = fixture_directory.path().to_path_buf();
-                let executable = shared.executable.clone();
+                let executable = Arc::clone(&shared.executable);
                 let limits = shared.limits;
                 (
                     Some(fixture_directory),
@@ -233,7 +242,7 @@ pub(super) fn execute(
                 )
             }
         };
-    let mut command = Command::new(&executable);
+    let mut command = Command::new(&*executable);
     // Clear host env and run in a fresh per-test directory so the guest cannot observe ambient state or its own binary directory.
     // For shared cohort binaries, pass only the internal entry index, which the entry shim erases before entering guest code.
     command.env_clear().current_dir(&working);
@@ -287,8 +296,9 @@ pub(super) fn capture(
     stdin: Option<&[u8]>,
 ) -> Result<NativeCapture, EngineError> {
     let mut prepared =
-        BoundedProcessPrepared::new(command, limits.process, "registered native test")
-            .map_err(|error| EngineError::Failed(format!("cannot prepare the test: {error}")))?;
+        BoundedProcessPrepared::new(command, limits.process, "registered native test").map_err(
+            |error| EngineError::Failed(format!("cannot prepare the test: {error}").into()),
+        )?;
     let declared = private_root
         .map(|(scratch, files)| {
             prepared.use_private_filesystem(
@@ -299,7 +309,7 @@ pub(super) fn capture(
         })
         .transpose()
         .map_err(|reason| {
-            EngineError::Failed(format!("cannot prepare declared files: {reason}"))
+            EngineError::Failed(format!("cannot prepare declared files: {reason}").into())
         })?;
     let input = stdin.map_or(BoundedProcessInput::Null, |bytes| {
         BoundedProcessInput::Bytes(bytes.to_vec())
@@ -312,19 +322,24 @@ pub(super) fn capture(
     )
     .map_err(|error| match error {
         BoundedProcessRunError::Spawn(reason) => {
-            EngineError::Unavailable(format!("cannot start the test: {reason}"))
+            EngineError::Unavailable(format!("cannot start the test: {reason}").into())
         }
-        BoundedProcessRunError::TimedOut { timeout } => EngineError::Incomplete(format!(
-            "execution reached its deadline under the {timeout:?} run and cleanup allowance"
-        )),
-        BoundedProcessRunError::OutputOverflow { stream, limit } => {
-            EngineError::Incomplete(format!(
+        BoundedProcessRunError::TimedOut { timeout } => EngineError::Incomplete(
+            format!(
+                "execution reached its deadline under the {timeout:?} run and cleanup allowance"
+            )
+            .into(),
+        ),
+        BoundedProcessRunError::OutputOverflow { stream, limit } => EngineError::Incomplete(
+            format!(
                 "{} exceeded its {limit}-byte capture allowance",
                 stream.name()
-            ))
-        }
+            )
+            .into(),
+        ),
         BoundedProcessRunError::AggregateOutputOverflow { ceiling, .. } => EngineError::Incomplete(
-            format!("stdout and stderr exceeded their combined {ceiling}-byte capture allowance"),
+            format!("stdout and stderr exceeded their combined {ceiling}-byte capture allowance")
+                .into(),
         ),
         BoundedProcessRunError::InvalidLimits => {
             EngineError::Failed("the test sponsor supplied invalid capture limits".into())
@@ -335,22 +350,22 @@ pub(super) fn capture(
         | other @ BoundedProcessRunError::Wait(_)
         | other @ BoundedProcessRunError::Cleanup(_)
         | other @ BoundedProcessRunError::Finalize(_)
-        | other @ BoundedProcessRunError::WorkersEndedEarly => {
-            EngineError::Incomplete(format!("cannot collect the running test's result: {other}"))
-        }
+        | other @ BoundedProcessRunError::WorkersEndedEarly => EngineError::Incomplete(
+            format!("cannot collect the running test's result: {other}").into(),
+        ),
     })?;
     // Check process/job limits before reading files so a guest that hit a resource
     // limit (for example Windows job active-process count) cannot pass by exiting 0.
     if let Some(limit) = output.limits_reached.first() {
-        return Err(EngineError::Incomplete(format!(
-            "test exhausted its {limit} allowance"
-        )));
+        return Err(EngineError::Incomplete(
+            format!("test exhausted its {limit} allowance").into(),
+        ));
     }
     let files = declared
         .map(|capture| capture.collect(TEST_FILE_CAPTURE_BYTES))
         .transpose()
         .map_err(|reason| {
-            EngineError::Incomplete(format!("cannot observe declared files: {reason}"))
+            EngineError::Incomplete(format!("cannot observe declared files: {reason}").into())
         })?
         .unwrap_or_default();
     Ok(NativeCapture { output, files })

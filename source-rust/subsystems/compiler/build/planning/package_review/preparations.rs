@@ -5,16 +5,17 @@ use diagnostics::Diagnostic;
 use package_compilation::BuildObservationSummary;
 use package_compilation::build_declarations::BuildEntryPath;
 use semantic_vocabulary::{MachineId, ServiceId, TargetMachineCallable};
+use std::sync::Arc;
 use terminal_psi::TerminalModule;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewedPreparation {
-    pub file: String, // Logical filename of the preparing Build declaration.
-    pub callable: String,
+    pub file: Arc<str>, // Logical filename of the preparing Build declaration.
+    pub callable: Arc<str>,
     pub successor: BuildEntryPath, // Next Build entry selected by this preparation stage.
     pub observation: BuildObservationSummary,
-    pub concrete_reach: Vec<String>,
-    pub installation_reach: Vec<(String, Vec<String>)>, // (requirement identity, upper-bound service identities).
+    pub concrete_reach: Vec<Arc<str>>,
+    pub installation_reach: Vec<(Arc<str>, Vec<Arc<str>>)>, // (requirement identity, upper-bound service identities).
 }
 
 impl crate::PlannedProduct {
@@ -42,10 +43,11 @@ impl ReviewedPreparation {
             .as_ref()
             .ok_or_else(|| unavailable("the preparing Build's observations"))?;
         let (module, _) = checked_program(stage, selected)?;
-        let file = selected
+        let file: Arc<str> = selected
             .declaration
             .source()
             .logical_filename()
+            .map(Arc::from)
             .map_err(|message| {
                 vec![
                     Diagnostic::error(message)
@@ -58,7 +60,7 @@ impl ReviewedPreparation {
                     module
                         .service(id)
                         .and_then(|service| module.identities.text(service.identity))
-                        .map(str::to_owned)
+                        .map(Arc::<str>::from)
                         .ok_or_else(|| {
                             unavailable("the preparing Build's checked service identity")
                         })
@@ -72,11 +74,11 @@ impl ReviewedPreparation {
                 .identities
                 .text(dependency.requirement_identity)
                 .ok_or_else(|| unavailable("the preparing Build's installation requirement"))?;
-            installation_reach.push((requirement.to_owned(), services(&dependency.upper_bound)?));
+            installation_reach.push((Arc::from(requirement), services(&dependency.upper_bound)?));
         }
         Ok(Self {
             file,
-            callable: selected.callable_identity.clone(),
+            callable: Arc::from(selected.callable_identity.as_str()),
             successor: successor.clone(),
             observation: observation.clone(),
             concrete_reach: services(&reach.concrete)?,

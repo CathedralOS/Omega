@@ -592,7 +592,7 @@ pub struct AssembledPlanningStage(pending_check::PendingCheck<Result<JudgedStage
 
 struct BuildCompilation {
     build_frontend: source_compiler::SourceFrontends,
-    root: std::path::PathBuf,
+    root: Arc<Path>,
     preparations: super::super::BuildPreparations,
     execution: BuildExecutionInputs,
     profile: TargetProfile,
@@ -659,7 +659,7 @@ fn assemble_sources(
             (None, Some(source), libraries)
         }
         PlanningSources::Successor(successor) => {
-            if successor.path != request.root {
+            if &*successor.path != request.root {
                 return Err(refusal(
                     "the requested entry differs from the preparing Build's selection".into(),
                 ));
@@ -751,7 +751,7 @@ fn assemble_sources(
     }
     Ok(BuildCompilation {
         build_frontend: project_core.build_frontend.clone(),
-        root: request.root.to_path_buf(),
+        root: Arc::from(request.root),
         preparations,
         execution,
         profile,
@@ -877,7 +877,7 @@ fn prepare_judged_stage(stage: JudgedStage) -> Result<PreparedPlanningStage, Com
         ..
     } = compilation;
     let inputs = original.as_ref();
-    let root = root.as_path();
+    let root = &*root;
     let query_authors = judgment
         .invocation
         .accepted
@@ -984,14 +984,14 @@ impl PlanningSource {
         }
     }
 
-    pub(crate) fn retain_build_files(&self, root: &Path, previous: &mut Vec<std::path::PathBuf>) {
+    pub(crate) fn retain_build_files(&self, root: &Path, previous: &mut Vec<Arc<Path>>) {
         if let Some(authors) = &self.query_authors {
             for file in authors.selected_files().filter(|file| {
                 file.package_root == root
                     && file.dependency_scope == source_provenance::DependencyScope::Build
             }) {
-                if !previous.contains(&file.path) {
-                    previous.push(file.path.clone());
+                if !previous.iter().any(|existing| **existing == file.path) {
+                    previous.push(Arc::from(file.path.as_path()));
                 }
             }
         }

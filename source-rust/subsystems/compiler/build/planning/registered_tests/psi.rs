@@ -41,11 +41,17 @@ impl StagedPsi {
         let program = program
             .ok_or_else(|| EngineError::Failed("the test report lost its Psi artifact".into()))?;
         let storage = if *keep_in_memory {
-            let loaded = program.into_loaded().map_err(EngineError::Failed)?;
+            let loaded = program
+                .into_loaded()
+                .map_err(|reason| EngineError::Failed(reason.into()))?;
             *keep_in_memory = false;
             Storage::Resident(loaded)
         } else {
-            Storage::Spilled(program.spill().map_err(EngineError::Failed)?)
+            Storage::Spilled(
+                program
+                    .spill()
+                    .map_err(|reason| EngineError::Failed(reason.into()))?,
+            )
         };
         Ok(Self { storage, layouts })
     }
@@ -57,7 +63,7 @@ impl StagedPsi {
                 let start = std::time::Instant::now();
                 let loaded = spilled.reload();
                 *reload += start.elapsed();
-                loaded.map_err(EngineError::Failed)?
+                loaded.map_err(|reason| EngineError::Failed(reason.into()))?
             }
         };
         Ok(LoadedPsi {
@@ -76,11 +82,11 @@ pub(super) fn prepare_cohort_host<'program>(
     let target = profile.target_name();
     let x86_flags = match terminal_runtime::capture_host_x86_flags(target) {
         Ok(flags) => flags,
-        Err(error) => return Err(EngineError::Unavailable(error.to_string())),
+        Err(error) => return Err(EngineError::Unavailable(error.to_string().into())),
     };
     let entry =
         terminal_runtime::CohortTestEntry::from_authorized(program.authorized_artifact(), entry_id)
-            .map_err(|reason| EngineError::Failed(reason.to_owned()))?;
+            .map_err(|reason| EngineError::Failed(reason.into()))?;
     terminal_runtime::retained_image::PreparedCohortHost::prepare(
         program.psi_artifact(),
         target,
@@ -107,13 +113,13 @@ pub(super) fn prepare_layouts(
 
 fn map_runtime_error(error: TerminalRuntimeError) -> EngineError {
     if let Some(reason) = error.sponsor_exhaustion() {
-        EngineError::Incomplete(reason.to_owned())
+        EngineError::Incomplete(reason.into())
     } else if matches!(error, TerminalRuntimeError::FileObservation(_)) {
-        EngineError::Incomplete(error.to_string())
+        EngineError::Incomplete(error.to_string().into())
     } else if error.unavailable_before_guest_effects() {
-        EngineError::Unavailable(error.to_string())
+        EngineError::Unavailable(error.to_string().into())
     } else {
-        EngineError::Failed(error.to_string())
+        EngineError::Failed(error.to_string().into())
     }
 }
 
@@ -146,7 +152,7 @@ pub(super) fn execute(
     let target = profile.target_name();
     let x86_flags = match terminal_runtime::capture_host_x86_flags(target) {
         Ok(flags) => flags,
-        Err(error) => return Err(EngineError::Unavailable(error.to_string())),
+        Err(error) => return Err(EngineError::Unavailable(error.to_string().into())),
     };
     let (filesystem, windows_private_root) = prepare_filesystem(profile, inputs, expected)?;
     let request = TerminalRuntimeRequest {
@@ -182,7 +188,7 @@ pub(super) fn execute(
         program.authorized_artifact(),
         cohort_entry,
     )
-    .map_err(|reason| EngineError::Failed(reason.to_owned()))?;
+    .map_err(|reason| EngineError::Failed(reason.into()))?;
     let observation = if let Some(session) = cohort_session {
         session.execute_entry(request, entry)
     } else {
@@ -202,14 +208,14 @@ pub(super) fn execute(
             PsiTermination::Exited(completion.return_code)
         }
         TerminalExecutionStatus::SponsorExhausted(exhaustion) => {
-            return Err(EngineError::Incomplete(exhaustion.to_string()));
+            return Err(EngineError::Incomplete(exhaustion.to_string().into()));
         }
         status @ TerminalExecutionStatus::Complete(_)
         | status @ TerminalExecutionStatus::AwaitingEffect(_)
         | status @ TerminalExecutionStatus::HostComputationPending(_) => {
-            return Err(EngineError::Failed(format!(
-                "did not return normally: {status:?}"
-            )));
+            return Err(EngineError::Failed(
+                format!("did not return normally: {status:?}").into(),
+            ));
         }
     };
     let files = match windows_private_root {

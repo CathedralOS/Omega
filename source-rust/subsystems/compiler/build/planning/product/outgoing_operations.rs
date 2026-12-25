@@ -7,6 +7,7 @@ use diagnostics::Diagnostic;
 use semantic_vocabulary::source_selections::CompositionMode;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, ServiceId};
 use std::fmt;
+use std::sync::Arc;
 use target::TargetProfile;
 use terminal_psi::{OperationKind, TerminalMachine, TerminalModule};
 use terminal_semantics::callable_values::{
@@ -28,20 +29,23 @@ pub enum CheckedEntry {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum OutgoingOperationBinding {
     /// Fixed local checked Omega implementation selected for this deployment.
-    SelectedLocal { provider: String, machine: String },
+    SelectedLocal {
+        provider: Arc<str>,
+        machine: Arc<str>,
+    },
     /// Replaceable provider (independent component import or installation-bound
     /// requirement). Authority accounts for every implementation allowed by the
     /// replacement contract, not only one currently installed body.
     Replaceable {
-        provider: Option<String>,
-        replacement_ceiling: Vec<String>,
+        provider: Option<Arc<str>>,
+        replacement_ceiling: Vec<Arc<str>>,
     },
     /// Compiler intrinsic with a closed target realization.
-    CompilerIntrinsic { machine: String },
+    CompilerIntrinsic { machine: Arc<str> },
     /// Opaque external or foreign binding (import, syscall, or function field).
     /// Uses the admitted boundary contract and records the assumption on which
     /// the bound depends.
-    OpaqueExternal { kind: String, detail: String },
+    OpaqueExternal { kind: Arc<str>, detail: Arc<str> },
     /// Boundary requirement with no selected provider binding in this checked
     /// deployment.
     Unresolved,
@@ -51,26 +55,26 @@ pub enum OutgoingOperationBinding {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct OutgoingBoundaryOperation {
     pub boundary_id: BoundaryMachineId,
-    pub boundary_identity: String,
+    pub boundary_identity: Arc<str>,
     pub binding: OutgoingOperationBinding,
     /// Service authorities attributed to this operation, closed under
     /// boundary-parent relationships.
-    pub services: Vec<String>,
+    pub services: Vec<Arc<str>>,
 }
 
 /// An assumption on which the reported upper bound depends.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct OutgoingOperationAssumption {
-    pub subject: String,
-    pub detail: String,
+    pub subject: Arc<str>,
+    pub detail: Arc<str>,
 }
 
 /// A site where the analysis loses a complete upper bound.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct CoverageGap {
-    pub caller: String,
-    pub target: String,
-    pub reason: String,
+    pub caller: Arc<str>,
+    pub target: Arc<str>,
+    pub reason: Arc<str>,
 }
 
 /// Distinguishes a complete upper bound from incomplete coverage.
@@ -87,17 +91,17 @@ pub enum OutgoingCoverage {
 pub struct CheckedEntryOutgoingOperations {
     pub target: TargetProfile,
     pub entry_machine_id: MachineId,
-    pub entry_identity: String,
-    pub reached_machines: Vec<String>,
+    pub entry_identity: Arc<str>,
+    pub reached_machines: Vec<Arc<str>>,
     pub operations: Vec<OutgoingBoundaryOperation>,
     /// Union of service authorities reachable from this entry, closed under
     /// boundary-parent relationships (including intrinsic native-borrow
     /// authority).
-    pub services: Vec<String>,
+    pub services: Vec<Arc<str>>,
     /// Direct hardware port writes `(service, port, value)` reached from this entry.
-    pub port_writes: Vec<(String, u16, u8)>,
+    pub port_writes: Vec<(Arc<str>, u16, u8)>,
     /// Direct control, segment, or descriptor register accesses `(service, operation)`.
-    pub register_accesses: Vec<(String, String)>,
+    pub register_accesses: Vec<(Arc<str>, Arc<str>)>,
     /// Assumptions on which the reported upper bound depends.
     pub assumptions: Vec<OutgoingOperationAssumption>,
     pub coverage: OutgoingCoverage,
@@ -253,9 +257,9 @@ pub(super) fn query_checked_entry(
         native_bindings_by_boundary.insert_if_absent(row.boundary, &row.binding);
     }
 
-    let mut local_adapters: BoundaryTable<(String, String, MachineId)> =
+    let mut local_adapters: BoundaryTable<(Arc<str>, Arc<str>, MachineId)> =
         BoundaryTable::new(boundary_capacity);
-    let mut replaceable_selections: BoundaryTable<String> = BoundaryTable::new(boundary_capacity);
+    let mut replaceable_selections: BoundaryTable<Arc<str>> = BoundaryTable::new(boundary_capacity);
     let mut implementations: Vec<CallableBoundaryImplementation> = Vec::new();
     let checked_adapters = proposal.providers().checked_adapters.rows();
     let candidates_by_boundary =
@@ -298,8 +302,8 @@ pub(super) fn query_checked_entry(
             local_adapters.insert(
                 boundary_id,
                 (
-                    adapter.provider_identity.to_string(),
-                    adapter.machine_identity.to_string(),
+                    Arc::clone(&adapter.provider_identity),
+                    Arc::clone(&adapter.machine_identity),
                     machine_id,
                 ),
             );
@@ -339,6 +343,7 @@ pub(super) fn query_checked_entry(
             else {
                 continue;
             };
+            let provider_identity: Arc<str> = Arc::from(provider_identity);
             let start = first_sorted_index_by(&candidates_by_provider, |&(identity, _)| {
                 identity < selection.provider_identity
             });
@@ -349,17 +354,17 @@ pub(super) fn query_checked_entry(
                 let candidate = &module.interfaces.provider_candidates[candidate_index];
                 if selection.composition_mode == CompositionMode::Independent {
                     replaceable_selections
-                        .insert_if_absent(candidate.boundary, provider_identity.to_owned());
+                        .insert_if_absent(candidate.boundary, Arc::clone(&provider_identity));
                 } else if !local_adapters.contains(candidate.boundary) {
-                    let machine_identity = module
+                    let machine_identity: Arc<str> = module
                         .identities
                         .text(candidate.candidate_identity)
                         .unwrap_or_default()
-                        .to_owned();
+                        .into();
                     local_adapters.insert(
                         candidate.boundary,
                         (
-                            provider_identity.to_owned(),
+                            Arc::clone(&provider_identity),
                             machine_identity,
                             candidate.candidate,
                         ),
@@ -447,7 +452,7 @@ pub(super) fn query_checked_entry(
 
     let mut operations: BoundaryTable<OutgoingBoundaryOperation> =
         BoundaryTable::new(boundary_capacity);
-    let mut all_services: Vec<String> = Vec::new();
+    let mut all_services: Vec<Arc<str>> = Vec::new();
     let mut assumptions: Vec<OutgoingOperationAssumption> = Vec::new();
     let mut gaps: Vec<CoverageGap> = Vec::new();
 
@@ -455,21 +460,21 @@ pub(super) fn query_checked_entry(
                                  boundary_id: BoundaryMachineId| {
         let caller_label = || match caller_machine {
             Some(machine_id) => machine_label(module, machine_id),
-            None => entry_identity.clone(),
+            None => Arc::clone(&entry_identity),
         };
         let Some(boundary) = module.boundary_machine(boundary_id) else {
             gaps.push(CoverageGap {
                 caller: caller_label(),
-                target: Label::Boundary(boundary_id).to_string(),
-                reason: "reached boundary invocation has no declaration in Psi".to_owned(),
+                target: Label::Boundary(boundary_id).to_string().into(),
+                reason: "reached boundary invocation has no declaration in Psi".into(),
             });
             return;
         };
-        let boundary_identity = module
+        let boundary_identity: Arc<str> = module
             .identities
             .text(boundary.identity)
             .unwrap_or_default()
-            .to_owned();
+            .into();
 
         let imported = plan_rows_by_boundary
             .get(boundary_id)
@@ -502,18 +507,22 @@ pub(super) fn query_checked_entry(
             }
             sort_dedup_unstable(&mut ceiling);
             assumptions.push(OutgoingOperationAssumption {
-                subject: boundary_identity.clone(),
-                detail: AssumptionDetail::ReplaceableProvider(&plan.provider_type).to_string(),
+                subject: Arc::clone(&boundary_identity),
+                detail: AssumptionDetail::ReplaceableProvider(&plan.provider_type)
+                    .to_string()
+                    .into(),
             });
             for assumption in verified.assumptions() {
                 assumptions.push(OutgoingOperationAssumption {
-                    subject: boundary_identity.clone(),
-                    detail: AssumptionDetail::VerifiedComponent(assumption).to_string(),
+                    subject: Arc::clone(&boundary_identity),
+                    detail: AssumptionDetail::VerifiedComponent(assumption)
+                        .to_string()
+                        .into(),
                 });
             }
             (
                 OutgoingOperationBinding::Replaceable {
-                    provider: Some(plan.provider_type.clone()),
+                    provider: Some(Arc::from(plan.provider_type.as_str())),
                     replacement_ceiling: ceiling.clone(),
                 },
                 ceiling,
@@ -529,8 +538,8 @@ pub(super) fn query_checked_entry(
             sort_dedup_unstable(&mut services);
             (
                 OutgoingOperationBinding::SelectedLocal {
-                    provider: provider.clone(),
-                    machine: machine.clone(),
+                    provider: Arc::clone(provider),
+                    machine: Arc::clone(machine),
                 },
                 services,
             )
@@ -540,7 +549,7 @@ pub(super) fn query_checked_entry(
                     let services = collect_declared_boundary_services(module, boundary);
                     (
                         OutgoingOperationBinding::CompilerIntrinsic {
-                            machine: machine.clone(),
+                            machine: Arc::from(machine.as_str()),
                         },
                         services,
                     )
@@ -549,10 +558,10 @@ pub(super) fn query_checked_entry(
                     let services = collect_declared_boundary_services(module, boundary);
                     gaps.push(CoverageGap {
                         caller: caller_label(),
-                        target: boundary_identity.clone(),
+                        target: Arc::clone(&boundary_identity),
                         reason:
                             "selected checked adapter body was not resolved in the checked module"
-                                .to_owned(),
+                                .into(),
                     });
                     (OutgoingOperationBinding::Unresolved, services)
                 }
@@ -562,21 +571,23 @@ pub(super) fn query_checked_entry(
                     let (kind, detail) = describe_opaque_binding(opaque);
                     let services = collect_declared_boundary_services(module, boundary);
                     assumptions.push(OutgoingOperationAssumption {
-                        subject: boundary_identity.clone(),
+                        subject: Arc::clone(&boundary_identity),
                         detail: AssumptionDetail::OpaqueContract {
                             kind: &kind,
                             detail: &detail,
                         }
-                        .to_string(),
+                        .to_string()
+                        .into(),
                     });
                     gaps.push(CoverageGap {
                         caller: caller_label(),
-                        target: boundary_identity.clone(),
+                        target: Arc::clone(&boundary_identity),
                         reason: GapReason::OpaqueContract {
                             kind: &kind,
                             detail: &detail,
                         }
-                        .to_string(),
+                        .to_string()
+                        .into(),
                     });
                     (
                         OutgoingOperationBinding::OpaqueExternal { kind, detail },
@@ -587,12 +598,14 @@ pub(super) fn query_checked_entry(
         } else if let Some(provider_identity) = replaceable_selections.get(boundary_id) {
             let ceiling = collect_replacement_ceiling(module, boundary, &boundary_identity);
             assumptions.push(OutgoingOperationAssumption {
-                subject: boundary_identity.clone(),
-                detail: AssumptionDetail::ReplaceableProvider(provider_identity).to_string(),
+                subject: Arc::clone(&boundary_identity),
+                detail: AssumptionDetail::ReplaceableProvider(provider_identity)
+                    .to_string()
+                    .into(),
             });
             (
                 OutgoingOperationBinding::Replaceable {
-                    provider: Some(provider_identity.clone()),
+                    provider: Some(Arc::clone(provider_identity)),
                     replacement_ceiling: ceiling.clone(),
                 },
                 ceiling,
@@ -601,21 +614,23 @@ pub(super) fn query_checked_entry(
             let (kind, detail) = describe_evaluated_native_binding(native_binding);
             let services = collect_declared_boundary_services(module, boundary);
             assumptions.push(OutgoingOperationAssumption {
-                subject: boundary_identity.clone(),
+                subject: Arc::clone(&boundary_identity),
                 detail: AssumptionDetail::OpaqueContract {
                     kind: &kind,
                     detail: &detail,
                 }
-                .to_string(),
+                .to_string()
+                .into(),
             });
             gaps.push(CoverageGap {
                 caller: caller_label(),
-                target: boundary_identity.clone(),
+                target: Arc::clone(&boundary_identity),
                 reason: GapReason::OpaqueContract {
                     kind: &kind,
                     detail: &detail,
                 }
-                .to_string(),
+                .to_string()
+                .into(),
             });
             (
                 OutgoingOperationBinding::OpaqueExternal { kind, detail },
@@ -624,10 +639,11 @@ pub(super) fn query_checked_entry(
         } else if boundary.service_reach_is_installation_bound {
             let ceiling = collect_replacement_ceiling(module, boundary, &boundary_identity);
             assumptions.push(OutgoingOperationAssumption {
-                    subject: boundary_identity.clone(),
-                    detail: "installation-bound replaceable requirement bounded by its published service ceiling"
-                        .to_owned(),
-                });
+                subject: Arc::clone(&boundary_identity),
+                detail:
+                    "installation-bound replaceable requirement bounded by its published service ceiling"
+                        .into(),
+            });
             (
                 OutgoingOperationBinding::Replaceable {
                     provider: None,
@@ -639,9 +655,9 @@ pub(super) fn query_checked_entry(
             let services = collect_declared_boundary_services(module, boundary);
             gaps.push(CoverageGap {
                 caller: caller_label(),
-                target: boundary_identity.clone(),
+                target: Arc::clone(&boundary_identity),
                 reason: "boundary operation has no selected provider in this checked deployment"
-                    .to_owned(),
+                    .into(),
             });
             (OutgoingOperationBinding::Unresolved, services)
         };
@@ -675,9 +691,8 @@ pub(super) fn query_checked_entry(
                 if invocation.invocation.boundary.is_none() {
                     gaps.push(CoverageGap {
                         caller: machine_label(module, invocation.caller),
-                        target: Label::Debug(&invocation.invocation.site).to_string(),
-                        reason: "opaque invocation without an admitted boundary contract"
-                            .to_owned(),
+                        target: Label::Debug(&invocation.invocation.site).to_string().into(),
+                        reason: "opaque invocation without an admitted boundary contract".into(),
                     });
                 }
             }
@@ -688,26 +703,25 @@ pub(super) fn query_checked_entry(
                 let caller = machine_label(module, invocation.caller);
                 for input in &possibilities.inputs {
                     gaps.push(CoverageGap {
-                        caller: caller.clone(),
-                        target: Label::CallableInput(&input.parameter).to_string(),
-                        reason: "callable value arrives from an unresolved formal parameter"
-                            .to_owned(),
+                        caller: Arc::clone(&caller),
+                        target: Label::CallableInput(&input.parameter).to_string().into(),
+                        reason: "callable value arrives from an unresolved formal parameter".into(),
                     });
                 }
                 for ceiling in &possibilities.unresolved_ceilings {
                     gaps.push(CoverageGap {
-                        caller: caller.clone(),
-                        target: Label::CallableContract(ceiling.get()).to_string(),
+                        caller: Arc::clone(&caller),
+                        target: Label::CallableContract(ceiling.get()).to_string().into(),
                         reason: "callable value is bounded only by an unresolved contract ceiling"
-                            .to_owned(),
+                            .into(),
                     });
                 }
             }
         }
     }
 
-    let mut port_writes: Vec<(String, u16, u8)> = Vec::new();
-    let mut register_accesses: Vec<(String, String)> = Vec::new();
+    let mut port_writes: Vec<(Arc<str>, u16, u8)> = Vec::new();
+    let mut register_accesses: Vec<(Arc<str>, Arc<str>)> = Vec::new();
     for &machine_id in &reached.reached_machines {
         let Some(machine) = module.machine(machine_id) else {
             continue;
@@ -728,28 +742,32 @@ pub(super) fn query_checked_entry(
                         collect_service_with_parents(module, *service, &mut all_services);
                         register_accesses.push((
                             service_direct_name(module, *service),
-                            "TaskRegisterActivate".to_owned(),
+                            "TaskRegisterActivate".into(),
                         ));
                     }
                     OperationKind::ReloadSegmentDescriptors { service, kind, .. } => {
                         collect_service_with_parents(module, *service, &mut all_services);
                         register_accesses.push((
                             service_direct_name(module, *service),
-                            Label::WrappedDebug("SegmentReload", kind).to_string(),
+                            Label::WrappedDebug("SegmentReload", kind)
+                                .to_string()
+                                .into(),
                         ));
                     }
                     OperationKind::ReadSegmentSelector { service, register } => {
                         collect_service_with_parents(module, *service, &mut all_services);
                         register_accesses.push((
                             service_direct_name(module, *service),
-                            Label::WrappedDebug("SegmentRead", register).to_string(),
+                            Label::WrappedDebug("SegmentRead", register)
+                                .to_string()
+                                .into(),
                         ));
                     }
                     OperationKind::ReadTaskRegister { service } => {
                         collect_service_with_parents(module, *service, &mut all_services);
                         register_accesses.push((
                             service_direct_name(module, *service),
-                            "TaskRegisterRead".to_owned(),
+                            "TaskRegisterRead".into(),
                         ));
                     }
                     OperationKind::GlobalDescriptorTable {
@@ -758,7 +776,9 @@ pub(super) fn query_checked_entry(
                         collect_service_with_parents(module, *service, &mut all_services);
                         register_accesses.push((
                             service_direct_name(module, *service),
-                            Label::WrappedDebug("GlobalDescriptorTable", operation).to_string(),
+                            Label::WrappedDebug("GlobalDescriptorTable", operation)
+                                .to_string()
+                                .into(),
                         ));
                     }
                     OperationKind::RegisterAccess {
@@ -768,7 +788,7 @@ pub(super) fn query_checked_entry(
                         collect_service_with_parents(module, *service, &mut all_services);
                         register_accesses.push((
                             service_direct_name(module, *service),
-                            Label::Debug(&event.operation()).to_string(),
+                            Label::Debug(&event.operation()).to_string().into(),
                         ));
                     }
                     OperationKind::CpuSupports { .. }
@@ -894,7 +914,7 @@ pub(super) fn query_checked_entry(
                     )
                 {
                     for atom in atoms {
-                        all_services.push(atom.name().to_owned());
+                        all_services.push(atom.name().into());
                     }
                 }
             }
@@ -909,14 +929,16 @@ pub(super) fn query_checked_entry(
                     collect_service_with_parents(module, service, &mut all_services);
                     register_accesses.push((
                         service_direct_name(module, service),
-                        Label::WrappedDebug("PrivilegeExit", &kind).to_string(),
+                        Label::WrappedDebug("PrivilegeExit", &kind)
+                            .to_string()
+                            .into(),
                     ));
                 }
             }
         }
     }
 
-    let mut reached_machines: Vec<String> = reached
+    let mut reached_machines: Vec<Arc<str>> = reached
         .reached_machines
         .iter()
         .map(|&id| machine_label(module, id))
@@ -1012,12 +1034,12 @@ fn machine_callable_name<'a>(
 /// Extract the inner declaration path from canonical identities such as
 /// `nominal(package-owner(...),path(main.omg::pure_health))` or
 /// `named-callable(path(nominal\(...,path\(main.omg::pure_health\)\)),...)`.
-fn machine_label(module: &TerminalModule, id: MachineId) -> String {
+fn machine_label(module: &TerminalModule, id: MachineId) -> Arc<str> {
     module
         .machine(id)
         .and_then(|machine| machine_callable_name(module, machine))
-        .map(str::to_owned)
-        .unwrap_or_else(|| Label::Machine(id).to_string())
+        .map(Arc::from)
+        .unwrap_or_else(|| Label::Machine(id).to_string().into())
 }
 
 fn lookup_sorted_by<T>(
@@ -1096,7 +1118,7 @@ fn resolve_adapter_machine(
 fn collect_declared_boundary_services(
     module: &TerminalModule,
     boundary: &terminal_psi::BoundaryMachineDeclaration,
-) -> Vec<String> {
+) -> Vec<Arc<str>> {
     let mut services = Vec::new();
     for service_id in &boundary.fixed_service_reach {
         collect_service_with_parents(module, *service_id, &mut services);
@@ -1115,7 +1137,7 @@ fn collect_replacement_ceiling(
     module: &TerminalModule,
     boundary: &terminal_psi::BoundaryMachineDeclaration,
     boundary_identity: &str,
-) -> Vec<String> {
+) -> Vec<Arc<str>> {
     let mut ceiling = collect_declared_boundary_services(module, boundary);
     for dependency in &module
         .interfaces
@@ -1142,20 +1164,20 @@ fn sort_dedup_unstable<T: Ord>(items: &mut Vec<T>) {
     }
 }
 
-fn service_direct_name(module: &TerminalModule, id: ServiceId) -> String {
+fn service_direct_name(module: &TerminalModule, id: ServiceId) -> Arc<str> {
     module
         .service(id)
         .and_then(|decl| module.identities.text(decl.identity))
-        .map(str::to_owned)
-        .unwrap_or_else(|| Label::Service(id).to_string())
+        .map(Arc::from)
+        .unwrap_or_else(|| Label::Service(id).to_string().into())
 }
 
-fn collect_service_with_parents(module: &TerminalModule, id: ServiceId, out: &mut Vec<String>) {
+fn collect_service_with_parents(module: &TerminalModule, id: ServiceId, out: &mut Vec<Arc<str>>) {
     let Some(root_decl) = module.service(id) else {
         return;
     };
     if let Some(name) = module.identities.text(root_decl.identity) {
-        out.push(name.to_owned());
+        out.push(Arc::from(name));
     }
     if root_decl.parents.is_empty() {
         return;
@@ -1169,7 +1191,7 @@ fn collect_service_with_parents(module: &TerminalModule, id: ServiceId, out: &mu
             && parent_decl.parents.is_empty()
         {
             if let Some(name) = module.identities.text(parent_decl.identity) {
-                out.push(name.to_owned());
+                out.push(Arc::from(name));
             }
             return;
         }
@@ -1183,7 +1205,7 @@ fn collect_service_with_parents(module: &TerminalModule, id: ServiceId, out: &mu
         visited.push(current);
         if let Some(decl) = module.service(current) {
             if let Some(name) = module.identities.text(decl.identity) {
-                out.push(name.to_owned());
+                out.push(Arc::from(name));
             }
             for &parent in &decl.parents {
                 stack.push(parent);
@@ -1192,43 +1214,43 @@ fn collect_service_with_parents(module: &TerminalModule, id: ServiceId, out: &mu
     }
 }
 
-fn describe_evaluated_native_binding(binding: &EvaluatedNativeBinding) -> (String, String) {
+fn describe_evaluated_native_binding(binding: &EvaluatedNativeBinding) -> (Arc<str>, Arc<str>) {
     match binding {
         EvaluatedNativeBinding::Import(evaluated) => (
-            "foreign import".to_owned(),
-            Label::Debug(evaluated.locator()).to_string(),
+            "foreign import".into(),
+            Label::Debug(evaluated.locator()).to_string().into(),
         ),
         EvaluatedNativeBinding::Syscall(evaluated) => (
-            "syscall".to_owned(),
-            OpaqueDetail::SyscallNumber(evaluated.number()).to_string(),
+            "syscall".into(),
+            OpaqueDetail::SyscallNumber(evaluated.number())
+                .to_string()
+                .into(),
         ),
         EvaluatedNativeBinding::FunctionField(evaluated) => (
-            "function field".to_owned(),
-            Label::Debug(evaluated.selector()).to_string(),
+            "function field".into(),
+            Label::Debug(evaluated.selector()).to_string().into(),
         ),
     }
 }
 
-fn describe_opaque_binding(binding: &ProviderBinding) -> (String, String) {
+fn describe_opaque_binding(binding: &ProviderBinding) -> (Arc<str>, Arc<str>) {
     match binding {
         ProviderBinding::Import { evaluated } => (
-            "foreign import".to_owned(),
-            Label::Debug(evaluated.locator()).to_string(),
+            "foreign import".into(),
+            Label::Debug(evaluated.locator()).to_string().into(),
         ),
         ProviderBinding::Syscall { number } => (
-            "syscall".to_owned(),
-            OpaqueDetail::SyscallNumber(*number).to_string(),
+            "syscall".into(),
+            OpaqueDetail::SyscallNumber(*number).to_string().into(),
         ),
         ProviderBinding::FunctionField { evaluated } => (
-            "function field".to_owned(),
-            Label::Debug(evaluated.selector()).to_string(),
+            "function field".into(),
+            Label::Debug(evaluated.selector()).to_string().into(),
         ),
         ProviderBinding::CompilerIntrinsic { machine } => {
-            ("compiler intrinsic".to_owned(), machine.clone())
+            ("compiler intrinsic".into(), Arc::from(machine.as_str()))
         }
-        ProviderBinding::CheckedAdapter { .. } => {
-            ("checked adapter".to_owned(), "unresolved".to_owned())
-        }
+        ProviderBinding::CheckedAdapter { .. } => ("checked adapter".into(), "unresolved".into()),
     }
 }
 

@@ -69,10 +69,13 @@ fn discover_wasmtime_with(
         if candidate.is_file() {
             return Ok(candidate);
         }
-        return Err(EngineError::Unavailable(format!(
-            "OMEGA_WASMTIME_BIN points to `{}`, which does not exist",
-            candidate.display()
-        )));
+        return Err(EngineError::Unavailable(
+            format!(
+                "OMEGA_WASMTIME_BIN points to `{}`, which does not exist",
+                candidate.display()
+            )
+            .into(),
+        ));
     }
     if let Some(paths) = path_var {
         for directory in std::env::split_paths(paths) {
@@ -98,9 +101,10 @@ fn discover_wasmtime_with(
         .map(|path| path.display().to_string())
         .collect::<Vec<_>>()
         .join(", ");
-    Err(EngineError::Unavailable(format!(
-        "wasmtime was not found via OMEGA_WASMTIME_BIN, PATH, or {fallback_summary}"
-    )))
+    Err(EngineError::Unavailable(
+        format!("wasmtime was not found via OMEGA_WASMTIME_BIN, PATH, or {fallback_summary}")
+            .into(),
+    ))
 }
 
 pub(super) fn supports_private_filesystem(target: TargetProfile) -> bool {
@@ -129,24 +133,26 @@ pub(super) fn execute(
     let directory =
         platform_custody::temporary_directory::TemporaryDirectory::create("test-wasm", false)
             .map_err(|error| {
-                EngineError::Unavailable(format!("cannot create a test directory: {error}"))
+                EngineError::Unavailable(format!("cannot create a test directory: {error}").into())
             })?;
     // Publish the Wasm artifact outside the working fixture directory so `--dir=.` never exposes it.
     let publish_dir = directory.path().join("product");
     std::fs::create_dir(&publish_dir).map_err(|error| {
-        EngineError::Unavailable(format!("cannot create the test product directory: {error}"))
+        EngineError::Unavailable(
+            format!("cannot create the test product directory: {error}").into(),
+        )
     })?;
     let published = report
         .publish(&publish_dir, &publish_dir)
-        .map_err(|reason| EngineError::Failed(format!("cannot be published: {reason}")))?;
+        .map_err(|reason| EngineError::Failed(format!("cannot be published: {reason}").into()))?;
     let executable = published.checked_native_executable_path().ok_or_else(|| {
         EngineError::Failed("Wasm test publication produced no .wasm artifact".into())
     })?;
     let working = directory.path().join("fixture");
     std::fs::create_dir(&working).map_err(|error| {
-        EngineError::Unavailable(format!(
-            "cannot create the test's private working directory: {error}"
-        ))
+        EngineError::Unavailable(
+            format!("cannot create the test's private working directory: {error}").into(),
+        )
     })?;
 
     let is_wasi = supports_private_filesystem(target);
@@ -240,9 +246,9 @@ fn validate_private_relative_path(raw_bytes: &[u8]) -> Result<(&str, PathBuf), E
     })?;
     let path = Path::new(raw);
     if path.as_os_str().is_empty() || path.is_absolute() {
-        return Err(EngineError::Failed(format!(
-            "cannot prepare declared files: `{raw}` is not a relative path"
-        )));
+        return Err(EngineError::Failed(
+            format!("cannot prepare declared files: `{raw}` is not a relative path").into(),
+        ));
     }
     let mut clean = PathBuf::new();
     for component in path.components() {
@@ -252,9 +258,10 @@ fn validate_private_relative_path(raw_bytes: &[u8]) -> Result<(&str, PathBuf), E
             | Component::RootDir
             | Component::CurDir
             | Component::ParentDir => {
-                return Err(EngineError::Failed(format!(
-                    "cannot prepare declared files: `{raw}` leaves the private test root"
-                )));
+                return Err(EngineError::Failed(
+                    format!("cannot prepare declared files: `{raw}` leaves the private test root")
+                        .into(),
+                ));
             }
         }
     }
@@ -270,15 +277,19 @@ fn seed_wasi_private_filesystem(
         let destination = working.join(clean);
         if let Some(parent) = destination.parent() {
             std::fs::create_dir_all(parent).map_err(|error| {
-                EngineError::Failed(format!(
-                    "cannot prepare declared files: failed to create parent directory for `{relative}`: {error}"
-                ))
+                EngineError::Failed(
+                    format!(
+                        "cannot prepare declared files: failed to create parent directory for `{relative}`: {error}"
+                    )
+                    .into(),
+                )
             })?;
         }
         std::fs::write(&destination, contents).map_err(|error| {
-            EngineError::Failed(format!(
-                "cannot prepare declared files: failed to write `{relative}`: {error}"
-            ))
+            EngineError::Failed(
+                format!("cannot prepare declared files: failed to write `{relative}`: {error}")
+                    .into(),
+            )
         })?;
     }
     Ok(())
@@ -299,9 +310,9 @@ fn collect_wasi_private_filesystem<'a>(
                 continue;
             }
             Err(error) => {
-                return Err(EngineError::Incomplete(format!(
-                    "cannot observe declared file `{relative}`: {error}"
-                )));
+                return Err(EngineError::Incomplete(
+                    format!("cannot observe declared file `{relative}`: {error}").into(),
+                ));
             }
         };
         if metadata.file_type().is_symlink() || !metadata.is_file() {
@@ -309,19 +320,26 @@ fn collect_wasi_private_filesystem<'a>(
             continue;
         }
         let mut file = std::fs::File::open(&path).map_err(|error| {
-            EngineError::Incomplete(format!("cannot open declared file `{relative}`: {error}"))
+            EngineError::Incomplete(
+                format!("cannot open declared file `{relative}`: {error}").into(),
+            )
         })?;
         let mut buf = Vec::new();
         let read = (&mut file)
             .take(TEST_FILE_CAPTURE_BYTES.saturating_add(1) as u64)
             .read_to_end(&mut buf)
             .map_err(|error| {
-                EngineError::Incomplete(format!("cannot read declared file `{relative}`: {error}"))
+                EngineError::Incomplete(
+                    format!("cannot read declared file `{relative}`: {error}").into(),
+                )
             })?;
         if read > TEST_FILE_CAPTURE_BYTES {
-            return Err(EngineError::Incomplete(format!(
-                "declared file `{relative}` exceeded its {TEST_FILE_CAPTURE_BYTES}-byte observation allowance"
-            )));
+            return Err(EngineError::Incomplete(
+                format!(
+                    "declared file `{relative}` exceeded its {TEST_FILE_CAPTURE_BYTES}-byte observation allowance"
+                )
+                .into(),
+            ));
         }
         observed.push(Some(buf));
     }
@@ -349,10 +367,13 @@ fn strip_wasmtime_trap_stderr(
         stderr.truncate(start);
         return Ok(Some(ProcessExitObservation::WasmTrap));
     }
-    Err(EngineError::Failed(format!(
-        "wasmtime runner failed before or outside guest completion: {}",
-        String::from_utf8_lossy(trailer).trim()
-    )))
+    Err(EngineError::Failed(
+        format!(
+            "wasmtime runner failed before or outside guest completion: {}",
+            String::from_utf8_lossy(trailer).trim()
+        )
+        .into(),
+    ))
 }
 
 fn rfind_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
