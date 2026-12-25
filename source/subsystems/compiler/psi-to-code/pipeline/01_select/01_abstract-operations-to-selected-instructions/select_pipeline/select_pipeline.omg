@@ -2685,6 +2685,98 @@ machine select_scan_byte_sequence_op(
     }
 }
 
+machine select_scalar_float_op(
+    operation: @|abstract_ir|::AbstractOperationEntry,
+    operation_index: u64,
+    state: @mutable BlockSelectionState,
+    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    b_use_owner: @mutable [u32],
+    b_defined: @mutable [bool8],
+    b_count_block: @mutable [u32],
+    b_use_counts: @mutable [u64]
+) -> u32
+    requires operation.result_value_id < MAX_TRACKED_VREGS
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires b_use_owner.length >= MAX_TRACKED_VREGS
+        && b_defined.length >= MAX_TRACKED_VREGS
+        && b_count_block.length >= MAX_TRACKED_VREGS
+        && b_use_counts.length >= MAX_TRACKED_VREGS {
+    let has_right: bool8 = operation.right_value_id != 0u64;
+    let base_valid: bool8 = |abstract_ir|::valid_scalar_float_op(operation.immediate_magnitude, operation.result_scalar_type, has_right) && operation.register_class == |abstract_ir|::REG_CLASS_GPR64
+        && !operation.has_immediate && operation.result_value_id != 0u64;
+    let left_ok: bool8 = base_valid && note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts);
+    let operands_ok: bool8 = match left_ok && has_right {
+        false -> left_ok,
+        true -> note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts)
+    };
+    transition operands_ok {
+        false ->
+            record_select_refusal(
+                out_selected,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND,
+                operation_index
+            ),
+        true -> {
+            let float_inst: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
+                opcode: |selected_ir|::SEL_OP_SCALAR_FLOAT,
+                register_class: operation.register_class,
+                destination_vreg: (operation.result_value_id) as u16,
+                source_left_vreg: (operation.left_value_id) as u16,
+                source_right_vreg: (operation.right_value_id) as u16,
+                auxiliary_kind: (operation.immediate_magnitude & 255u64) as u8,
+                ..
+            };
+            let emitted: bool8 = |word|::append(
+                out_selected,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                @float_inst
+            );
+            match emitted && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
+                true -> |selected_ir|::SELECT_OK,
+                false ->
+                    record_select_refusal(
+                        out_selected,
+                        si_functions,
+                        si_blocks,
+                        si_instructions,
+                        si_terminators,
+                        si_trapping,
+                        si_arg_vregs,
+                        si_arg_param_bits,
+                        |selected_ir|::SELECT_REFUSAL_CAPACITY,
+                        operation_index
+                    )
+            }
+        }
+    }
+}
+
 machine select_scalar_bit_op(
     operation: @|abstract_ir|::AbstractOperationEntry,
     operation_index: u64,
@@ -3384,6 +3476,24 @@ machine select_single_operation(
             select_bitwise_op(
                 target_arch,
                 imm_arch,
+                operation,
+                operation_index,
+                state,
+                out_selected,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                b_use_owner,
+                b_defined,
+                b_count_block,
+                b_use_counts
+            ),
+        op_kind == |abstract_ir|::ADMIT_OP_SCALAR_FLOAT ->
+            select_scalar_float_op(
                 operation,
                 operation_index,
                 state,

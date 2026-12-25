@@ -34,7 +34,7 @@ public data CanonicalNativeTestBufs {
     ad_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     ad_args: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     ad_ev_idx: [u16; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
-    ad_ev_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
+    ad_ev_rows: [|abstract_ir|::IntegerEvidence; |abstract_ir|::MAX_INTEGER_EVIDENCE];
     ad_fns: [|abstract_ir|::AdmittedFunctionInput; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
     ad_blks: [|abstract_ir|::AdmittedBlockInput; |abstract_ir|::MAX_ABSTRACT_BLOCKS];
     ad_ops: [|abstract_ir|::AdmittedOpInput; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
@@ -1733,6 +1733,8 @@ public machine test_canonical_native_pipeline_entrypoints(
     let shared_row: |inputs|::Input = |inputs|::Input { access: |selectors|::ACCESS_SHARED_BORROW, count: 4u64, .. };
     require_ok(|entry|::dense_value_by_address(mut_row) && |entry|::dense_value_width(mut_row) == 1u64);
     require_ok(!|entry|::dense_value_by_address(shared_row) && |entry|::dense_value_width(shared_row) == 4u64);
+    let large_shared_row: |inputs|::Input = |inputs|::Input { access: |selectors|::ACCESS_SHARED_BORROW, count: 9u64, .. };
+    require_ok(|entry|::dense_value_by_address(large_shared_row) && |entry|::dense_value_width(large_shared_row) == 1u64);
 
     // 3. psiart_to_canonical_native: empty bytes fail closed cleanly.
     let empty_bytes: [u8; 0] = [];
@@ -1779,4 +1781,181 @@ public machine test_canonical_native_pipeline_entrypoints(
         0u64,
         2u64
     ));
+}
+
+// End-to-end 5-stage native compilation of `fibonacci_golden` scalar IEEE-754 float ops:
+// `I32::from_f64_sat((F64::from_i32(610) / F64::from_i32(377)) * 100.0)` across
+// macOS x86-64, macOS AArch64, and Linux x86-64, plus fail-closed negative twins.
+machine seed_golden_float_input(
+    bufs: @mutable CanonicalNativeTestBufs,
+    target_arch: u8
+) {
+    seed_constant_add_input(
+        @mutable bufs.bridge_workspace.input_program,
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        @mutable bufs.ad_types[..],
+        target_arch
+    );
+    bufs.bridge_workspace.input_program.operation_count = 8u64;
+    bufs.ad_blks[0].operations_len = 8u32;
+    bufs.ad_blks[0].terminator_value_id = 8u32;
+    bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
+    bufs.ad_ops[0] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 610u64,
+        ..
+    };
+    bufs.ad_ops[1] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 377u64,
+        ..
+    };
+    bufs.ad_ops[2] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 1u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_FROM_I32_F64 as u64,
+        ..
+    };
+    bufs.ad_ops[3] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 2u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_FROM_I32_F64 as u64,
+        ..
+    };
+    bufs.ad_ops[4] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 3u64,
+        right_value_id: 4u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_DIV_F64 as u64,
+        ..
+    };
+    bufs.ad_ops[5] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 6u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 0x4059_0000_0000_0000u64,
+        ..
+    };
+    bufs.ad_ops[6] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 7u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 5u64,
+        right_value_id: 6u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_MUL_F64 as u64,
+        ..
+    };
+    bufs.ad_ops[7] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 8u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 7u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64 as u64,
+        ..
+    };
+}
+
+public machine test_canonical_scalar_float_golden_ratio_x64_and_a64(
+    bufs: @mutable CanonicalNativeTestBufs
+)
+    satisfies CanonicalNativePipelineTests::run
+    crashes? Trap {
+    // Positive 1: Linux ELF64 x86-64.
+    seed_golden_float_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
+    let linux_x64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_LINUX_X64,
+        all_opt_selections(),
+        @mutable bufs.bridge_workspace.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(linux_x64.admitted && linux_x64.failed_stage == |driver|::STAGE_NONE && linux_x64.text_byte_length > 0u64);
+
+    // Positive 2: macOS Mach-O AArch64.
+    seed_golden_float_input(bufs, |abstract_ir|::TARGET_ARCH_AARCH64);
+    let mac_a64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_MACOS_ARM64,
+        all_opt_selections(),
+        @mutable bufs.bridge_workspace.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(mac_a64.admitted && mac_a64.failed_stage == |driver|::STAGE_NONE && mac_a64.image_byte_length > 0u64);
+
+    // Positive 3: macOS Mach-O x86-64.
+    seed_golden_float_input(bufs, |abstract_ir|::TARGET_ARCH_X86_64);
+    let mac_x64: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_MACOS_X64,
+        all_opt_selections(),
+        @mutable bufs.bridge_workspace.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(mac_x64.admitted && mac_x64.failed_stage == |driver|::STAGE_NONE && mac_x64.image_byte_length > 0u64);
+
+    // Negative twin: invalid float sub-op fails closed at Stage 00.
+    bufs.ad_ops[4].immediate_magnitude = |abstract_ir|::FLOAT_OP_COUNT as u64;
+    let bad_float: |driver|::CanonicalNativeResult = |driver|::run_canonical_native_pipeline(
+        @bufs.bridge_workspace.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        |target_profile_mod|::PROFILE_MACOS_X64,
+        all_opt_selections(),
+        @mutable bufs.bridge_workspace.pipeline_workspace,
+        @mutable bufs.image_output[..]
+    );
+    require_ok(!bad_float.admitted && bad_float.failed_stage == |driver|::STAGE_ADMIT);
 }

@@ -69,6 +69,7 @@ public const SEL_OP_COPY_BYTES: u8 = |machine_forms|::OP_COPY_BYTES;
 public const SEL_OP_ZERO_BYTES: u8 = |machine_forms|::OP_ZERO_BYTES;
 public const SEL_OP_SCAN_BYTE_SEQUENCE: u8 = |machine_forms|::OP_SCAN_BYTE_SEQUENCE;
 public const SEL_OP_BYTE_SEQUENCE_EQUAL: u8 = |machine_forms|::OP_BYTE_SEQUENCE_EQUAL;
+public const SEL_OP_SCALAR_FLOAT: u8 = |machine_forms|::OP_SCALAR_FLOAT;
 public const SEL_OP_BIT_OP: u8 = |machine_forms|::OP_BIT_OP;
 public const SEL_OP_SATURATING_INTEGER: u8 = |machine_forms|::OP_SATURATING_INTEGER;
 public const SEL_OP_TRAPPING_INTEGER: u8 = |machine_forms|::OP_TRAPPING_INTEGER;

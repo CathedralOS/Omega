@@ -2480,9 +2480,10 @@ machine reference(
         row.projection.position != 0 -> {
             let field: u64 = row.projection.position - 1;
             let selected: Location = location(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], row.place, row.projection.position);
+            let record_projection_borrow: bool8 = selected.stride == 0 && |inputs|::borrowed(row.access) && row.count >= 1;
             let element_borrow: bool8 = |inputs|::borrowed(row.access) && !|inputs|::writable(row.access) && row.count > 1;
             transition {
-                (!element_borrow && (row.count != 1 || !|inputs|::writable(row.access))) || selected.alignment == 0 || field >= row.projection.owner_width ->
+                (!record_projection_borrow && !element_borrow && (row.count != 1 || !|inputs|::writable(row.access))) || selected.alignment == 0 || field >= row.projection.owner_width ->
                     false,
                 selected.stride == 0 && row.projection.owner_width != homes_buf[row.place - 1].count -> false,
                 selected.stride != 0 && row.projection.owner_width != (arrays_buf[row.place - 1].extent as u64) -> false,
@@ -2580,6 +2581,155 @@ machine frame_address(
             $cursor = at + 1;
             locals.next_register = pointer + 1;
             pointer
+        }
+    }
+}
+
+machine prematerialize_place(
+    locals: @mutable LocalFields,
+    zext: @mutable [u8],
+    fields_buf: @mutable [FieldBytes],
+    homes_buf: @mutable [RecordHome],
+    arrays_buf: @mutable [ArrayHome],
+    place: u64,
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64
+) -> bool8
+    requires zext.length == LOCAL_ZERO_EXT_CAPACITY
+        && fields_buf.length == MAX_RECORD_FIELDS
+        && homes_buf.length == LOCAL_HOMES_CAPACITY
+        && arrays_buf.length == LOCAL_HOMES_CAPACITY {
+    transition place > 0u64 && place <= homes_buf.length && homes_buf[place - 1u64].count > 0u64 && homes_buf[place - 1u64].address == 0u64 && !arrays_buf[place - 1u64].live {
+        false -> true,
+        true -> record_address(locals, zext, fields_buf, homes_buf, arrays_buf, place, true, operations, cursor) != 0u64
+    }
+}
+
+machine prematerialize_block_ops(
+    runtime_indices: @|body|::RuntimeIndexPool,
+    ops: @[|body|::ScalarOperation],
+    op_start: u64,
+    op_offset: u64,
+    op_count: u64,
+    locals: @mutable LocalFields,
+    zext: @mutable [u8],
+    fields_buf: @mutable [FieldBytes],
+    homes_buf: @mutable [RecordHome],
+    arrays_buf: @mutable [ArrayHome],
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64
+) -> bool8
+    requires zext.length == LOCAL_ZERO_EXT_CAPACITY
+        && fields_buf.length == MAX_RECORD_FIELDS
+        && homes_buf.length == LOCAL_HOMES_CAPACITY
+        && arrays_buf.length == LOCAL_HOMES_CAPACITY
+        && op_offset <= op_count
+        && op_start <= ops.length
+        && op_count <= ops.length - op_start
+    terminates by op_count - op_offset {
+    transition op_offset < op_count {
+        false -> true,
+        true -> {
+            let operation: |body|::ScalarOperation = ops[op_start + op_offset];
+            let runtime_index: |body|::RuntimeIndex = |body|::get_runtime_index(runtime_indices, operation.runtime_index_slot);
+            let needs_indexed_address: bool8 = runtime_index.value != 0u64 && (operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
+                || operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || |body|::record_copy(operation.kind));
+            let left_ok: bool8 = match needs_indexed_address {
+                false -> true,
+                true -> prematerialize_place(locals, zext, fields_buf, homes_buf, arrays_buf, operation.left, operations, cursor)
+            };
+            let right_ok: bool8 = match left_ok && needs_indexed_address && operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY {
+                false -> left_ok,
+                true -> prematerialize_place(locals, zext, fields_buf, homes_buf, arrays_buf, operation.right, operations, cursor)
+            };
+            transition right_ok {
+                false -> false,
+                true ->
+                    prematerialize_block_ops(
+                        runtime_indices,
+                        ops,
+                        op_start,
+                        op_offset + 1u64,
+                        op_count,
+                        locals,
+                        zext,
+                        fields_buf,
+                        homes_buf,
+                        arrays_buf,
+                        operations,
+                        cursor
+                    )
+            }
+        }
+    }
+}
+
+// Materialize stack homes in the entry block for any by-value record parameter
+// that is runtime-indexed in a non-entry block so its frame address dominates
+// every use without rejecting `dominates_uses == false` in `frame_address`.
+public machine prematerialize_indexed_parameters(
+    blocks_table: @|body|::ScalarBlocks,
+    ops: @[|body|::ScalarOperation],
+    first_block: u64,
+    block_offset: u64,
+    block_count: u64,
+    locals: @mutable LocalFields,
+    zext: @mutable [u8],
+    fields_buf: @mutable [FieldBytes],
+    homes_buf: @mutable [RecordHome],
+    arrays_buf: @mutable [ArrayHome],
+    operations: @mutable [|ir|::AdmittedOpInput],
+    cursor: @mutable u64
+) -> bool8
+    requires zext.length == LOCAL_ZERO_EXT_CAPACITY
+        && fields_buf.length == MAX_RECORD_FIELDS
+        && homes_buf.length == LOCAL_HOMES_CAPACITY
+        && arrays_buf.length == LOCAL_HOMES_CAPACITY
+        && first_block <= blocks_table.rows.length
+        && block_count <= blocks_table.rows.length - first_block
+        && block_offset <= block_count
+    terminates by block_count - block_offset {
+    transition block_offset < block_count {
+        false -> true,
+        true -> {
+            let block_row: |body|::ScalarBlock = blocks_table.rows[first_block + block_offset];
+            let block_first_op: u64 = block_row.first_op;
+            let block_op_count: u64 = block_row.op_count;
+            transition block_first_op <= ops.length && block_op_count <= ops.length - block_first_op {
+                false -> false,
+                true ->
+                    match prematerialize_block_ops(
+                            @blocks_table.runtime_indices,
+                            ops,
+                            block_first_op,
+                            0u64,
+                            block_op_count,
+                            locals,
+                            zext,
+                            fields_buf,
+                            homes_buf,
+                            arrays_buf,
+                            operations,
+                            cursor
+                        ) {
+                        false -> false,
+                        true ->
+                            prematerialize_indexed_parameters(
+                                blocks_table,
+                                ops,
+                                first_block,
+                                block_offset + 1u64,
+                                block_count,
+                                locals,
+                                zext,
+                                fields_buf,
+                                homes_buf,
+                                arrays_buf,
+                                operations,
+                                cursor
+                            )
+                    }
+            }
         }
     }
 }

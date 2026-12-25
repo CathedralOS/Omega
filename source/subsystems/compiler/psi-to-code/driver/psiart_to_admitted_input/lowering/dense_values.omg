@@ -140,7 +140,7 @@ public machine by_address(
     row: |inputs|::Input
 ) -> bool8 {
     row.view_element == 0 && (row.reference || row.array_extent != 0 || |inputs|::writable(row.access) || (row.access == |selectors|::ACCESS_SHARED_BORROW
-        && (row.observes_address || row.count > 64)))
+        && (row.observes_address || row.count > 8)))
 }
 
 public machine width(

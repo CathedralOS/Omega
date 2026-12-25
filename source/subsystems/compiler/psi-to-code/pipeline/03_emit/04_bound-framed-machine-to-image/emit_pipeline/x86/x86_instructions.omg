@@ -15,6 +15,7 @@ use {native_machine_forms}/arithmetic.omg;
 use {native_machine_forms}/opcodes.omg as machine_forms;
 use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 use {backend_isa_x86_64}/encoding/scalar_and_float_forms.omg as x86_scalar;
+use {backend_isa_x86_64}/float/ieee_float_arithmetic_and_calls.omg as x86_ieee;
 use {backend_isa_x86_64}/encoding/selected_form_encoding.omg as x86_selected;
 use {backend_isa_x86_64}/memory/memory_and_byte_loops.omg as x86_blf;
 use {native_image}/imports_and_thunks.omg as thk;
@@ -2180,12 +2181,102 @@ machine encode_x86_64_instruction(
                 }
             }
         },
+        operation == |machine_forms|::OP_SCALAR_FLOAT -> encode_x86_64_scalar_float(text_store, lhs, rhs, destination, inst.auxiliary_kind, site, cursor),
         _ -> |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
                 site: site,
                 text_len: 0u64,
                 encoded_count: cursor.encoded_count
             }
+    }
+}
+
+machine encode_x86_64_scalar_float(
+    text_store: @mutable [u8],
+    lhs: u8,
+    rhs: u8,
+    destination: u8,
+    sub_op: u8,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    let binary: bool8 = |machine_forms|::float_op_is_binary(sub_op);
+    let regs_valid: bool8 = destination < 16u8 && lhs < 16u8 && ((binary && rhs < 16u8) || (!binary && rhs == |bound_ir|::PHYS_REG_NONE));
+    transition {
+        sub_op >= |machine_forms|::FLOAT_OP_COUNT ->
+            |text|::EncodeCursor {
+                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                site: site,
+                text_len: 0u64,
+                encoded_count: cursor.encoded_count
+            },
+        !regs_valid -> |text|::EncodeCursor {
+                status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
+                site: site,
+                text_len: 0u64,
+                encoded_count: cursor.encoded_count
+            },
+        cursor.text_len > text_store.length || cursor.text_len > |text|::REL32_SPAN ->
+            |text|::EncodeCursor {
+                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                site: site,
+                text_len: 0u64,
+                encoded_count: cursor.encoded_count
+            },
+        _ -> {
+            let effective_rhs: u8 = match binary {
+                true -> rhs,
+                false -> 0u8
+            };
+            let is_binary32: bool8 = match {
+                sub_op == |machine_forms|::FLOAT_OP_F32_TO_F64 -> false,
+                sub_op == |machine_forms|::FLOAT_OP_F64_TO_F32 -> true,
+                _ -> (sub_op & 1u8) == 0u8
+            };
+            let ifa_op: u8 = match {
+                sub_op <= |machine_forms|::FLOAT_OP_ADD_F64 -> |x86_ieee|::IFA_ADD,
+                sub_op <= |machine_forms|::FLOAT_OP_SUB_F64 -> |x86_ieee|::IFA_SUB,
+                sub_op <= |machine_forms|::FLOAT_OP_MUL_F64 -> |x86_ieee|::IFA_MUL,
+                sub_op <= |machine_forms|::FLOAT_OP_DIV_F64 -> |x86_ieee|::IFA_DIV,
+                sub_op <= |machine_forms|::FLOAT_OP_CMP_GE_F64 -> |x86_ieee|::IFA_CMP,
+                sub_op <= |machine_forms|::FLOAT_OP_FROM_I64_F64 -> |x86_ieee|::IFA_FROM_INT,
+                sub_op <= |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 -> |x86_ieee|::IFA_TRUNC_SAT,
+                _ -> |x86_ieee|::IFA_CVT_FMT
+            };
+            let ifa_param: u8 = match {
+                sub_op >= |machine_forms|::FLOAT_OP_CMP_EQ_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_EQ_F64 -> |x86_ieee|::CMP_REL_EQ,
+                sub_op >= |machine_forms|::FLOAT_OP_CMP_NE_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_NE_F64 -> |x86_ieee|::CMP_REL_NE,
+                sub_op >= |machine_forms|::FLOAT_OP_CMP_LT_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_LT_F64 -> |x86_ieee|::CMP_REL_LT,
+                sub_op >= |machine_forms|::FLOAT_OP_CMP_LE_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_LE_F64 -> |x86_ieee|::CMP_REL_LE,
+                sub_op >= |machine_forms|::FLOAT_OP_CMP_GT_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_GT_F64 -> |x86_ieee|::CMP_REL_GT,
+                sub_op >= |machine_forms|::FLOAT_OP_CMP_GE_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_GE_F64 -> |x86_ieee|::CMP_REL_GE,
+                sub_op >= |machine_forms|::FLOAT_OP_FROM_I32_F32 && sub_op <= |machine_forms|::FLOAT_OP_FROM_I32_F64 -> |x86_ieee|::IC_I32,
+                sub_op >= |machine_forms|::FLOAT_OP_FROM_I64_F32 && sub_op <= |machine_forms|::FLOAT_OP_FROM_I64_F64 -> |x86_ieee|::IC_I64,
+                sub_op >= |machine_forms|::FLOAT_OP_TO_I32_SAT_F32 && sub_op <= |machine_forms|::FLOAT_OP_TO_I32_SAT_F64 -> |x86_ieee|::IC_I32,
+                sub_op >= |machine_forms|::FLOAT_OP_TO_I64_SAT_F32 && sub_op <= |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 -> |x86_ieee|::IC_I64,
+                _ -> 0u8
+            };
+            let encoded: |x86_selected|::AppendResult = |x86_ieee|::encode_ieee_float_arithmetic(
+                is_binary32,
+                ifa_op,
+                ifa_param,
+                lhs,
+                effective_rhs,
+                0u8,
+                destination,
+                @mutable text_store[cursor.text_len..]
+            );
+            transition encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
+                true -> |text|::finish_instruction(cursor.text_len + encoded.next_len, cursor, site),
+                false ->
+                    |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    }
+            }
+        }
     }
 }
 

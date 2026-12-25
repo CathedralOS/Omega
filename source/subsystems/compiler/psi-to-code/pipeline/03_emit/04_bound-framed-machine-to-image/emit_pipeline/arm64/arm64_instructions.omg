@@ -1445,12 +1445,107 @@ machine encode_aarch64_instruction(
                 }
             }
         },
+        operation == |machine_forms|::OP_SCALAR_FLOAT -> encode_aarch64_scalar_float(text_store, lhs, rhs, destination, inst.auxiliary_kind, site, cursor),
         _ -> |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
                 site: site,
                 text_len: 0u64,
                 encoded_count: cursor.encoded_count
             }
+    }
+}
+
+machine encode_aarch64_scalar_float(
+    text_store: @mutable [u8],
+    lhs: u8,
+    rhs: u8,
+    destination: u8,
+    sub_op: u8,
+    site: u64,
+    cursor: |text|::EncodeCursor
+) -> |text|::EncodeCursor {
+    let binary: bool8 = |machine_forms|::float_op_is_binary(sub_op);
+    let regs_valid: bool8 = destination <= 30u8 && lhs <= 30u8 && ((binary && rhs <= 30u8) || (!binary && rhs == |bound_ir|::PHYS_REG_NONE));
+    transition {
+        sub_op >= |machine_forms|::FLOAT_OP_COUNT ->
+            |text|::EncodeCursor {
+                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                site: site,
+                text_len: 0u64,
+                encoded_count: cursor.encoded_count
+            },
+        !regs_valid -> |text|::EncodeCursor {
+                status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
+                site: site,
+                text_len: 0u64,
+                encoded_count: cursor.encoded_count
+            },
+        cursor.text_len > text_store.length || cursor.text_len > |text|::REL32_SPAN ->
+            |text|::EncodeCursor {
+                status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                site: site,
+                text_len: 0u64,
+                encoded_count: cursor.encoded_count
+            },
+        _ -> {
+            let effective_rhs: u8 = match binary {
+                true -> rhs,
+                false -> 0u8
+            };
+            let is_double: bool8 = match {
+                sub_op == |machine_forms|::FLOAT_OP_F32_TO_F64 -> true,
+                sub_op == |machine_forms|::FLOAT_OP_F64_TO_F32 -> false,
+                _ -> (sub_op & 1u8) != 0u8
+            };
+            let ieee_op: u8 = match {
+                sub_op <= |machine_forms|::FLOAT_OP_ADD_F64 -> |arm64_bytes|::IEEE_ADD,
+                sub_op <= |machine_forms|::FLOAT_OP_SUB_F64 -> |arm64_bytes|::IEEE_SUB,
+                sub_op <= |machine_forms|::FLOAT_OP_MUL_F64 -> |arm64_bytes|::IEEE_MUL,
+                sub_op <= |machine_forms|::FLOAT_OP_DIV_F64 -> |arm64_bytes|::IEEE_DIV,
+                sub_op <= |machine_forms|::FLOAT_OP_CMP_GE_F64 -> |arm64_bytes|::IEEE_COMPARE,
+                sub_op <= |machine_forms|::FLOAT_OP_FROM_I64_F64 -> |arm64_bytes|::IEEE_FROM_INT,
+                sub_op <= |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 -> |arm64_bytes|::IEEE_TRUNC_SATURATING,
+                _ -> |arm64_bytes|::IEEE_CONVERT_FORMAT
+            };
+            let cmp_rel: u8 = match {
+                sub_op >= |machine_forms|::FLOAT_OP_CMP_EQ_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_EQ_F64 -> |arm64_scalar|::FLOAT_REL_EQ,
+                sub_op >= |machine_forms|::FLOAT_OP_CMP_NE_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_NE_F64 -> |arm64_scalar|::FLOAT_REL_NE,
+                sub_op >= |machine_forms|::FLOAT_OP_CMP_LT_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_LT_F64 -> |arm64_scalar|::FLOAT_REL_LT,
+                sub_op >= |machine_forms|::FLOAT_OP_CMP_LE_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_LE_F64 -> |arm64_scalar|::FLOAT_REL_LE,
+                sub_op >= |machine_forms|::FLOAT_OP_CMP_GT_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_GT_F64 -> |arm64_scalar|::FLOAT_REL_GT,
+                sub_op >= |machine_forms|::FLOAT_OP_CMP_GE_F32 && sub_op <= |machine_forms|::FLOAT_OP_CMP_GE_F64 -> |arm64_scalar|::FLOAT_REL_GE,
+                _ -> |arm64_scalar|::FLOAT_REL_EQ
+            };
+            let int_carrier: u8 = match {
+                sub_op >= |machine_forms|::FLOAT_OP_FROM_I32_F32 && sub_op <= |machine_forms|::FLOAT_OP_FROM_I32_F64 -> |arm64_scalar|::CARRIER_I32,
+                sub_op >= |machine_forms|::FLOAT_OP_FROM_I64_F32 && sub_op <= |machine_forms|::FLOAT_OP_FROM_I64_F64 -> |arm64_scalar|::CARRIER_I64,
+                sub_op >= |machine_forms|::FLOAT_OP_TO_I32_SAT_F32 && sub_op <= |machine_forms|::FLOAT_OP_TO_I32_SAT_F64 -> |arm64_scalar|::CARRIER_I32,
+                sub_op >= |machine_forms|::FLOAT_OP_TO_I64_SAT_F32 && sub_op <= |machine_forms|::FLOAT_OP_TO_I64_SAT_F64 -> |arm64_scalar|::CARRIER_I64,
+                _ -> |arm64_scalar|::CARRIER_I32
+            };
+            let encoded: |arm64_offset|::AppendBytesResult = |arm64_bytes|::encode_ieee_float_arithmetic(
+                ieee_op,
+                is_double,
+                0u8,
+                cmp_rel,
+                int_carrier,
+                lhs,
+                effective_rhs,
+                0u8,
+                destination,
+                @mutable text_store[cursor.text_len..]
+            );
+            transition encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
+                true -> |text|::finish_instruction(cursor.text_len + encoded.next_len, cursor, site),
+                false ->
+                    |text|::EncodeCursor {
+                        status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
+                        site: site,
+                        text_len: 0u64,
+                        encoded_count: cursor.encoded_count
+                    }
+            }
+        }
     }
 }
 
