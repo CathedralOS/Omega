@@ -145,3 +145,88 @@ public machine test_wasm_entry_wrapper_materialized_extents_and_epilogues(
     let ep_drop: |am|::EmitStreamResult = |entry|::wasm_emit_component_run_epilogue(@mutable bufs.ops[..], 0u64, true, |am|::VALTYPE_F64);
     require_ok(ep_drop.ok && ep_drop.count == 2u64 && bufs.ops[0u64].kind == |am|::OP_DROP && bufs.ops[1u64].kind == |am|::OP_I32_CONST);
 }
+
+public machine test_wasm_start_epilogue_v128_and_memory64_grow_clamp(
+    bufs: @mutable EntryWrapperTestBufs
+)
+    satisfies WasmEntryWrapperTests::run
+    crashes? Trap {
+    // 1. try_zero_value_instruction supports V128 (v128.const) and rejects FuncRef / ExternRef / unknown.
+    let v128_z: |ew|::ZeroValueResult = |ew|::try_zero_value_instruction(|ew|::VALTYPE_V128);
+    require_ok(v128_z.ok && v128_z.op.kind == |am|::OP_PREFIXED && v128_z.op.prefix == |am|::PREFIX_SIMD_FD && v128_z.op.subopcode == 0x0Cu32);
+    require_ok(!|ew|::try_zero_value_instruction(|ew|::VALTYPE_FUNCREF).ok);
+    require_ok(!|ew|::try_zero_value_instruction(|ew|::VALTYPE_EXTERNREF).ok);
+    require_ok(!|ew|::try_zero_value_instruction(0x55u8).ok);
+
+    // 2. emit_entry_wrapper_body fails closed on reference parameter types, accepts V128.
+    let spec_ref: |ew|::EntryWrapperSpec = |ew|::EntryWrapperSpec {
+        entry_wasm_func_idx: 1u32,
+        scalar_param_count: 1u64,
+        frame_bytes: 0u64,
+        frame_local_idx: 0u32,
+        is_memory64: false,
+        is_component_target: false,
+        has_result: true,
+        result_val_type: |am|::VALTYPE_F32,
+        has_proc_exit: true,
+        proc_exit_func_idx: 0u32
+    };
+    bufs.param_types[0u64] = |ew|::VALTYPE_FUNCREF;
+    require_ok(!|ew|::emit_entry_wrapper_body(@mutable bufs.ops[..], 0u64, spec_ref, @bufs.param_types[0u64..1u64], @bufs.slots[0u64..0u64]).ok);
+    bufs.param_types[0u64] = |ew|::VALTYPE_V128;
+    let r_v128: |am|::EmitStreamResult = |ew|::emit_entry_wrapper_body(
+        @mutable bufs.ops[..],
+        0u64,
+        spec_ref,
+        @bufs.param_types[0u64..1u64],
+        @bufs.slots[0u64..0u64]
+    );
+    require_ok(r_v128.ok && r_v128.count == 3u64 && bufs.ops[0u64].prefix == |am|::PREFIX_SIMD_FD && bufs.ops[2u64].kind == |am|::OP_DROP);
+
+    // 3. proc_exit epilogue drops F32/F64/V128 instead of passing them to proc_exit(i32).
+    let ep_f32: |am|::EmitStreamResult = |ew|::emit_core_start_epilogue(@mutable bufs.ops[..], 0u64, true, |am|::VALTYPE_F32, true, 0u32);
+    require_ok(ep_f32.ok && ep_f32.count == 1u64 && bufs.ops[0u64].kind == |am|::OP_DROP);
+    let ep_i32: |am|::EmitStreamResult = |ew|::emit_core_start_epilogue(@mutable bufs.ops[..], 0u64, true, |am|::VALTYPE_I32, true, 7u32);
+    require_ok(ep_i32.ok && ep_i32.count == 1u64 && bufs.ops[0u64].kind == |am|::OP_CALL && bufs.ops[0u64].imm_u32 == 7u32);
+
+    // 4. wasm64 emit_wasm_memory_grow clamps at 2^48 pages (I64Const 281474976710656 + I64GeU) before i64.shl 16.
+    let mg: |am|::EmitStreamResult = |am|::emit_wasm_memory_grow(true, 0u32, 1u32, 2u32, @mutable bufs.ops[..], 0u64);
+    require_ok(mg.ok && mg.count >= 25u64);
+    let clamp_pos: u64 = find_i64_const(@bufs.ops[0u64..mg.count], 281474976710656u64, 0u64);
+    let shl_pos: u64 = find_op_kind(@bufs.ops[0u64..mg.count], |am|::OP_I64_SHL, 0u64);
+    require_ok(clamp_pos < shl_pos && shl_pos < mg.count && bufs.ops[clamp_pos + 1u64].kind == |am|::OP_I64_GE_U);
+
+    machine find_i64_const(
+        ops: @[|am|::WasmOp],
+        target: u64,
+        cursor: u64
+    ) -> u64
+        requires cursor <= ops.length
+        terminates by ops.length - cursor {
+        transition cursor >= ops.length {
+            true -> ops.length,
+            false ->
+                match ops[cursor].kind == |am|::OP_I64_CONST && ops[cursor].imm_u64 == target {
+                    true -> cursor,
+                    false -> find_i64_const(ops, target, cursor + 1u64)
+                }
+        }
+    }
+
+    machine find_op_kind(
+        ops: @[|am|::WasmOp],
+        kind: u8,
+        cursor: u64
+    ) -> u64
+        requires cursor <= ops.length
+        terminates by ops.length - cursor {
+        transition cursor >= ops.length {
+            true -> ops.length,
+            false ->
+                match ops[cursor].kind == kind {
+                    true -> cursor,
+                    false -> find_op_kind(ops, kind, cursor + 1u64)
+                }
+        }
+    }
+}

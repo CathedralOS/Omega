@@ -693,6 +693,36 @@ machine read_memarg(
     }
 }
 
+machine read_atomic_memarg(
+    bytes: @[u8],
+    current: u64,
+    end: u64,
+    has_memory: bool8,
+    is_memory64: bool8,
+    exact_align_pow2: u32
+) -> MemArgDecoded
+    requires end <= bytes.length && current <= end
+    ensures result.next_cursor <= end {
+    transition !has_memory {
+        true -> MemArgDecoded { next_cursor: current, status: BODY_ERR_NO_MEMORY },
+        false -> {
+            let align_dec: |leb|::DecodeU32Result = |leb|::decode_u32(bytes[..end], current);
+            transition align_dec.status != |leb|::CODEC_OK || align_dec.next_cursor > end {
+                true -> MemArgDecoded { next_cursor: current, status: BODY_ERR_BAD_LEB128 },
+                false -> {
+                    transition align_dec.value != exact_align_pow2 {
+                        true -> MemArgDecoded {
+                                next_cursor: align_dec.next_cursor,
+                                status: BODY_ERR_MEMARG_ALIGN
+                            },
+                        false -> read_memarg(bytes, current, end, has_memory, is_memory64, exact_align_pow2)
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine decode_func_locals(
     bytes: @[u8],
     current: u64,
@@ -2420,7 +2450,7 @@ machine step_fe_op(
             let cat: u8 = classify_atomic_subop(sub);
             transition cat {
                 1u8 -> {
-                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, 2u32);
+                    let ma: MemArgDecoded = read_atomic_memarg(bytes, position, end, has_memory, is_memory64, 2u32);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> {
@@ -2431,7 +2461,7 @@ machine step_fe_op(
                     }
                 },
                 2u8 -> {
-                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, 2u32);
+                    let ma: MemArgDecoded = read_atomic_memarg(bytes, position, end, has_memory, is_memory64, 2u32);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> {
@@ -2443,7 +2473,7 @@ machine step_fe_op(
                     }
                 },
                 3u8 -> {
-                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, 3u32);
+                    let ma: MemArgDecoded = read_atomic_memarg(bytes, position, end, has_memory, is_memory64, 3u32);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> {
@@ -2471,7 +2501,7 @@ machine step_fe_op(
                         false -> 0u32
                     };
                     let info: AtomicMemInfo = atomic_mem_info(kind);
-                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, info.max_align);
+                    let ma: MemArgDecoded = read_atomic_memarg(bytes, position, end, has_memory, is_memory64, info.max_align);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> ok_step(ma.next_cursor, unary_op(val_stack, ctrl_stack, st, addr_type, info.val_type), false)
@@ -2483,7 +2513,7 @@ machine step_fe_op(
                         false -> 0u32
                     };
                     let info: AtomicMemInfo = atomic_mem_info(kind);
-                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, info.max_align);
+                    let ma: MemArgDecoded = read_atomic_memarg(bytes, position, end, has_memory, is_memory64, info.max_align);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> {
@@ -2499,7 +2529,7 @@ machine step_fe_op(
                         false -> 0u32
                     };
                     let info: AtomicMemInfo = atomic_mem_info(kind);
-                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, info.max_align);
+                    let ma: MemArgDecoded = read_atomic_memarg(bytes, position, end, has_memory, is_memory64, info.max_align);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> {
@@ -2515,7 +2545,7 @@ machine step_fe_op(
                         false -> 0u32
                     };
                     let info: AtomicMemInfo = atomic_mem_info(kind);
-                    let ma: MemArgDecoded = read_memarg(bytes, position, end, has_memory, is_memory64, info.max_align);
+                    let ma: MemArgDecoded = read_atomic_memarg(bytes, position, end, has_memory, is_memory64, info.max_align);
                     transition ma.status != BODY_OK {
                         true -> fail_step(ma.next_cursor, st, ma.status),
                         false -> {

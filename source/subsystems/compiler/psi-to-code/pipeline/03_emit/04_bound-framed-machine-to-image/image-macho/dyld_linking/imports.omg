@@ -122,6 +122,157 @@ machine span_eq(
 
 // Plans the deduplicated Mach-O load-dylib roster starting with `libsystem_span`
 // at ordinal 1 and rejecting rosters that exceed the 15-ordinal IMM limit.
+public const MAX_IMMEDIATE_DYLIB_ORDINAL: u32 = 15u32;
+public const BIND_OPCODE_SET_DYLIB_ORDINAL_IMM: u8 = 0x10u8;
+public const BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB: u8 = 0x20u8;
+
+public data MachoImportThunkSpecU32 [copy] {
+    symbol: TextSpan;
+    bind_symbol: TextSpan;
+    text_offset: u64;
+    data_offset: u64;
+    library: TextSpan;
+    dylib_ordinal: u32;
+}
+
+machine uleb128_byte_len(
+    value: u64
+) -> u64
+    ensures result >= 1u64 && result <= 10u64
+    reaches none {
+    count_loop(value, 1u64, 9u64)
+
+    machine count_loop(
+        rem: u64,
+        len: u64,
+        steps_left: u64
+    ) -> u64
+        requires len >= 1u64 && len <= 10u64
+        ensures result >= 1u64 && result <= 10u64
+        reaches none
+        terminates by steps_left {
+        transition rem < 128u64 || steps_left == 0u64 || len >= 10u64 {
+            true -> len,
+            false -> count_loop(rem >> 7u64, len + 1u64, steps_left - 1u64)
+        }
+    }
+}
+
+public machine bind_ordinal_byte_len(
+    dylib_ordinal: u32
+) -> u64
+    ensures result >= 1u64 && result <= 11u64
+    reaches none {
+    match dylib_ordinal <= MAX_IMMEDIATE_DYLIB_ORDINAL {
+        true -> 1u64,
+        false -> 1u64 + uleb128_byte_len(dylib_ordinal as u64)
+    }
+}
+
+machine write_bind_ordinal(
+    out: @mutable [u8],
+    position: u64,
+    dylib_ordinal: u32
+) -> u64
+    requires position <= out.length
+    ensures result <= out.length
+    reaches none {
+    transition position >= out.length {
+        true -> out.length,
+        false ->
+            match dylib_ordinal <= MAX_IMMEDIATE_DYLIB_ORDINAL {
+                true -> {
+                    out[position] = BIND_OPCODE_SET_DYLIB_ORDINAL_IMM | (dylib_ordinal as u8);
+                    position + 1u64
+                },
+                false -> {
+                    out[position] = BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB;
+                    |mreb|::write_uleb128(out, position + 1u64, dylib_ordinal as u64)
+                }
+            }
+    }
+}
+
+public machine plan_macho_dylib_roster_unbounded(
+    pool: @[u8],
+    libsystem_span: TextSpan,
+    import_libraries: @[TextSpan],
+    out_dylibs: @mutable [TextSpan]
+) -> DylibPlanResult
+    ensures result.dylib_count <= out_dylibs.length
+    reaches none {
+    match out_dylibs.length == 0u64 {
+        true -> DylibPlanResult { status: IMPORT_ERR_TOO_MANY_DYLIBS, dylib_count: 0u64 },
+        false ->
+            match !span_valid_name(pool, libsystem_span) {
+                true -> DylibPlanResult { status: IMPORT_ERR_BAD_LIBRARY, dylib_count: 0u64 },
+                false -> {
+                    out_dylibs[0] = libsystem_span;
+                    loop (pool, import_libraries, out_dylibs, 0u64, 1u64)
+                }
+            }
+    }
+
+    machine contains(
+        pool: @[u8],
+        roster: @[TextSpan],
+        count: u64,
+        target: TextSpan,
+        index: u64
+    ) -> bool8
+        requires count <= roster.length && index <= count
+        reaches none
+        terminates by count - index {
+        transition index < count {
+            false -> false,
+            true ->
+                match span_eq(pool, roster[index], pool, target) {
+                    true -> true,
+                    false -> contains (pool, roster, count, target, index + 1u64)
+                }
+        }
+    }
+
+    machine loop(
+        pool: @[u8],
+        libs: @[TextSpan],
+        roster: @mutable [TextSpan],
+        index: u64,
+        count: u64
+    ) -> DylibPlanResult
+        requires index <= libs.length && count >= 1u64 && count <= roster.length
+        ensures result.dylib_count <= roster.length
+        reaches none
+        terminates by libs.length - index {
+        transition index < libs.length {
+            false -> DylibPlanResult { status: IMPORT_OK, dylib_count: count },
+            true -> {
+                let lib: TextSpan = libs[index];
+                match !span_valid_name(pool, lib) {
+                    true -> DylibPlanResult { status: IMPORT_ERR_BAD_LIBRARY, dylib_count: 0u64 },
+                    false -> {
+                        let already_present: bool8 = match span_eq(pool, roster[count - 1u64], pool, lib) {
+                            true -> true,
+                            false -> contains (pool, @roster[0..count], count, lib, 0u64)
+                        };
+                        match already_present {
+                            true -> loop (pool, libs, roster, index + 1u64, count),
+                            false ->
+                                match count >= roster.length || count >= 0xFFFF_FFFFu64 {
+                                    true -> DylibPlanResult { status: IMPORT_ERR_TOO_MANY_DYLIBS, dylib_count: count },
+                                    false -> {
+                                        roster[count] = lib;
+                                        loop (pool, libs, roster, index + 1u64, count + 1u64)
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine plan_macho_dylib_roster(
     pool: @[u8],
     libsystem_span: TextSpan,
@@ -199,8 +350,183 @@ public machine plan_macho_dylib_roster(
     }
 }
 
+machine copy_bind_span(
+    pool: @[u8],
+    src_pos: u64,
+    remaining: u64,
+    out: @mutable [u8],
+    dst_pos: u64
+) -> u64
+    requires src_pos <= pool.length && dst_pos <= out.length
+    ensures result <= out.length
+    reaches none
+    terminates by remaining {
+    transition remaining > 0u64 && src_pos < pool.length && dst_pos < out.length {
+        false -> dst_pos,
+        true -> {
+            out[dst_pos] = pool[src_pos];
+            copy_bind_span(pool, src_pos + 1u64, remaining - 1u64, out, dst_pos + 1u64)
+        }
+    }
+}
+
+machine bind_span_has_nul(
+    pool: @[u8],
+    src_pos: u64,
+    remaining: u64
+) -> bool8
+    requires src_pos <= pool.length
+    reaches none
+    terminates by remaining {
+    transition remaining > 0u64 && src_pos < pool.length {
+        false -> false,
+        true ->
+            match pool[src_pos] == 0u8 {
+                true -> true,
+                false -> bind_span_has_nul(pool, src_pos + 1u64, remaining - 1u64)
+            }
+    }
+}
+
+machine encode_one_bind_entry(
+    pool: @[u8],
+    dylib_ordinal: u32,
+    bind_symbol: TextSpan,
+    data_offset: u64,
+    has_prev: bool8,
+    prev_data_offset: u64,
+    seg: u8,
+    out: @mutable [u8],
+    position: u64
+) -> BindEncodeResult
+    requires seg <= 0xfu8 && position <= out.length
+    ensures result.bytes_written <= out.length
+    reaches none {
+    match dylib_ordinal == 0u32 {
+        true -> BindEncodeResult { status: IMPORT_ERR_BAD_ORDINAL, bytes_written: 0u64 },
+        false ->
+            match (data_offset & 7u64) != 0u64 || data_offset > 18446744073709551607u64 || (has_prev && data_offset <= prev_data_offset) || bind_symbol.len == 0u64
+                    || bind_symbol.len > 1024u64 || bind_symbol.len > pool.length || bind_symbol.start > pool.length - bind_symbol.len {
+                true -> BindEncodeResult { status: IMPORT_ERR_BAD_THUNK, bytes_written: 0u64 },
+                false ->
+                    match bind_span_has_nul(pool, bind_symbol.start, bind_symbol.len) {
+                        true -> BindEncodeResult { status: IMPORT_ERR_BAD_THUNK, bytes_written: 0u64 },
+                        false -> {
+                            let ord_len: u64 = bind_ordinal_byte_len(dylib_ordinal);
+                            let fixed_need: u64 = 5u64 + ord_len + bind_symbol.len;
+                            match fixed_need > out.length || position > out.length - fixed_need {
+                                true -> BindEncodeResult { status: IMPORT_ERR_BUFFER_TOO_SMALL, bytes_written: 0u64 },
+                                false -> {
+                                    let after_ord: u64 = write_bind_ordinal(out, position, dylib_ordinal);
+                                    match after_ord >= out.length {
+                                        true -> BindEncodeResult { status: IMPORT_ERR_BUFFER_TOO_SMALL, bytes_written: 0u64 },
+                                        false -> {
+                                            out[after_ord] = 0x40u8;
+                                            let after_sym: u64 = copy_bind_span(pool, bind_symbol.start, bind_symbol.len, out, after_ord + 1u64);
+                                            match out.length >= 4u64 && after_sym <= out.length - 4u64 {
+                                                false -> BindEncodeResult { status: IMPORT_ERR_BUFFER_TOO_SMALL, bytes_written: 0u64 },
+                                                true -> {
+                                                    out[after_sym] = 0u8;
+                                                    out[after_sym + 1u64] = 0x51u8;
+                                                    out[after_sym + 2u64] = 0x70u8 | seg;
+                                                    let after_off: u64 = |mreb|::write_uleb128(out, after_sym + 3u64, data_offset);
+                                                    match after_off < out.length {
+                                                        false -> BindEncodeResult { status: IMPORT_ERR_BUFFER_TOO_SMALL, bytes_written: 0u64 },
+                                                        true -> {
+                                                            out[after_off] = 0x90u8;
+                                                            BindEncodeResult { status: IMPORT_OK, bytes_written: after_off + 1u64 }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Encodes canonical dyld bind opcodes into `out` for `u32` dylib ordinals
+// (`1..=15` via `0x10|imm`, `>= 16` via `0x20` + ULEB128). Mirrors `imports.rs` (`d50c854e`).
+public machine encode_macho_bind_info_u32(
+    pool: @[u8],
+    thunks: @[MachoImportThunkSpecU32],
+    data_segment: u8,
+    out: @mutable [u8]
+) -> BindEncodeResult
+    ensures result.bytes_written <= out.length
+    reaches none {
+    match data_segment > 0xfu8 {
+        true -> BindEncodeResult { status: IMPORT_ERR_BAD_SEGMENT, bytes_written: 0u64 },
+        false ->
+            match thunks.length == 0u64 {
+                true -> BindEncodeResult { status: IMPORT_OK, bytes_written: 0u64 },
+                false -> {
+                    let outcome: BindEncodeResult = emit_all_u32(pool, thunks, data_segment, 0u64, out, 0u64);
+                    match outcome.status != IMPORT_OK {
+                        true -> outcome,
+                        false ->
+                            match outcome.bytes_written < out.length {
+                                true -> {
+                                    out[outcome.bytes_written] = 0u8;
+                                    BindEncodeResult {
+                                        status: IMPORT_OK,
+                                        bytes_written: outcome.bytes_written + 1u64
+                                    }
+                                },
+                                false -> BindEncodeResult { status: IMPORT_ERR_BUFFER_TOO_SMALL, bytes_written: 0u64 }
+                            }
+                    }
+                }
+            }
+    }
+
+    machine emit_all_u32(
+        pool: @[u8],
+        thunks: @[MachoImportThunkSpecU32],
+        seg: u8,
+        thunk_index: u64,
+        out: @mutable [u8],
+        position: u64
+    ) -> BindEncodeResult
+        requires seg <= 0xfu8 && thunk_index <= thunks.length && position <= out.length
+        ensures result.bytes_written <= out.length
+        reaches none
+        terminates by thunks.length - thunk_index {
+        transition thunk_index < thunks.length {
+            false -> BindEncodeResult { status: IMPORT_OK, bytes_written: position },
+            true -> {
+                let target: MachoImportThunkSpecU32 = thunks[thunk_index];
+                let has_prev: bool8 = thunk_index > 0u64;
+                let prev_off: u64 = match has_prev {
+                    true -> thunks[thunk_index - 1u64].data_offset,
+                    false -> 0u64
+                };
+                let step: BindEncodeResult = encode_one_bind_entry(
+                    pool,
+                    target.dylib_ordinal,
+                    target.bind_symbol,
+                    target.data_offset,
+                    has_prev,
+                    prev_off,
+                    seg,
+                    out,
+                    position
+                );
+                match step.status != IMPORT_OK {
+                    true -> step,
+                    false -> emit_all_u32(pool, thunks, seg, thunk_index + 1u64, out, step.bytes_written)
+                }
+            }
+        }
+    }
+}
+
 // Encodes canonical dyld bind opcodes into `out` for `thunks` targeting
-// `data_segment`.
+// `data_segment` (supports ordinals `1..=15` immediate and `16..=255` ULEB128).
 public machine encode_macho_bind_info(
     pool: @[u8],
     thunks: @[MachoImportThunkSpec],
@@ -234,44 +560,6 @@ public machine encode_macho_bind_info(
             }
     }
 
-    machine copy_span(
-        pool: @[u8],
-        src_pos: u64,
-        remaining: u64,
-        out: @mutable [u8],
-        dst_pos: u64
-    ) -> u64
-        requires src_pos <= pool.length && dst_pos <= out.length
-        ensures result <= out.length
-        reaches none
-        terminates by remaining {
-        transition remaining > 0u64 && src_pos < pool.length && dst_pos < out.length {
-            false -> dst_pos,
-            true -> {
-                out[dst_pos] = pool[src_pos];
-                copy_span(pool, src_pos + 1u64, remaining - 1u64, out, dst_pos + 1u64)
-            }
-        }
-    }
-
-    machine span_has_nul(
-        pool: @[u8],
-        src_pos: u64,
-        remaining: u64
-    ) -> bool8
-        requires src_pos <= pool.length
-        reaches none
-        terminates by remaining {
-        transition remaining > 0u64 && src_pos < pool.length {
-            false -> false,
-            true ->
-                match pool[src_pos] == 0u8 {
-                    true -> true,
-                    false -> span_has_nul(pool, src_pos + 1u64, remaining - 1u64)
-                }
-        }
-    }
-
     machine emit_all(
         pool: @[u8],
         thunks: @[MachoImportThunkSpec],
@@ -288,44 +576,25 @@ public machine encode_macho_bind_info(
             false -> BindEncodeResult { status: IMPORT_OK, bytes_written: position },
             true -> {
                 let target: MachoImportThunkSpec = thunks[thunk_index];
-                match target.dylib_ordinal == 0u8 || target.dylib_ordinal > 0xfu8 {
-                    true -> BindEncodeResult { status: IMPORT_ERR_BAD_ORDINAL, bytes_written: 0u64 },
-                    false ->
-                        match (target.data_offset & 7u64) != 0u64 || target.data_offset > 18446744073709551607u64 || (thunk_index > 0u64 && target.data_offset <= thunks[thunk_index - 1u64].data_offset)
-                                || target.bind_symbol.len == 0u64 || target.bind_symbol.len > 1024u64 || target.bind_symbol.len > pool.length
-                                || target.bind_symbol.start > pool.length - target.bind_symbol.len {
-                            true -> BindEncodeResult { status: IMPORT_ERR_BAD_THUNK, bytes_written: 0u64 },
-                            false ->
-                                match span_has_nul(pool, target.bind_symbol.start, target.bind_symbol.len) {
-                                    true -> BindEncodeResult { status: IMPORT_ERR_BAD_THUNK, bytes_written: 0u64 },
-                                    false ->
-                                        match out.length >= 6u64 + target.bind_symbol.len && position <= out.length - (6u64 + target.bind_symbol.len)
-                                                && out.length >= 2u64 && position <= out.length - 2u64 {
-                                            false -> BindEncodeResult { status: IMPORT_ERR_BUFFER_TOO_SMALL, bytes_written: 0u64 },
-                                            true -> {
-                                                out[position] = 0x10u8 | target.dylib_ordinal;
-                                                out[position + 1u64] = 0x40u8;
-                                                let after_sym: u64 = copy_span(pool, target.bind_symbol.start, target.bind_symbol.len, out, position + 2u64);
-                                                match out.length >= 4u64 && after_sym <= out.length - 4u64 {
-                                                    false -> BindEncodeResult { status: IMPORT_ERR_BUFFER_TOO_SMALL, bytes_written: 0u64 },
-                                                    true -> {
-                                                        out[after_sym] = 0u8;
-                                                        out[after_sym + 1u64] = 0x51u8;
-                                                        out[after_sym + 2u64] = 0x70u8 | seg;
-                                                        let after_off: u64 = |mreb|::write_uleb128(out, after_sym + 3u64, target.data_offset);
-                                                        match after_off < out.length {
-                                                            false -> BindEncodeResult { status: IMPORT_ERR_BUFFER_TOO_SMALL, bytes_written: 0u64 },
-                                                            true -> {
-                                                                out[after_off] = 0x90u8;
-                                                                emit_all(pool, thunks, seg, thunk_index + 1u64, out, after_off + 1u64)
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                }
-                        }
+                let has_prev: bool8 = thunk_index > 0u64;
+                let prev_off: u64 = match has_prev {
+                    true -> thunks[thunk_index - 1u64].data_offset,
+                    false -> 0u64
+                };
+                let step: BindEncodeResult = encode_one_bind_entry(
+                    pool,
+                    target.dylib_ordinal as u32,
+                    target.bind_symbol,
+                    target.data_offset,
+                    has_prev,
+                    prev_off,
+                    seg,
+                    out,
+                    position
+                );
+                match step.status != IMPORT_OK {
+                    true -> step,
+                    false -> emit_all(pool, thunks, seg, thunk_index + 1u64, out, step.bytes_written)
                 }
             }
         }

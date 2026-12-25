@@ -389,12 +389,13 @@ public machine test_wasm_memory64_checked_narrowing_and_grow(
     require_ok(bufs.ops[41u64].kind == |am|::OP_GLOBAL_SET && bufs.ops[41u64].imm_u32 == |am|::GLOBAL_HEAP_CURSOR);
     require_ok(bufs.ops[54u64].kind == |am|::OP_END);
 
-    // wasm64 grow_pages emits 5 header ops + 20 branch ops + 1 closing End = 26 ops.
+    // wasm64 grow_pages emits 5 header ops + 28 branch ops (including 2^48 clamp) + 1 closing End = 34 ops.
     let grow64: |am|::EmitStreamResult = |am|::emit_wasm_memory_grow(true, 0u32, 1u32, 2u32, @mutable bufs.ops[..], 0u64);
-    require_ok(grow64.ok && grow64.count == 26u64);
+    require_ok(grow64.ok && grow64.count == 34u64);
     require_ok(bufs.ops[6u64].kind == |am|::OP_MEMORY_GROW);
-    require_ok(bufs.ops[21u64].kind == |am|::OP_GLOBAL_SET && bufs.ops[21u64].imm_u32 == |am|::GLOBAL_HEAP_CURSOR);
-    require_ok(bufs.ops[25u64].kind == |am|::OP_END);
+    require_ok(bufs.ops[15u64].kind == |am|::OP_I64_CONST && bufs.ops[15u64].imm_u64 == 281474976710656u64);
+    require_ok(bufs.ops[29u64].kind == |am|::OP_GLOBAL_SET && bufs.ops[29u64].imm_u32 == |am|::GLOBAL_HEAP_CURSOR);
+    require_ok(bufs.ops[33u64].kind == |am|::OP_END);
 
     // Fail-closed when output buffer capacity is exhausted.
     let short_res: |am|::EmitStreamResult = |am|::emit_checked_u64_to_i32(4u32, @mutable bufs.ops[0..4], 0u64);

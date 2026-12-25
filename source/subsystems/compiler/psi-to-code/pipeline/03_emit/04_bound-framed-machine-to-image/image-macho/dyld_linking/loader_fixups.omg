@@ -25,6 +25,12 @@ public data FixupValidateScratch {
     dylibs: [|mimp|::TextSpan; 15];
 }
 
+data DecodedBindOrdinal [copy] {
+    ok: bool8;
+    ordinal: u64;
+    next_cursor: u64;
+}
+
 machine read_le_u32(
     bytes: @[u8],
     offset: u64
@@ -173,7 +179,7 @@ data ParsedCommands [copy] {
 
 machine invalid_parsed_commands(
 ) -> ParsedCommands
-    ensures result.dylib_count <= 15u64
+    ensures result.dylib_count == 0u64
     reaches none {
     ParsedCommands {
         ok: false,
@@ -191,7 +197,8 @@ machine invalid_parsed_commands(
 }
 
 // Validates the emitted Mach-O image's load commands, `LC_DYLD_INFO_ONLY`
-// rebase and bind opcode streams, and exact `final_data` pointer slots.
+// rebase and bind opcode streams (including `BIND_OPCODE_SET_DYLIB_ORDINAL_ULEB`
+// for ordinals >= 16), and exact `final_data` pointer slots.
 public machine validate_macho_loader_fixups_for_segment(
     bytes: @[u8],
     final_data: @[u8],
@@ -200,6 +207,21 @@ public machine validate_macho_loader_fixups_for_segment(
     imports: @[MachoImportPointer],
     expected_data_segment: u8,
     scratch: @mutable FixupValidateScratch
+) -> u8
+    reaches none {
+    validate_macho_loader_fixups_for_segment_with_dylibs(bytes, final_data, pool, rebases, imports, expected_data_segment, @mutable scratch.dylibs[..])
+}
+
+// Unbounded-dylib variant mirroring `loader_fixups.rs` (`d50c854e`) using a
+// caller-owned `dylibs` slice instead of a fixed 15-slot array.
+public machine validate_macho_loader_fixups_for_segment_with_dylibs(
+    bytes: @[u8],
+    final_data: @[u8],
+    pool: @[u8],
+    rebases: @[MachoRebasePointer],
+    imports: @[MachoImportPointer],
+    expected_data_segment: u8,
+    dylibs: @mutable [|mimp|::TextSpan]
 ) -> u8
     reaches none {
     match expected_data_segment > 0xfu8 || bytes.length < 32u64 {
@@ -224,8 +246,8 @@ public machine validate_macho_loader_fixups_for_segment(
                         dyld_info_offset: 0u64,
                         dylib_count: 0u64
                     };
-                    let parsed: ParsedCommands = scan_cmds(bytes, cmd_count, 0u64, 32u64, cmds_end, 0u64, init, scratch);
-                    match !parsed.ok {
+                    let parsed: ParsedCommands = scan_cmds(bytes, cmd_count, 0u64, 32u64, cmds_end, 0u64, init, dylibs);
+                    match !parsed.ok || parsed.dylib_count > dylibs.length {
                         true -> FIXUP_ERR_INVALID,
                         false ->
                             match !parsed.has_dyld_info {
@@ -234,7 +256,7 @@ public machine validate_macho_loader_fixups_for_segment(
                                         true -> FIXUP_OK,
                                         false -> FIXUP_ERR_INVALID
                                     },
-                                false -> verify_dyld_streams(bytes, final_data, pool, rebases, imports, expected_data_segment, parsed, @scratch.dylibs[..])
+                                false -> verify_dyld_streams(bytes, final_data, pool, rebases, imports, expected_data_segment, parsed, @dylibs[..])
                             }
                     }
                 }
@@ -250,10 +272,10 @@ public machine validate_macho_loader_fixups_for_segment(
         cmds_end: u64,
         seg_count: u64,
         st: ParsedCommands,
-        scratch: @mutable FixupValidateScratch
+        scratch: @mutable [|mimp|::TextSpan]
     ) -> ParsedCommands
-        requires index <= cmd_count && cursor <= cmds_end && cmds_end <= bytes.length && st.dylib_count <= 15u64
-        ensures result.dylib_count <= 15u64
+        requires index <= cmd_count && cursor <= cmds_end && cmds_end <= bytes.length && st.dylib_count <= scratch.length
+        ensures result.dylib_count <= scratch.length
         reaches none
         terminates by cmd_count - index {
         transition index < cmd_count {
@@ -312,7 +334,7 @@ public machine validate_macho_loader_fixups_for_segment(
                                             }
                                         },
                                     0xcu32 ->
-                                        match cmd_size < 32u64 || st.dylib_count >= 15u64 || bytes.length < 24u64 || cursor > bytes.length - 24u64 {
+                                        match cmd_size < 32u64 || st.dylib_count >= scratch.length || bytes.length < 24u64 || cursor > bytes.length - 24u64 {
                                             true -> invalid_parsed_commands(),
                                             false ->
                                                 match read_le_u32(bytes, cursor + 8u64) != 24u32 {
@@ -323,10 +345,7 @@ public machine validate_macho_loader_fixups_for_segment(
                                                         match nul_pos >= next_cur {
                                                             true -> invalid_parsed_commands(),
                                                             false -> {
-                                                                scratch.dylibs[st.dylib_count] = |mimp|::TextSpan {
-                                                                    start: path_start,
-                                                                    len: nul_pos - path_start
-                                                                };
+                                                                scratch[st.dylib_count] = |mimp|::TextSpan { start: path_start, len: nul_pos - path_start };
                                                                 let next_st: ParsedCommands = ParsedCommands {
                                                                     ok: true,
                                                                     has_data_segment: st.has_data_segment,
@@ -405,7 +424,7 @@ public machine validate_macho_loader_fixups_for_segment(
         position: ParsedCommands,
         dylibs: @[|mimp|::TextSpan]
     ) -> u8
-        requires expected_seg <= 0xfu8 && position.dylib_count <= 15u64 && dylibs.length >= 15u64
+        requires expected_seg <= 0xfu8 && position.dylib_count <= dylibs.length
         reaches none {
         match bytes.length < 48u64 || position.dyld_info_offset > bytes.length - 48u64 || !position.has_data_segment || position.data_segment != (expected_seg as u64)
                 || !position.has_linkedit || !position.has_signature {
@@ -514,6 +533,40 @@ public machine validate_macho_loader_fixups_for_segment(
         }
     }
 
+    machine read_bind_ordinal(
+        bytes: @[u8],
+        current: u64,
+        end: u64
+    ) -> DecodedBindOrdinal
+        requires current < end && end <= bytes.length
+        ensures result.next_cursor <= end
+        reaches none {
+        let opcode_byte: u8 = bytes[current];
+        let opcode_hi: u8 = opcode_byte & 0xf0u8;
+        match {
+            opcode_hi == 0x10u8 -> {
+                let imm: u64 = (opcode_byte & 0x0fu8) as u64;
+                match imm == 0u64 {
+                    true -> DecodedBindOrdinal { ok: false, ordinal: 0u64, next_cursor: current },
+                    false -> DecodedBindOrdinal { ok: true, ordinal: imm, next_cursor: current + 1u64 }
+                }
+            },
+            opcode_hi == 0x20u8 -> {
+                match (opcode_byte & 0x0fu8) != 0u8 {
+                    true -> DecodedBindOrdinal { ok: false, ordinal: 0u64, next_cursor: current },
+                    false -> {
+                        let uleb: |mexp|::UlebReadResult = |mexp|::read_canonical_uleb128(@bytes[0..end], current + 1u64);
+                        match !uleb.ok || uleb.value <= 0x0fu64 || uleb.next_cursor > end {
+                            true -> DecodedBindOrdinal { ok: false, ordinal: 0u64, next_cursor: current },
+                            false -> DecodedBindOrdinal { ok: true, ordinal: uleb.value, next_cursor: uleb.next_cursor }
+                        }
+                    }
+                }
+            },
+            _ -> DecodedBindOrdinal { ok: false, ordinal: 0u64, next_cursor: current }
+        }
+    }
+
     machine replay_binds(
         bytes: @[u8],
         start: u64,
@@ -526,7 +579,7 @@ public machine validate_macho_loader_fixups_for_segment(
         dylib_count: u64,
         prev_end: u64
     ) -> bool8
-        requires start <= end && end <= bytes.length && expected_seg <= 0xfu8 && dylib_count <= 15u64 && dylibs.length >= 15u64
+        requires start <= end && end <= bytes.length && expected_seg <= 0xfu8 && dylib_count <= dylibs.length
         reaches none {
         match imports.length == 0u64 {
             true -> start == end,
@@ -546,7 +599,7 @@ public machine validate_macho_loader_fixups_for_segment(
             index: u64,
             prev_end: u64
         ) -> bool8
-            requires current <= end && end <= bytes.length && seg <= 0xfu8 && dylib_count <= 15u64 && dylibs.length >= 15u64 && index <= imports.length
+            requires current <= end && end <= bytes.length && seg <= 0xfu8 && dylib_count <= dylibs.length && index <= imports.length
             reaches none
             terminates by imports.length - index {
             transition index < imports.length {
@@ -554,16 +607,15 @@ public machine validate_macho_loader_fixups_for_segment(
                 true -> {
                     let imp: MachoImportPointer = imports[index];
                     match imp.data_offset < prev_end || (imp.data_offset & 7u64) != 0u64 || final_data.length < 8u64 || imp.data_offset > final_data.length - 8u64
-                            || imp.symbol.len == 0u64 || end < 2u64 || current > end - 2u64 {
+                            || imp.symbol.len == 0u64 || current >= end {
                         true -> false,
                         false -> {
-                            let ord_byte: u8 = bytes[current];
-                            let ord: u64 = (ord_byte & 0xfu8) as u64;
-                            match (ord_byte & 0xf0u8) == 0x10u8 && ord >= 1u64 && ord <= dylib_count && bytes[current + 1u64] == 0x40u8 {
-                                false -> false,
-                                true -> {
-                                    let dylib_span: |mimp|::TextSpan = dylibs[ord - 1u64];
-                                    let sym_start: u64 = current + 2u64;
+                            let ord_r: DecodedBindOrdinal = read_bind_ordinal(bytes, current, end);
+                            match !ord_r.ok || ord_r.ordinal < 1u64 || ord_r.ordinal > dylib_count || ord_r.next_cursor >= end || bytes[ord_r.next_cursor] != 0x40u8 {
+                                true -> false,
+                                false -> {
+                                    let dylib_span: |mimp|::TextSpan = dylibs[ord_r.ordinal - 1u64];
+                                    let sym_start: u64 = ord_r.next_cursor + 1u64;
                                     let nul_pos: u64 = find_nul(bytes, sym_start, end);
                                     let sym_len: u64 = nul_pos - sym_start;
                                     match end < 3u64 || nul_pos > end - 3u64 || dylib_span.len != imp.install_name.len || !bytes_eq_at(

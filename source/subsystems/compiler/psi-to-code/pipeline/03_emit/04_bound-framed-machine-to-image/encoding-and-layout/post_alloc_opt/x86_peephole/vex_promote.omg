@@ -1,0 +1,1121 @@
+// 1:1 port of `post_alloc_opt/x86/vex_promote.rs`:
+// Classifies VEX/EVEX vector instructions requiring (AVX, AVX2), propagates
+// guaranteed feature support across CFG blocks using forward dominance and
+// backward post-dominance over caller-owned flat slabs (zero fixed arrays),
+// and promotes legacy SSE/SSE2/SSSE3/SSE4.1 instructions and GPR broadcasts
+// to VEX-128 / AVX2 equivalents. Reuses `vex_simd.omg` for EVEX decoding and
+// copied-shift promotion.
+
+use vex_simd.omg as vex;
+
+const LANE_BYTES_NONE: u8 = 0u8;
+const BCAST_OP_NONE: u8 = 0u8;
+const LEGACY_PREFIX_NONE: u8 = 0u8;
+
+public data VexFeaturePair [copy] {
+    is_avx: bool8;
+    is_avx2: bool8;
+}
+
+// Positive whitelist of map-1 (`0F`) opcodes that strictly require AVX2.
+public machine is_map1_avx2_opcode(
+    vector_256: bool8,
+    prefix_pp: u8,
+    opcode: u8
+) -> bool8 {
+    transition !vector_256 {
+        true -> false,
+        false ->
+            match prefix_pp {
+                1u8 ->
+                    (opcode >= 0x60u8 && opcode <= 0x6du8) || (opcode >= 0x70u8 && opcode <= 0x76u8) || (opcode >= 0xd1u8 && opcode <= 0xd5u8)
+                        || (opcode >= 0xd7u8 && opcode <= 0xe5u8) || (opcode >= 0xe8u8 && opcode <= 0xefu8) || (opcode >= 0xf1u8 && opcode <= 0xf6u8)
+                        || (opcode >= 0xf8u8 && opcode <= 0xfeu8),
+                2u8 -> opcode == 0x70u8,
+                3u8 -> opcode == 0x70u8,
+                _ -> false
+            }
+    }
+}
+
+// Positive whitelist of map-2 (`0F 38`) opcodes that strictly require AVX2.
+public machine is_map2_avx2_opcode(
+    vector_256: bool8,
+    prefix_pp: u8,
+    opcode: u8,
+    has_modrm: bool8,
+    modrm: u8
+) -> bool8 {
+    transition prefix_pp != 1u8 {
+        true -> false,
+        false -> {
+            let always_avx2: bool8 = opcode == 0x16u8 || opcode == 0x36u8 || (opcode >= 0x45u8 && opcode <= 0x47u8) || (opcode >= 0x58u8 && opcode <= 0x5au8)
+                || opcode == 0x78u8 || opcode == 0x79u8 || opcode == 0x8cu8 || opcode == 0x8eu8 || (opcode >= 0x90u8 && opcode <= 0x93u8);
+            let reg_bcast: bool8 = (opcode == 0x18u8 || opcode == 0x19u8) && has_modrm && (modrm >> 6u8) == 3u8;
+            let vec256_avx2: bool8 = vector_256 && ((opcode <= 0x0bu8) || (opcode >= 0x1cu8 && opcode <= 0x1eu8) || (opcode >= 0x20u8 && opcode <= 0x25u8)
+                || (opcode >= 0x28u8 && opcode <= 0x2bu8) || (opcode >= 0x30u8 && opcode <= 0x35u8) || (opcode >= 0x37u8 && opcode <= 0x40u8));
+            always_avx2 || reg_bcast || vec256_avx2
+        }
+    }
+}
+
+// Positive whitelist of map-3 (`0F 3A`) opcodes that strictly require AVX2.
+public machine is_map3_avx2_opcode(
+    vector_256: bool8,
+    prefix_pp: u8,
+    opcode: u8
+) -> bool8 {
+    transition prefix_pp != 1u8 {
+        true -> false,
+        false ->
+            (opcode <= 0x02u8) || opcode == 0x38u8 || opcode == 0x39u8 || opcode == 0x46u8 || (vector_256 && (opcode == 0x0eu8 || opcode == 0x0fu8
+                || opcode == 0x42u8))
+    }
+}
+
+// Mirrors `vex_promote.rs::classify_vex_vector_prefix`.
+public machine classify_vex_vector_prefix(
+    bytes: @[u8]
+) -> VexFeaturePair {
+    let none_pair: VexFeaturePair = VexFeaturePair { is_avx: false, is_avx2: false };
+    transition bytes.length == 0u64 {
+        true -> none_pair,
+        false -> {
+            let lead: u8 = bytes[0u64];
+            match lead {
+                0x62u8 -> VexFeaturePair {
+                        is_avx: |vex|::decode_vex_simd_gpr_reads(bytes).valid,
+                        is_avx2: false
+                    },
+                0xc5u8 ->
+                    match bytes.length >= 3u64 {
+                        false -> none_pair,
+                        true -> {
+                            let byte1: u8 = bytes[1u64];
+                            VexFeaturePair {
+                                is_avx: true,
+                                is_avx2: is_map1_avx2_opcode((byte1 & 0x04u8) != 0u8, byte1 & 0x03u8, bytes[2u64])
+                            }
+                        }
+                    },
+                0xc4u8 ->
+                    match bytes.length >= 4u64 {
+                        false -> none_pair,
+                        true -> classify_vex3(bytes)
+                    },
+                _ -> none_pair
+            }
+        }
+    }
+
+    machine classify_vex3(
+        buf: @[u8]
+    ) -> VexFeaturePair
+        requires buf.length >= 4u64 {
+        let map_select: u8 = buf[1u64] & 0x1fu8;
+        let byte2: u8 = buf[2u64];
+        let vector_256: bool8 = (byte2 & 0x04u8) != 0u8;
+        let prefix_pp: u8 = byte2 & 0x03u8;
+        let opcode: u8 = buf[3u64];
+        match map_select {
+            1u8 -> VexFeaturePair {
+                    is_avx: true,
+                    is_avx2: is_map1_avx2_opcode(vector_256, prefix_pp, opcode)
+                },
+            2u8 -> {
+                let is_bmi: bool8 = !vector_256 && (opcode == 0xf2u8 || opcode == 0xf3u8 || opcode == 0xf5u8 || opcode == 0xf6u8 || opcode == 0xf7u8);
+                match is_bmi {
+                    true -> VexFeaturePair { is_avx: false, is_avx2: false },
+                    false -> {
+                        let has_m: bool8 = buf.length >= 5u64;
+                        let m: u8 = match has_m {
+                            true -> buf[4u64],
+                            false -> 0u8
+                        };
+                        VexFeaturePair {
+                            is_avx: true,
+                            is_avx2: is_map2_avx2_opcode(vector_256, prefix_pp, opcode, has_m, m)
+                        }
+                    }
+                }
+            },
+            3u8 ->
+                match !vector_256 && opcode == 0xf0u8 {
+                    true -> VexFeaturePair { is_avx: false, is_avx2: false },
+                    false -> VexFeaturePair {
+                            is_avx: true,
+                            is_avx2: is_map3_avx2_opcode(vector_256, prefix_pp, opcode)
+                        }
+                },
+            _ -> VexFeaturePair { is_avx: false, is_avx2: false }
+        }
+    }
+}
+
+// Mirrors `vex_promote.rs::propagate_guaranteed_feature` over caller-owned flat
+// CSR successor spans and scratch slabs (no fixed-capacity arrays).
+public machine propagate_guaranteed_feature(
+    block_count: u64,
+    succ_starts: @[u64],
+    succ_lens: @[u64],
+    succs: @[u64],
+    local: @[bool8],
+    reachable: @mutable [bool8],
+    avail_in: @mutable [bool8],
+    avail_out: @mutable [bool8],
+    must_hit: @mutable [bool8],
+    guaranteed: @mutable [bool8]
+) -> bool8 {
+    let sizes_ok: bool8 = block_count <= succ_starts.length && block_count <= succ_lens.length && block_count <= local.length && block_count <= reachable.length
+        && block_count <= avail_in.length && block_count <= avail_out.length && block_count <= must_hit.length && block_count <= guaranteed.length;
+    transition !sizes_ok {
+        true -> false,
+        false -> {
+            transition block_count == 0u64 {
+                true -> true,
+                false -> {
+                    init_flags(block_count, local, reachable, avail_in, avail_out, must_hit, guaranteed, 0u64);
+                    reachable[0u64] = true;
+                    run_reach(block_count, succ_starts, succ_lens, succs, reachable, block_count);
+                    init_avail(block_count, local, reachable, avail_in, avail_out, 0u64);
+                    run_avail(block_count, succ_starts, succ_lens, succs, local, reachable, avail_in, avail_out, block_count);
+                    run_must_hit(block_count, succ_starts, succ_lens, succs, must_hit, block_count);
+                    combine_guaranteed(block_count, local, avail_out, must_hit, guaranteed, 0u64);
+                    true
+                }
+            }
+        }
+    }
+
+    machine init_flags(
+        cnt: u64,
+        loc: @[bool8],
+        reach: @mutable [bool8],
+        a_in: @mutable [bool8],
+        a_out: @mutable [bool8],
+        m_hit: @mutable [bool8],
+        guar: @mutable [bool8],
+        idx: u64
+    )
+        requires cnt <= loc.length
+            && cnt <= reach.length
+            && cnt <= a_in.length
+            && cnt <= a_out.length
+            && cnt <= m_hit.length
+            && cnt <= guar.length
+            && idx <= cnt
+        terminates by cnt - idx {
+        transition idx >= cnt {
+            true -> {},
+            false -> {
+                reach[idx] = false;
+                a_in[idx] = false;
+                a_out[idx] = false;
+                m_hit[idx] = loc[idx];
+                guar[idx] = false;
+                init_flags(cnt, loc, reach, a_in, a_out, m_hit, guar, idx + 1u64);
+            }
+        }
+    }
+
+    machine mark_succs_reach(
+        cnt: u64,
+        ss: @[u64],
+        sl: @[u64],
+        sc: @[u64],
+        reach: @mutable [bool8],
+        blk: u64,
+        cur: u64,
+        end: u64,
+        chg: bool8
+    ) -> bool8
+        requires cnt <= ss.length && cnt <= sl.length && cnt <= reach.length && blk < cnt && cur <= end && end <= sc.length
+        terminates by end - cur {
+        transition cur >= end {
+            true -> chg,
+            false -> {
+                let tgt: u64 = sc[cur];
+                let did: bool8 = match tgt < cnt {
+                    true ->
+                        match !reach[tgt] {
+                            true -> {
+                                reach[tgt] = true;
+                                true
+                            },
+                            false -> false
+                        },
+                    false -> false
+                };
+                mark_succs_reach(cnt, ss, sl, sc, reach, blk, cur + 1u64, end, chg || did)
+            }
+        }
+    }
+
+    machine reach_pass(
+        cnt: u64,
+        ss: @[u64],
+        sl: @[u64],
+        sc: @[u64],
+        reach: @mutable [bool8],
+        blk: u64,
+        chg: bool8
+    ) -> bool8
+        requires cnt <= ss.length && cnt <= sl.length && cnt <= reach.length && blk <= cnt
+        terminates by cnt - blk {
+        transition blk >= cnt {
+            true -> chg,
+            false -> {
+                let s_start: u64 = ss[blk];
+                let s_end: u64 = s_start +% sl[blk];
+                let step_chg: bool8 = match reach[blk] && s_end >= s_start && s_end <= sc.length {
+                    true -> mark_succs_reach(cnt, ss, sl, sc, reach, blk, s_start, s_end, chg),
+                    false -> chg
+                };
+                reach_pass(cnt, ss, sl, sc, reach, blk + 1u64, step_chg)
+            }
+        }
+    }
+
+    machine run_reach(
+        cnt: u64,
+        ss: @[u64],
+        sl: @[u64],
+        sc: @[u64],
+        reach: @mutable [bool8],
+        left: u64
+    )
+        requires cnt <= ss.length && cnt <= sl.length && cnt <= reach.length
+        terminates by left {
+        transition left == 0u64 {
+            true -> {},
+            false ->
+                match reach_pass(cnt, ss, sl, sc, reach, 0u64, false) {
+                    false -> {},
+                    true -> run_reach(cnt, ss, sl, sc, reach, left - 1u64)
+                }
+        }
+    }
+
+    machine init_avail(
+        cnt: u64,
+        loc: @[bool8],
+        reach: @[bool8],
+        a_in: @mutable [bool8],
+        a_out: @mutable [bool8],
+        idx: u64
+    )
+        requires cnt <= loc.length && cnt <= reach.length && cnt <= a_in.length && cnt <= a_out.length && idx <= cnt
+        terminates by cnt - idx {
+        transition idx >= cnt {
+            true -> {},
+            false -> {
+                let in_val: bool8 = idx > 0u64 && reach[idx];
+                a_in[idx] = in_val;
+                a_out[idx] = in_val || loc[idx];
+                init_avail(cnt, loc, reach, a_in, a_out, idx + 1u64);
+            }
+        }
+    }
+
+    machine push_avail_succs(
+        cnt: u64,
+        sc: @[u64],
+        src_out: bool8,
+        loc: @[bool8],
+        a_in: @mutable [bool8],
+        a_out: @mutable [bool8],
+        cur: u64,
+        end: u64,
+        chg: bool8
+    ) -> bool8
+        requires cnt <= loc.length && cnt <= a_in.length && cnt <= a_out.length && cur <= end && end <= sc.length
+        terminates by end - cur {
+        transition cur >= end {
+            true -> chg,
+            false -> {
+                let tgt: u64 = sc[cur];
+                let did: bool8 = match tgt > 0u64 && tgt < cnt && !src_out && a_in[tgt] {
+                    true -> {
+                        a_in[tgt] = false;
+                        let next_out: bool8 = loc[tgt];
+                        let flipped: bool8 = next_out != a_out[tgt];
+                        a_out[tgt] = next_out;
+                        flipped || true
+                    },
+                    false -> false
+                };
+                push_avail_succs(cnt, sc, src_out, loc, a_in, a_out, cur + 1u64, end, chg || did)
+            }
+        }
+    }
+
+    machine avail_pass(
+        cnt: u64,
+        ss: @[u64],
+        sl: @[u64],
+        sc: @[u64],
+        loc: @[bool8],
+        reach: @[bool8],
+        a_in: @mutable [bool8],
+        a_out: @mutable [bool8],
+        blk: u64,
+        chg: bool8
+    ) -> bool8
+        requires cnt <= ss.length && cnt <= sl.length && cnt <= loc.length && cnt <= reach.length && cnt <= a_in.length && cnt <= a_out.length && blk <= cnt
+        terminates by cnt - blk {
+        transition blk >= cnt {
+            true -> chg,
+            false -> {
+                let s_start: u64 = ss[blk];
+                let s_end: u64 = s_start +% sl[blk];
+                let step_chg: bool8 = match reach[blk] && s_end >= s_start && s_end <= sc.length {
+                    true -> push_avail_succs(cnt, sc, a_out[blk], loc, a_in, a_out, s_start, s_end, chg),
+                    false -> chg
+                };
+                avail_pass(cnt, ss, sl, sc, loc, reach, a_in, a_out, blk + 1u64, step_chg)
+            }
+        }
+    }
+
+    machine run_avail(
+        cnt: u64,
+        ss: @[u64],
+        sl: @[u64],
+        sc: @[u64],
+        loc: @[bool8],
+        reach: @[bool8],
+        a_in: @mutable [bool8],
+        a_out: @mutable [bool8],
+        left: u64
+    )
+        requires cnt <= ss.length && cnt <= sl.length && cnt <= loc.length && cnt <= reach.length && cnt <= a_in.length && cnt <= a_out.length
+        terminates by left {
+        transition left == 0u64 {
+            true -> {},
+            false ->
+                match avail_pass(cnt, ss, sl, sc, loc, reach, a_in, a_out, 0u64, false) {
+                    false -> {},
+                    true -> run_avail(cnt, ss, sl, sc, loc, reach, a_in, a_out, left - 1u64)
+                }
+        }
+    }
+
+    machine all_succs_hit(
+        cnt: u64,
+        sc: @[u64],
+        m_hit: @[bool8],
+        cur: u64,
+        end: u64
+    ) -> bool8
+        requires cnt <= m_hit.length && cur <= end && end <= sc.length
+        terminates by end - cur {
+        transition cur >= end {
+            true -> true,
+            false -> {
+                let tgt: u64 = sc[cur];
+                match tgt < cnt && m_hit[tgt] {
+                    false -> false,
+                    true -> all_succs_hit(cnt, sc, m_hit, cur + 1u64, end)
+                }
+            }
+        }
+    }
+
+    machine must_hit_pass(
+        cnt: u64,
+        ss: @[u64],
+        sl: @[u64],
+        sc: @[u64],
+        m_hit: @mutable [bool8],
+        blk: u64,
+        chg: bool8
+    ) -> bool8
+        requires cnt <= ss.length && cnt <= sl.length && cnt <= m_hit.length && blk <= cnt
+        terminates by cnt - blk {
+        transition blk >= cnt {
+            true -> chg,
+            false -> {
+                let s_start: u64 = ss[blk];
+                let s_len: u64 = sl[blk];
+                let s_end: u64 = s_start +% s_len;
+                let did: bool8 = match !m_hit[blk] && s_len > 0u64 && s_end >= s_start && s_end <= sc.length {
+                    true ->
+                        match all_succs_hit(cnt, sc, @m_hit[..], s_start, s_end) {
+                            true -> {
+                                m_hit[blk] = true;
+                                true
+                            },
+                            false -> false
+                        },
+                    false -> false
+                };
+                must_hit_pass(cnt, ss, sl, sc, m_hit, blk + 1u64, chg || did)
+            }
+        }
+    }
+
+    machine run_must_hit(
+        cnt: u64,
+        ss: @[u64],
+        sl: @[u64],
+        sc: @[u64],
+        m_hit: @mutable [bool8],
+        left: u64
+    )
+        requires cnt <= ss.length && cnt <= sl.length && cnt <= m_hit.length
+        terminates by left {
+        transition left == 0u64 {
+            true -> {},
+            false ->
+                match must_hit_pass(cnt, ss, sl, sc, m_hit, 0u64, false) {
+                    false -> {},
+                    true -> run_must_hit(cnt, ss, sl, sc, m_hit, left - 1u64)
+                }
+        }
+    }
+
+    machine combine_guaranteed(
+        cnt: u64,
+        loc: @[bool8],
+        a_out: @[bool8],
+        m_hit: @[bool8],
+        guar: @mutable [bool8],
+        idx: u64
+    )
+        requires cnt <= loc.length && cnt <= a_out.length && cnt <= m_hit.length && cnt <= guar.length && idx <= cnt
+        terminates by cnt - idx {
+        transition idx >= cnt {
+            true -> {},
+            false -> {
+                guar[idx] = loc[idx] || a_out[idx] || m_hit[idx];
+                combine_guaranteed(cnt, loc, a_out, m_hit, guar, idx + 1u64);
+            }
+        }
+    }
+}
+
+// Emits a 2-byte (`0xc5`) or 3-byte (`0xc4`) VEX prefix into `out[pos..]`.
+public machine push_vex_prefix(
+    out: @mutable [u8],
+    pos: u64,
+    map_select: u8,
+    prefix_pp: u8,
+    vector_256: bool8,
+    rex_w: bool8,
+    reg_high_bit: u8,
+    index_high_bit: u8,
+    rm_high_bit: u8,
+    vvvv: u8
+) -> u64
+    requires pos <= out.length
+    ensures result <= out.length {
+    let inv_r: u8 = ((reg_high_bit ^ 1u8) & 1u8) <<% 7u8;
+    let inv_v: u8 = ((vvvv ^ 0x0fu8) & 0x0fu8) <<% 3u8;
+    let l_bit: u8 = match vector_256 {
+        true -> 4u8,
+        false -> 0u8
+    };
+    let pp_bits: u8 = prefix_pp & 0x03u8;
+    match map_select == 1u8 && !rex_w && index_high_bit == 0u8 && rm_high_bit == 0u8 {
+        true ->
+            match out.length >= 2u64 && pos <= out.length - 2u64 {
+                false -> out.length,
+                true -> {
+                    out[pos] = 0xc5u8;
+                    out[pos + 1u64] = inv_r | inv_v | l_bit | pp_bits;
+                    pos + 2u64
+                }
+            },
+        false ->
+            match out.length >= 3u64 && pos <= out.length - 3u64 {
+                false -> out.length,
+                true -> {
+                    let inv_x: u8 = ((index_high_bit ^ 1u8) & 1u8) <<% 6u8;
+                    let inv_b: u8 = ((rm_high_bit ^ 1u8) & 1u8) <<% 5u8;
+                    let w_bit: u8 = match rex_w {
+                        true -> 0x80u8,
+                        false -> 0u8
+                    };
+                    out[pos] = 0xc4u8;
+                    out[pos + 1u64] = inv_r | inv_x | inv_b | (map_select & 0x1fu8);
+                    out[pos + 2u64] = w_bit | inv_v | l_bit | pp_bits;
+                    pos + 3u64
+                }
+            }
+    }
+}
+
+data Legacy660fRR [copy] {
+    valid: bool8;
+    opcode: u8;
+    rex: u8;
+    reg: u8;
+    rm: u8;
+    next_cursor: u64;
+}
+
+machine parse_legacy_66_0f_rr(
+    bytes: @[u8],
+    cursor: u64
+) -> Legacy660fRR {
+    let invalid: Legacy660fRR = Legacy660fRR {
+        valid: false,
+        opcode: 0u8,
+        rex: 0u8,
+        reg: 0u8,
+        rm: 0u8,
+        next_cursor: cursor
+    };
+    transition cursor >= bytes.length || bytes[cursor] != 0x66u8 {
+        true -> invalid,
+        false -> {
+            let after_66: u64 = cursor + 1u64;
+            transition after_66 >= bytes.length {
+                true -> invalid,
+                false -> {
+                    let has_rex: bool8 = (bytes[after_66] & 0xf0u8) == 0x40u8;
+                    let rex: u8 = match has_rex {
+                        true -> bytes[after_66],
+                        false -> 0u8
+                    };
+                    let op_prefix: u64 = match has_rex {
+                        true -> after_66 + 1u64,
+                        false -> after_66
+                    };
+                    transition bytes.length < 3u64 || op_prefix > bytes.length - 3u64 || bytes[op_prefix] != 0x0fu8 {
+                        true -> invalid,
+                        false -> {
+                            let opcode: u8 = bytes[op_prefix + 1u64];
+                            let modrm: u8 = bytes[op_prefix + 2u64];
+                            transition (modrm >> 6u8) != 3u8 {
+                                true -> invalid,
+                                false -> {
+                                    let reg: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) <<% 3u8);
+                                    let rm: u8 = (modrm & 7u8) | ((rex & 1u8) <<% 3u8);
+                                    Legacy660fRR {
+                                        valid: true,
+                                        opcode: opcode,
+                                        rex: rex,
+                                        reg: reg,
+                                        rm: rm,
+                                        next_cursor: op_prefix + 3u64
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `vex_promote.rs::modrm_operand_len`.
+public machine modrm_operand_len(
+    bytes: @[u8],
+    modrm_index: u64
+) -> u64 {
+    transition modrm_index >= bytes.length {
+        true -> 0u64,
+        false -> {
+            let modrm: u8 = bytes[modrm_index];
+            let mode: u8 = modrm >> 6u8;
+            let rm_low: u8 = modrm & 7u8;
+            transition mode == 3u8 {
+                true -> 1u64,
+                false -> {
+                    let has_sib: bool8 = rm_low == 4u8;
+                    transition has_sib && (bytes.length < 2u64 || modrm_index > bytes.length - 2u64) {
+                        true -> 0u64,
+                        false -> {
+                            let base_low: u8 = match has_sib {
+                                true -> bytes[modrm_index + 1u64] & 7u8,
+                                false -> rm_low
+                            };
+                            let disp_len: u64 = match mode {
+                                0u8 ->
+                                    match base_low == 5u8 {
+                                        true -> 4u64,
+                                        false -> 0u64
+                                    },
+                                1u8 -> 1u64,
+                                2u8 -> 4u64,
+                                _ -> 0u64
+                            };
+                            let sib_len: u64 = match has_sib {
+                                true -> 1u64,
+                                false -> 0u64
+                            };
+                            let total: u64 = 1u64 + sib_len + disp_len;
+                            match total <= bytes.length && modrm_index <= bytes.length - total {
+                                true -> total,
+                                false -> 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `vex_promote.rs::try_promote_legacy_broadcast_gpr` writing into a
+// caller-owned slice (AVX1 byte broadcast emits 18 bytes).
+public machine try_promote_legacy_broadcast_gpr_into(
+    bytes: @[u8],
+    allow_avx2: bool8,
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length {
+    let first: Legacy660fRR = parse_legacy_66_0f_rr(bytes, 0u64);
+    transition !first.valid || first.opcode != 0x6eu8 || (first.rex & 0x08u8) == 0u8 || first.next_cursor >= bytes.length {
+        true -> 0u64,
+        false -> {
+            let dst_xmm: u8 = first.reg;
+            let src_gpr: u8 = first.rm;
+            let u0: Legacy660fRR = parse_legacy_66_0f_rr(bytes, first.next_cursor);
+            let saw_b: bool8 = u0.valid && u0.opcode == 0x60u8 && (u0.rex & 0x08u8) == 0u8 && u0.reg == dst_xmm && u0.rm == dst_xmm;
+            let after_b: u64 = match saw_b {
+                true -> u0.next_cursor,
+                false -> first.next_cursor
+            };
+            let u1: Legacy660fRR = parse_legacy_66_0f_rr(bytes, after_b);
+            let saw_w: bool8 = u1.valid && u1.opcode == 0x61u8 && (u1.rex & 0x08u8) == 0u8 && u1.reg == dst_xmm && u1.rm == dst_xmm;
+            let after_w: u64 = match saw_w {
+                true -> u1.next_cursor,
+                false -> after_b
+            };
+            let last: Legacy660fRR = parse_legacy_66_0f_rr(bytes, after_w);
+            transition !last.valid || (last.rex & 0x08u8) != 0u8 || last.reg != dst_xmm || last.rm != dst_xmm {
+                true -> 0u64,
+                false -> {
+                    let lane_bytes: u8 = match last.opcode {
+                        0x70u8 ->
+                            match last.next_cursor < bytes.length && bytes[last.next_cursor] == 0u8 && last.next_cursor + 1u64 == bytes.length {
+                                false -> 0u8,
+                                true ->
+                                    match {
+                                        saw_b && saw_w -> 1u8,
+                                        !saw_b && saw_w -> 2u8,
+                                        !saw_b && !saw_w -> 4u8,
+                                        _ -> LANE_BYTES_NONE
+                                    }
+                            },
+                        0x6cu8 ->
+                            match last.next_cursor == bytes.length && !saw_b && !saw_w {
+                                true -> 8u8,
+                                false -> LANE_BYTES_NONE
+                            },
+                        _ -> LANE_BYTES_NONE
+                    };
+                    transition lane_bytes == LANE_BYTES_NONE {
+                        true -> 0u64,
+                        false -> emit_broadcast(allow_avx2, dst_xmm, src_gpr, lane_bytes, out)
+                    }
+                }
+            }
+        }
+    }
+
+    machine emit_broadcast(
+        avx2: bool8,
+        dst_xmm: u8,
+        src_gpr: u8,
+        lane_bytes: u8,
+        buf: @mutable [u8]
+    ) -> u64
+        ensures result <= buf.length {
+        let dst_hi: u8 = (dst_xmm >> 3u8) & 1u8;
+        let src_hi: u8 = (src_gpr >> 3u8) & 1u8;
+        let dst_lo: u8 = dst_xmm & 7u8;
+        let src_lo: u8 = src_gpr & 7u8;
+        let self_modrm: u8 = 0xc0u8 | (dst_lo <<% 3u8) | dst_lo;
+        transition avx2 {
+            true -> {
+                let p0: u64 = push_vex_prefix(buf, 0u64, 1u8, 1u8, false, lane_bytes == 8u8, dst_hi, 0u8, src_hi, 0u8);
+                transition buf.length < 2u64 || p0 > buf.length - 2u64 {
+                    true -> 0u64,
+                    false -> {
+                        buf[p0] = 0x6eu8;
+                        buf[p0 + 1u64] = 0xc0u8 | (dst_lo <<% 3u8) | src_lo;
+                        let bcast_op: u8 = match lane_bytes {
+                            1u8 -> 0x78u8,
+                            2u8 -> 0x79u8,
+                            4u8 -> 0x58u8,
+                            8u8 -> 0x59u8,
+                            _ -> BCAST_OP_NONE
+                        };
+                        let p1: u64 = push_vex_prefix(buf, p0 + 2u64, 2u8, 1u8, false, false, dst_hi, 0u8, dst_hi, 0u8);
+                        transition bcast_op == BCAST_OP_NONE || buf.length < 2u64 || p1 > buf.length - 2u64 {
+                            true -> 0u64,
+                            false -> {
+                                buf[p1] = bcast_op;
+                                buf[p1 + 1u64] = self_modrm;
+                                p1 + 2u64
+                            }
+                        }
+                    }
+                }
+            },
+            false -> emit_avx1_broadcast(buf, dst_xmm, dst_hi, dst_lo, src_hi, src_lo, self_modrm, lane_bytes)
+        }
+    }
+
+    machine push_op2(
+        buf: @mutable [u8],
+        pos: u64,
+        dst_hi: u8,
+        vvvv: u8,
+        op: u8,
+        modrm: u8
+    ) -> u64
+        requires pos <= buf.length
+        ensures result <= buf.length {
+        let next_pos: u64 = push_vex_prefix(buf, pos, 1u8, 1u8, false, false, dst_hi, 0u8, dst_hi, vvvv);
+        transition buf.length < 2u64 || next_pos > buf.length - 2u64 {
+            true -> 0u64,
+            false -> {
+                buf[next_pos] = op;
+                buf[next_pos + 1u64] = modrm;
+                next_pos + 2u64
+            }
+        }
+    }
+
+    machine finish_avx1_tail(
+        buf: @mutable [u8],
+        p2: u64,
+        dst_xmm: u8,
+        dst_hi: u8,
+        self_modrm: u8,
+        lane_bytes: u8
+    ) -> u64
+        requires p2 > 0u64 && p2 <= buf.length
+        ensures result <= buf.length {
+        transition lane_bytes == 8u8 {
+            true -> push_op2(buf, p2, dst_hi, dst_xmm, 0x6cu8, self_modrm),
+            false -> {
+                let q: u64 = push_op2(buf, p2, dst_hi, 0u8, 0x70u8, self_modrm);
+                match q > 0u64 && q < buf.length {
+                    true -> {
+                        buf[q] = 0x00u8;
+                        q + 1u64
+                    },
+                    false -> 0u64
+                }
+            }
+        }
+    }
+
+    machine emit_avx1_broadcast(
+        buf: @mutable [u8],
+        dst_xmm: u8,
+        dst_hi: u8,
+        dst_lo: u8,
+        src_hi: u8,
+        src_lo: u8,
+        self_modrm: u8,
+        lane_bytes: u8
+    ) -> u64
+        ensures result <= buf.length {
+        let p0: u64 = push_vex_prefix(buf, 0u64, 1u8, 1u8, false, true, dst_hi, 0u8, src_hi, 0u8);
+        transition buf.length < 2u64 || p0 > buf.length - 2u64 {
+            true -> 0u64,
+            false -> {
+                buf[p0] = 0x6eu8;
+                buf[p0 + 1u64] = 0xc0u8 | (dst_lo <<% 3u8) | src_lo;
+                let p1: u64 = match lane_bytes == 1u8 {
+                    true -> push_op2(buf, p0 + 2u64, dst_hi, dst_xmm, 0x60u8, self_modrm),
+                    false -> p0 + 2u64
+                };
+                transition p1 == 0u64 {
+                    true -> 0u64,
+                    false -> {
+                        let p2: u64 = match lane_bytes <= 2u8 {
+                            true -> push_op2(buf, p1, dst_hi, dst_xmm, 0x61u8, self_modrm),
+                            false -> p1
+                        };
+                        transition p2 == 0u64 {
+                            true -> 0u64,
+                            false -> finish_avx1_tail(buf, p2, dst_xmm, dst_hi, self_modrm, lane_bytes)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine try_promote_legacy_broadcast_gpr(
+    bytes: @[u8],
+    allow_avx2: bool8
+) -> |vex|::PromotedVexBytes {
+    mutable out: [u8; 16];
+    let len: u64 = try_promote_legacy_broadcast_gpr_into(bytes, allow_avx2, @mutable out[..]);
+    |vex|::PromotedVexBytes { promoted: len > 0u64, length: len, bytes: out }
+}
+
+data SingleSseSpec [copy] {
+    valid: bool8;
+    vvvv: u8;
+    vex_w: bool8;
+    expected_imm_len: u64;
+}
+
+machine classify_single_legacy_sse(
+    map_select: u8,
+    prefix_pp: u8,
+    opcode: u8,
+    rex_w: bool8,
+    reg_high: u8,
+    mode: u8,
+    reg_low: u8,
+    full_reg: u8,
+    full_rm: u8
+) -> SingleSseSpec {
+    let invalid: SingleSseSpec = SingleSseSpec {
+        valid: false,
+        vvvv: 0u8,
+        vex_w: false,
+        expected_imm_len: 0u64
+    };
+    match {
+        map_select == 1u8 && prefix_pp == 0u8 && (opcode == 0x10u8 || opcode == 0x11u8) && !rex_w ->
+            SingleSseSpec { valid: true, vvvv: 0u8, vex_w: false, expected_imm_len: 0u64 },
+        map_select == 1u8 && (prefix_pp == 2u8 || prefix_pp == 3u8) && (opcode == 0x10u8 || opcode == 0x11u8) && !rex_w && mode != 3u8 ->
+            SingleSseSpec { valid: true, vvvv: 0u8, vex_w: false, expected_imm_len: 0u64 },
+        map_select == 1u8 && (prefix_pp == 2u8 || prefix_pp == 3u8) && opcode == 0x10u8 && !rex_w && mode == 3u8 ->
+            SingleSseSpec {
+                valid: true,
+                vvvv: full_reg,
+                vex_w: false,
+                expected_imm_len: 0u64
+            },
+        map_select == 1u8 && (prefix_pp == 1u8 || prefix_pp == 2u8) && (opcode == 0x6fu8 || opcode == 0x7fu8) && !rex_w ->
+            SingleSseSpec { valid: true, vvvv: 0u8, vex_w: false, expected_imm_len: 0u64 },
+        map_select == 1u8 && ((prefix_pp == 2u8 && opcode == 0x7eu8) || (prefix_pp == 1u8 && opcode == 0xd6u8)) && !rex_w ->
+            SingleSseSpec { valid: true, vvvv: 0u8, vex_w: false, expected_imm_len: 0u64 },
+        map_select == 1u8 && prefix_pp == 1u8 && (opcode == 0x6eu8 || opcode == 0x7eu8) ->
+            SingleSseSpec { valid: true, vvvv: 0u8, vex_w: rex_w, expected_imm_len: 0u64 },
+        map_select == 1u8 && prefix_pp >= 1u8 && prefix_pp <= 3u8 && opcode == 0x70u8 && !rex_w ->
+            SingleSseSpec { valid: true, vvvv: 0u8, vex_w: false, expected_imm_len: 1u64 },
+        map_select == 1u8 && prefix_pp == 1u8 && (opcode == 0x71u8 || opcode == 0x72u8) && !rex_w && reg_high == 0u8 && mode == 3u8 && (reg_low == 2u8 || reg_low == 4u8 || reg_low == 6u8) ->
+            SingleSseSpec {
+                valid: true,
+                vvvv: full_rm,
+                vex_w: false,
+                expected_imm_len: 1u64
+            },
+        map_select == 1u8 && prefix_pp == 1u8 && opcode == 0x73u8 && !rex_w && reg_high == 0u8 && mode == 3u8 && (reg_low == 2u8 || reg_low == 3u8 || reg_low == 6u8 || reg_low == 7u8) ->
+            SingleSseSpec {
+                valid: true,
+                vvvv: full_rm,
+                vex_w: false,
+                expected_imm_len: 1u64
+            },
+        map_select == 1u8 && prefix_pp == 1u8 && ((opcode >= 0xd1u8 && opcode <= 0xd3u8) || opcode == 0xe1u8 || opcode == 0xe2u8 || (opcode >= 0xf1u8 && opcode <= 0xf3u8)) && !rex_w ->
+            SingleSseSpec {
+                valid: true,
+                vvvv: full_reg,
+                vex_w: false,
+                expected_imm_len: 0u64
+            },
+        map_select == 1u8 && prefix_pp == 0u8 && ((opcode >= 0x54u8 && opcode <= 0x59u8) || opcode == 0x5cu8) && !rex_w ->
+            SingleSseSpec {
+                valid: true,
+                vvvv: full_reg,
+                vex_w: false,
+                expected_imm_len: 0u64
+            },
+        map_select == 1u8 && prefix_pp == 1u8 && !rex_w && is_sse2_binary_int_opcode(opcode) ->
+            SingleSseSpec {
+                valid: true,
+                vvvv: full_reg,
+                vex_w: false,
+                expected_imm_len: 0u64
+            },
+        map_select == 2u8 && prefix_pp == 1u8 && !rex_w && (opcode == 0x1du8 || opcode == 0x1eu8 || opcode == 0x23u8 || opcode == 0x30u8 || opcode == 0x31u8) ->
+            SingleSseSpec { valid: true, vvvv: 0u8, vex_w: false, expected_imm_len: 0u64 },
+        map_select == 2u8 && prefix_pp == 1u8 && !rex_w && ((opcode >= 0x39u8 && opcode <= 0x3bu8) || (opcode >= 0x3du8 && opcode <= 0x40u8)) ->
+            SingleSseSpec {
+                valid: true,
+                vvvv: full_reg,
+                vex_w: false,
+                expected_imm_len: 0u64
+            },
+        _ -> invalid
+    }
+}
+
+machine is_sse2_binary_int_opcode(
+    opcode: u8
+) -> bool8 {
+    opcode == 0x60u8 || opcode == 0x61u8 || opcode == 0x62u8 || opcode == 0x6cu8 || opcode == 0x6du8 || opcode == 0xd4u8 || opcode == 0xd5u8 || opcode == 0xdau8
+        || opcode == 0xdbu8 || opcode == 0xdeu8 || opcode == 0xdfu8 || opcode == 0xeau8 || opcode == 0xebu8 || opcode == 0xeeu8 || opcode == 0xefu8
+        || opcode == 0xf6u8 || (opcode >= 0xf8u8 && opcode <= 0xfeu8)
+}
+
+// Mirrors `vex_promote.rs::try_promote_single_legacy_sse`.
+public machine try_promote_single_legacy_sse(
+    bytes: @[u8]
+) -> |vex|::PromotedVexBytes {
+    mutable empty_buf: [u8; 16];
+    let fail_res: |vex|::PromotedVexBytes = |vex|::PromotedVexBytes { promoted: false, length: 0u64, bytes: empty_buf };
+    transition bytes.length < 3u64 {
+        true -> fail_res,
+        false -> {
+            let first: u8 = bytes[0u64];
+            transition first == 0xc4u8 || first == 0xc5u8 || first == 0x62u8 {
+                true -> fail_res,
+                false -> {
+                    let prefix_pp: u8 = match first {
+                        0x66u8 -> 1u8,
+                        0xf3u8 -> 2u8,
+                        0xf2u8 -> 3u8,
+                        _ -> LEGACY_PREFIX_NONE
+                    };
+                    let after_pp: u64 = match prefix_pp != LEGACY_PREFIX_NONE {
+                        true -> 1u64,
+                        false -> 0u64
+                    };
+                    let has_rex: bool8 = (bytes[after_pp] & 0xf0u8) == 0x40u8;
+                    let rex: u8 = match has_rex {
+                        true -> bytes[after_pp],
+                        false -> 0u8
+                    };
+                    let after_rex: u64 = match has_rex {
+                        true -> after_pp + 1u64,
+                        false -> after_pp
+                    };
+                    transition bytes.length < 2u64 || after_rex > bytes.length - 2u64 || bytes[after_rex] != 0x0fu8 {
+                        true -> fail_res,
+                        false -> promote_after_0f(bytes, prefix_pp, rex, after_rex + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine promote_after_0f(
+        buf: @[u8],
+        pp: u8,
+        rex: u8,
+        op_pos: u64
+    ) -> |vex|::PromotedVexBytes
+        requires op_pos < buf.length {
+        mutable out_buf: [u8; 16];
+        let fail_res: |vex|::PromotedVexBytes = |vex|::PromotedVexBytes { promoted: false, length: 0u64, bytes: out_buf };
+        let is_map2: bool8 = buf[op_pos] == 0x38u8;
+        let map_sel: u8 = match is_map2 {
+            true -> 2u8,
+            false -> 1u8
+        };
+        let actual_op_pos: u64 = match is_map2 {
+            true -> op_pos + 1u64,
+            false -> op_pos
+        };
+        transition actual_op_pos >= buf.length {
+            true -> fail_res,
+            false -> {
+                let opcode: u8 = buf[actual_op_pos];
+                let modrm_idx: u64 = actual_op_pos + 1u64;
+                let op_len: u64 = modrm_operand_len(buf, modrm_idx);
+                transition op_len == 0u64 || modrm_idx >= buf.length || op_len > buf.length - modrm_idx {
+                    true -> fail_res,
+                    false -> {
+                        let modrm: u8 = buf[modrm_idx];
+                        let mode: u8 = modrm >> 6u8;
+                        let reg_low: u8 = (modrm >> 3u8) & 7u8;
+                        let rm_low: u8 = modrm & 7u8;
+                        // Refuse RIP-relative operands because changing length breaks displacement.
+                        transition mode == 0u8 && rm_low == 5u8 {
+                            true -> fail_res,
+                            false -> {
+                                let reg_hi: u8 = (rex >> 2u8) & 1u8;
+                                let idx_hi: u8 = (rex >> 1u8) & 1u8;
+                                let rm_hi: u8 = rex & 1u8;
+                                let rex_w: bool8 = (rex & 0x08u8) != 0u8;
+                                let spec: SingleSseSpec = classify_single_legacy_sse(
+                                    map_sel,
+                                    pp,
+                                    opcode,
+                                    rex_w,
+                                    reg_hi,
+                                    mode,
+                                    reg_low,
+                                    reg_low | (reg_hi <<% 3u8),
+                                    rm_low | (rm_hi <<% 3u8)
+                                );
+                                let tail_len: u64 = (buf.length - modrm_idx) - op_len;
+                                transition !spec.valid || tail_len != spec.expected_imm_len {
+                                    true -> fail_res,
+                                    false -> {
+                                        let p_end: u64 = push_vex_prefix(
+                                            @mutable out_buf[..],
+                                            0u64,
+                                            map_sel,
+                                            pp,
+                                            false,
+                                            spec.vex_w,
+                                            reg_hi,
+                                            idx_hi,
+                                            rm_hi,
+                                            spec.vvvv
+                                        );
+                                        let rem: u64 = buf.length - modrm_idx;
+                                        transition p_end >= 16u64 || rem > 15u64 - p_end {
+                                            true -> fail_res,
+                                            false -> {
+                                                out_buf[p_end] = opcode;
+                                                let final_len: u64 = copy_tail(@mutable out_buf[..], p_end + 1u64, buf, modrm_idx, rem, 0u64);
+                                                |vex|::PromotedVexBytes { promoted: true, length: final_len, bytes: out_buf }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_tail(
+        dst: @mutable [u8],
+        dst_pos: u64,
+        src: @[u8],
+        src_pos: u64,
+        count: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= count && dst_pos <= dst.length && count <= dst.length - dst_pos && src_pos <= src.length && count <= src.length - src_pos
+        ensures result <= dst.length
+        terminates by count - idx {
+        transition idx >= count {
+            true -> dst_pos + count,
+            false -> {
+                dst[dst_pos + idx] = src[src_pos + idx];
+                copy_tail(dst, dst_pos, src, src_pos, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors the per-instruction dispatch order of `vex_promote.rs::promote_legacy_sse_to_vex`.
+public machine promote_legacy_sse_row(
+    bytes: @[u8],
+    allow_avx2: bool8
+) -> |vex|::PromotedVexBytes {
+    let bcast: |vex|::PromotedVexBytes = try_promote_legacy_broadcast_gpr(bytes, allow_avx2);
+    transition bcast.promoted {
+        true -> bcast,
+        false -> {
+            let shift: |vex|::PromotedVexBytes = |vex|::try_promote_copied_shift(bytes);
+            transition shift.promoted {
+                true -> shift,
+                false -> try_promote_single_legacy_sse(bytes)
+            }
+        }
+    }
+}
