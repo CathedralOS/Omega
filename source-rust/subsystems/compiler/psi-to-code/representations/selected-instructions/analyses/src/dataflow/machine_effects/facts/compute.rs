@@ -1935,6 +1935,14 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedWidenMulAddHighI16x8ToI32x4Reg => {
             MachineSemanticKind::PackedWidenMulAddHighI16x8ToI32x4Reg
         }
+        SelectedInstructionKind::PackedWidenMulI32x2ToI64x2Reg => MachineSemanticKind::PackedWidenMulI32x2ToI64x2Reg,
+        SelectedInstructionKind::PackedWidenMulHighI32x4ToI64x2Reg => MachineSemanticKind::PackedWidenMulHighI32x4ToI64x2Reg,
+        SelectedInstructionKind::PackedWidenMulU32x2ToU64x2Reg => MachineSemanticKind::PackedWidenMulU32x2ToU64x2Reg,
+        SelectedInstructionKind::PackedWidenMulHighU32x4ToU64x2Reg => MachineSemanticKind::PackedWidenMulHighU32x4ToU64x2Reg,
+        SelectedInstructionKind::PackedWidenMulAddI32x2ToI64x2Reg => MachineSemanticKind::PackedWidenMulAddI32x2ToI64x2Reg,
+        SelectedInstructionKind::PackedWidenMulAddHighI32x4ToI64x2Reg => MachineSemanticKind::PackedWidenMulAddHighI32x4ToI64x2Reg,
+        SelectedInstructionKind::PackedWidenMulAddU32x2ToU64x2Reg => MachineSemanticKind::PackedWidenMulAddU32x2ToU64x2Reg,
+        SelectedInstructionKind::PackedWidenMulAddHighU32x4ToU64x2Reg => MachineSemanticKind::PackedWidenMulAddHighU32x4ToU64x2Reg,
         SelectedInstructionKind::PackedUdotAddU8x16ToU32x4Reg => {
             MachineSemanticKind::PackedUdotAddU8x16ToU32x4Reg
         }

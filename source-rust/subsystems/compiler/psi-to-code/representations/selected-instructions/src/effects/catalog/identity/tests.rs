@@ -1163,7 +1163,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 710] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 718] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1823,6 +1823,38 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 710] = [
     (
         MachineAlternativeFamily::PackedWidenMulAddI16x4ToI32x4Reg,
         1973,
+    ),
+    (
+        MachineAlternativeFamily::PackedWidenMulI32x2ToI64x2Reg,
+        2034,
+    ),
+    (
+        MachineAlternativeFamily::PackedWidenMulHighI32x4ToI64x2Reg,
+        2035,
+    ),
+    (
+        MachineAlternativeFamily::PackedWidenMulU32x2ToU64x2Reg,
+        2036,
+    ),
+    (
+        MachineAlternativeFamily::PackedWidenMulHighU32x4ToU64x2Reg,
+        2037,
+    ),
+    (
+        MachineAlternativeFamily::PackedWidenMulAddI32x2ToI64x2Reg,
+        2038,
+    ),
+    (
+        MachineAlternativeFamily::PackedWidenMulAddHighI32x4ToI64x2Reg,
+        2039,
+    ),
+    (
+        MachineAlternativeFamily::PackedWidenMulAddU32x2ToU64x2Reg,
+        2040,
+    ),
+    (
+        MachineAlternativeFamily::PackedWidenMulAddHighU32x4ToU64x2Reg,
+        2041,
     ),
     (
         MachineAlternativeFamily::PackedWidenHighU8x16ToI16x8Reg,

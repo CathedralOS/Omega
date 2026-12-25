@@ -7304,3 +7304,150 @@ fn packed_mul_sub_i32x4_encodes_mls_4s() {
         .collect();
     assert_eq!(encoded_alias.bytes(), expected_alias.as_slice());
 }
+
+#[test]
+fn packed_widen_mul_32_to_64_encodes_smull_umull_smlal_umlal_2d() {
+    let physical = phys();
+    // Reference words assembled with `clang -arch arm64` for `(v1, v2) -> v3`
+    // and `(v1, v2, v3) -> v3`.
+    for (kind, family, word) in [
+        (
+            Kind::PackedWidenMulI32x2ToI64x2Reg,
+            Fam::PackedWidenMulI32x2ToI64x2Reg,
+            0x0ea2_c023_u32,
+        ),
+        (
+            Kind::PackedWidenMulHighI32x4ToI64x2Reg,
+            Fam::PackedWidenMulHighI32x4ToI64x2Reg,
+            0x4ea2_c023_u32,
+        ),
+        (
+            Kind::PackedWidenMulU32x2ToU64x2Reg,
+            Fam::PackedWidenMulU32x2ToU64x2Reg,
+            0x2ea2_c023_u32,
+        ),
+        (
+            Kind::PackedWidenMulHighU32x4ToU64x2Reg,
+            Fam::PackedWidenMulHighU32x4ToU64x2Reg,
+            0x6ea2_c023_u32,
+        ),
+    ] {
+        let operands = vs(physical, &["q1", "q2", "q3"]);
+        let expected = word.to_le_bytes();
+        let encoded = encode_aarch64_selected_form(physical, kind, key(family), &operands).unwrap();
+        assert_eq!(encoded.bytes(), expected.as_slice(), "{kind:?}");
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(
+                physical,
+                kind,
+                key(family),
+                &operands,
+                &expected,
+            )
+            .unwrap(),
+            encoded
+        );
+        reject_every_bit_flip(&expected, "widen_mul_2d", |mutated| {
+            validate_aarch64_selected_form_encoding(physical, kind, key(family), &operands, mutated)
+                .is_err()
+        });
+        assert_eq!(
+            encode_aarch64_selected_form(
+                physical,
+                kind,
+                key(Fam::PackedWidenMulI16x4ToI32x4Reg),
+                &operands,
+            ),
+            Err(Aarch64SelectedFormEncodingError::AlternativeMismatch)
+        );
+    }
+
+    for (kind, family, word) in [
+        (
+            Kind::PackedWidenMulAddI32x2ToI64x2Reg,
+            Fam::PackedWidenMulAddI32x2ToI64x2Reg,
+            0x0ea2_8023_u32,
+        ),
+        (
+            Kind::PackedWidenMulAddHighI32x4ToI64x2Reg,
+            Fam::PackedWidenMulAddHighI32x4ToI64x2Reg,
+            0x4ea2_8023_u32,
+        ),
+        (
+            Kind::PackedWidenMulAddU32x2ToU64x2Reg,
+            Fam::PackedWidenMulAddU32x2ToU64x2Reg,
+            0x2ea2_8023_u32,
+        ),
+        (
+            Kind::PackedWidenMulAddHighU32x4ToU64x2Reg,
+            Fam::PackedWidenMulAddHighU32x4ToU64x2Reg,
+            0x6ea2_8023_u32,
+        ),
+    ] {
+        let tied_operands = vs(physical, &["q1", "q2", "q3", "q3"]);
+        let expected = word.to_le_bytes();
+        let encoded =
+            encode_aarch64_selected_form(physical, kind, key(family), &tied_operands).unwrap();
+        assert_eq!(encoded.bytes(), expected.as_slice(), "{kind:?}");
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(
+                physical,
+                kind,
+                key(family),
+                &tied_operands,
+                &expected,
+            )
+            .unwrap(),
+            encoded
+        );
+        reject_every_bit_flip(&expected, "widen_mul_add_2d", |mutated| {
+            validate_aarch64_selected_form_encoding(
+                physical,
+                kind,
+                key(family),
+                &tied_operands,
+                mutated,
+            )
+            .is_err()
+        });
+        assert_eq!(
+            encode_aarch64_selected_form(
+                physical,
+                kind,
+                key(Fam::PackedWidenMulAddI16x4ToI32x4Reg),
+                &tied_operands,
+            ),
+            Err(Aarch64SelectedFormEncodingError::AlternativeMismatch)
+        );
+    }
+
+    // Untied `smlal.2d`: mov v4, v3; smlal.2d v4, v1, v2 (8 bytes).
+    let untied = vs(physical, &["q1", "q2", "q3", "q4"]);
+    let encoded_untied = encode_aarch64_selected_form(
+        physical,
+        Kind::PackedWidenMulAddI32x2ToI64x2Reg,
+        key(Fam::PackedWidenMulAddI32x2ToI64x2Reg),
+        &untied,
+    )
+    .unwrap();
+    let expected_untied: Vec<u8> = [0x4ea3_1c64_u32, 0x0ea2_8024_u32]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    assert_eq!(encoded_untied.bytes(), expected_untied.as_slice());
+
+    // Aliased `smlal.2d` (`d == a`): mov v31, v3; smlal.2d v31, v1, v2; mov v1, v31 (12 bytes).
+    let aliased = vs(physical, &["q1", "q2", "q3", "q1"]);
+    let encoded_alias = encode_aarch64_selected_form(
+        physical,
+        Kind::PackedWidenMulAddI32x2ToI64x2Reg,
+        key(Fam::PackedWidenMulAddI32x2ToI64x2Reg),
+        &aliased,
+    )
+    .unwrap();
+    let expected_alias: Vec<u8> = [0x4ea3_1c7f_u32, 0x0ea2_803f_u32, 0x4ebf_1fe1_u32]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    assert_eq!(encoded_alias.bytes(), expected_alias.as_slice());
+}

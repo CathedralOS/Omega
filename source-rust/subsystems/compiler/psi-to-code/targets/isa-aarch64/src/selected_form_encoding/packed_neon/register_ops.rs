@@ -914,6 +914,10 @@ pub(super) fn encode(
         | Kind::PackedWidenMulHighU8x16ToU16x8Reg
         | Kind::PackedWidenMulI16x4ToI32x4Reg
         | Kind::PackedWidenMulHighI16x8ToI32x4Reg
+        | Kind::PackedWidenMulI32x2ToI64x2Reg
+        | Kind::PackedWidenMulHighI32x4ToI64x2Reg
+        | Kind::PackedWidenMulU32x2ToU64x2Reg
+        | Kind::PackedWidenMulHighU32x4ToU64x2Reg
         | Kind::PackedCmpGeU16x8Reg
         | Kind::PackedCmpGtU16x8Reg
         | Kind::PackedSubHalvingU16x8Reg
@@ -1000,6 +1004,10 @@ pub(super) fn encode(
                 Kind::PackedWidenMulHighU8x16ToU16x8Reg => Fam::PackedWidenMulHighU8x16ToU16x8Reg,
                 Kind::PackedWidenMulI16x4ToI32x4Reg => Fam::PackedWidenMulI16x4ToI32x4Reg,
                 Kind::PackedWidenMulHighI16x8ToI32x4Reg => Fam::PackedWidenMulHighI16x8ToI32x4Reg,
+                Kind::PackedWidenMulI32x2ToI64x2Reg => Fam::PackedWidenMulI32x2ToI64x2Reg,
+                Kind::PackedWidenMulHighI32x4ToI64x2Reg => Fam::PackedWidenMulHighI32x4ToI64x2Reg,
+                Kind::PackedWidenMulU32x2ToU64x2Reg => Fam::PackedWidenMulU32x2ToU64x2Reg,
+                Kind::PackedWidenMulHighU32x4ToU64x2Reg => Fam::PackedWidenMulHighU32x4ToU64x2Reg,
                 Kind::PackedCmpGeU16x8Reg => Fam::PackedCmpGeU16x8Reg,
                 Kind::PackedCmpGtU16x8Reg => Fam::PackedCmpGtU16x8Reg,
                 Kind::PackedSubHalvingU16x8Reg => Fam::PackedSubHalvingU16x8Reg,
@@ -1140,6 +1148,22 @@ pub(super) fn encode(
                 Kind::PackedWidenMulHighI16x8ToI32x4Reg => {
                     neon_rrr(0x4e60_c000, destination, left, right)
                 }
+                // smull vd.2d, vl.2s, vr.2s
+                Kind::PackedWidenMulI32x2ToI64x2Reg => {
+                    neon_rrr(0x0ea0_c000, destination, left, right)
+                }
+                // smull2 vd.2d, vl.4s, vr.4s
+                Kind::PackedWidenMulHighI32x4ToI64x2Reg => {
+                    neon_rrr(0x4ea0_c000, destination, left, right)
+                }
+                // umull vd.2d, vl.2s, vr.2s
+                Kind::PackedWidenMulU32x2ToU64x2Reg => {
+                    neon_rrr(0x2ea0_c000, destination, left, right)
+                }
+                // umull2 vd.2d, vl.4s, vr.4s
+                Kind::PackedWidenMulHighU32x4ToU64x2Reg => {
+                    neon_rrr(0x6ea0_c000, destination, left, right)
+                }
                 // cmhs.8h vd, vl.8h, vr.8h
                 Kind::PackedCmpGeU16x8Reg => neon_rrr(0x6e60_3c00, destination, left, right),
                 // cmhi.8h vd, vl.8h, vr.8h
@@ -1222,6 +1246,10 @@ pub(super) fn encode(
         | Kind::PackedWidenMulAddU8x8ToU16x8Reg
         | Kind::PackedWidenMulAddHighU8x16ToU16x8Reg
         | Kind::PackedWidenMulAddHighI16x8ToI32x4Reg
+        | Kind::PackedWidenMulAddI32x2ToI64x2Reg
+        | Kind::PackedWidenMulAddHighI32x4ToI64x2Reg
+        | Kind::PackedWidenMulAddU32x2ToU64x2Reg
+        | Kind::PackedWidenMulAddHighU32x4ToU64x2Reg
         | Kind::PackedWidenMulAddI16x4ToI32x4Reg => {
             // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
             #[allow(clippy::wildcard_enum_match_arm)]
@@ -1235,6 +1263,18 @@ pub(super) fn encode(
                 }
                 Kind::PackedWidenMulAddHighI16x8ToI32x4Reg => {
                     (Fam::PackedWidenMulAddHighI16x8ToI32x4Reg, 0x4e60_8000_u32) // smlal2 vd.4s, va.8h, vb.8h
+                }
+                Kind::PackedWidenMulAddI32x2ToI64x2Reg => {
+                    (Fam::PackedWidenMulAddI32x2ToI64x2Reg, 0x0ea0_8000_u32) // smlal vd.2d, va.2s, vb.2s
+                }
+                Kind::PackedWidenMulAddHighI32x4ToI64x2Reg => {
+                    (Fam::PackedWidenMulAddHighI32x4ToI64x2Reg, 0x4ea0_8000_u32) // smlal2 vd.2d, va.4s, vb.4s
+                }
+                Kind::PackedWidenMulAddU32x2ToU64x2Reg => {
+                    (Fam::PackedWidenMulAddU32x2ToU64x2Reg, 0x2ea0_8000_u32) // umlal vd.2d, va.2s, vb.2s
+                }
+                Kind::PackedWidenMulAddHighU32x4ToU64x2Reg => {
+                    (Fam::PackedWidenMulAddHighU32x4ToU64x2Reg, 0x6ea0_8000_u32) // umlal2 vd.2d, va.4s, vb.4s
                 }
                 Kind::PackedWidenMulAddU8x8ToU16x8Reg => {
                     (Fam::PackedWidenMulAddU8x8ToU16x8Reg, 0x2e20_8000_u32) // umlal vd.8h, va.8b, vb.8b

@@ -597,6 +597,14 @@ impl SelectedInstructionKind {
             | Self::PackedWidenMulHighI16x8ToI32x4Reg
             | Self::PackedWidenMulAddI16x4ToI32x4Reg
             | Self::PackedWidenMulAddHighI16x8ToI32x4Reg
+            | Self::PackedWidenMulI32x2ToI64x2Reg
+            | Self::PackedWidenMulHighI32x4ToI64x2Reg
+            | Self::PackedWidenMulU32x2ToU64x2Reg
+            | Self::PackedWidenMulHighU32x4ToU64x2Reg
+            | Self::PackedWidenMulAddI32x2ToI64x2Reg
+            | Self::PackedWidenMulAddHighI32x4ToI64x2Reg
+            | Self::PackedWidenMulAddU32x2ToU64x2Reg
+            | Self::PackedWidenMulAddHighU32x4ToU64x2Reg
             | Self::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
             | Self::PackedCmpGeU16x8Reg
             | Self::PackedCmpGtU16x8Reg
@@ -1776,6 +1784,14 @@ impl SelectedInstructionKind {
             | Self::PackedWidenMulHighI16x8ToI32x4Reg
             | Self::PackedWidenMulAddI16x4ToI32x4Reg
             | Self::PackedWidenMulAddHighI16x8ToI32x4Reg
+            | Self::PackedWidenMulI32x2ToI64x2Reg
+            | Self::PackedWidenMulHighI32x4ToI64x2Reg
+            | Self::PackedWidenMulU32x2ToU64x2Reg
+            | Self::PackedWidenMulHighU32x4ToU64x2Reg
+            | Self::PackedWidenMulAddI32x2ToI64x2Reg
+            | Self::PackedWidenMulAddHighI32x4ToI64x2Reg
+            | Self::PackedWidenMulAddU32x2ToU64x2Reg
+            | Self::PackedWidenMulAddHighU32x4ToU64x2Reg
             | Self::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg { .. }
             | Self::PackedCmpGeU16x8Reg
             | Self::PackedCmpGtU16x8Reg

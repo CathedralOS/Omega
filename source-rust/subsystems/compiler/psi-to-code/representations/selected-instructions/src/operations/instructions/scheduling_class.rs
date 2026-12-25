@@ -789,6 +789,10 @@ impl SelectedInstructionKind {
             | Self::PackedWidenMulU8x8ToU16x8Reg
             | Self::PackedWidenMulHighU8x16ToU16x8Reg
             | Self::PackedWidenMulI16x4ToI32x4Reg
+            | Self::PackedWidenMulI32x2ToI64x2Reg
+            | Self::PackedWidenMulHighI32x4ToI64x2Reg
+            | Self::PackedWidenMulU32x2ToU64x2Reg
+            | Self::PackedWidenMulHighU32x4ToU64x2Reg
             | Self::PackedWidenMulHighI16x8ToI32x4Reg => Class::VecMulI16,
             Self::PackedMulI32x4 | Self::PackedMulI32x4Reg | Self::PackedMulI32x8Reg => {
                 Class::VecMulI32
@@ -813,6 +817,10 @@ impl SelectedInstructionKind {
             | Self::PackedWidenMulAddU8x8ToU16x8Reg
             | Self::PackedWidenMulAddHighU8x16ToU16x8Reg
             | Self::PackedWidenMulAddI16x4ToI32x4Reg
+            | Self::PackedWidenMulAddI32x2ToI64x2Reg
+            | Self::PackedWidenMulAddHighI32x4ToI64x2Reg
+            | Self::PackedWidenMulAddU32x2ToU64x2Reg
+            | Self::PackedWidenMulAddHighU32x4ToU64x2Reg
             | Self::PackedWidenMulAddHighI16x8ToI32x4Reg
             | Self::PackedUdotAddU8x16ToU32x4Reg
             | Self::PackedSdotAddI8x16ToI32x4Reg
