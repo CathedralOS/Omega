@@ -12025,7 +12025,49 @@ public machine test_packed_128_bit_ops_on_alpha_vm()
     };
     require_true(!|packed|::emit_packed_float_binary(@mutable bad_t, @mutable bad_code[..], 9u8, 0u8, 4u64, 16u8, 17u8, 19u8));
     require_true(!|packed|::emit_packed_float_ternary(@mutable bad_t, @mutable bad_code[..], 9u8, 0u8, 4u64, 16u8, 17u8, 18u8, 19u8));
-    require_true(!|packed|::emit_packed_float_unary(@mutable bad_t, @mutable bad_code[..], 9u8, 0u8, 4u64, 16u8, 19u8));
+    require_true(!|packed|::emit_packed_float_unary(@mutable bad_t, @mutable bad_code[..], 11u8, 0u8, 4u64, 16u8, 19u8));
+
+    // 11. Packed float conversions (i32 <-> f32 saturating, f16 <-> f32) on the Alpha VM.
+    mutable t5: |tape|::Tape;
+    t5.writing = true;
+    |tape|::immediate(@mutable t5, @mutable c3[..], 16u8, p_a);
+    |tape|::immediate(@mutable t5, @mutable c3[..], 17u8, p_b);
+    |tape|::immediate(@mutable t5, @mutable c3[..], 19u8, p_d);
+    // f16x4 = [0x0000 (+0.0), 0x0001 (min subnormal -> 0x33800000), 0x3C00 (1.0 -> 0x3F800000), 0xFC00 (-inf -> 0xFF800000)]
+    // 64-bit LE word = 0xFC00_3C00_0001_0000 = 18158582373059461120
+    |tape|::immediate(@mutable t5, @mutable c3[..], 3u8, 18158579668255571968u64);
+    |tape|::pair(@mutable t5, @mutable c3[..], |tape|::STORE, 16u8, 3u8);
+    require_true(|packed|::emit_packed_float_unary(@mutable t5, @mutable c3[..], |packed|::ALPHA_PACKED_FLOAT_UN_CONVERT_F16_TO_F32, 0u8, 4u64, 16u8, 17u8));
+    // Check lane1 = 0x33800000 (word0 = 0x33800000_00000000 = 3710966201053741056)
+    |tape|::pair(@mutable t5, @mutable c3[..], |tape|::LOAD, 20u8, 17u8);
+    emit_assert_reg_eq(@mutable t5, @mutable c3[..], 20u8, 3710966092953288704u64);
+    // Roundtrip f32x4 -> f16x4 back to p_d: must equal 18158582373059461120
+    require_true(|packed|::emit_packed_float_unary(@mutable t5, @mutable c3[..], |packed|::ALPHA_PACKED_FLOAT_UN_CONVERT_F32_TO_F16, 0u8, 4u64, 17u8, 19u8));
+    |tape|::pair(@mutable t5, @mutable c3[..], |tape|::LOAD, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t5, @mutable c3[..], 20u8, 18158579668255571968u64);
+
+    // ConvertI32x4ToF32x4 on [-42 (0xFFFFFFD6), 3] -> lane0 = -42.0 (0xC2280000), lane1 = 3.0 (0x40400000)
+    // i32x2 word0 = (3 << 32) | 0xFFFFFFD6 = 17179869142; f32x2 word0 = (0x40400000 << 32) | 0xC2280000 = 4629700419967254528
+    |tape|::immediate(@mutable t5, @mutable c3[..], 3u8, 17179869142u64);
+    |tape|::pair(@mutable t5, @mutable c3[..], |tape|::STORE, 16u8, 3u8);
+    require_true(|packed|::emit_packed_float_unary(@mutable t5, @mutable c3[..], |packed|::ALPHA_PACKED_FLOAT_UN_CONVERT_I32_TO_F32, 0u8, 2u64, 16u8, 17u8));
+    |tape|::pair(@mutable t5, @mutable c3[..], |tape|::LOAD, 20u8, 17u8);
+    emit_assert_reg_eq(@mutable t5, @mutable c3[..], 20u8, 4629700420194271232u64);
+    // Roundtrip f32x2 -> i32x2 saturating: must equal 17179869142
+    require_true(|packed|::emit_packed_float_unary(@mutable t5, @mutable c3[..], |packed|::ALPHA_PACKED_FLOAT_UN_CONVERT_F32_TO_I32_SAT, 0u8, 2u64, 17u8, 19u8));
+    |tape|::pair(@mutable t5, @mutable c3[..], |tape|::LOAD, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t5, @mutable c3[..], 20u8, 17179869142u64);
+
+    |tape|::immediate(@mutable t5, @mutable c3[..], 0u8, 0u64);
+    |tape|::byte(@mutable t5, @mutable c3[..], |tape|::HALT);
+    |tape|::byte(@mutable t5, @mutable c3[..], 0u8);
+    match t5.length <= c3.length {
+        true -> {
+            let ran5: AlphaFullRunOutcome = eval_alpha_full_tape(@c3[..], t5.length, @stdin[..0]);
+            require_true(ran5.halted && ran5.exit_code == 0u64);
+        },
+        false -> require_true(false)
+    };
 }
 
 public machine test_element_view_ops_on_alpha_vm()
