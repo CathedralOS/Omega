@@ -107,8 +107,7 @@ public machine retain<'stage, 'library>(
     terminates?
     crashes? Trap
     crashes? Abort {
-    mutable empty_extras: |shared|::ExtraMembers;
-    blocks? retain_with_extra(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin, @empty_extras)
+    blocks? retain_with_supply(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin, |shared|::ExtraSupply::None)
 }
 
 public machine retain_with_extra<'stage, 'library>(
@@ -127,6 +126,25 @@ public machine retain_with_extra<'stage, 'library>(
     terminates?
     crashes? Trap
     crashes? Abort {
+    blocks? retain_with_supply(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin, |shared|::ExtraSupply::Present { extras: extras })
+}
+
+machine retain_with_supply<'stage, 'library, 'extras>(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    workspace: @mutable |shared|::Workspace,
+    slabs: @mutable |hosted_pages|::PageStorage,
+    origin: Origin<'stage, 'library>,
+    extras: |shared|::ExtraSupply<'extras>
+) -> |batch|::BatchResult
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
     let stage: |shared|::Origin = source_origin(origin);
     let empty: [|custody|::SourceFile; 0] = [];
     let captured: Entries = match origin {
@@ -135,7 +153,7 @@ public machine retain_with_extra<'stage, 'library>(
     };
     let start: |shared|::Seed = match captured {
         Entries::Captured { files, bytes, primary } ->
-            |shared|::seed(
+            |shared|::seed_with_supply(
                 source,
                 parsed,
                 logical_path,
@@ -149,7 +167,7 @@ public machine retain_with_extra<'stage, 'library>(
                 |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)
             ),
         Entries::Empty ->
-            |shared|::seed(
+            |shared|::seed_with_supply(
                 source,
                 parsed,
                 logical_path,
@@ -170,15 +188,20 @@ public machine retain_with_extra<'stage, 'library>(
             let result: |batch|::BatchResult = blocks? discover(origin, prefix, inventory, workspace, slabs, 0);
             transition result {
                 |batch|::BatchResult::Complete { count } -> {
-                    transition blocks? capture_successors(
-                            logical_path,
-                            prefix,
-                            inventory,
-                            workspace,
-                            |hosted_pages|::slice_bytes(@slabs.product_pool),
-                            |hosted_pages|::borrow_bytes(@mutable slabs.successor_pool),
-                            0
-                        ) {
+                    let captured_successors: bool8 = match workspace.successors.reservations.requests.local_count == 0u64 {
+                        true -> true,
+                        false ->
+                            blocks? capture_successors(
+                                logical_path,
+                                prefix,
+                                inventory,
+                                workspace,
+                                |hosted_pages|::slice_bytes(@slabs.product_pool),
+                                |hosted_pages|::borrow_bytes(@mutable slabs.successor_pool),
+                                0
+                            )
+                    };
+                    transition captured_successors {
                         false -> |batch|::BatchResult::PageCapacity,
                         true -> {
                             workspace.retained = count;

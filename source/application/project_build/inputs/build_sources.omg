@@ -273,6 +273,11 @@ public data ExtraMembers {
     used: u64;
 }
 
+public data ExtraSupply<'extras> [copy] {
+    case None;
+    case Present(extras: @'extras ExtraMembers);
+}
+
 // Snapshot and hosted Products seed the same import queue, including
 // private binding pages that the selected source never imports.
 public data Seed [copy] {
@@ -340,6 +345,34 @@ public machine seed(
     workspace: @mutable Workspace,
     product_pool: @mutable [u8]
 ) -> Seed {
+    seed_with_supply(
+        source,
+        parsed,
+        logical_path,
+        origin,
+        include_entries,
+        captured_files,
+        captured_bytes,
+        primary,
+        ExtraSupply::Present { extras: extras },
+        workspace,
+        product_pool
+    )
+}
+
+public machine seed_with_supply<'extras>(
+    source: @[u8],
+    parsed: @|syntax|::ParsedText,
+    logical_path: @[u8],
+    origin: Origin,
+    include_entries: bool8,
+    captured_files: @[|custody|::SourceFile],
+    captured_bytes: @[u8],
+    primary: u64,
+    extras_supply: ExtraSupply<'extras>,
+    workspace: @mutable Workspace,
+    product_pool: @mutable [u8]
+) -> Seed {
     let product: bool8 = !(origin in Origin::Build);
     workspace.child = false;
     reset_reservations(@mutable workspace.successors.reservations, true);
@@ -360,13 +393,18 @@ public machine seed(
             Seed::Invalid,
         has_packages(origin) && !|service_declarations|::reserve(@mutable workspace.packages, @mutable workspace.requests) -> Seed::Invalid,
         _ -> {
-            transition extras.count != 0 && !reserve_extra_members(
-                    has_packages(origin),
-                    extras,
-                    @mutable workspace.requests,
-                    @mutable workspace.prepared.roots.implementations[..],
-                    0
-                ) {
+            let extras_failed: bool8 = match extras_supply {
+                ExtraSupply::None -> false,
+                ExtraSupply::Present { extras } ->
+                    extras.count != 0 && !reserve_extra_members(
+                        has_packages(origin),
+                        extras,
+                        @mutable workspace.requests,
+                        @mutable workspace.prepared.roots.implementations[..],
+                        0
+                    )
+            };
+            transition extras_failed {
                 true -> Seed::Invalid,
                 false -> {
                     // Build can select a service or provider even when Product code never names it.

@@ -784,14 +784,13 @@ public machine check_product<'stage, 'library>(
     terminates?
     crashes? Trap
     crashes? Abort {
-    mutable empty_children: |child_selections|::Retained;
     let loaded: |plan_core|::SourceCheck = blocks? lower_product(
         origin,
         source,
         logical_path,
         prefix,
         inventory,
-        @empty_children,
+        |plan_core|::RetainedChildren::None,
         RootProviders::None,
         inputs,
         slabs,
@@ -832,14 +831,13 @@ machine check_product_with_prior<'stage, 'library>(
     terminates?
     crashes? Trap
     crashes? Abort {
-    mutable empty_children: |child_selections|::Retained;
     let loaded: |plan_core|::SourceCheck = blocks? lower_product(
         origin,
         source,
         logical_path,
         prefix,
         inventory,
-        @empty_children,
+        |plan_core|::RetainedChildren::None,
         RootProviders::None,
         inputs,
         slabs,
@@ -904,14 +902,13 @@ machine retry_check_product_with_prior<'stage, 'library>(
                 |page_slabs|::Allocation::Failed -> |plan_core|::SourceCheck::PageAllocationFailed { pages: capacity },
                 |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
                     mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
-                    mutable empty_children: |child_selections|::Retained;
                     let loaded: |plan_core|::SourceCheck = blocks? lower_product(
                         origin,
                         source,
                         logical_path,
                         prefix,
                         inventory,
-                        @empty_children,
+                        |plan_core|::RetainedChildren::None,
                         RootProviders::None,
                         inputs,
                         @mutable owned_pages,
@@ -996,14 +993,13 @@ machine retry_check_product<'stage, 'library>(
                 |page_slabs|::Allocation::Failed -> |plan_core|::SourceCheck::PageAllocationFailed { pages: capacity },
                 |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
                     mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
-                    mutable empty_children: |child_selections|::Retained;
                     let loaded: |plan_core|::SourceCheck = blocks? lower_product(
                         origin,
                         source,
                         logical_path,
                         prefix,
                         inventory,
-                        @empty_children,
+                        |plan_core|::RetainedChildren::None,
                         RootProviders::None,
                         inputs,
                         @mutable owned_pages,
@@ -1060,15 +1056,73 @@ data RootProviders<'build> [copy] {
     );
 }
 
+machine resolve_product_pass<'children, 'build>(
+    captured: |batch|::BatchResult,
+    retained_children: |plan_core|::RetainedChildren<'children>,
+    root_providers: RootProviders<'build>,
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageStorage,
+    parsed: @|syntax|::ParsedText,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
+    extras: @mutable |build_sources|::ExtraMembers
+) -> |plan_core|::ProductPass {
+    match retained_children {
+        |plan_core|::RetainedChildren::None ->
+            |plan_core|::resolve_unbound_product_no_children(
+                captured,
+                @parsed.roots,
+                inputs,
+                @slabs.additional,
+                |page_slabs|::borrow_resolved(@mutable slabs.additional_bindings),
+                @mutable slabs.scratch,
+                |page_slabs|::slice_bytes(@slabs.product_pool),
+                resolved
+            ),
+        |plan_core|::RetainedChildren::Present { retained } ->
+            match root_providers {
+                RootProviders::None ->
+                    |plan_core|::resolve_unbound_product(
+                        captured,
+                        @parsed.roots,
+                        retained,
+                        inputs,
+                        @slabs.additional,
+                        |page_slabs|::borrow_resolved(@mutable slabs.additional_bindings),
+                        @mutable slabs.scratch,
+                        |page_slabs|::slice_bytes(@slabs.product_pool),
+                        resolved,
+                        extras
+                    ),
+                RootProviders::Active { build, build_pool, roots, planning } ->
+                    |plan_core|::resolve_retained_product(
+                        captured,
+                        @parsed.roots,
+                        retained,
+                        build,
+                        build_pool,
+                        roots,
+                        planning,
+                        inputs,
+                        @slabs.additional,
+                        |page_slabs|::borrow_resolved(@mutable slabs.additional_bindings),
+                        @mutable slabs.scratch,
+                        |page_slabs|::slice_bytes(@slabs.product_pool),
+                        resolved,
+                        extras
+                    )
+            }
+    }
+}
+
 // Each newly selected implementation can introduce more boundary calls.
 // Resolve one source set at a time. Only the closed set enters typing.
-machine resolve_product<'stage, 'library, 'build>(
+machine resolve_product<'stage, 'library, 'children, 'build>(
     origin: |hosted_sources|::Origin<'stage, 'library>,
     source: @[u8],
     logical_path: @[u8],
     prefix: @[u8],
     inventory: @|capture|::Inventory,
-    retained_children: @|child_selections|::Retained,
+    retained_children: |plan_core|::RetainedChildren<'children>,
     root_providers: RootProviders<'build>,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |page_slabs|::PageStorage,
@@ -1093,38 +1147,7 @@ machine resolve_product<'stage, 'library, 'build>(
         origin,
         extras
     );
-    let pass: |plan_core|::ProductPass = match root_providers {
-        RootProviders::None ->
-            |plan_core|::resolve_unbound_product(
-                captured,
-                @parsed.roots,
-                retained_children,
-                inputs,
-                @slabs.additional,
-                |page_slabs|::borrow_resolved(@mutable slabs.additional_bindings),
-                @mutable slabs.scratch,
-                |page_slabs|::slice_bytes(@slabs.product_pool),
-                resolved,
-                extras
-            ),
-        RootProviders::Active { build, build_pool, roots, planning } ->
-            |plan_core|::resolve_retained_product(
-                captured,
-                @parsed.roots,
-                retained_children,
-                build,
-                build_pool,
-                roots,
-                planning,
-                inputs,
-                @slabs.additional,
-                |page_slabs|::borrow_resolved(@mutable slabs.additional_bindings),
-                @mutable slabs.scratch,
-                |page_slabs|::slice_bytes(@slabs.product_pool),
-                resolved,
-                extras
-            )
-    };
+    let pass: |plan_core|::ProductPass = resolve_product_pass(captured, retained_children, root_providers, inputs, slabs, parsed, resolved, extras);
     transition pass {
         |plan_core|::ProductPass::Finished { result } -> result,
         |plan_core|::ProductPass::RetainMore -> {
@@ -1151,13 +1174,45 @@ machine resolve_product<'stage, 'library, 'build>(
     }
 }
 
-machine lower_product<'stage, 'library, 'build>(
+machine resolve_product_unbound_fast<'stage, 'library>(
     origin: |hosted_sources|::Origin<'stage, 'library>,
     source: @[u8],
     logical_path: @[u8],
     prefix: @[u8],
     inventory: @|capture|::Inventory,
-    retained_children: @|child_selections|::Retained,
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageStorage,
+    parsed: @|syntax|::ParsedText,
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+) -> |plan_core|::ProductResolution
+    reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort {
+    let captured: |batch|::BatchResult = blocks? |hosted_sources|::retain(source, parsed, logical_path, prefix, inventory, inputs, slabs, origin);
+    match |plan_core|::resolve_unbound_product_no_children(
+            captured,
+            @parsed.roots,
+            inputs,
+            @slabs.additional,
+            |page_slabs|::borrow_resolved(@mutable slabs.additional_bindings),
+            @mutable slabs.scratch,
+            |page_slabs|::slice_bytes(@slabs.product_pool),
+            resolved
+        ) {
+        |plan_core|::ProductPass::Finished { result } -> result,
+        |plan_core|::ProductPass::RetainMore -> |plan_core|::ProductResolution::Resolved { resolved: |resolver|::ModuleResult::Capacity }
+    }
+}
+
+machine lower_product<'stage, 'library, 'children, 'build>(
+    origin: |hosted_sources|::Origin<'stage, 'library>,
+    source: @[u8],
+    logical_path: @[u8],
+    prefix: @[u8],
+    inventory: @|capture|::Inventory,
+    retained_children: |plan_core|::RetainedChildren<'children>,
     root_providers: RootProviders<'build>,
     inputs: @mutable |build_sources|::Workspace,
     slabs: @mutable |page_slabs|::PageStorage,
@@ -1172,22 +1227,38 @@ machine lower_product<'stage, 'library, 'build>(
     transition logical_path.length == 0 {
         true -> |plan_core|::SourceCheck::InvalidImports,
         false -> {
-            mutable extras: |build_sources|::ExtraMembers;
-            let resolution: |plan_core|::ProductResolution = blocks? resolve_product(
-                origin,
-                source,
-                logical_path,
-                prefix,
-                inventory,
-                retained_children,
-                root_providers,
-                inputs,
-                slabs,
-                @workspace.parsed,
-                @mutable workspace.resolved,
-                @mutable extras,
-                |child_selections|::MAX_CHILD_PROVIDERS
-            );
+            let resolution: |plan_core|::ProductResolution = match retained_children in |plan_core|::RetainedChildren::None && root_providers in RootProviders::None {
+                true ->
+                    blocks? resolve_product_unbound_fast(
+                        origin,
+                        source,
+                        logical_path,
+                        prefix,
+                        inventory,
+                        inputs,
+                        slabs,
+                        @workspace.parsed,
+                        @mutable workspace.resolved
+                    ),
+                false -> {
+                    mutable extras: |build_sources|::ExtraMembers;
+                    blocks? resolve_product(
+                        origin,
+                        source,
+                        logical_path,
+                        prefix,
+                        inventory,
+                        retained_children,
+                        root_providers,
+                        inputs,
+                        slabs,
+                        @workspace.parsed,
+                        @mutable workspace.resolved,
+                        @mutable extras,
+                        |child_selections|::MAX_CHILD_PROVIDERS
+                    )
+                }
+            };
             transition resolution {
                 |plan_core|::ProductResolution::PageCapacity -> |plan_core|::SourceCheck::PageCapacity,
                 |plan_core|::ProductResolution::RetainRefused { source_id, error } -> {
@@ -6029,7 +6100,7 @@ machine lower_bound_member<'stage, 'library>(
                 logical_path,
                 prefix,
                 inventory,
-                retained_children,
+                |plan_core|::RetainedChildren::Present { retained: retained_children },
                 RootProviders::Active {
                     build: build_inputs,
                     build_pool: inputs_pool,
@@ -6917,14 +6988,13 @@ machine prepare_registered_test_product<'library>(
                             // Discovery and execution borrow these same pages. A
                             // check_product retry would release its larger slabs
                             // before either consumer could read them.
-                            mutable empty_children: |child_selections|::Retained;
                             let loaded: |plan_core|::SourceCheck = blocks? lower_product(
                                 captured,
                                 source,
                                 @bound_pool[..path.len],
                                 prefix,
                                 inventory,
-                                @empty_children,
+                                |plan_core|::RetainedChildren::None,
                                 RootProviders::None,
                                 pages,
                                 page_slabs,

@@ -191,6 +191,41 @@ public machine resolve_retained_product(
     }
 }
 
+public data RetainedChildren<'children> [copy] {
+    case None;
+    case Present(retained: @'children |child_selections|::Retained);
+}
+
+public machine resolve_unbound_product_no_children(
+    captured: |batch|::BatchResult,
+    roots: @|parser|::ParsedRootItems,
+    inputs: @mutable |build_sources|::Workspace,
+    additional: @|packed|::Block,
+    additional_bindings: @mutable [|resolver|::ResolvedPage],
+    scratch: @mutable |slab_views|::Scratch,
+    product_pool: @[u8],
+    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
+) -> ProductPass {
+    transition captured {
+        |batch|::BatchResult::Complete { .. } -> {
+            let result: |resolver|::ModuleResult = |build_sources|::resolve_entry(
+                roots,
+                inputs,
+                additional,
+                additional_bindings,
+                scratch,
+                product_pool,
+                resolved
+            );
+            transition result in |resolver|::ModuleResult::Complete {
+                false -> finished(result),
+                true -> finish_bodies(result, inputs, additional, additional_bindings, scratch, product_pool, resolved)
+            }
+        },
+        _ -> capture_failure(captured)
+    }
+}
+
 public machine resolve_unbound_product(
     captured: |batch|::BatchResult,
     roots: @|parser|::ParsedRootItems,
