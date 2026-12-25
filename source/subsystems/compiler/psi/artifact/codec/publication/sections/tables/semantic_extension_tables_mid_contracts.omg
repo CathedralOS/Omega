@@ -1,0 +1,473 @@
+// Dynamic-slice encoder for middle `PSITERM\0` slot 17 (`semantic_sections.omg`
+// `w15`, Slice B-5):
+//  17. `declaration_contracts` (`List<contract_wire::Contract>`)
+// Provides both a structured 35-field `MachineContract` body encoder and a
+// section encoder that enforces strictly increasing `ContractId` order and
+// validates every written contract directly through
+// `{psi_artifact_wire}` `decode_machine_contract` with exact byte consumption.
+
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as call_cat;
+use {psi_declaration_encoding}/declarations/places.omg as decl_places;
+use {psi_declaration_encoding}/error.omg as decl_err;
+use {psi_declaration_encoding}/wire.omg as decl_wire;
+use publication/sections/tables/semantic_extension_tables.omg as ext;
+use publication/sections/tables/semantic_extension_tables_mid_proofs.omg as mid_proofs;
+use publication/sections/tables/semantic_extension_tables_mid_suspensions.omg as mid_susp;
+use publication/sections/tables/semantic_extension_tables_prelude_theorems.omg as pre_thm;
+
+public data DeclarationContractEntry [copy] {
+    contract_id: u64;
+    body_bytes: |ext|::ExtensionByteSpan;
+}
+
+// Structured fields 2..35 of `MachineContract` (`callable_and_contract_catalog.omg`).
+public data DeclarationContractBody [copy] {
+    has_declaration: bool8;
+    declaration_raw: |ext|::ExtensionByteSpan;
+    has_selected_application: bool8;
+    selected_application_raw: |ext|::ExtensionByteSpan;
+    parameters_raw: |ext|::ExtensionByteSpan;
+    parameter_order_raw: |ext|::ExtensionByteSpan;
+    structural_parameters_raw: |ext|::ExtensionByteSpan;
+    result_tag: u8;
+    result_scalar_id: u64;
+    result_scalar: |decl_places|::ScalarTypeWire;
+    result_scalar_qualifications: u64;
+    result_structural_place_id: u64;
+    result_structural_type_id: u64;
+    result_structural_multiplicity: u8;
+    result_structural_qualifications_raw: |ext|::ExtensionByteSpan;
+    result_structural_projected_raw: |ext|::ExtensionByteSpan;
+    result_structural_sources_raw: |ext|::ExtensionByteSpan;
+    has_result_lifetimes: bool8;
+    result_lifetimes_raw: |ext|::ExtensionByteSpan;
+    entry_claims_raw: |ext|::ExtensionByteSpan;
+    has_declared_service_reach: bool8;
+    declared_service_reach_start: u64;
+    declared_service_reach_len: u64;
+    has_declared_synchronous_entries: bool8;
+    declared_sync_start: u64;
+    declared_sync_len: u64;
+    has_declared_crash_routes: bool8;
+    declared_crash_routes_raw: |ext|::ExtensionByteSpan;
+    has_declared_suspension: bool8;
+    declared_suspension: bool8;
+    has_declared_blocking: bool8;
+    declared_blocking: bool8;
+    declared_must_suspend: bool8;
+    declared_must_block: bool8;
+    declared_must_crash: bool8;
+    published_may_suspend: bool8;
+    published_may_block: bool8;
+    has_closed_reach_application: bool8;
+    closed_reach_application_raw: |ext|::ExtensionByteSpan;
+    published_service_ceiling_start: u64;
+    published_service_ceiling_len: u64;
+    published_sync_start: u64;
+    published_sync_len: u64;
+    has_published_writes: bool8;
+    published_writes_raw: |ext|::ExtensionByteSpan;
+    termination_tag: u8;
+    content_entry_claims_raw: |ext|::ExtensionByteSpan;
+    crash_routes_raw: |ext|::ExtensionByteSpan;
+    erased_scalar_formals_raw: |ext|::ExtensionByteSpan;
+    erased_proof_formals_raw: |ext|::ExtensionByteSpan;
+    membership_requires_raw: |ext|::ExtensionByteSpan;
+    membership_ensures_raw: |ext|::ExtensionByteSpan;
+    termination_premises_raw: |ext|::ExtensionByteSpan;
+    requires_raw: |ext|::ExtensionByteSpan;
+    source_checked_requires_raw: |ext|::ExtensionByteSpan;
+    ensures_raw: |ext|::ExtensionByteSpan;
+    outcome_specific_ensures_raw: |ext|::ExtensionByteSpan;
+}
+
+machine write_optional_raw(
+    out: @mutable [u8],
+    offset: u64,
+    present: bool8,
+    payload_pool: @[u8],
+    span: |ext|::ExtensionByteSpan,
+    require_nonempty: bool8
+) -> |ext|::ExtensionWriteStatus {
+    match present {
+        false -> |ext|::write_byte_checked(out, offset, 0u8),
+        true -> {
+            let tag_res: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, 1u8);
+            match tag_res.code == |ext|::EXT_OK {
+                true -> |pre_thm|::write_raw_span(out, tag_res.next_pos, payload_pool, span, require_nonempty),
+                false -> tag_res
+            }
+        }
+    }
+}
+
+machine write_optional_bool(
+    out: @mutable [u8],
+    offset: u64,
+    present: bool8,
+    value: bool8
+) -> |ext|::ExtensionWriteStatus {
+    match present {
+        false -> |ext|::write_byte_checked(out, offset, 0u8),
+        true -> {
+            let tag_res: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, 1u8);
+            match tag_res.code == |ext|::EXT_OK {
+                true -> |ext|::write_bool_checked(out, tag_res.next_pos, value),
+                false -> tag_res
+            }
+        }
+    }
+}
+
+machine write_optional_increasing_ids(
+    out: @mutable [u8],
+    offset: u64,
+    present: bool8,
+    ids: @[u64],
+    start: u64,
+    count: u64
+) -> |ext|::ExtensionWriteStatus {
+    match present {
+        false -> |ext|::write_byte_checked(out, offset, 0u8),
+        true -> {
+            let tag_res: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, 1u8);
+            match tag_res.code == |ext|::EXT_OK {
+                true -> |mid_proofs|::write_increasing_ids(out, tag_res.next_pos, ids, start, count),
+                false -> tag_res
+            }
+        }
+    }
+}
+
+machine write_machine_result(
+    out: @mutable [u8],
+    offset: u64,
+    body: @DeclarationContractBody,
+    payload_pool: @[u8]
+) -> |ext|::ExtensionWriteStatus {
+    let tag: u8 = body.result_tag;
+    transition {
+        tag == |call_cat|::MACHINE_RESULT_UNIT -> |ext|::write_byte_checked(out, offset, tag),
+        tag == |call_cat|::MACHINE_RESULT_SCALAR -> {
+            let t_res: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, tag);
+            let id_res: |ext|::ExtensionWriteStatus = match t_res.code == |ext|::EXT_OK {
+                true -> |ext|::write_id_checked(out, t_res.next_pos, body.result_scalar_id),
+                false -> t_res
+            };
+            let ty_res: |ext|::ExtensionWriteStatus = match id_res.code == |ext|::EXT_OK {
+                true -> |pre_thm|::write_scalar_type_checked(out, id_res.next_pos, body.result_scalar),
+                false -> id_res
+            };
+            match ty_res.code == |ext|::EXT_OK {
+                true -> |ext|::write_u64_checked(out, ty_res.next_pos, body.result_scalar_qualifications),
+                false -> ty_res
+            }
+        },
+        tag == |call_cat|::MACHINE_RESULT_STRUCTURAL -> {
+            let t_res: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, tag);
+            let p_res: |ext|::ExtensionWriteStatus = match t_res.code == |ext|::EXT_OK {
+                true -> |ext|::write_id_checked(out, t_res.next_pos, body.result_structural_place_id),
+                false -> t_res
+            };
+            let ty_res: |ext|::ExtensionWriteStatus = match p_res.code == |ext|::EXT_OK {
+                true -> |ext|::write_id_checked(out, p_res.next_pos, body.result_structural_type_id),
+                false -> p_res
+            };
+            let mult_ok: bool8 = body.result_structural_multiplicity >= 1u8 && body.result_structural_multiplicity <= 3u8;
+            let m_res: |ext|::ExtensionWriteStatus = match {
+                ty_res.code != |ext|::EXT_OK -> ty_res,
+                !mult_ok -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: ty_res.next_pos },
+                _ -> |ext|::write_byte_checked(out, ty_res.next_pos, body.result_structural_multiplicity)
+            };
+            let q_res: |ext|::ExtensionWriteStatus = match m_res.code == |ext|::EXT_OK {
+                true -> |pre_thm|::write_raw_span(out, m_res.next_pos, payload_pool, body.result_structural_qualifications_raw, true),
+                false -> m_res
+            };
+            let pj_res: |ext|::ExtensionWriteStatus = match q_res.code == |ext|::EXT_OK {
+                true -> |pre_thm|::write_raw_span(out, q_res.next_pos, payload_pool, body.result_structural_projected_raw, true),
+                false -> q_res
+            };
+            match pj_res.code == |ext|::EXT_OK {
+                true -> |pre_thm|::write_raw_span(out, pj_res.next_pos, payload_pool, body.result_structural_sources_raw, true),
+                false -> pj_res
+            }
+        },
+        _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: offset }
+    }
+}
+
+machine encode_contract_body_head(
+    out: @mutable [u8],
+    offset: u64,
+    body: @DeclarationContractBody,
+    service_ids: @[u64],
+    payload_pool: @[u8]
+) -> |ext|::ExtensionWriteStatus {
+    // 2. declaration, 3. selected_application
+    let f2: |ext|::ExtensionWriteStatus = write_optional_raw(out, offset, body.has_declaration, payload_pool, body.declaration_raw, true);
+    let f3: |ext|::ExtensionWriteStatus = match f2.code == |ext|::EXT_OK {
+        true -> write_optional_raw(out, f2.next_pos, body.has_selected_application, payload_pool, body.selected_application_raw, true),
+        false -> f2
+    };
+    // 4. parameters, 5. parameter_order, 6. structural_parameters
+    let f4: |ext|::ExtensionWriteStatus = match f3.code == |ext|::EXT_OK {
+        true -> |pre_thm|::write_raw_span(out, f3.next_pos, payload_pool, body.parameters_raw, true),
+        false -> f3
+    };
+    let f5: |ext|::ExtensionWriteStatus = match f4.code == |ext|::EXT_OK {
+        true -> |pre_thm|::write_raw_span(out, f4.next_pos, payload_pool, body.parameter_order_raw, true),
+        false -> f4
+    };
+    let f6: |ext|::ExtensionWriteStatus = match f5.code == |ext|::EXT_OK {
+        true -> |pre_thm|::write_raw_span(out, f5.next_pos, payload_pool, body.structural_parameters_raw, true),
+        false -> f5
+    };
+    // 7. result, 8. result_lifetimes, 9. entry_claims
+    let f7: |ext|::ExtensionWriteStatus = match f6.code == |ext|::EXT_OK {
+        true -> write_machine_result(out, f6.next_pos, body, payload_pool),
+        false -> f6
+    };
+    let f8: |ext|::ExtensionWriteStatus = match f7.code == |ext|::EXT_OK {
+        true -> write_optional_raw(out, f7.next_pos, body.has_result_lifetimes, payload_pool, body.result_lifetimes_raw, true),
+        false -> f7
+    };
+    let f9: |ext|::ExtensionWriteStatus = match f8.code == |ext|::EXT_OK {
+        true -> |pre_thm|::write_raw_span(out, f8.next_pos, payload_pool, body.entry_claims_raw, true),
+        false -> f8
+    };
+    // 10. declared_service_reach, 11. declared_synchronous_entries, 12. declared_crash_routes
+    let f10: |ext|::ExtensionWriteStatus = match f9.code == |ext|::EXT_OK {
+        true ->
+            write_optional_increasing_ids(
+                out,
+                f9.next_pos,
+                body.has_declared_service_reach,
+                service_ids,
+                body.declared_service_reach_start,
+                body.declared_service_reach_len
+            ),
+        false -> f9
+    };
+    let f11: |ext|::ExtensionWriteStatus = match f10.code == |ext|::EXT_OK {
+        true ->
+            write_optional_increasing_ids(
+                out,
+                f10.next_pos,
+                body.has_declared_synchronous_entries,
+                service_ids,
+                body.declared_sync_start,
+                body.declared_sync_len
+            ),
+        false -> f10
+    };
+    let f12: |ext|::ExtensionWriteStatus = match f11.code == |ext|::EXT_OK {
+        true -> write_optional_raw(out, f11.next_pos, body.has_declared_crash_routes, payload_pool, body.declared_crash_routes_raw, true),
+        false -> f11
+    };
+    // 13..19: declared_suspension, declared_blocking, and 5 effect booleans
+    let f13: |ext|::ExtensionWriteStatus = match f12.code == |ext|::EXT_OK {
+        true -> write_optional_bool(out, f12.next_pos, body.has_declared_suspension, body.declared_suspension),
+        false -> f12
+    };
+    let f14: |ext|::ExtensionWriteStatus = match f13.code == |ext|::EXT_OK {
+        true -> write_optional_bool(out, f13.next_pos, body.has_declared_blocking, body.declared_blocking),
+        false -> f13
+    };
+    let f15: |ext|::ExtensionWriteStatus = match f14.code == |ext|::EXT_OK {
+        true -> |ext|::write_bool_checked(out, f14.next_pos, body.declared_must_suspend),
+        false -> f14
+    };
+    let f16: |ext|::ExtensionWriteStatus = match f15.code == |ext|::EXT_OK {
+        true -> |ext|::write_bool_checked(out, f15.next_pos, body.declared_must_block),
+        false -> f15
+    };
+    let f17: |ext|::ExtensionWriteStatus = match f16.code == |ext|::EXT_OK {
+        true -> |ext|::write_bool_checked(out, f16.next_pos, body.declared_must_crash),
+        false -> f16
+    };
+    let f18: |ext|::ExtensionWriteStatus = match f17.code == |ext|::EXT_OK {
+        true -> |ext|::write_bool_checked(out, f17.next_pos, body.published_may_suspend),
+        false -> f17
+    };
+    match f18.code == |ext|::EXT_OK {
+        true -> |ext|::write_bool_checked(out, f18.next_pos, body.published_may_block),
+        false -> f18
+    }
+}
+
+machine encode_contract_body_tail(
+    out: @mutable [u8],
+    offset: u64,
+    body: @DeclarationContractBody,
+    service_ids: @[u64],
+    payload_pool: @[u8]
+) -> |ext|::ExtensionWriteStatus {
+    // 20. closed_reach_application, 21. published_service_ceiling, 22. published_synchronous_entries
+    let f20: |ext|::ExtensionWriteStatus = write_optional_raw(
+        out,
+        offset,
+        body.has_closed_reach_application,
+        payload_pool,
+        body.closed_reach_application_raw,
+        true
+    );
+    let f21: |ext|::ExtensionWriteStatus = match f20.code == |ext|::EXT_OK {
+        true -> |mid_proofs|::write_increasing_ids(out, f20.next_pos, service_ids, body.published_service_ceiling_start, body.published_service_ceiling_len),
+        false -> f20
+    };
+    let f22: |ext|::ExtensionWriteStatus = match f21.code == |ext|::EXT_OK {
+        true -> |mid_proofs|::write_increasing_ids(out, f21.next_pos, service_ids, body.published_sync_start, body.published_sync_len),
+        false -> f21
+    };
+    // 23. published_writes, 24. termination, 25. content_entry_claims
+    let f23: |ext|::ExtensionWriteStatus = match f22.code == |ext|::EXT_OK {
+        true -> write_optional_raw(out, f22.next_pos, body.has_published_writes, payload_pool, body.published_writes_raw, true),
+        false -> f22
+    };
+    let term_ok: bool8 = body.termination_tag == |call_cat|::TERMINATION_NO_GUARANTEE || body.termination_tag == |call_cat|::TERMINATION_TERMINATES;
+    let f24: |ext|::ExtensionWriteStatus = match {
+        f23.code != |ext|::EXT_OK -> f23,
+        !term_ok -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: f23.next_pos },
+        _ -> |ext|::write_byte_checked(out, f23.next_pos, body.termination_tag)
+    };
+    let f25: |ext|::ExtensionWriteStatus = match f24.code == |ext|::EXT_OK {
+        true -> |pre_thm|::write_raw_span(out, f24.next_pos, payload_pool, body.content_entry_claims_raw, true),
+        false -> f24
+    };
+    // 26. crash_routes, 27. erased_scalar_formals, 28. erased_proof_formals
+    let f26: |ext|::ExtensionWriteStatus = match f25.code == |ext|::EXT_OK {
+        true -> |mid_susp|::validate_and_write_crash_routes(out, f25.next_pos, payload_pool, body.crash_routes_raw, false),
+        false -> f25
+    };
+    let f27: |ext|::ExtensionWriteStatus = match f26.code == |ext|::EXT_OK {
+        true -> |pre_thm|::write_raw_span(out, f26.next_pos, payload_pool, body.erased_scalar_formals_raw, true),
+        false -> f26
+    };
+    let f28: |ext|::ExtensionWriteStatus = match f27.code == |ext|::EXT_OK {
+        true -> |pre_thm|::write_raw_span(out, f27.next_pos, payload_pool, body.erased_proof_formals_raw, true),
+        false -> f27
+    };
+    // 29. membership_requires, 30. membership_ensures, 31. termination_premises
+    let f29: |ext|::ExtensionWriteStatus = match f28.code == |ext|::EXT_OK {
+        true -> |pre_thm|::write_raw_span(out, f28.next_pos, payload_pool, body.membership_requires_raw, true),
+        false -> f28
+    };
+    let f30: |ext|::ExtensionWriteStatus = match f29.code == |ext|::EXT_OK {
+        true -> |pre_thm|::write_raw_span(out, f29.next_pos, payload_pool, body.membership_ensures_raw, true),
+        false -> f29
+    };
+    let f31: |ext|::ExtensionWriteStatus = match f30.code == |ext|::EXT_OK {
+        true -> |pre_thm|::write_raw_span(out, f30.next_pos, payload_pool, body.termination_premises_raw, true),
+        false -> f30
+    };
+    // 32. requires, 33. source_checked_requires, 34. ensures, 35. outcome_specific_ensures
+    let f32: |ext|::ExtensionWriteStatus = match f31.code == |ext|::EXT_OK {
+        true -> |pre_thm|::write_raw_span(out, f31.next_pos, payload_pool, body.requires_raw, true),
+        false -> f31
+    };
+    let f33: |ext|::ExtensionWriteStatus = match f32.code == |ext|::EXT_OK {
+        true -> |pre_thm|::write_raw_span(out, f32.next_pos, payload_pool, body.source_checked_requires_raw, true),
+        false -> f32
+    };
+    let f34: |ext|::ExtensionWriteStatus = match f33.code == |ext|::EXT_OK {
+        true -> |pre_thm|::write_raw_span(out, f33.next_pos, payload_pool, body.ensures_raw, true),
+        false -> f33
+    };
+    match f34.code == |ext|::EXT_OK {
+        true -> |pre_thm|::write_raw_span(out, f34.next_pos, payload_pool, body.outcome_specific_ensures_raw, true),
+        false -> f34
+    }
+}
+
+public machine encode_declaration_contract_body(
+    out: @mutable [u8],
+    offset: u64,
+    body: @DeclarationContractBody,
+    service_ids: @[u64],
+    payload_pool: @[u8]
+) -> |ext|::ExtensionWriteStatus {
+    let head_res: |ext|::ExtensionWriteStatus = encode_contract_body_head(out, offset, body, service_ids, payload_pool);
+    match head_res.code == |ext|::EXT_OK {
+        true -> encode_contract_body_tail(out, head_res.next_pos, body, service_ids, payload_pool),
+        false -> head_res
+    }
+}
+
+public machine encode_declaration_contracts_section(
+    out: @mutable [u8],
+    offset: u64,
+    contracts: @[DeclarationContractEntry],
+    payload_pool: @[u8]
+) -> |ext|::ExtensionWriteStatus {
+    match contracts.length > 4294967295u64 {
+        true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
+        false -> {
+            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, contracts.length as u32);
+            match hdr.code == |ext|::EXT_OK {
+                true -> write_rows(out, hdr.next_pos, contracts, payload_pool, 0u64, 0u64),
+                false -> hdr
+            }
+        }
+    }
+
+    machine write_rows(
+        out: @mutable [u8],
+        cursor: u64,
+        contracts: @[DeclarationContractEntry],
+        payload_pool: @[u8],
+        index: u64,
+        previous_contract_id: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires index <= contracts.length
+        terminates by contracts.length - index {
+        transition index >= contracts.length {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let entry: DeclarationContractEntry = contracts[index];
+                match index > 0u64 && entry.contract_id <= previous_contract_id {
+                    true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_NON_CANONICAL_ORDER, next_pos: cursor },
+                    false -> {
+                        let id_res: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, entry.contract_id);
+                        let body_res: |ext|::ExtensionWriteStatus = match id_res.code == |ext|::EXT_OK {
+                            true -> |pre_thm|::write_raw_span(out, id_res.next_pos, payload_pool, entry.body_bytes, true),
+                            false -> id_res
+                        };
+                        match body_res.code != |ext|::EXT_OK || body_res.next_pos > out.length {
+                            true -> body_res,
+                            false -> {
+                                let validated: u8 = validate_written_contract(@out[..body_res.next_pos], cursor, body_res.next_pos, entry.contract_id);
+                                match validated == |ext|::EXT_OK {
+                                    true -> write_rows(out, body_res.next_pos, contracts, payload_pool, index + 1u64, entry.contract_id),
+                                    false -> |ext|::ExtensionWriteStatus { code: validated, next_pos: cursor }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_written_contract(
+    bytes: @[u8],
+    start_offset: u64,
+    end_offset: u64,
+    expected_contract_id: u64
+) -> u8 {
+    mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: start_offset };
+    mutable summary: |call_cat|::MachineContractSummary = |call_cat|::zero_machine_contract_summary();
+    let status: u8 = |call_cat|::decode_machine_contract(@mutable reader, bytes, @mutable summary);
+    match status != |decl_err|::CODEC_OK {
+        true -> |mid_susp|::map_decl_error(status),
+        false ->
+            match reader.offset != end_offset {
+                true -> |ext|::EXT_ERR_TRAILING_OR_TRUNCATED,
+                false ->
+                    match summary.contract_id != expected_contract_id {
+                        true -> |ext|::EXT_ERR_NON_CANONICAL_ORDER,
+                        false -> |ext|::EXT_OK
+                    }
+            }
+    }
+}

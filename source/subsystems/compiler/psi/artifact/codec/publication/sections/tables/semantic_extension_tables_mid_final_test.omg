@@ -1,0 +1,623 @@
+// Round-trip wire decoder and negative fail-closed tests for middle `PSITERM\0`
+// slots 12-17 (`semantic_extension_tables_mid_{suspensions,contracts}.omg`).
+// Decodes encoded bytes directly through `{psi_artifact_wire}` suspension,
+// invariant, operation crash contract, and declaration contract decoders.
+
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as call_cat;
+use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as pc_cat;
+use {psi_declaration_encoding}/declarations/crash_routes.omg as decl_routes;
+use {psi_declaration_encoding}/declarations/places.omg as decl_places;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as decl_fields;
+use {psi_declaration_encoding}/error.omg as decl_err;
+use {psi_declaration_encoding}/tags.omg as decl_tags;
+use {psi_declaration_encoding}/wire.omg as decl_wire;
+use publication/sections/tables/semantic_extension_tables.omg as ext;
+use publication/sections/tables/semantic_extension_tables_mid_contracts.omg as mid_con;
+use publication/sections/tables/semantic_extension_tables_mid_suspensions.omg as mid_susp;
+
+public trait SemanticExtensionMidFinalTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_digest(
+    seed: u8
+) -> [u8; 32] {
+    mutable out: [u8; 32];
+    fill(@mutable out[..], seed, 0u64);
+    out
+
+    machine fill(
+        dst: @mutable [u8],
+        seed: u8,
+        index: u64
+    )
+        requires dst.length == 32u64
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index >= 32u64 {
+            true -> {},
+            false -> {
+                dst[index] = seed;
+                fill(dst, seed, index + 1u64)
+            }
+        }
+    }
+}
+
+machine make_scalar_u32(
+) -> |decl_places|::ScalarTypeWire {
+    |decl_places|::ScalarTypeWire {
+        tag: |decl_places|::SCALAR_INTEGER,
+        sub_tag: |decl_places|::INT_WIRE_UNSIGNED,
+        width_bits: 32u16,
+        contract_id: 0u64
+    }
+}
+
+machine make_empty_handle(
+) -> |mid_susp|::ArenaHandleEntry {
+    |mid_susp|::ArenaHandleEntry { slot: 0u32, generation: 0u32 }
+}
+
+machine make_handle(
+    slot: u32
+) -> |mid_susp|::ArenaHandleEntry {
+    |mid_susp|::ArenaHandleEntry { slot: slot, generation: 1u32 }
+}
+
+machine make_empty_span(
+) -> |mid_susp|::ArenaSpanEntry {
+    |mid_susp|::ArenaSpanEntry { start: make_empty_handle(), count: 0u32 }
+}
+
+machine make_span(
+    start_slot: u32,
+    count: u32
+) -> |mid_susp|::ArenaSpanEntry {
+    |mid_susp|::ArenaSpanEntry { start: make_handle(start_slot), count: count }
+}
+
+machine make_empty_loan(
+) -> |mid_susp|::SuspensionLoanEntry {
+    |mid_susp|::SuspensionLoanEntry {
+        capture_tag: |mid_susp|::LOAN_CAP_UNRESOLVED,
+        formation_id: 0u64,
+        carrier_id: 0u64,
+        source_id: 0u64,
+        source_access: 0u8,
+        call_id: 0u64,
+        argument_place_id: 0u64,
+        argument_access: 0u8,
+        argument_path_start: 0u64,
+        argument_path_len: 0u64,
+        capture_stored: false,
+        capture_live_value: 0u32,
+        capture_path: make_empty_span(),
+        backing_tag: |mid_susp|::LOAN_BACK_UNRESOLVED,
+        backing_live_value: 0u32,
+        backing_place_id: 0u64,
+        backing_access: 0u8,
+        backing_path_start: 0u64,
+        backing_path_len: 0u64,
+        backing_output_loan: make_empty_handle(),
+        resource_tag: |mid_susp|::LOAN_RES_UNRESOLVED,
+        parent: make_empty_handle(),
+        suppliers: make_empty_span(),
+        inputs: make_empty_span(),
+        access: |mid_susp|::ACCESS_OWNED,
+        active_at_call: false
+    }
+}
+
+machine make_field_seg(
+    field_index: u32
+) -> |decl_places|::StructuralPathSeg {
+    |decl_places|::StructuralPathSeg {
+        tag: |decl_places|::SEG_FIELD,
+        field_index: field_index,
+        u64_a: 0u64,
+        u64_b: 0u64,
+        has_scalar: false,
+        stored_scalar: make_scalar_u32()
+    }
+}
+
+machine test_slots12_14_suspensions(
+) -> bool8 {
+    let sites: [|mid_susp|::SuspensionCallSiteEntry; 4] = [
+        |mid_susp|::SuspensionCallSiteEntry {
+            operation_id: 1u64,
+            crossing_id: 1u64,
+            target: |mid_susp|::SuspensionCallTargetEntry {
+                tag: |mid_susp|::SUSP_TARGET_MACHINE,
+                first_id: 10u64,
+                second_id: 0u64,
+                interface_index: 0u32,
+                slot_index: 0u32
+            },
+            frontier_commitment: make_digest(1u8)
+        },
+        |mid_susp|::SuspensionCallSiteEntry {
+            operation_id: 1u64,
+            crossing_id: 2u64,
+            target: |mid_susp|::SuspensionCallTargetEntry {
+                tag: |mid_susp|::SUSP_TARGET_BOUNDARY,
+                first_id: 11u64,
+                second_id: 0u64,
+                interface_index: 0u32,
+                slot_index: 0u32
+            },
+            frontier_commitment: make_digest(0u8)
+        },
+        |mid_susp|::SuspensionCallSiteEntry {
+            operation_id: 2u64,
+            crossing_id: 1u64,
+            target: |mid_susp|::SuspensionCallTargetEntry {
+                tag: |mid_susp|::SUSP_TARGET_DYNAMIC,
+                first_id: 0u64,
+                second_id: 0u64,
+                interface_index: 3u32,
+                slot_index: 4u32
+            },
+            frontier_commitment: make_digest(2u8)
+        },
+        |mid_susp|::SuspensionCallSiteEntry {
+            operation_id: 3u64,
+            crossing_id: 1u64,
+            target: |mid_susp|::SuspensionCallTargetEntry {
+                tag: |mid_susp|::SUSP_TARGET_CALLABLE,
+                first_id: 20u64,
+                second_id: 21u64,
+                interface_index: 0u32,
+                slot_index: 0u32
+            },
+            frontier_commitment: make_digest(3u8)
+        }
+    ];
+    let claim_ids: [u64; 2] = [3u64, 7u64];
+    let path_segs: [|decl_places|::StructuralPathSeg; 1] = [make_field_seg(2u32)];
+    let live_values: [|mid_susp|::SuspensionLiveValueEntry; 3] = [
+        |mid_susp|::SuspensionLiveValueEntry {
+            place_tag: |mid_susp|::SUSP_PLACE_STRUCTURAL,
+            scalar_place_id: 0u64,
+            structural_place_id: 100u64,
+            structural_access: |mid_susp|::ACCESS_OWNED,
+            path_seg_start: 0u64,
+            path_seg_len: 1u64,
+            value_type_tag: |mid_susp|::SUSP_TYPE_STRUCTURAL,
+            scalar_type: make_scalar_u32(),
+            structural_type_id: 200u64,
+            storage_tag: |mid_susp|::SUSP_STORAGE_PARAMETER,
+            claim_count_declared: 2u32,
+            claim_id_start: 0u64,
+            claim_id_len: 2u64,
+            loans_tag: |mid_susp|::SUSP_VALUE_LOANS_VIEW_FREE,
+            retained_links: make_empty_span()
+        },
+        |mid_susp|::SuspensionLiveValueEntry {
+            place_tag: |mid_susp|::SUSP_PLACE_SCALAR,
+            scalar_place_id: 101u64,
+            structural_place_id: 0u64,
+            structural_access: 0u8,
+            path_seg_start: 0u64,
+            path_seg_len: 0u64,
+            value_type_tag: |mid_susp|::SUSP_TYPE_SCALAR,
+            scalar_type: make_scalar_u32(),
+            structural_type_id: 0u64,
+            storage_tag: |mid_susp|::SUSP_STORAGE_LOCAL,
+            claim_count_declared: 0u32,
+            claim_id_start: 0u64,
+            claim_id_len: 0u64,
+            loans_tag: |mid_susp|::SUSP_VALUE_LOANS_RETAINED,
+            retained_links: make_span(1u32, 1u32)
+        },
+        |mid_susp|::SuspensionLiveValueEntry {
+            place_tag: |mid_susp|::SUSP_PLACE_STRUCTURAL,
+            scalar_place_id: 0u64,
+            structural_place_id: 102u64,
+            structural_access: |mid_susp|::ACCESS_OWNED,
+            path_seg_start: 0u64,
+            path_seg_len: 0u64,
+            value_type_tag: |mid_susp|::SUSP_TYPE_STRUCTURAL,
+            scalar_type: make_scalar_u32(),
+            structural_type_id: 201u64,
+            storage_tag: |mid_susp|::SUSP_STORAGE_CALL_ARGUMENT,
+            claim_count_declared: 0u32,
+            claim_id_start: 0u64,
+            claim_id_len: 0u64,
+            loans_tag: |mid_susp|::SUSP_VALUE_LOANS_VIEW_FREE,
+            retained_links: make_empty_span()
+        }
+    ];
+    mutable loan_one: |mid_susp|::SuspensionLoanEntry = make_empty_loan();
+    loan_one.capture_tag = |mid_susp|::LOAN_CAP_RETAINED_VALUE;
+    loan_one.capture_live_value = 0u32;
+    loan_one.capture_path = make_span(1u32, 1u32);
+    loan_one.backing_tag = |mid_susp|::LOAN_BACK_INCOMING_REFERENT;
+    loan_one.backing_place_id = 9u64;
+    loan_one.backing_access = |mid_susp|::ACCESS_OWNED;
+    loan_one.resource_tag = |mid_susp|::LOAN_RES_INCOMING_REFERENCE;
+    loan_one.active_at_call = true;
+    mutable loan_two: |mid_susp|::SuspensionLoanEntry = make_empty_loan();
+    loan_two.capture_tag = |mid_susp|::LOAN_CAP_CALL_INPUT;
+    loan_two.call_id = 5u64;
+    loan_two.argument_place_id = 4u64;
+    loan_two.argument_access = |mid_susp|::ACCESS_OWNED;
+    loan_two.capture_stored = false;
+    loan_two.backing_tag = |mid_susp|::LOAN_BACK_CAPTURED_INPUT;
+    loan_two.resource_tag = |mid_susp|::LOAN_RES_OUTPUT_INPUT;
+    loan_two.active_at_call = false;
+    mutable loan_three: |mid_susp|::SuspensionLoanEntry = make_empty_loan();
+    loan_three.capture_tag = |mid_susp|::LOAN_CAP_COMPLETED_OUTPUT;
+    loan_three.call_id = 5u64;
+    loan_three.argument_place_id = 4u64;
+    loan_three.argument_access = |mid_susp|::ACCESS_OWNED;
+    loan_three.backing_tag = |mid_susp|::LOAN_BACK_COMPLETED_OUTPUT;
+    loan_three.backing_output_loan = make_handle(3u32);
+    loan_three.resource_tag = |mid_susp|::LOAN_RES_COMPLETED_OUTPUT;
+    loan_three.active_at_call = true;
+    mutable loan_four: |mid_susp|::SuspensionLoanEntry = make_empty_loan();
+    loan_four.capture_tag = |mid_susp|::LOAN_CAP_DESCRIPTOR_TRANSFER;
+    loan_four.backing_tag = |mid_susp|::LOAN_BACK_RETAINED_OWNER;
+    loan_four.backing_live_value = 2u32;
+    loan_four.resource_tag = |mid_susp|::LOAN_RES_DESCRIPTOR_TRANSFER;
+    loan_four.suppliers = make_span(1u32, 1u32);
+    loan_four.active_at_call = true;
+    let loans: [|mid_susp|::SuspensionLoanEntry; 4] = [loan_one, loan_two, loan_three, loan_four];
+    let value_links: [|mid_susp|::ArenaHandleEntry; 1] = [make_handle(1u32)];
+    let supplier_links: [|mid_susp|::ArenaHandleEntry; 1] = [make_handle(1u32)];
+    let input_links: [|mid_susp|::ArenaHandleEntry; 1] = [make_handle(2u32)];
+    let plans: [|mid_susp|::SuspensionCallPlanEntry; 1] = [|mid_susp|::SuspensionCallPlanEntry { operation_id: 1u64, crossing_id: 1u64, target: |mid_susp|::SuspensionCallTargetEntry { tag: |mid_susp|::SUSP_TARGET_MACHINE, first_id: 10u64, second_id: 0u64, interface_index: 0u32, slot_index: 0u32 }, live_value_count_declared: 3u32, live_value_start: 0u64, live_value_len: 3u64, loan_path_start: 0u64, loan_path_len: 1u64, value_link_start: 0u64, value_link_len: 1u64, supplier_link_start: 0u64, supplier_link_len: 1u64, input_link_start: 0u64, input_link_len: 1u64, loan_start: 0u64, loan_len: 4u64 }];
+    mutable buf: [u8; 1024];
+    let w12: |ext|::ExtensionWriteStatus = |mid_susp|::encode_suspension_call_plan_count_section(@mutable buf[..], 0u64, 2u32);
+    let w13: |ext|::ExtensionWriteStatus = |mid_susp|::encode_suspension_call_sites_section(@mutable buf[..], w12.next_pos, @sites[..]);
+    let w14: |ext|::ExtensionWriteStatus = |mid_susp|::encode_suspension_call_plans_section(
+        @mutable buf[..],
+        w13.next_pos,
+        @plans[..],
+        @live_values[..],
+        @claim_ids[..],
+        @value_links[..],
+        @supplier_links[..],
+        @input_links[..],
+        @loans[..],
+        @path_segs[..]
+    );
+    let dec: |pc_cat|::SuspensionCatalogsResult = |pc_cat|::decode_suspension_catalogs(@buf[..], 0u64);
+    let pos_ok: bool8 = w12.code == |ext|::EXT_OK && w13.code == |ext|::EXT_OK && w14.code == |ext|::EXT_OK && dec.status == |decl_err|::CODEC_OK
+        && dec.declared_plan_count == 2u32 && dec.call_site_count == 4u64 && dec.call_plan_count == 1u64 && dec.next_offset == w14.next_pos;
+    let bad_sites: [|mid_susp|::SuspensionCallSiteEntry; 2] = [sites[1u64], sites[0u64]];
+    let rej_order: |ext|::ExtensionWriteStatus = |mid_susp|::encode_suspension_call_sites_section(@mutable buf[..], 0u64, @bad_sites[..]);
+    mutable bad_site: |mid_susp|::SuspensionCallSiteEntry = sites[0u64];
+    bad_site.target = |mid_susp|::SuspensionCallTargetEntry {
+        tag: 9u8,
+        first_id: 1u64,
+        second_id: 0u64,
+        interface_index: 0u32,
+        slot_index: 0u32
+    };
+    let bad_target_site: [|mid_susp|::SuspensionCallSiteEntry; 1] = [bad_site];
+    let rej_tag: |ext|::ExtensionWriteStatus = |mid_susp|::encode_suspension_call_sites_section(@mutable buf[..], 0u64, @bad_target_site[..]);
+    let bad_val_links: [|mid_susp|::ArenaHandleEntry; 1] = [make_handle(2u32)];
+    let rej_nonphys: |ext|::ExtensionWriteStatus = |mid_susp|::encode_suspension_call_plans_section(
+        @mutable buf[..],
+        0u64,
+        @plans[..],
+        @live_values[..],
+        @claim_ids[..],
+        @bad_val_links[..],
+        @supplier_links[..],
+        @input_links[..],
+        @loans[..],
+        @path_segs[..]
+    );
+    let bad_in_links: [|mid_susp|::ArenaHandleEntry; 1] = [make_handle(1u32)];
+    let rej_inlink: |ext|::ExtensionWriteStatus = |mid_susp|::encode_suspension_call_plans_section(
+        @mutable buf[..],
+        0u64,
+        @plans[..],
+        @live_values[..],
+        @claim_ids[..],
+        @value_links[..],
+        @supplier_links[..],
+        @bad_in_links[..],
+        @loans[..],
+        @path_segs[..]
+    );
+    let bad_handle: [|mid_susp|::ArenaHandleEntry; 1] = [|mid_susp|::ArenaHandleEntry { slot: 0u32, generation: 1u32 }];
+    let rej_handle: |ext|::ExtensionWriteStatus = |mid_susp|::encode_suspension_call_plans_section(
+        @mutable buf[..],
+        0u64,
+        @plans[..],
+        @live_values[..],
+        @claim_ids[..],
+        @bad_handle[..],
+        @supplier_links[..],
+        @input_links[..],
+        @loans[..],
+        @path_segs[..]
+    );
+    mutable empty_p: |mid_susp|::SuspensionCallPlanEntry = plans[0u64];
+    empty_p.live_value_start = 1u64;
+    empty_p.live_value_len = 1u64;
+    empty_p.loan_path_len = 0u64;
+    empty_p.value_link_len = 0u64;
+    empty_p.supplier_link_len = 0u64;
+    empty_p.input_link_len = 0u64;
+    empty_p.loan_len = 0u64;
+    let empty_plan: [|mid_susp|::SuspensionCallPlanEntry; 1] = [empty_p];
+    let rej_empty: |ext|::ExtensionWriteStatus = |mid_susp|::encode_suspension_call_plans_section(
+        @mutable buf[..],
+        0u64,
+        @empty_plan[..],
+        @live_values[..],
+        @claim_ids[..],
+        @value_links[..],
+        @supplier_links[..],
+        @input_links[..],
+        @loans[..],
+        @path_segs[..]
+    );
+    let bad_segs: [|decl_places|::StructuralPathSeg; 1] = [|decl_places|::StructuralPathSeg { tag: |decl_places|::SEG_REPRESENTATION_VIEW, field_index: 0u32, u64_a: 1u64, u64_b: 0u64, has_scalar: false, stored_scalar: make_scalar_u32() }];
+    let rej_seg: |ext|::ExtensionWriteStatus = |mid_susp|::encode_suspension_call_plans_section(
+        @mutable buf[..],
+        0u64,
+        @plans[..],
+        @live_values[..],
+        @claim_ids[..],
+        @value_links[..],
+        @supplier_links[..],
+        @input_links[..],
+        @loans[..],
+        @bad_segs[..]
+    );
+    let rej_short: |ext|::ExtensionWriteStatus = |mid_susp|::encode_suspension_call_plan_count_section(@mutable buf[..2u64], 0u64, 1u32);
+    pos_ok && rej_order.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER && rej_tag.code == |ext|::EXT_ERR_INVALID_TAG && rej_nonphys.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER
+        && rej_inlink.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER && rej_handle.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER && rej_empty.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER
+        && rej_seg.code == |ext|::EXT_ERR_INVALID_TAG && rej_short.code == |ext|::EXT_ERR_BUFFER_TOO_SMALL
+}
+
+machine test_slots15_16_invariants_and_crashes(
+) -> bool8 {
+    // Pool layout:
+    //   0..5   = canonical TRUTH proposition (count=1u32, tag=1u8)
+    //   5..15  = valid Trap(Truth) CrashRoutes bucket encoded via `decl_routes::write`
+    //  16..20  = empty CrashRoutes (0u32)
+    //  20..26  = TRUTH proposition with 1 trailing byte
+    mutable pool: [u8; 32];
+    pool[0u64] = 1u8;
+    pool[4u64] = 1u8;
+    let trap_routes: [|decl_routes|::Bucket; 1] = [|decl_routes|::Bucket { cause: |decl_tags|::CRASH_CAUSE_TRAP, alternatives: |decl_routes|::Alternatives::Truth }];
+    mutable empty_preds: [u8; 0];
+    mutable r_writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: 5u64, role: 0u8 };
+    let r_status: u8 = |decl_routes|::write(@mutable r_writer, @mutable pool[..], @trap_routes[..], @empty_preds[..]);
+    pool[20u64] = 1u8;
+    pool[24u64] = 1u8;
+    pool[25u64] = 99u8;
+    let truth_span: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 0u64, len: 5u64 };
+    let trap_span: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 5u64, len: r_writer.offset -| 5u64 };
+    let empty_routes_span: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 16u64, len: 4u64 };
+    let bad_truth_span: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 20u64, len: 6u64 };
+    let arrivals: [|mid_susp|::ScalarBlockInvariantArrivalEntry; 2] = [
+        |mid_susp|::ScalarBlockInvariantArrivalEntry { edge_id: 2u64, obligation_id: 10u64 },
+        |mid_susp|::ScalarBlockInvariantArrivalEntry { edge_id: 5u64, obligation_id: 11u64 }
+    ];
+    let invariants: [|mid_susp|::ScalarBlockInvariantEntry; 2] = [
+        |mid_susp|::ScalarBlockInvariantEntry {
+            machine_id: 1u64,
+            header_id: 2u64,
+            predicate_raw: truth_span,
+            arrival_start: 0u64,
+            arrival_len: 2u64
+        },
+        |mid_susp|::ScalarBlockInvariantEntry {
+            machine_id: 1u64,
+            header_id: 4u64,
+            predicate_raw: truth_span,
+            arrival_start: 0u64,
+            arrival_len: 0u64
+        }
+    ];
+    mutable buf: [u8; 256];
+    let w15: |ext|::ExtensionWriteStatus = |mid_susp|::encode_scalar_block_invariants_section(@mutable buf[..], 0u64, @invariants[..], @arrivals[..], @pool[..]);
+    mutable scratch: [|decl_fields|::CanonicalStructuralSegment; 1];
+    let d15: |pc_cat|::ScalarBlockInvariantsResult = |pc_cat|::decode_scalar_block_invariants(@buf[..], 0u64, @mutable scratch[..]);
+    let bad_invs: [|mid_susp|::ScalarBlockInvariantEntry; 2] = [invariants[1u64], invariants[0u64]];
+    let rej_inv_order: |ext|::ExtensionWriteStatus = |mid_susp|::encode_scalar_block_invariants_section(
+        @mutable buf[..],
+        0u64,
+        @bad_invs[..],
+        @arrivals[..],
+        @pool[..]
+    );
+    mutable bad_prop: |mid_susp|::ScalarBlockInvariantEntry = invariants[0u64];
+    bad_prop.predicate_raw = bad_truth_span;
+    let bad_prop_inv: [|mid_susp|::ScalarBlockInvariantEntry; 1] = [bad_prop];
+    let rej_inv_trail: |ext|::ExtensionWriteStatus = |mid_susp|::encode_scalar_block_invariants_section(
+        @mutable buf[..],
+        0u64,
+        @bad_prop_inv[..],
+        @arrivals[..],
+        @pool[..]
+    );
+    let crashes: [|mid_susp|::OperationCrashContractEntry; 2] = [
+        |mid_susp|::OperationCrashContractEntry {
+            machine_id: 1u64,
+            operation_id: 3u64,
+            published_routes_raw: trap_span,
+            continuation_routes_raw: empty_routes_span
+        },
+        |mid_susp|::OperationCrashContractEntry {
+            machine_id: 2u64,
+            operation_id: 1u64,
+            published_routes_raw: trap_span,
+            continuation_routes_raw: trap_span
+        }
+    ];
+    let w16: |ext|::ExtensionWriteStatus = |mid_susp|::encode_operation_crash_contracts_section(@mutable buf[..], w15.next_pos, @crashes[..], @pool[..]);
+    mutable out_rows: [|pc_cat|::OperationCrashContractRow; 2];
+    let d16: |pc_cat|::OperationCrashContractsResult = |pc_cat|::decode_operation_crash_contracts(@buf[..], w15.next_pos, @mutable out_rows[..], true);
+    mutable empty_pub: |mid_susp|::OperationCrashContractEntry = crashes[0u64];
+    empty_pub.published_routes_raw = empty_routes_span;
+    let empty_pub_crash: [|mid_susp|::OperationCrashContractEntry; 1] = [empty_pub];
+    let rej_empty_pub: |ext|::ExtensionWriteStatus = |mid_susp|::encode_operation_crash_contracts_section(
+        @mutable buf[..],
+        0u64,
+        @empty_pub_crash[..],
+        @pool[..]
+    );
+    let bad_crashes: [|mid_susp|::OperationCrashContractEntry; 2] = [crashes[1u64], crashes[0u64]];
+    let rej_crash_order: |ext|::ExtensionWriteStatus = |mid_susp|::encode_operation_crash_contracts_section(@mutable buf[..], 0u64, @bad_crashes[..], @pool[..]);
+    r_status == |decl_err|::CODEC_OK && w15.code == |ext|::EXT_OK && d15.status == |decl_err|::CODEC_OK && d15.invariant_count == 2u64 && d15.total_arrival_count == 2u64
+        && d15.next_offset == w15.next_pos && w16.code == |ext|::EXT_OK && d16.status == |decl_err|::CODEC_OK && d16.contract_count == 2u64 && d16.next_offset == w16.next_pos
+        && out_rows[0u64].operation_id == 3u64 && out_rows[1u64].machine_id == 2u64 && rej_inv_order.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER
+        && rej_inv_trail.code == |ext|::EXT_ERR_TRAILING_OR_TRUNCATED && rej_empty_pub.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER && rej_crash_order.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER
+}
+
+machine make_empty_contract_body(
+    empty_u32: |ext|::ExtensionByteSpan
+) -> |mid_con|::DeclarationContractBody {
+    |mid_con|::DeclarationContractBody {
+        has_declaration: false,
+        declaration_raw: empty_u32,
+        has_selected_application: false,
+        selected_application_raw: empty_u32,
+        parameters_raw: empty_u32,
+        parameter_order_raw: empty_u32,
+        structural_parameters_raw: empty_u32,
+        result_tag: |call_cat|::MACHINE_RESULT_UNIT,
+        result_scalar_id: 0u64,
+        result_scalar: make_scalar_u32(),
+        result_scalar_qualifications: 0u64,
+        result_structural_place_id: 0u64,
+        result_structural_type_id: 0u64,
+        result_structural_multiplicity: 1u8,
+        result_structural_qualifications_raw: empty_u32,
+        result_structural_projected_raw: empty_u32,
+        result_structural_sources_raw: empty_u32,
+        has_result_lifetimes: false,
+        result_lifetimes_raw: empty_u32,
+        entry_claims_raw: empty_u32,
+        has_declared_service_reach: false,
+        declared_service_reach_start: 0u64,
+        declared_service_reach_len: 0u64,
+        has_declared_synchronous_entries: false,
+        declared_sync_start: 0u64,
+        declared_sync_len: 0u64,
+        has_declared_crash_routes: false,
+        declared_crash_routes_raw: empty_u32,
+        has_declared_suspension: false,
+        declared_suspension: false,
+        has_declared_blocking: false,
+        declared_blocking: false,
+        declared_must_suspend: false,
+        declared_must_block: false,
+        declared_must_crash: false,
+        published_may_suspend: false,
+        published_may_block: false,
+        has_closed_reach_application: false,
+        closed_reach_application_raw: empty_u32,
+        published_service_ceiling_start: 0u64,
+        published_service_ceiling_len: 0u64,
+        published_sync_start: 0u64,
+        published_sync_len: 0u64,
+        has_published_writes: false,
+        published_writes_raw: empty_u32,
+        termination_tag: |call_cat|::TERMINATION_NO_GUARANTEE,
+        content_entry_claims_raw: empty_u32,
+        crash_routes_raw: empty_u32,
+        erased_scalar_formals_raw: empty_u32,
+        erased_proof_formals_raw: empty_u32,
+        membership_requires_raw: empty_u32,
+        membership_ensures_raw: empty_u32,
+        termination_premises_raw: empty_u32,
+        requires_raw: empty_u32,
+        source_checked_requires_raw: empty_u32,
+        ensures_raw: empty_u32,
+        outcome_specific_ensures_raw: empty_u32
+    }
+}
+
+machine test_slot17_contracts_and_tail_copy(
+) -> bool8 {
+    mutable pool: [u8; 4];
+    let empty_u32: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 0u64, len: 4u64 };
+    let svc_ids: [u64; 2] = [3u64, 8u64];
+    let body_one: |mid_con|::DeclarationContractBody = make_empty_contract_body(empty_u32);
+    mutable body_two: |mid_con|::DeclarationContractBody = make_empty_contract_body(empty_u32);
+    body_two.result_tag = |call_cat|::MACHINE_RESULT_SCALAR;
+    body_two.result_scalar_id = 42u64;
+    body_two.has_declared_service_reach = true;
+    body_two.declared_service_reach_start = 0u64;
+    body_two.declared_service_reach_len = 2u64;
+    body_two.has_declared_suspension = true;
+    body_two.declared_suspension = true;
+    body_two.published_service_ceiling_start = 0u64;
+    body_two.published_service_ceiling_len = 2u64;
+    body_two.termination_tag = |call_cat|::TERMINATION_TERMINATES;
+    mutable body_buf: [u8; 512];
+    let b1: |ext|::ExtensionWriteStatus = |mid_con|::encode_declaration_contract_body(@mutable body_buf[..], 0u64, @body_one, @svc_ids[..], @pool[..]);
+    let b2: |ext|::ExtensionWriteStatus = |mid_con|::encode_declaration_contract_body(@mutable body_buf[..], b1.next_pos, @body_two, @svc_ids[..], @pool[..]);
+    let span1: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 0u64, len: b1.next_pos };
+    let span2: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: b1.next_pos, len: b2.next_pos -| b1.next_pos };
+    let entries: [|mid_con|::DeclarationContractEntry; 2] = [
+        |mid_con|::DeclarationContractEntry { contract_id: 10u64, body_bytes: span1 },
+        |mid_con|::DeclarationContractEntry { contract_id: 20u64, body_bytes: span2 }
+    ];
+    mutable out_buf: [u8; 512];
+    let w17: |ext|::ExtensionWriteStatus = |mid_con|::encode_declaration_contracts_section(@mutable out_buf[..], 0u64, @entries[..], @body_buf[..]);
+    mutable summaries: [|call_cat|::MachineContractSummary; 2];
+    let d17: |call_cat|::DeclarationContractsResult = |call_cat|::decode_declaration_contracts(@out_buf[..], 0u64, @mutable summaries[..]);
+    let pos_ok: bool8 = b1.code == |ext|::EXT_OK && b2.code == |ext|::EXT_OK && b1.next_pos > 0u64 && b1.next_pos < 512u64 && b2.next_pos >= b1.next_pos
+        && w17.code == |ext|::EXT_OK && d17.status == |decl_err|::CODEC_OK && d17.contract_count == 2u64 && d17.next == w17.next_pos && summaries[0u64].contract_id == 10u64
+        && summaries[1u64].contract_id == 20u64 && summaries[1u64].result_tag == |call_cat|::MACHINE_RESULT_SCALAR && summaries[1u64].result_scalar_id == 42u64
+        && summaries[1u64].termination == |call_cat|::TERMINATION_TERMINATES && summaries[1u64].published_service_ceiling_count == 2u64;
+    let bad_entries: [|mid_con|::DeclarationContractEntry; 2] = [entries[1u64], entries[0u64]];
+    let rej_order: |ext|::ExtensionWriteStatus = |mid_con|::encode_declaration_contracts_section(@mutable out_buf[..], 0u64, @bad_entries[..], @body_buf[..]);
+    let zero_id: [|mid_con|::DeclarationContractEntry; 1] = [|mid_con|::DeclarationContractEntry { contract_id: 0u64, body_bytes: span1 }];
+    let rej_zero: |ext|::ExtensionWriteStatus = |mid_con|::encode_declaration_contracts_section(@mutable out_buf[..], 0u64, @zero_id[..], @body_buf[..]);
+    let trail_span: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 0u64, len: b1.next_pos +| 1u64 };
+    let trail_entry: [|mid_con|::DeclarationContractEntry; 1] = [|mid_con|::DeclarationContractEntry { contract_id: 10u64, body_bytes: trail_span }];
+    let rej_trail: |ext|::ExtensionWriteStatus = |mid_con|::encode_declaration_contracts_section(@mutable out_buf[..], 0u64, @trail_entry[..], @body_buf[..]);
+    let trunc_span: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 0u64, len: b1.next_pos -| 1u64 };
+    let trunc_entry: [|mid_con|::DeclarationContractEntry; 1] = [|mid_con|::DeclarationContractEntry { contract_id: 10u64, body_bytes: trunc_span }];
+    let rej_trunc: |ext|::ExtensionWriteStatus = |mid_con|::encode_declaration_contracts_section(@mutable out_buf[..], 0u64, @trunc_entry[..], @body_buf[..]);
+    mutable bad_term: |mid_con|::DeclarationContractBody = make_empty_contract_body(empty_u32);
+    bad_term.termination_tag = 2u8;
+    let rej_term: |ext|::ExtensionWriteStatus = |mid_con|::encode_declaration_contract_body(@mutable body_buf[..], 0u64, @bad_term, @svc_ids[..], @pool[..]);
+    mutable short_23: [u8; 23];
+    let rej_23: |ext|::ExtensionWriteStatus = |ext|::copy_encoded_sections(@mutable out_buf[..], 0u64, @short_23[..], 24u64);
+    pos_ok && rej_order.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER && rej_zero.code == |ext|::EXT_ERR_ZERO_IDENTITY && rej_trail.code == |ext|::EXT_ERR_TRAILING_OR_TRUNCATED
+        && rej_trunc.code == |ext|::EXT_ERR_TRAILING_OR_TRUNCATED && rej_term.code == |ext|::EXT_ERR_INVALID_TAG && rej_23.code == |ext|::EXT_ERR_TRAILING_OR_TRUNCATED
+}
+
+machine run_mid_final_suspensions_test()
+    satisfies SemanticExtensionMidFinalTests::run
+    crashes? Trap {
+    require_true(test_slots12_14_suspensions());
+}
+
+machine run_mid_final_invariants_crashes_test()
+    satisfies SemanticExtensionMidFinalTests::run
+    crashes? Trap {
+    require_true(test_slots15_16_invariants_and_crashes());
+}
+
+machine run_mid_final_contracts_test()
+    satisfies SemanticExtensionMidFinalTests::run
+    crashes? Trap {
+    require_true(test_slot17_contracts_and_tail_copy());
+}

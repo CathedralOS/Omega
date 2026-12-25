@@ -69,6 +69,8 @@ public machine encode_semantic_module_with_extensions(
                 @empty_u32[..],
                 false,
                 @empty_u32[..],
+                false,
+                @empty_u32[..],
                 @empty_u32x4[..],
                 @empty_u32[..],
                 @empty_u32[..],
@@ -112,6 +114,8 @@ public machine encode_semantic_module_with_encoded_extensions(
         unsupported,
         false,
         @empty_u32[..],
+        @empty_u32[..],
+        false,
         @empty_u32[..],
         false,
         @empty_u32[..],
@@ -163,6 +167,8 @@ public machine encode_semantic_module_with_prelude_and_extensions(
         folded_and_apps_bytes,
         false,
         @empty_u32[..],
+        false,
+        @empty_u32[..],
         true,
         qual_changes_bytes,
         access_four_bytes,
@@ -203,6 +209,7 @@ public machine encode_semantic_module_with_mid_prefix_and_extensions(
     let empty_opaque: [|ext_tables|::OpaqueRepresentationRow; 0] = [];
     let empty_opaque_bytes: [u8; 0] = [];
     let empty_disposals: [|mod_wire|::AssemblyLinearDisposalRow; 0] = [];
+    let empty_u32: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     encode_semantic_module_core(
         input,
         scratch,
@@ -213,6 +220,63 @@ public machine encode_semantic_module_with_mid_prefix_and_extensions(
         folded_and_apps_bytes,
         true,
         mid_eleven_bytes,
+        false,
+        @empty_u32[..],
+        true,
+        qual_changes_bytes,
+        access_four_bytes,
+        calling_sigs_bytes,
+        exports_opaque_bytes,
+        tail_nine_bytes,
+        @empty_schemas[..],
+        @empty_witnesses[..],
+        @empty_opaque[..],
+        @empty_opaque_bytes[..],
+        @empty_disposals[..]
+    )
+}
+
+// Writes all semantic extension sections end-to-end with zero remaining
+// hardcoded empty-table stubs: all 10 prelude tables (`prelude_pre_bytes`,
+// min 72 bytes; `folded_and_apps_bytes`, min 21 bytes), all 17 middle slots
+// (`mid_eleven_bytes`, min 44 bytes; `mid_tail_six_bytes`, min 24 bytes for
+// `suspension_call_plan_count`, `suspension_call_sites`,
+// `suspension_call_plans`, `scalar_block_invariants`,
+// `operation_crash_contracts`, and `declaration_contracts`), and all 17
+// qualification/access/calling/provider-export/package/tail sections.
+// Fails closed if any section buffer is smaller than its minimum header bytes.
+public machine encode_semantic_module_with_all_extensions(
+    input: @|canon|::CanonicalPublishInput,
+    scratch: @mutable |canon|::CanonicalPublishScratch,
+    semantic_out: @mutable [u8],
+    unsupported: |ext_tables|::SemanticUnsupportedCounts,
+    prelude_pre_bytes: @[u8],
+    folded_and_apps_bytes: @[u8],
+    mid_eleven_bytes: @[u8],
+    mid_tail_six_bytes: @[u8],
+    qual_changes_bytes: @[u8],
+    access_four_bytes: @[u8],
+    calling_sigs_bytes: @[u8],
+    exports_opaque_bytes: @[u8],
+    tail_nine_bytes: @[u8]
+) -> |codec_bytes|::WriteResult {
+    let empty_schemas: [|ext_tables|::PackageSchemaRow; 0] = [];
+    let empty_witnesses: [u64; 0] = [];
+    let empty_opaque: [|ext_tables|::OpaqueRepresentationRow; 0] = [];
+    let empty_opaque_bytes: [u8; 0] = [];
+    let empty_disposals: [|mod_wire|::AssemblyLinearDisposalRow; 0] = [];
+    encode_semantic_module_core(
+        input,
+        scratch,
+        semantic_out,
+        unsupported,
+        true,
+        prelude_pre_bytes,
+        folded_and_apps_bytes,
+        true,
+        mid_eleven_bytes,
+        true,
+        mid_tail_six_bytes,
         true,
         qual_changes_bytes,
         access_four_bytes,
@@ -237,6 +301,8 @@ machine encode_semantic_module_core(
     folded_and_apps_bytes: @[u8],
     use_encoded_mid_prefix: bool8,
     mid_eleven_bytes: @[u8],
+    use_encoded_mid_tail: bool8,
+    mid_tail_six_bytes: @[u8],
     use_encoded_sections: bool8,
     qual_changes_bytes: @[u8],
     access_four_bytes: @[u8],
@@ -252,7 +318,8 @@ machine encode_semantic_module_core(
     let id_count: u64 = scratch.identity_count;
     let id_text_len: u64 = scratch.identity_text_len;
     let prelude_unsupported: bool8 = !use_encoded_prelude && (unsupported.prelude != 0u64 || unsupported.folded_target || unsupported.scalar_applications != 0u64);
-    let any_early_unsupported: bool8 = prelude_unsupported || unsupported.mid_sections != 0u64;
+    let mid_unsupported: bool8 = (!use_encoded_mid_prefix || !use_encoded_mid_tail) && unsupported.mid_sections != 0u64;
+    let any_early_unsupported: bool8 = prelude_unsupported || mid_unsupported;
     transition any_early_unsupported || id_count > |canon|::CANONICAL_MAX_IDENTITIES || id_text_len > |canon|::CANONICAL_MAX_ID_TEXT || input.machine_count > |canon|::CANONICAL_MAX_MACHINES {
         true -> |codec_bytes|::WriteResult { ok: false, next_pos: 0u64 },
         _ -> {
@@ -276,6 +343,8 @@ machine encode_semantic_module_core(
                         folded_and_apps_bytes,
                         use_encoded_mid_prefix,
                         mid_eleven_bytes,
+                        use_encoded_mid_tail,
+                        mid_tail_six_bytes,
                         use_encoded_sections,
                         qual_changes_bytes,
                         access_four_bytes,
@@ -304,6 +373,8 @@ machine write_after_prefix(
     folded_and_apps_bytes: @[u8],
     use_encoded_mid_prefix: bool8,
     mid_eleven_bytes: @[u8],
+    use_encoded_mid_tail: bool8,
+    mid_tail_six_bytes: @[u8],
     use_encoded_sections: bool8,
     qual_changes_bytes: @[u8],
     access_four_bytes: @[u8],
@@ -382,6 +453,8 @@ machine write_after_prefix(
                         unsupported,
                         use_encoded_mid_prefix,
                         mid_eleven_bytes,
+                        use_encoded_mid_tail,
+                        mid_tail_six_bytes,
                         use_encoded_sections,
                         qual_changes_bytes,
                         access_four_bytes,
@@ -400,6 +473,41 @@ machine write_after_prefix(
     }
 }
 
+machine write_mid_sections(
+    semantic_out: @mutable [u8],
+    offset: u64,
+    use_encoded_mid_prefix: bool8,
+    mid_eleven_bytes: @[u8],
+    use_encoded_mid_tail: bool8,
+    mid_tail_six_bytes: @[u8]
+) -> |codec_bytes|::WriteResult {
+    transition use_encoded_mid_prefix {
+        false -> |publication_lists|::write_zero_u32s(semantic_out, offset, 17u64),
+        true -> {
+            let mid_res: |ext_tables|::ExtensionWriteStatus = |ext_tables|::copy_encoded_sections(semantic_out, offset, mid_eleven_bytes, 44u64);
+            transition mid_res.code == |ext_tables|::EXT_OK {
+                false -> |codec_bytes|::WriteResult { ok: false, next_pos: mid_res.next_pos },
+                true ->
+                    match use_encoded_mid_tail {
+                        false -> |publication_lists|::write_zero_u32s(semantic_out, mid_res.next_pos, 6u64),
+                        true -> {
+                            let tail_mid: |ext_tables|::ExtensionWriteStatus = |ext_tables|::copy_encoded_sections(
+                                semantic_out,
+                                mid_res.next_pos,
+                                mid_tail_six_bytes,
+                                24u64
+                            );
+                            |codec_bytes|::WriteResult {
+                                ok: tail_mid.code == |ext_tables|::EXT_OK,
+                                next_pos: tail_mid.next_pos
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine write_scope_rest(
     input: @|canon|::CanonicalPublishInput,
     scratch: @mutable |canon|::CanonicalPublishScratch,
@@ -408,6 +516,8 @@ machine write_scope_rest(
     unsupported: |ext_tables|::SemanticUnsupportedCounts,
     use_encoded_mid_prefix: bool8,
     mid_eleven_bytes: @[u8],
+    use_encoded_mid_tail: bool8,
+    mid_tail_six_bytes: @[u8],
     use_encoded_sections: bool8,
     qual_changes_bytes: @[u8],
     access_four_bytes: @[u8],
@@ -523,22 +633,7 @@ machine write_scope_rest(
     };
     let w15: |codec_bytes|::WriteResult = match envelopes.ok {
         false -> envelopes,
-        true ->
-            match use_encoded_mid_prefix {
-                false -> |publication_lists|::write_zero_u32s(semantic_out, envelopes.next_pos, 17u64),
-                true -> {
-                    let mid_res: |ext_tables|::ExtensionWriteStatus = |ext_tables|::copy_encoded_sections(
-                        semantic_out,
-                        envelopes.next_pos,
-                        mid_eleven_bytes,
-                        44u64
-                    );
-                    match mid_res.code == |ext_tables|::EXT_OK {
-                        true -> |publication_lists|::write_zero_u32s(semantic_out, mid_res.next_pos, 6u64),
-                        false -> |codec_bytes|::WriteResult { ok: false, next_pos: mid_res.next_pos }
-                    }
-                }
-            }
+        true -> write_mid_sections(semantic_out, envelopes.next_pos, use_encoded_mid_prefix, mid_eleven_bytes, use_encoded_mid_tail, mid_tail_six_bytes)
     };
     let w16: |codec_bytes|::WriteResult = match w15.ok {
         true -> |codec_bytes|::write_u32(semantic_out, w15.next_pos, input.machine_count as u32),
