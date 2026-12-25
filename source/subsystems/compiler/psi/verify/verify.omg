@@ -1188,8 +1188,12 @@ machine verify_scalar_program_bodies(
                 module_summary
             ),
         false -> {
+            let total_blocks: u64 = match module_summary.counts.machine_count <= catalog_machines.length {
+                true -> count_catalog_blocks(catalog_machines, module_summary.counts.machine_count, 0u64, 0u64),
+                false -> |scalar_body|::MAX_BLOCKS
+            };
             transition {
-                module_summary.counts.machine_count <= 64u64 -> {
+                module_summary.counts.machine_count <= 64u64 && total_blocks <= 256u64 -> {
                     let tiny: BodyAudit = verify_scalar_program_bodies_tiny(
                         artifact_bytes,
                         policy,
@@ -1210,7 +1214,7 @@ machine verify_scalar_program_bodies(
                         workspace,
                         module_summary
                     );
-                    transition body_audit_needs_larger_tier(@tiny) {
+                    transition body_audit_needs_larger_tier(@tiny, workspace.inspection.summary.count) {
                         false -> tiny,
                         true -> {
                             let small: BodyAudit = verify_scalar_program_bodies_small(
@@ -1233,7 +1237,7 @@ machine verify_scalar_program_bodies(
                                 workspace,
                                 module_summary
                             );
-                            transition body_audit_needs_larger_tier(@small) {
+                            transition body_audit_needs_larger_tier(@small, workspace.inspection.summary.count) {
                                 false -> small,
                                 true ->
                                     verify_scalar_program_bodies_large(
@@ -1260,7 +1264,7 @@ machine verify_scalar_program_bodies(
                         }
                     }
                 },
-                module_summary.counts.machine_count <= 512u64 -> {
+                module_summary.counts.machine_count <= 512u64 && total_blocks <= 2048u64 -> {
                     let small: BodyAudit = verify_scalar_program_bodies_small(
                         artifact_bytes,
                         policy,
@@ -1281,7 +1285,7 @@ machine verify_scalar_program_bodies(
                         workspace,
                         module_summary
                     );
-                    transition body_audit_needs_larger_tier(@small) {
+                    transition body_audit_needs_larger_tier(@small, workspace.inspection.summary.count) {
                         false -> small,
                         true ->
                             verify_scalar_program_bodies_large(
@@ -1332,14 +1336,31 @@ machine verify_scalar_program_bodies(
     }
 }
 
+machine count_catalog_blocks(
+    machines: @[|catalog|::MachineEntryRow],
+    count: u64,
+    index: u64,
+    total: u64
+) -> u64
+    requires index <= count && count <= machines.length
+    terminates by count - index {
+    transition index < count {
+        true -> count_catalog_blocks(machines, count, index + 1u64, total +| machines[index].body.block_count),
+        false -> total
+    }
+}
+
 machine body_audit_needs_larger_tier(
-    audit: @BodyAudit
+    audit: @BodyAudit,
+    bound_machine_count: u64
 ) -> bool8 {
     match audit {
         BodyAudit::Refused { reason } ->
             match reason {
                 |refusals|::VerifyRefusal::ResourceLimitExceeded { status } -> status == 1u8,
-                |refusals|::VerifyRefusal::ScalarClosureUnsupported -> true,
+                // Retry ScalarClosureUnsupported only after bind_program_graph bound machines,
+                // so semantic graph rejections never fall through to the full MAX_* frame.
+                |refusals|::VerifyRefusal::ScalarClosureUnsupported -> bound_machine_count != 0u64,
                 _ -> false
             },
         _ -> false
@@ -1604,6 +1625,7 @@ machine verify_scalar_program_bodies_in_slice(
                 @block_rows[..],
                 @workspace.scalar_operations[..],
                 @mutable workspace.scalar_arguments[..],
+                @mutable workspace.inspection.row_scratch,
                 native_admission
             ),
         |scalar_inspection|::InspectionStatus::RecordRefusal { reason } -> BodyAudit::Refused { reason: map_record_refusal(reason) },
@@ -1831,6 +1853,7 @@ machine audit_all_machines(
     block_rows: @[|scalar_body|::ScalarBlock],
     operations: @[|scalar_body|::ScalarOperation],
     id_scratch: @mutable [u64],
+    machine_row: @mutable |scalar_inspection|::LoadedMachine,
     native_admission: bool8
 ) -> BodyAudit {
     transition program.count > |catalog|::MAX_MACHINES || program.count > machines.length || program.count > id_scratch.length {
@@ -1843,22 +1866,8 @@ machine audit_all_machines(
             sort_machine_ids_inplace(@mutable id_scratch[..count], count);
             transition has_duplicate_machine_id(@id_scratch[..count], 0u64) {
                 true -> BodyAudit::Refused { reason: |refusals|::VerifyRefusal::MachineProvenanceInvalid },
-                false -> {
-                    mutable machine_row: |scalar_inspection|::LoadedMachine;
-                    audit_machine_step(
-                        program,
-                        machines,
-                        block_rows,
-                        @id_scratch[..count],
-                        count,
-                        0u64,
-                        operations,
-                        0u64,
-                        0u64,
-                        native_admission,
-                        @mutable machine_row
-                    )
-                }
+                false ->
+                    audit_machine_step(program, machines, block_rows, @id_scratch[..count], count, 0u64, operations, 0u64, 0u64, native_admission, machine_row)
             }
         }
     }
