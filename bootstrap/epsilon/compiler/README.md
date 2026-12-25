@@ -239,6 +239,11 @@ nesting depth so generated Delta stays within Gamma's lexical nesting limit),
 skipping redundant boolean tag checks on statically boolean operands while
 preserving `Trap 7` on non-boolean values. Direct immutable local reads of
 `.len` and record fields bypass `EpsilonEvaluatorValue` boxing and `stepV`.
+Static-place assignments match `epsilon_runtime_write` directly (bypassing
+`EpsilonEvaluatorResultless` and `stepE`), unbox direct-local and scalar
+right-hand sides (as do `let` initializers), and project static-base array
+element places after an explicit `Trap 6` bounds check without reading the
+previous element first.
 [Comparison controls](../../../tests/bootstrap/independent/epsilon/storage/stored_binary_operands.epsilon)
 
 On the forwarding control the stored module shrank from 17,504 to 15,384

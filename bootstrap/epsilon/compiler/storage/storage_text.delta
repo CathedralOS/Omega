@@ -214,3 +214,27 @@
                         (bytes_concat storeName (bytes_concat sp (bytes_concat outputName
                           (bytes_concat rp_sp (bytes_concat continuation stop_sc)))))))))))))))))))))
 
+(def epsilon_emit_stored_write_place_then ((pool EpsilonDeltaPool) (targetPlace Bytes)
+  (valueExpr Bytes) (store Bytes) (output Bytes) (targetCoordinate Int) (nextCoordinate Int)
+  (continuation Bytes)) Bytes
+  (let nextCoord Bytes (epsilon_emit_coordinate nextCoordinate)
+    (match pool
+      ((EpsilonDeltaPoolAt ascii digits2 atoms names gen steps steps2 bind places mach ops)
+        (match atoms
+          ((EpsilonPoolAtomsAt sp lp rp rp_nl nl match_open ep_under under minus let_tok int_tok bytes_tok)
+            (match steps2
+              ((EpsilonPoolSteps2At ep_val_open sp_ep_place sp_ep_store sp_ep_output sp_stmt_output rp_sp store_let_out bytes_sp eval_int eval_internal)
+                (match bind
+                  ((EpsilonPoolBindAt binding_step stmt_let_store stmt_let_out def_open def_outcome one_tok eval_res)
+                    (bytes_concat "(match(epsilon_runtime_write "
+                      (bytes_concat targetPlace (bytes_concat sp
+                        (bytes_concat valueExpr (bytes_concat sp
+                          (bytes_concat store (bytes_concat ")((EpsilonRuntimeStoreUpdated u"
+                            (bytes_concat nextCoord (bytes_concat ")"
+                              (bytes_concat stmt_let_out (bytes_concat nextCoord (bytes_concat bytes_sp
+                                (bytes_concat output (bytes_concat sp
+                                  (bytes_concat continuation (bytes_concat "))((EpsilonRuntimeStoreTrapped k_w)(EpsilonEvaluatorTrap k_w "
+                                    (bytes_concat output (bytes_concat "))(EpsilonRuntimeStoreInternal"
+                                      (bytes_concat eval_internal (bytes_concat (epsilon_pool_decimal pool targetCoordinate) ")))\n"))))))))))))))))))))))))))))))
+
+
