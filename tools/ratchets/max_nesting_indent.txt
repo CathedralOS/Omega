@@ -482,7 +482,7 @@
 68 source/subsystems/compiler/psi-to-code/targets/runtime-abi/host/windows_provider.omg
 56 source/subsystems/compiler/psi-to-code/targets/target-aarch64/entry/generated_entry.omg
 80 source/subsystems/compiler/psi-to-code/targets/target-aarch64/model/saturating_forms.omg
-84 source/subsystems/compiler/psi-to-code/targets/target-x86_64/entry/generated_entry.omg
+76 source/subsystems/compiler/psi-to-code/targets/target-x86_64/entry/generated_entry.omg
 76 source/subsystems/compiler/psi-to-code/targets/target-x86_64/inspection/instruction_bytes.omg
 60 source/subsystems/compiler/psi-to-code/targets/target-x86_64/model/catalog_and_effects.omg
 64 source/subsystems/compiler/psi-to-code/targets/target-x86_64/model/physical_model.omg
