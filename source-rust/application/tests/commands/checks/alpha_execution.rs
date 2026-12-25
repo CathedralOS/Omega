@@ -2121,3 +2121,154 @@ machine entry_start()
         );
     }
 }
+
+#[test]
+fn alpha_virtual_memory_and_dynamic_buffer_execute_on_alpha() {
+    let build_source = r#"
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process/process_exit.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use main.omg as app;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "alpha_vm_dynbuf" };
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let reach: [BoundaryServiceReference; 2] = [
+        Build::service::<|vm|::OsPageMemory>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @reach[..]);
+    Build::bind(builder, alpha_bootstrap::ProgramEntry, |app|::entry_start);
+}
+"#;
+    let main_source = r#"
+use {omega}/language/core/process/process_exit.omg;
+use {system}/virtual_memory/dynamic_buffer.omg as dynbuf;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine push_range(
+    slot: @mutable |dynbuf|::DynamicBuffer<u64>,
+    index: u64,
+    limit: u64
+) -> bool8
+    requires index <= limit
+    reaches |vm|::OsPageMemory
+    terminates by limit - index {
+    transition index == limit {
+        true -> true,
+        false ->
+            match |dynbuf|::push_in_place::<u64>(slot, index) {
+                false -> false,
+                true -> push_range(slot, index + 1u64, limit)
+            }
+    }
+}
+
+machine verify_buffers(
+    first: @mutable |dynbuf|::DynamicBuffer<u64>,
+    second: @mutable |dynbuf|::DynamicBuffer<u64>
+) -> i32
+    reaches |vm|::OsPageMemory {
+    let first_init: @[u64] = |dynbuf|::as_slice::<u64>(first);
+    let second_init: @[u64] = |dynbuf|::as_slice::<u64>(second);
+    transition first_init.length == 4u64 && second_init.length == 2u64
+        && first_init[0u64] == 0u64 && first_init[1u64] == 0u64
+        && first_init[2u64] == 0u64 && first_init[3u64] == 0u64
+        && second_init[0u64] == 0u64 && second_init[1u64] == 0u64 {
+        false -> 10i32,
+        true -> {
+            let first_mut: @mutable [u64] = |dynbuf|::as_mut_slice::<u64>(first);
+            first_mut[0u64] = 10u64;
+            first_mut[1u64] = 20u64;
+            first_mut[2u64] = 30u64;
+            first_mut[3u64] = 40u64;
+            let second_mut: @mutable [u64] = |dynbuf|::as_mut_slice::<u64>(second);
+            second_mut[0u64] = 7u64;
+            second_mut[1u64] = 11u64;
+            transition push_range(first, 4u64, 520u64) {
+                false -> 13i32,
+                true -> {
+                    let grown: @[u64] = |dynbuf|::as_slice::<u64>(first);
+                    let intact: @[u64] = |dynbuf|::as_slice::<u64>(second);
+                    transition grown.length == 520u64 && intact.length == 2u64
+                        && grown[0u64] == 10u64 && grown[3u64] == 40u64
+                        && grown[4u64] == 4u64 && grown[511u64] == 511u64
+                        && grown[512u64] == 512u64 && grown[519u64] == 519u64
+                        && intact[0u64] == 7u64 && intact[1u64] == 11u64 {
+                        false -> 14i32,
+                        true -> (((grown[0u64] +% grown[3u64] -% intact[0u64] -% intact[1u64] +% (grown[519u64] -% grown[511u64]) +% 2u64) & 255u64) as i32)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine entry_start()
+    reaches |vm|::OsPageMemory + |process_exit|::ProcessExit {
+    transition |dynbuf|::allocate_zeroed::<u64>(4u64) {
+        |dynbuf|::CreateOutcome::Failed -> |process_exit|::ProcessExit::exit_process(1i32),
+        |dynbuf|::CreateOutcome::Ok { buffer as owned_first } -> {
+            mutable first: |dynbuf|::DynamicBuffer<u64> = move owned_first;
+            transition |dynbuf|::allocate_zeroed::<u64>(2u64) {
+                |dynbuf|::CreateOutcome::Failed -> {
+                    |dynbuf|::release::<u64>(move first);
+                    |process_exit|::ProcessExit::exit_process(2i32);
+                },
+                |dynbuf|::CreateOutcome::Ok { buffer as owned_second } -> {
+                    mutable second: |dynbuf|::DynamicBuffer<u64> = move owned_second;
+                    let code: i32 = verify_buffers(@mutable first, @mutable second);
+                    |dynbuf|::release::<u64>(move second);
+                    |dynbuf|::release::<u64>(move first);
+                    |process_exit|::ProcessExit::exit_process(code);
+                }
+            }
+        }
+    }
+}
+"#;
+    let directory = project::stage(
+        "alpha-vm-dynbuf",
+        &[("build.omg", build_source), ("main.omg", main_source)],
+    );
+    let root = directory.path();
+    let build = project::omega(
+        root,
+        &[
+            "build",
+            "--target",
+            "alpha_bootstrap",
+            "--build-dir",
+            "out",
+            "build.omg",
+        ],
+    );
+    assert!(
+        build.status.success(),
+        "alpha virtual-memory DynamicBuffer build failed: {build:?}"
+    );
+    let tape = root.join("out/omega-program.tape");
+    assert!(
+        tape.exists(),
+        "expected emitted Alpha tape at {}",
+        tape.display()
+    );
+
+    let repo = support::repository_root();
+    let reference = alpha_reference_binary(repo);
+    check_execution(
+        "alpha-vm-dynbuf-ref",
+        root,
+        Command::new(reference).arg(&tape).stdin(Stdio::null()),
+        Exit::Exited(42),
+    );
+
+    if let Some(seed) = alpha_seed() {
+        check_execution(
+            "alpha-vm-dynbuf-seed",
+            root,
+            &mut alpha_command(&seed, &tape, b""),
+            Exit::Exited(42),
+        );
+    }
+}
