@@ -432,25 +432,40 @@ LocalSliceProvider satisfies SliceProvider {
         (left[0u64] as u64) +% (right[0u64] as u64)
     }
 }
+"#;
 
+const PROVIDER_DISPATCHERS: &[(&str, &str)] = &[
+    (
+        "dispatch_apply",
+        r#"
 machine dispatch_apply<const P: SliceProvider>(view: @mutable [u8], delta: u8) -> u64
     requires view.length >= 2u64
 {
     P::apply(view, delta)
 }
-
+"#,
+    ),
+    (
+        "dispatch_inspect",
+        r#"
 machine dispatch_inspect<const P: SliceProvider>(view: @[u8]) -> u64
     requires view.length >= 2u64
 {
     P::inspect(view)
 }
-
+"#,
+    ),
+    (
+        "dispatch_pair",
+        r#"
 machine dispatch_pair<const P: SliceProvider>(left: @mutable [u8], right: @mutable [u8]) -> u64
     requires left.length >= 1u64 && right.length >= 1u64
 {
     P::apply_pair(left, right)
 }
-"#;
+"#,
+    ),
+];
 
 #[derive(Clone, Debug)]
 struct GeneratedCase {
@@ -507,6 +522,11 @@ fn prelude_for_bodies(bodies: &[&str]) -> String {
     }
     if bodies.iter().any(|body| body.contains("dispatch_")) {
         out.push_str(PROVIDER_MACHINES);
+        for &(name, src) in PROVIDER_DISPATCHERS {
+            if bodies.iter().any(|body| body.contains(name)) {
+                out.push_str(src);
+            }
+        }
     }
     out
 }
