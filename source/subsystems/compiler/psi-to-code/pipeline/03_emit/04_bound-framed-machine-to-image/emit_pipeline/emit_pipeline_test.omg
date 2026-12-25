@@ -10939,3 +10939,295 @@ public machine test_live_emit_pipeline_runs_aarch64_stp_and_store_to_load_forwar
     let r3: u64 = |text|::append_u32_le_text(w2, r2, @mutable bufs.workspace.text_bytes[..]);
     require_ok(|hosted|::optimize_a64_block_text(@mutable bufs.workspace.text_bytes[..], 0u64, r3) == r3);
 }
+
+// Live Stage 04 `OP_SCALAR_FLOAT` encoding across x86-64 and AArch64 with fail-closed twins.
+public machine test_emit_scalar_float_x64_and_a64_with_refusals(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    let ws: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
+    let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
+    let empty_imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+    let empty_layout: |bound_ir|::ScalarCallLayout = |bound_ir|::ScalarCallLayout { .. };
+    let init_cur: |text|::EncodeCursor = |text|::EncodeCursor {
+        status: |emitter|::EMIT_OK,
+        site: 0u64,
+        text_len: 0u64,
+        encoded_count: 0u64
+    };
+    let div_f64: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SCALAR_FLOAT,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: 2u8,
+        auxiliary_kind: |machine_forms|::FLOAT_OP_DIV_F64,
+        ..
+    };
+    let cmp_lt: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SCALAR_FLOAT,
+        destination_preg: 3u8,
+        source_left_preg: 1u8,
+        source_right_preg: 2u8,
+        auxiliary_kind: |machine_forms|::FLOAT_OP_CMP_LT_F64,
+        ..
+    };
+    let from_i32: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SCALAR_FLOAT,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        auxiliary_kind: |machine_forms|::FLOAT_OP_FROM_I32_F64,
+        ..
+    };
+    let to_i32_sat: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SCALAR_FLOAT,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        auxiliary_kind: |machine_forms|::FLOAT_OP_TO_I32_SAT_F64,
+        ..
+    };
+    let widen_f32: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SCALAR_FLOAT,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: |bound_ir|::PHYS_REG_NONE,
+        auxiliary_kind: |machine_forms|::FLOAT_OP_F32_TO_F64,
+        ..
+    };
+
+    // Positive x86-64: binary DIV, CMP_LT, unary FROM_I32, TO_I32_SAT, F32_TO_F64.
+    let x1: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @div_f64,
+        0u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(x1.status == |emitter|::EMIT_OK && x1.text_len > 0u64 && x1.encoded_count == 1u64);
+    let x2: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @cmp_lt,
+        1u64,
+        x1,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(x2.status == |emitter|::EMIT_OK && x2.text_len > x1.text_len);
+    let x3: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @from_i32,
+        2u64,
+        x2,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(x3.status == |emitter|::EMIT_OK && x3.text_len > x2.text_len);
+    let x4: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @to_i32_sat,
+        3u64,
+        x3,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(x4.status == |emitter|::EMIT_OK && x4.text_len > x3.text_len);
+    let x5: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @widen_f32,
+        4u64,
+        x4,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(x5.status == |emitter|::EMIT_OK && x5.text_len > x4.text_len && x5.encoded_count == 5u64);
+
+    // Positive AArch64: binary DIV, CMP_LT, unary FROM_I32, TO_I32_SAT, F32_TO_F64.
+    let a1: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        code,
+        @div_f64,
+        0u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(a1.status == |emitter|::EMIT_OK && a1.text_len == 16u64 && a1.encoded_count == 1u64);
+    let a2: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        code,
+        @cmp_lt,
+        1u64,
+        a1,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(a2.status == |emitter|::EMIT_OK && a2.text_len > a1.text_len);
+    let a3: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        code,
+        @from_i32,
+        2u64,
+        a2,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(a3.status == |emitter|::EMIT_OK && a3.text_len > a2.text_len);
+    let a4: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        code,
+        @to_i32_sat,
+        3u64,
+        a3,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(a4.status == |emitter|::EMIT_OK && a4.text_len > a3.text_len);
+    let a5: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        code,
+        @widen_f32,
+        4u64,
+        a4,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(a5.status == |emitter|::EMIT_OK && a5.text_len > a4.text_len && a5.encoded_count == 5u64);
+
+    // Negative twin 1: out-of-range sub-op refuses on both x86-64 and AArch64.
+    let bad_subop: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SCALAR_FLOAT,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: 2u8,
+        auxiliary_kind: |machine_forms|::FLOAT_OP_COUNT,
+        ..
+    };
+    let bad_x_sub: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @bad_subop,
+        5u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(bad_x_sub.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
+    let bad_a_sub: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        code,
+        @bad_subop,
+        5u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(bad_a_sub.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING);
+
+    // Negative twin 2: unary float op with stray right preg fails closed on both targets.
+    let bad_unary: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SCALAR_FLOAT,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: 2u8,
+        auxiliary_kind: |machine_forms|::FLOAT_OP_FROM_I32_F64,
+        ..
+    };
+    let bad_x_reg: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @bad_unary,
+        6u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(bad_x_reg.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+    let bad_a_reg: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        code,
+        @bad_unary,
+        6u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(bad_a_reg.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+}

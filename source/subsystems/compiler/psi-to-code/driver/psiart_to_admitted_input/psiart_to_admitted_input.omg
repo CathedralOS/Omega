@@ -87,6 +87,9 @@ machine map_scalar_type(
     match {
         scalar_type.tag == |scalar_body|::unit_result_type().tag -> |abstract_ir|::SCALAR_TYPE_UNIT,
         scalar_type.tag == |scalar_body|::boolean_type().tag -> |abstract_ir|::SCALAR_TYPE_BOOL,
+        scalar_type.tag == 3u8 && scalar_type.width == 32u16 -> |abstract_ir|::SCALAR_TYPE_F32,
+        scalar_type.tag == 3u8 && scalar_type.width == 64u16 -> |abstract_ir|::SCALAR_TYPE_F64,
+        scalar_type.tag == 3u8 -> |abstract_ir|::SCALAR_TYPE_INVALID,
         _ -> |abstract_ir|::integer_type(scalar_type.width, scalar_type.signed == true)
     }
 }
@@ -1582,41 +1585,65 @@ machine translate_blocks(
                     },
                 false -> {
                     let op_start: u64 = local_op_start;
+                    let in_entry_block: bool8 = record_entry != 0u64 && current_block.id == record_entry;
+                    mutable entry_op_cursor: u64 = op_cursor;
+                    let prematerialized: bool8 = match in_entry_block && first_block <= blocks_table.rows.length && block_count <= blocks_table.rows.length - first_block {
+                        false -> true,
+                        true ->
+                            |record_fields|::prematerialize_indexed_parameters(
+                                blocks_table,
+                                ops,
+                                first_block,
+                                0u64,
+                                block_count,
+                                locals,
+                                zext,
+                                fields_buf,
+                                homes_buf,
+                                arrays_buf,
+                                ad_ops,
+                                @mutable entry_op_cursor
+                            )
+                    };
                     let literal_limit: u64 = match blocks_table.literal_count <= blocks_table.literals.length {
                         true -> blocks_table.literal_count,
                         false -> blocks_table.literals.length
                     };
-                    let ops_out: ScalarOpEmitOutcome = translate_scalar_ops(
-                        types,
-                        @blocks_table.proofs,
-                        @blocks_table.runtime_indices,
-                        @blocks_table.record_results,
-                        machine_id,
-                        ops,
-                        @blocks_table.records,
-                        @blocks_table.literals[..literal_limit],
-                        external_imports,
-                        arguments,
-                        op_start,
-                        op_cursor,
-                        0u64,
-                        op_count,
-                        locals,
-                        zext,
-                        fields_buf,
-                        homes_buf,
-                        arrays_buf,
-                        record_entry != 0u64 && current_block.id == record_entry,
-                        out_input,
-                        ad_types,
-                        ad_bindings,
-                        ad_args,
-                        ad_ev_idx,
-                        ad_ev_rows,
-                        ad_fns,
-                        ad_blks,
-                        ad_ops
-                    );
+                    let ops_out: ScalarOpEmitOutcome = match prematerialized && entry_op_cursor <= OP_CAPACITY {
+                        false -> ScalarOpEmitOutcome { ok: false, next_dest: op_cursor },
+                        true ->
+                            translate_scalar_ops(
+                                types,
+                                @blocks_table.proofs,
+                                @blocks_table.runtime_indices,
+                                @blocks_table.record_results,
+                                machine_id,
+                                ops,
+                                @blocks_table.records,
+                                @blocks_table.literals[..literal_limit],
+                                external_imports,
+                                arguments,
+                                op_start,
+                                entry_op_cursor,
+                                0u64,
+                                op_count,
+                                locals,
+                                zext,
+                                fields_buf,
+                                homes_buf,
+                                arrays_buf,
+                                in_entry_block,
+                                out_input,
+                                ad_types,
+                                ad_bindings,
+                                ad_args,
+                                ad_ev_idx,
+                                ad_ev_rows,
+                                ad_fns,
+                                ad_blks,
+                                ad_ops
+                            )
+                    };
                     transition !ops_out.ok || ops_out.next_dest < op_cursor || ops_out.next_dest > OP_CAPACITY {
                         true ->
                             BlockTranslationStatus {

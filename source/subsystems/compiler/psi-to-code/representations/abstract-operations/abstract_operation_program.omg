@@ -32,6 +32,8 @@ public const SCALAR_TYPE_U16: u8 = 98;
 public const SCALAR_TYPE_I16: u8 = 99;
 public const SCALAR_TYPE_U8: u8 = 114;
 public const SCALAR_TYPE_I8: u8 = 115;
+public const SCALAR_TYPE_F32: u8 = 130;
+public const SCALAR_TYPE_F64: u8 = 131;
 public const SCALAR_TYPE_INVALID: u8 = 255;
 
 public machine integer_type(
@@ -69,6 +71,12 @@ public machine signed_integer(
     ty: u8
 ) -> bool8 {
     is_integer(ty) && (ty & 1) != 0
+}
+
+public machine is_ieee_float(
+    ty: u8
+) -> bool8 {
+    ty == SCALAR_TYPE_F32 || ty == SCALAR_TYPE_F64
 }
 
 // Register classes carried across abstract-to-selected lowering.
@@ -125,6 +133,85 @@ public const ADMIT_OP_LITERAL_ADDRESS: u8 = 33;
 public const ADMIT_OP_COUNT_ONES: u8 = 34;
 public const ADMIT_OP_SCAN_BYTE_SEQUENCE: u8 = 35;
 public const ADMIT_OP_BYTE_SEQUENCE_EQUAL: u8 = 36;
+public const ADMIT_OP_SCALAR_FLOAT: u8 = 37;
+
+// Scalar IEEE-754 floating-point sub-opcodes carried in `immediate_magnitude`
+// (Stage 00) and `auxiliary_kind` (Stages 01..04). Even codes 0..26 operate on
+// `f32`, odd codes 1..27 on `f64`; 0..19 are binary, 20..29 are unary.
+public const FLOAT_OP_ADD_F32: u8 = 0u8;
+public const FLOAT_OP_ADD_F64: u8 = 1u8;
+public const FLOAT_OP_SUB_F32: u8 = 2u8;
+public const FLOAT_OP_SUB_F64: u8 = 3u8;
+public const FLOAT_OP_MUL_F32: u8 = 4u8;
+public const FLOAT_OP_MUL_F64: u8 = 5u8;
+public const FLOAT_OP_DIV_F32: u8 = 6u8;
+public const FLOAT_OP_DIV_F64: u8 = 7u8;
+public const FLOAT_OP_CMP_EQ_F32: u8 = 8u8;
+public const FLOAT_OP_CMP_EQ_F64: u8 = 9u8;
+public const FLOAT_OP_CMP_NE_F32: u8 = 10u8;
+public const FLOAT_OP_CMP_NE_F64: u8 = 11u8;
+public const FLOAT_OP_CMP_LT_F32: u8 = 12u8;
+public const FLOAT_OP_CMP_LT_F64: u8 = 13u8;
+public const FLOAT_OP_CMP_LE_F32: u8 = 14u8;
+public const FLOAT_OP_CMP_LE_F64: u8 = 15u8;
+public const FLOAT_OP_CMP_GT_F32: u8 = 16u8;
+public const FLOAT_OP_CMP_GT_F64: u8 = 17u8;
+public const FLOAT_OP_CMP_GE_F32: u8 = 18u8;
+public const FLOAT_OP_CMP_GE_F64: u8 = 19u8;
+public const FLOAT_OP_FROM_I32_F32: u8 = 20u8;
+public const FLOAT_OP_FROM_I32_F64: u8 = 21u8;
+public const FLOAT_OP_FROM_I64_F32: u8 = 22u8;
+public const FLOAT_OP_FROM_I64_F64: u8 = 23u8;
+public const FLOAT_OP_TO_I32_SAT_F32: u8 = 24u8;
+public const FLOAT_OP_TO_I32_SAT_F64: u8 = 25u8;
+public const FLOAT_OP_TO_I64_SAT_F32: u8 = 26u8;
+public const FLOAT_OP_TO_I64_SAT_F64: u8 = 27u8;
+public const FLOAT_OP_F32_TO_F64: u8 = 28u8;
+public const FLOAT_OP_F64_TO_F32: u8 = 29u8;
+public const FLOAT_OP_COUNT: u8 = 30u8;
+
+public machine float_op_is_binary(
+    sub_op: u8
+) -> bool8 {
+    sub_op < FLOAT_OP_FROM_I32_F32
+}
+
+public machine float_op_result_type(
+    sub_op: u8
+) -> u8 {
+    match {
+        sub_op <= FLOAT_OP_DIV_F64 ->
+            match (sub_op & 1u8) != 0u8 {
+                true -> SCALAR_TYPE_F64,
+                false -> SCALAR_TYPE_F32
+            },
+        sub_op <= FLOAT_OP_CMP_GE_F64 -> SCALAR_TYPE_BOOL,
+        sub_op <= FLOAT_OP_FROM_I64_F64 ->
+            match (sub_op & 1u8) != 0u8 {
+                true -> SCALAR_TYPE_F64,
+                false -> SCALAR_TYPE_F32
+            },
+        sub_op <= FLOAT_OP_TO_I32_SAT_F64 -> SCALAR_TYPE_I32,
+        sub_op <= FLOAT_OP_TO_I64_SAT_F64 -> SCALAR_TYPE_I64,
+        sub_op == FLOAT_OP_F32_TO_F64 -> SCALAR_TYPE_F64,
+        sub_op == FLOAT_OP_F64_TO_F32 -> SCALAR_TYPE_F32,
+        _ -> SCALAR_TYPE_INVALID
+    }
+}
+
+public machine valid_scalar_float_op(
+    sub_op_raw: u64,
+    result_type: u8,
+    has_right: bool8
+) -> bool8 {
+    transition sub_op_raw < (FLOAT_OP_COUNT as u64) {
+        false -> false,
+        true -> {
+            let sub_op: u8 = sub_op_raw as u8;
+            float_op_is_binary(sub_op) == has_right && float_op_result_type(sub_op) == result_type
+        }
+    }
+}
 
 // Byte-sequence predicate identifiers matching `encode_scan_byte_sequence`.
 public const SCAN_PRED_NON_EMPTY: u8 = 0u8;

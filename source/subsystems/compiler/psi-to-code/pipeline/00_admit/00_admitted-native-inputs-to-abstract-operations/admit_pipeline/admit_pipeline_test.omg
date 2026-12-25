@@ -3646,3 +3646,178 @@ public machine test_byte_sequence_equal_admits_two_count_arguments(
         @mutable bufs.ab_types[..]
     ) == |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY);
 }
+
+// `ADMIT_OP_SCALAR_FLOAT` admits valid binary, comparison, and conversion sub-ops
+// and refuses out-of-range sub-ops, mismatched result types, and malformed constants.
+public machine test_admit_scalar_float_and_refusals(
+    bufs: @mutable AdmitTestBufs
+)
+    satisfies AdmitPipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    seed_valid_input(
+        @mutable bufs.input_program,
+        @mutable bufs.ad_types[..],
+        @mutable bufs.ad_bindings[..],
+        @mutable bufs.ad_args[..],
+        @mutable bufs.ad_ev_idx[..],
+        @mutable bufs.ad_ev_rows[..],
+        @mutable bufs.ad_fns[..],
+        @mutable bufs.ad_blks[..],
+        @mutable bufs.ad_ops[..],
+        |abstract_ir|::TARGET_ARCH_X86_64
+    );
+    bufs.input_program.operation_count = 6u64;
+    bufs.ad_blks[0].operations_len = 6u32;
+    bufs.ad_blks[0].terminator_value_id = 6u32;
+    bufs.ad_fns[0].result_scalar_type = |abstract_ir|::SCALAR_TYPE_I32;
+    bufs.ad_ops[0] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 1u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 610u64,
+        ..
+    };
+    bufs.ad_ops[1] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_CONST_INT,
+        result_value_id: 2u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        has_immediate: true,
+        immediate_magnitude: 0x4059_0000_0000_0000u64,
+        ..
+    };
+    bufs.ad_ops[2] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 3u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 1u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_FROM_I32_F64 as u64,
+        ..
+    };
+    bufs.ad_ops[3] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 4u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_F64,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 3u64,
+        right_value_id: 2u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_MUL_F64 as u64,
+        ..
+    };
+    bufs.ad_ops[4] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 5u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_BOOL,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 3u64,
+        right_value_id: 4u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_CMP_LT_F64 as u64,
+        ..
+    };
+    bufs.ad_ops[5] = |abstract_ir|::AdmittedOpInput {
+        operation_kind: |abstract_ir|::ADMIT_OP_SCALAR_FLOAT,
+        result_value_id: 6u64,
+        result_scalar_type: |abstract_ir|::SCALAR_TYPE_I32,
+        register_class: |abstract_ir|::REG_CLASS_GPR64,
+        left_value_id: 4u64,
+        immediate_magnitude: |abstract_ir|::FLOAT_OP_TO_I32_SAT_F64 as u64,
+        ..
+    };
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..]
+    ) == |abstract_ir|::ADMIT_OK);
+    require_ok(bufs.ab_operations[3].operation_kind == |abstract_ir|::ADMIT_OP_SCALAR_FLOAT && bufs.ab_operations[3].immediate_magnitude == (|abstract_ir|::FLOAT_OP_MUL_F64 as u64));
+
+    // Negative twin 1: out-of-range float sub-op fails closed.
+    bufs.ad_ops[3].immediate_magnitude = |abstract_ir|::FLOAT_OP_COUNT as u64;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..]
+    ) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+
+    // Negative twin 2: unary float conversion with stray right operand fails closed.
+    bufs.ad_ops[3].immediate_magnitude = |abstract_ir|::FLOAT_OP_MUL_F64 as u64;
+    bufs.ad_ops[2].right_value_id = 2u64;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..]
+    ) == |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP);
+
+    // Negative twin 3: f32 constant with upper 32 bits nonzero fails closed.
+    bufs.ad_ops[2].right_value_id = 0u64;
+    bufs.ad_ops[1].result_scalar_type = |abstract_ir|::SCALAR_TYPE_F32;
+    bufs.ad_ops[1].immediate_magnitude = 0x0000_0001_3f80_0000u64;
+    require_ok(|stage00|::admit_native_inputs_to_abstract_operations(
+        @bufs.input_program,
+        @bufs.ad_types[..],
+        @bufs.ad_bindings[..],
+        @bufs.ad_args[..],
+        @bufs.ad_ev_idx[..],
+        @bufs.ad_ev_rows[..],
+        @bufs.ad_fns[..],
+        @bufs.ad_blks[..],
+        @bufs.ad_ops[..],
+        @mutable bufs.abstract_program,
+        @mutable bufs.ab_functions[..],
+        @mutable bufs.ab_blocks[..],
+        @mutable bufs.ab_terminators[..],
+        @mutable bufs.ab_operations[..],
+        @mutable bufs.ab_arguments[..],
+        @mutable bufs.ab_bindings[..],
+        @mutable bufs.ab_facts[..],
+        @mutable bufs.ab_types[..]
+    ) == |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE);
+}

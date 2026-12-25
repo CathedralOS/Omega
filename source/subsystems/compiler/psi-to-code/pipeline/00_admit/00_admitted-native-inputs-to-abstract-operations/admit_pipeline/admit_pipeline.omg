@@ -407,7 +407,8 @@ machine valid_constant(
     transition {
         !operation.has_immediate || operation.immediate_negative || operation.register_class != |abstract_ir|::REG_CLASS_GPR64 -> false,
         operation.operation_kind == |abstract_ir|::ADMIT_OP_CONST_BOOL -> ty == |abstract_ir|::SCALAR_TYPE_BOOL && bits <= 1,
-        ty == |abstract_ir|::SCALAR_TYPE_U64 || ty == |abstract_ir|::SCALAR_TYPE_I64 -> true,
+        ty == |abstract_ir|::SCALAR_TYPE_U64 || ty == |abstract_ir|::SCALAR_TYPE_I64 || ty == |abstract_ir|::SCALAR_TYPE_F64 -> true,
+        ty == |abstract_ir|::SCALAR_TYPE_F32 -> (bits >> 32u32) == 0u64,
         _ -> {
             let width: u16 = |abstract_ir|::integer_bits(ty);
             transition {
@@ -732,6 +733,14 @@ machine lower_operation_entry(
                     let byte_equal_ok: bool8 = !is_byte_equal || (source_op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL && source_op.register_class == |abstract_ir|::REG_CLASS_GPR64
                         && !source_op.has_immediate && source_op.left_value_id != 0u64 && source_op.right_value_id != 0u64 && source_op.result_value_id != 0u64
                         && source_op.arguments.count == 2u32 && source_op.obligation == 0u64);
+                    let is_scalar_float: bool8 = op_kind == |abstract_ir|::ADMIT_OP_SCALAR_FLOAT;
+                    let scalar_float_ok: bool8 = !is_scalar_float || (source_op.register_class == |abstract_ir|::REG_CLASS_GPR64 && !source_op.has_immediate
+                        && !source_op.immediate_negative && source_op.obligation == 0u64 && source_op.overflow_policy == 0u8 && source_op.left_value_id != 0u64
+                        && source_op.result_value_id != 0u64 && source_op.arguments.count == 0u32 && source_op.result_field_count == 0u32 && |abstract_ir|::valid_scalar_float_op(
+                        source_op.immediate_magnitude,
+                        source_op.result_scalar_type,
+                        source_op.right_value_id != 0u64
+                    ));
                     let extend_ok: bool8 = !is_extend || (|abstract_ir|::is_integer(source_op.result_scalar_type) && source_op.immediate_magnitude > 0
                         && source_op.immediate_magnitude < 64);
                     let minmax_ok: bool8 = !is_minmax || |abstract_ir|::is_integer(source_op.result_scalar_type);
@@ -754,8 +763,8 @@ machine lower_operation_entry(
                     };
                     let is_known_op: bool8 = compare_ok && conversion_ok && (conversion || |abstract_ir|::scalar_constant(op_kind) || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE
                         || is_extend || is_minmax || is_bit_op || is_arithmetic || op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER || is_bitwise
-                        || is_not || is_shift || is_compare || is_call || address || is_scan_bytes || is_byte_equal) && local_ok && extend_ok
-                        && minmax_ok && bit_op_ok && scan_bytes_ok && byte_equal_ok;
+                        || is_not || is_shift || is_compare || is_call || address || is_scan_bytes || is_byte_equal || is_scalar_float) && local_ok
+                        && extend_ok && minmax_ok && bit_op_ok && scan_bytes_ok && byte_equal_ok && scalar_float_ok;
                     match is_known_op {
                         false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP, operation_index),
                         true -> {
@@ -1247,7 +1256,8 @@ machine admit_edge(
                 transition {
                     at >= out_rows.length || destination == 0 || destination >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
                     row.argument == 0 || row.argument >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
-                    row.scalar_type != |abstract_ir|::SCALAR_TYPE_BOOL && !|abstract_ir|::is_integer(row.scalar_type) -> false,
+                    row.scalar_type != |abstract_ir|::SCALAR_TYPE_BOOL && !|abstract_ir|::is_integer(row.scalar_type) && !|abstract_ir|::is_ieee_float(row.scalar_type) ->
+                        false,
                     _ -> {
                         out_rows[at] = row;
                         $out_count = at + 1;
@@ -1587,7 +1597,7 @@ machine valid_parameters(
         index >= parameters.length -> false,
         _ -> {
             let ty: u8 = parameters[index];
-            transition ty == |abstract_ir|::SCALAR_TYPE_BOOL || |abstract_ir|::is_integer(ty) {
+            transition ty == |abstract_ir|::SCALAR_TYPE_BOOL || |abstract_ir|::is_integer(ty) || |abstract_ir|::is_ieee_float(ty) {
                 true -> valid_parameters(parameters, count, index + 1),
                 false -> false
             }

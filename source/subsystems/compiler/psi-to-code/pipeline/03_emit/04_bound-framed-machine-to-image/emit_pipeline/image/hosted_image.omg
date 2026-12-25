@@ -1078,7 +1078,7 @@ machine emit_hosted_image_impl(
                 let fast_width_raw: u8 = bf_instructions[islot].memory_width_bytes;
                 let fast_a64: bool8 = !is_x64 && spill_slot_count == 0u64 && !bf_instructions[islot].high_result.present && fast_op != |machine_forms|::OP_CALL_DIRECT
                     && fast_op != |machine_forms|::OP_CALL_EXTERNAL && fast_op != |machine_forms|::OP_FRAME_ADDRESS && fast_op != |machine_forms|::OP_BYTE_SEQUENCE_EQUAL
-                    && bf_instructions[islot].result_storage_bytes == 0u16;
+                    && fast_op != |machine_forms|::OP_SCALAR_FLOAT && bf_instructions[islot].result_storage_bytes == 0u16;
                 let fast_store: bool8 = is_x64 && fast_op == |machine_forms|::OP_STORE_MEM && fast_lhs < 16u8 && fast_rhs < 16u8 && !|machine_forms|::packed_memory(
                     fast_op,
                     fast_width_raw
