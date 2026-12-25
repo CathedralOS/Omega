@@ -1,0 +1,153 @@
+// Portable eight-byte word helpers for the source scanners.
+//
+// A lane mask uses bit 7 of each byte lane. Lane zero is the first byte in
+// memory because every scanner loads little-endian words. Scanners share these
+// helpers so each byte class has one definition, and they stay target-neutral:
+// nothing here imports a hardware package.
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {omega}/language/core/numeric/integer.omg as int_ops;
+
+public const LANE_ONES: u64 = 0x0101010101010101u64;
+public const LANE_LOW_BITS: u64 = 0x7f7f7f7f7f7f7f7fu64;
+public const LANE_HIGH_BITS: u64 = 0x8080808080808080u64;
+public const ALL_BITS: u64 = 0xffffffffffffffffu64;
+const CASE_BITS: u64 = 0x2020202020202020u64;
+const UNDERSCORES: u64 = 0x5f5f5f5f5f5f5f5fu64;
+
+// Marks exactly the lanes equal to the target byte.
+public machine equal_lanes(
+    word: u64,
+    target: u8
+) -> u64
+    reaches none {
+    let difference: u64 = word ^ ((target as u64) *% LANE_ONES);
+    let nonzero: u64 = (((difference & LANE_LOW_BITS) +% LANE_LOW_BITS) | difference) & LANE_HIGH_BITS;
+    nonzero ^ LANE_HIGH_BITS
+}
+
+// Cheaper than equal_lanes when only the first match matters. The lowest mark
+// is exact. A borrow can add marks above a match, never below one, so callers
+// may combine several masks and take their first lane but must not count them.
+public machine first_equal_lanes(
+    word: u64,
+    target: u8
+) -> u64
+    reaches none {
+    let difference: u64 = word ^ ((target as u64) *% LANE_ONES);
+    (difference -% LANE_ONES) & (difference ^ ALL_BITS) & LANE_HIGH_BITS
+}
+
+// Index of the first marked lane. The result is meaningful for a nonzero mask.
+public machine first_lane(
+    mask: u64
+) -> u64
+    ensures result < 8
+    reaches none {
+    (|int_ops|::trailing_zeros_u64(mask) >> 3u64) % 8u64
+}
+
+// Offset of the first marked lane when a whole word was loaded at cursor.
+public machine first_offset(
+    cursor: u64,
+    window_end: u64,
+    mask: u64
+) -> u64
+    requires cursor <= window_end, window_end - cursor >= 8
+    ensures result >= cursor, result < window_end
+    reaches none {
+    let lane: u64 = first_lane(mask);
+    advance(cursor, window_end, lane)
+}
+
+// The remaining width bounds the lane, which proves the sum.
+public machine advance(
+    cursor: u64,
+    window_end: u64,
+    lane: u64
+) -> u64
+    requires cursor <= window_end, lane < window_end - cursor
+    ensures result >= cursor, result < window_end
+    reaches none {
+    cursor + lane
+}
+
+// Index of the last marked lane, for a nonzero mask with exact marks.
+public machine last_lane(
+    mask: u64
+) -> u64
+    ensures result < 8
+    reaches none {
+    ((63u64 -% |int_ops|::leading_zeros_u64(mask)) >> 3u64) % 8u64
+}
+
+// Clears every lane at or after lane_count, for lane_count in 1..=8.
+public machine keep_lanes(
+    word: u64,
+    lane_count: u64
+) -> u64
+    reaches none {
+    let shift: u64 = (64u64 -% (lane_count *% 8u64)) % 64u64;
+    word & (ALL_BITS >> shift)
+}
+
+// Adds the marks of a mask whose lanes hold only bit 7.
+public machine count_lanes(
+    mask: u64
+) -> u64
+    ensures result <= 255
+    reaches none {
+    (((mask >> 7u64) *% LANE_ONES) >> 56u64) % 256u64
+}
+
+// Marks every lane that cannot continue an ASCII identifier. The additions
+// stay inside their lanes because each operand is at most 127 per lane.
+public machine identifier_stops(
+    word: u64
+) -> u64
+    reaches none {
+    let ascii: u64 = word & LANE_LOW_BITS;
+    let folded: u64 = ascii | CASE_BITS;
+    let letters: u64 = (folded +% 0x1f1f1f1f1f1f1f1fu64) & ((folded +% 0x0505050505050505u64) ^ ALL_BITS);
+    let digits: u64 = (ascii +% 0x5050505050505050u64) & ((ascii +% 0x4646464646464646u64) ^ ALL_BITS);
+    let underscores: u64 = ((ascii ^ UNDERSCORES) +% LANE_LOW_BITS) ^ ALL_BITS;
+    let continues: u64 = (letters | digits | underscores) & (word ^ ALL_BITS);
+    (continues & LANE_HIGH_BITS) ^ LANE_HIGH_BITS
+}
+
+// Marks every lane that is not an ASCII digit.
+public machine digit_stops(
+    word: u64
+) -> u64
+    reaches none {
+    let ascii: u64 = word & LANE_LOW_BITS;
+    let digits: u64 = (ascii +% 0x5050505050505050u64) & ((ascii +% 0x4646464646464646u64) ^ ALL_BITS) & (word ^ ALL_BITS);
+    (digits & LANE_HIGH_BITS) ^ LANE_HIGH_BITS
+}
+
+// Packs up to eight bytes without reading past the requested span.
+public machine load_short(
+    source: @[u8],
+    start: u64,
+    byte_length: u64
+) -> u64
+    requires start <= source.length, byte_length <= source.length - start, byte_length <= 8
+    reaches none {
+    transition source.length - start >= 8u64 && byte_length != 0u64 {
+        true -> keep_lanes(|byte_obs|::load_u64_le(source, start), byte_length),
+        false -> pack(@source[start..start + byte_length], 0u64, 0u64)
+    }
+
+    machine pack(
+        bytes: @[u8],
+        index: u64,
+        word: u64
+    ) -> u64
+        requires index <= bytes.length
+        reaches none
+        terminates by bytes.length - index {
+        transition index < bytes.length {
+            true -> pack(bytes, index + 1u64, word | ((bytes[index] as u64) <<% ((index *% 8u64) % 64u64))),
+            false -> word
+        }
+    }
+}

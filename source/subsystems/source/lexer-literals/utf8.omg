@@ -1,24 +1,9 @@
 // Match std::str::from_utf8. The first bad sequence spans valid_up_to..span_end.
 // An invalid continuation starts a new sequence, so exclude it from the span.
 // At EOF include every byte of an incomplete sequence.
+use byte_words.omg as words;
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega_source_text}/source_text.omg as st;
-
-const UTF8_LO7_BITS: u64 = 0x7f7f7f7f7f7f7f7fu64;
-const UTF8_HI_BITS: u64 = 0x8080808080808080u64;
-const UTF8_LF_SPLAT: u64 = 0x0a0a0a0a0a0a0a0au64;
-
-machine is_ascii_no_lf_word(
-    bytes: @[u8],
-    offset: u64
-) -> bool8
-    requires offset <= bytes.length && bytes.length - offset >= 8u64
-    reaches none {
-    let word: u64 = |byte_obs|::load_u64_le(bytes, offset);
-    let diff_lf: u64 = word ^ UTF8_LF_SPLAT;
-    let non_lf: u64 = (((diff_lf & UTF8_LO7_BITS) +% UTF8_LO7_BITS) | diff_lf) & UTF8_HI_BITS;
-    (word & UTF8_HI_BITS) == 0u64 && (non_lf ^ UTF8_HI_BITS) == 0u64
-}
 
 public data Utf8ValidationOutcome [copy] {
     ok: bool8;
@@ -37,55 +22,134 @@ public machine validate_utf8_span(
     validate_utf8_at(bytes, 0u64)
 }
 
+// Skips ASCII a word at a time. Source text delegates each run of non-ASCII
+// bytes to the shared validator. An ASCII byte can't continue a sequence, so
+// ending the view at the run's end reports the same offsets as the whole input.
 public machine validate_utf8_at(
     bytes: @[u8],
     index: u64
 ) -> Utf8ValidationOutcome
-    requires index <= bytes.length {
-    let outcome: |st|::Utf8ValidationOutcome = |st|::validate_utf8_at(bytes, index);
-    Utf8ValidationOutcome {
-        ok: outcome.ok,
-        valid_up_to: outcome.valid_up_to,
-        span_end: outcome.span_end
+    requires index <= bytes.length
+    terminates by bytes.length - index {
+    let run_start: u64 = ascii_end(bytes, index);
+    transition run_start < bytes.length {
+        false -> Utf8ValidationOutcome { ok: true, valid_up_to: bytes.length, span_end: bytes.length },
+        true -> {
+            let run_end: u64 = non_ascii_end(bytes, run_start + 1u64);
+            let outcome: |st|::Utf8ValidationOutcome = |st|::validate_utf8_at(@bytes[0..run_end], run_start);
+            transition outcome.ok {
+                true -> validate_utf8_at(bytes, run_end),
+                false -> Utf8ValidationOutcome {
+                        ok: false,
+                        valid_up_to: outcome.valid_up_to,
+                        span_end: outcome.span_end
+                    }
+            }
+        }
+    }
+}
+
+machine ascii_end(
+    bytes: @[u8],
+    index: u64
+) -> u64
+    requires index <= bytes.length
+    ensures result >= index, result <= bytes.length
+    terminates by bytes.length - index {
+    transition {
+        bytes.length - index >= 8u64 -> {
+            let stops: u64 = |byte_obs|::load_u64_le(bytes, index) & |words|::LANE_HIGH_BITS;
+            transition stops == 0u64 {
+                true -> ascii_end(bytes, index + 8u64),
+                false -> |words|::first_offset(index, bytes.length, stops)
+            }
+        },
+        index < bytes.length -> {
+            transition bytes[index] < 128u8 {
+                true -> ascii_end(bytes, index + 1u64),
+                false -> index
+            }
+        },
+        _ -> index
+    }
+}
+
+machine non_ascii_end(
+    bytes: @[u8],
+    index: u64
+) -> u64
+    requires index <= bytes.length
+    ensures result >= index, result <= bytes.length
+    terminates by bytes.length - index {
+    transition index < bytes.length && bytes[index] >= 128u8 {
+        true -> non_ascii_end(bytes, index + 1u64),
+        false -> index
+    }
+}
+
+// Counts line feeds a word at a time. Only the first byte after the last line
+// feed matters for the column, so keep the last word that had one and look
+// inside it once.
+machine count_lines(
+    bytes: @[u8],
+    index: u64,
+    line_feeds: u64,
+    line_offset: u64
+) -> SourcePosition
+    requires index <= bytes.length, line_offset <= bytes.length
+    terminates by bytes.length - index {
+    transition {
+        bytes.length - index >= 8u64 -> {
+            let marks: u64 = |words|::equal_lanes(|byte_obs|::load_u64_le(bytes, index), 10u8);
+            transition marks == 0u64 {
+                true -> count_lines(bytes, index + 8u64, line_feeds, line_offset),
+                false -> {
+                    let lane: u64 = |words|::last_lane(marks);
+                    count_lines(bytes, index + 8u64, line_feeds +% |words|::count_lanes(marks), |words|::advance(index, bytes.length, lane) + 1u64)
+                }
+            }
+        },
+        index < bytes.length -> {
+            transition bytes[index] == 10u8 {
+                true -> count_lines(bytes, index + 1u64, line_feeds +% 1u64, index + 1u64),
+                false -> count_lines(bytes, index + 1u64, line_feeds, line_offset)
+            }
+        },
+        _ -> SourcePosition {
+                line: line_feeds +% 1u64,
+                column: count_columns(bytes, line_offset, 1u64)
+            }
+    }
+}
+
+// Every byte except a UTF-8 continuation starts a column.
+machine count_columns(
+    bytes: @[u8],
+    index: u64,
+    column: u64
+) -> u64
+    requires index <= bytes.length
+    terminates by bytes.length - index {
+    transition {
+        bytes.length - index >= 8u64 -> {
+            let word: u64 = |byte_obs|::load_u64_le(bytes, index);
+            let starts: u64 = ((word ^ |words|::ALL_BITS) | (word <<% 1u64)) & |words|::LANE_HIGH_BITS;
+            count_columns(bytes, index + 8u64, column +% |words|::count_lanes(starts))
+        },
+        index < bytes.length -> {
+            let starts_column: u64 = match (bytes[index] & 192u8) != 128u8 {
+                true -> 1u64,
+                false -> 0u64
+            };
+            count_columns(bytes, index + 1u64, column +% starts_column)
+        },
+        _ -> column
     }
 }
 
 // Source parse diagnostics use one-based lines and Unicode scalar columns,
 // matching `source_text::SourcePosition::of` while tolerating invalid UTF-8
-// suffixes after `offset`.
-machine compute_line_column_loop(
-    bytes: @[u8],
-    byte_index: u64,
-    line_number: u64,
-    column_number: u64
-) -> SourcePosition
-    requires bytes.length < 18446744073709551615u64
-    requires byte_index <= bytes.length
-    requires line_number >= 1u64
-    requires line_number <= byte_index + 1u64
-    requires column_number >= 1u64
-    requires column_number <= byte_index + 1u64
-    terminates by bytes.length - byte_index {
-    transition {
-        bytes.length - byte_index >= 8u64 && column_number <= 18446744073709551607u64 && is_ascii_no_lf_word(bytes, byte_index) ->
-            compute_line_column_loop(bytes, byte_index + 8u64, line_number, column_number + 8u64),
-        byte_index < bytes.length -> {
-            let current_byte: u8 = bytes[byte_index];
-            match current_byte == 10u8 {
-                true -> compute_line_column_loop(bytes, byte_index + 1u64, line_number + 1u64, 1u64),
-                false -> {
-                    let next_column: u64 = match (current_byte & 192u8) != 128u8 {
-                        true -> column_number + 1u64,
-                        false -> column_number
-                    };
-                    compute_line_column_loop(bytes, byte_index + 1u64, line_number, next_column)
-                }
-            }
-        },
-        _ -> SourcePosition { line: line_number, column: column_number }
-    }
-}
-
+// suffixes after `offset`. An offset past the end reports the end.
 public machine line_column_at_offset(
     bytes: @[u8],
     offset: u64
@@ -94,8 +158,5 @@ public machine line_column_at_offset(
         true -> offset,
         false -> bytes.length
     };
-    match clamped_offset < 18446744073709551615u64 {
-        true -> compute_line_column_loop(@bytes[0..clamped_offset], 0u64, 1u64, 1u64),
-        false -> SourcePosition { line: 1u64, column: 1u64 }
-    }
+    count_lines(@bytes[0..clamped_offset], 0u64, 0u64, 0u64)
 }

@@ -1,5 +1,8 @@
 // Quoted-byte literal validator and single-pass decoder ported 1:1 from
 // `source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/00_source-files-to-tokens/src/literals/quoted_bytes.rs`.
+use byte_words.omg as words;
+use window_scans.omg as windows;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const QUOTED_OK: u8 = 0u8;
 public const QUOTED_ERR_OUTSIDE_LEXICAL_PROFILE: u8 = 1u8;
@@ -138,26 +141,123 @@ machine read_hex(
     }
 }
 
-// Indexing only needs the validated span. Keep the same scan and refusal sites.
+// Indexing only needs the validated span. Same scan and refusal sites as
+// scan_quoted, without a destination.
 public machine scan_quoted_validate(
     source: @[u8],
     start: u64
 ) -> ScannedQuotedLiteral
     requires start < source.length {
-    mutable empty: [u8; 0] = [];
-    scan_quoted(source, start, @mutable empty[..])
+    scan(source, start, start + 1u64, start + 1u64)
+
+    // omitted counts the consumed bytes that produced no output: the opening
+    // quote and escape syntax. The decoded length is always offset - omitted.
+    machine scan(
+        source: @[u8],
+        start: u64,
+        offset: u64,
+        omitted: u64
+    ) -> ScannedQuotedLiteral
+        requires offset <= source.length, omitted <= offset
+        terminates by source.length - offset {
+        let position: u64 = |windows|::skip_quoted_chunks(source, offset);
+        transition position < source.length && is_plain(source[position]) {
+            true -> scan(source, start, position + 1u64, omitted),
+            false -> {
+                let decoded: u64 = position - omitted;
+                let step: QuotedStop = read_stop(source, start, position, decoded);
+                transition step.resumes && step.literal.span_end > position && step.literal.span_end <= source.length {
+                    true -> scan(source, start, step.literal.span_end, step.literal.span_end - decoded - 1u64),
+                    false -> step.literal
+                }
+            }
+        }
+    }
+}
+
+machine is_plain(
+    byte: u8
+) -> bool8 {
+    byte != 34u8 && byte != 92u8 && byte != 10u8 && byte != 13u8
+}
+
+// What a scan does at end of input, a quote, a line break, or a backslash.
+// When it resumes, literal.span_end is the next offset and byte is decoded text.
+data QuotedStop [copy] {
+    literal: ScannedQuotedLiteral;
+    resumes: bool8;
+    byte: u8;
+}
+
+machine read_stop(
+    source: @[u8],
+    start: u64,
+    offset: u64,
+    count: u64
+) -> QuotedStop
+    requires offset <= source.length {
+    transition {
+        offset >= source.length -> refusal(QUOTED_ERR_UNTERMINATED_STRING, start, offset),
+        source[offset] == 34u8 ->
+            QuotedStop {
+                literal: ScannedQuotedLiteral {
+                    status: QUOTED_OK,
+                    span_start: start,
+                    span_end: offset + 1u64,
+                    decoded_len: count
+                },
+                resumes: false,
+                byte: 0u8
+            },
+        source[offset] != 92u8 -> refusal(QUOTED_ERR_OUTSIDE_LEXICAL_PROFILE, offset, offset + 1u64),
+        _ -> {
+            let escape: QuotedEscape = read_escape(source, start, offset);
+            transition escape.status == QUOTED_OK {
+                true ->
+                    QuotedStop {
+                        literal: ScannedQuotedLiteral {
+                            status: QUOTED_OK,
+                            span_start: escape.start,
+                            span_end: escape.after,
+                            decoded_len: 0u64
+                        },
+                        resumes: true,
+                        byte: escape.byte
+                    },
+                false -> refusal(escape.status, escape.start, escape.after)
+            }
+        }
+    }
+
+    machine refusal(
+        status: u8,
+        span_start: u64,
+        span_end: u64
+    ) -> QuotedStop {
+        QuotedStop {
+            literal: ScannedQuotedLiteral {
+                status: status,
+                span_start: span_start,
+                span_end: span_end,
+                decoded_len: 0u64
+            },
+            resumes: false,
+            byte: 0u8
+        }
+    }
 }
 
 // Decode into the unused part of the token stream. The result counts all
-// decoded bytes, even for an empty validation-only destination. A consumer
-// retaining bytes must check decoded_len against its available capacity.
+// decoded bytes, even when the destination is too short to hold them. A
+// consumer retaining bytes must check decoded_len against its capacity.
+// Destination bytes after the decoded text keep their values.
 public machine scan_quoted(
     source: @[u8],
     start: u64,
     out: @mutable [u8]
 ) -> ScannedQuotedLiteral
     requires start < source.length {
-    scan(source, start, start + 1u64, out, 0u64)
+    scan(source, start, start + 1u64, out, start + 1u64)
 
     machine emit(
         output: @mutable [u8],
@@ -172,52 +272,74 @@ public machine scan_quoted(
         };
     }
 
+    // omitted has the same meaning as in scan_quoted_validate.
     machine scan(
         source: @[u8],
         start: u64,
         offset: u64,
         out: @mutable [u8],
-        count: u64
+        omitted: u64
     ) -> ScannedQuotedLiteral
-        requires offset <= source.length, count <= offset
-        terminates by source.length - count {
-        transition {
-            offset >= source.length -> ScannedQuotedLiteral {
-                    status: QUOTED_ERR_UNTERMINATED_STRING,
-                    span_start: start,
-                    span_end: offset,
-                    decoded_len: 0u64
-                },
-            source[offset] == 34u8 -> ScannedQuotedLiteral {
-                    status: QUOTED_OK,
-                    span_start: start,
-                    span_end: offset + 1u64,
-                    decoded_len: count
-                },
-            source[offset] == 10u8 || source[offset] == 13u8 ->
-                ScannedQuotedLiteral {
-                    status: QUOTED_ERR_OUTSIDE_LEXICAL_PROFILE,
-                    span_start: offset,
-                    span_end: offset + 1u64,
-                    decoded_len: 0u64
-                },
-            source[offset] != 92u8 -> {
-                emit(out, count, source[offset]);
-                scan(source, start, offset + 1u64, out, count + 1u64)
+        requires offset <= source.length, omitted <= offset
+        terminates by source.length - offset {
+        let count: u64 = offset - omitted;
+        transition source.length - offset >= 8u64 && count <= out.length && out.length - count >= 8u64 {
+            true -> {
+                let word: u64 = |byte_obs|::load_u64_le(source, offset);
+                let stops: u64 = |windows|::quoted_stops(word);
+                transition stops == 0u64 {
+                    true -> {
+                        |byte_obs|::store_u64_le(out, count, word);
+                        scan(source, start, offset + 8u64, out, omitted)
+                    },
+                    false -> {
+                        let lanes: u64 = |words|::first_lane(stops);
+                        store_lanes(out, count, word, lanes);
+                        let position: u64 = |words|::advance(offset, source.length, lanes);
+                        finish(source, start, position, out, omitted)
+                    }
+                }
             },
-            _ -> {
-                let step: QuotedEscape = read_escape(source, start, offset);
-                transition step.status == QUOTED_OK && step.after > offset && step.after <= source.length {
+            false -> finish(source, start, offset, out, omitted)
+        }
+    }
+
+    // Keep the destination bytes at and after the stop lane.
+    machine store_lanes(
+        out: @mutable [u8],
+        count: u64,
+        word: u64,
+        lanes: u64
+    )
+        requires count <= out.length, out.length - count >= 8u64, lanes < 8u64 {
+        let mask: u64 = (1u64 <<% (lanes * 8u64)) -% 1u64;
+        let kept: u64 = |byte_obs|::load_u64_le(out, count) & (mask ^ |words|::ALL_BITS);
+        |byte_obs|::store_u64_le(out, count, kept | (word & mask));
+    }
+
+    machine finish(
+        source: @[u8],
+        start: u64,
+        offset: u64,
+        out: @mutable [u8],
+        omitted: u64
+    ) -> ScannedQuotedLiteral
+        requires offset <= source.length, omitted <= offset
+        terminates by source.length - offset {
+        let count: u64 = offset - omitted;
+        transition offset < source.length && is_plain(source[offset]) {
+            true -> {
+                emit(out, count, source[offset]);
+                scan(source, start, offset + 1u64, out, omitted)
+            },
+            false -> {
+                let step: QuotedStop = read_stop(source, start, offset, count);
+                transition step.resumes && step.literal.span_end > offset && step.literal.span_end <= source.length {
                     true -> {
                         emit(out, count, step.byte);
-                        scan(source, start, step.after, out, count + 1u64)
+                        scan(source, start, step.literal.span_end, out, step.literal.span_end - count - 1u64)
                     },
-                    false -> ScannedQuotedLiteral {
-                            status: step.status,
-                            span_start: step.start,
-                            span_end: step.after,
-                            decoded_len: 0u64
-                        }
+                    false -> step.literal
                 }
             }
         }

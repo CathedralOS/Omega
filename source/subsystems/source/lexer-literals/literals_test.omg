@@ -1,6 +1,8 @@
 use lexer_literals.omg as entry;
 use numbers.omg;
 use quoted_bytes.omg as qb;
+use keywords.omg;
+use utf8.omg;
 
 public data LiteralsTestBufs {
     decoded: [u8; 8];
@@ -169,4 +171,242 @@ public machine test_unified_lexer_literals_entrypoints(
     let bad_q: |qb|::ScannedQuotedLiteral = |entry|::scan_quoted_validate("\"unterminated", 0u64);
     require_true(ok_q.status == |qb|::QUOTED_OK && ok_q.decoded_len == 2u64);
     require_true(bad_q.status != |qb|::QUOTED_OK);
+}
+
+// The hosted keyword set differs from the token vocabulary, so it has its own
+// packed table.
+public machine classify_every_hosted_keyword(
+    _bufs: @mutable LiteralsTestBufs
+)
+    satisfies LiteralsTests::run
+    crashes? Trap {
+    check_keyword("as", |keywords|::KW_AS);
+    check_keyword("calling_convention", |keywords|::KW_CALLING_CONVENTION);
+    check_keyword("capability", |keywords|::KW_CAPABILITY);
+    check_keyword("contains", |keywords|::KW_CONTAINS);
+    check_keyword("data", |keywords|::KW_DATA);
+    check_keyword("else", |keywords|::KW_ELSE);
+    check_keyword("false", |keywords|::KW_FALSE);
+    check_keyword("foreign", |keywords|::KW_FOREIGN);
+    check_keyword("host", |keywords|::KW_HOST);
+    check_keyword("if", |keywords|::KW_IF);
+    check_keyword("let", |keywords|::KW_LET);
+    check_keyword("library", |keywords|::KW_LIBRARY);
+    check_keyword("loop", |keywords|::KW_LOOP);
+    check_keyword("machine", |keywords|::KW_MACHINE);
+    check_keyword("match", |keywords|::KW_MATCH);
+    check_keyword("owns", |keywords|::KW_OWNS);
+    check_keyword("platform", |keywords|::KW_PLATFORM);
+    check_keyword("public", |keywords|::KW_PUBLIC);
+    check_keyword("return", |keywords|::KW_RETURN);
+    check_keyword("self", |keywords|::KW_SELF);
+    check_keyword("state", |keywords|::KW_STATE);
+    check_keyword("struct", |keywords|::KW_STRUCT);
+    check_keyword("target", |keywords|::KW_TARGET);
+    check_keyword("transition", |keywords|::KW_TRANSITION);
+    check_keyword("true", |keywords|::KW_TRUE);
+    check_keyword("use", |keywords|::KW_USE);
+    check_keyword("when", |keywords|::KW_WHEN);
+    check_keyword("while", |keywords|::KW_WHILE);
+    require_true(|keywords|::classify_keyword("machin", 0, 6) == |keywords|::IDENT);
+    require_true(|keywords|::classify_keyword("machines", 0, 8) == |keywords|::IDENT);
+    require_true(|keywords|::classify_keyword("a", 0, 1) == |keywords|::IDENT);
+    require_true(|keywords|::classify_keyword("", 0, 0) == |keywords|::IDENT);
+    require_true(|keywords|::classify_keyword("let", 1, 3) == |keywords|::IDENT);
+
+    machine check_keyword(
+        spelling: @[u8],
+        kind: u8
+    )
+        requires spelling.length <= 18
+        crashes? Trap {
+        require_true(|keywords|::classify_keyword(spelling, 0, spelling.length) == kind);
+        // Bytes after the word must not reach the comparison.
+        mutable followed: [u8; 32] = "~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~";
+        copy_bytes(@mutable followed[..], 1, spelling, 0);
+        require_true(|keywords|::classify_keyword(@followed[..], 1, spelling.length) == kind);
+    }
+}
+
+machine copy_bytes(
+    output: @mutable [u8],
+    offset: u64,
+    source: @[u8],
+    index: u64
+)
+    requires index <= source.length, offset <= output.length, source.length <= output.length - offset
+    terminates by source.length - index {
+    transition index < source.length {
+        true -> {
+            output[offset + index] = source[index];
+            copy_bytes(output, offset, source, index + 1)
+        },
+        false -> {}
+    }
+}
+
+// Place each UTF-8 sequence, valid or not, on every lane.
+public machine validate_utf8_word_boundaries(
+    _bufs: @mutable LiteralsTestBufs
+)
+    satisfies LiteralsTests::run
+    crashes? Trap {
+    check_leads(0);
+
+    machine check_leads(
+        lead: u64
+    )
+        requires lead <= 17
+        crashes? Trap
+        terminates by 17 - lead {
+        transition lead < 17 {
+            true -> {
+                check_sequence(lead, "\xc3\xa9", 0);
+                check_sequence(lead, "\xe2\x82\xac", 0);
+                check_sequence(lead, "\xf0\x9f\x98\x80", 0);
+                // A nonzero width is the span to refuse.
+                check_sequence(lead, "\x80", 1);
+                check_sequence(lead, "\xff", 1);
+                check_sequence(lead, "\xc0\xaf", 1);
+                check_sequence(lead, "\xc3", 1);
+                check_sequence(lead, "\xe2\x82", 2);
+                check_sequence(lead, "\xe0\x80\x80", 1);
+                check_sequence(lead, "\xed\xa0\x80", 1);
+                check_sequence(lead, "\xf0\x9f\x98", 3);
+                check_sequence(lead, "\xf4\x90\x80\x80", 1);
+                check_leads(lead + 1)
+            },
+            false -> {}
+        }
+    }
+
+    // Check the sequence before ASCII text, at the end of input, and after
+    // another sequence.
+    machine check_sequence(
+        lead: u64,
+        sequence: @[u8],
+        refused: u64
+    )
+        requires lead <= 16, sequence.length <= 4, refused <= 4
+        crashes? Trap {
+        mutable buffer: [u8; 40] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        copy_bytes(@mutable buffer[..], lead, sequence, 0);
+        expect(@buffer[..], lead, refused);
+        expect(@buffer[0..lead + sequence.length], lead, refused);
+        copy_bytes(@mutable buffer[..], lead, "\xc3\xa9", 0);
+        copy_bytes(@mutable buffer[..], lead + 2, sequence, 0);
+        expect(@buffer[..], lead + 2, refused);
+    }
+
+    machine expect(
+        bytes: @[u8],
+        position: u64,
+        refused: u64
+    )
+        requires position <= 18, refused <= 4
+        crashes? Trap {
+        let outcome: |utf8|::Utf8ValidationOutcome = |utf8|::validate_utf8_span(bytes);
+        transition refused == 0 {
+            true -> require_true(outcome.ok && outcome.valid_up_to == bytes.length && outcome.span_end == bytes.length),
+            false -> require_true(!outcome.ok && outcome.valid_up_to == position && outcome.span_end == position + refused)
+        }
+    }
+}
+
+// Compare the word scans with a direct byte count at every offset.
+public machine locate_every_line_and_column(
+    _bufs: @mutable LiteralsTestBufs
+)
+    satisfies LiteralsTests::run
+    crashes? Trap {
+    let text: @[u8] = "\n\n12345678\n\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80 abc\r\ndefghijklmnopqrstuvw\nxyz\x80\xff\n\n\n\n\n\n\n\n\n\nlast line";
+    check_offsets(text, 0, 1, 1);
+    let past: |utf8|::SourcePosition = |utf8|::line_column_at_offset(text, text.length + 9);
+    let end: |utf8|::SourcePosition = |utf8|::line_column_at_offset(text, text.length);
+    require_true(past.line == end.line && past.column == end.column);
+
+    machine check_offsets(
+        text: @[u8],
+        offset: u64,
+        line: u64,
+        column: u64
+    )
+        requires offset <= text.length
+        crashes? Trap
+        terminates by text.length - offset {
+        let position: |utf8|::SourcePosition = |utf8|::line_column_at_offset(text, offset);
+        require_true(position.line == line && position.column == column);
+        transition {
+            offset >= text.length -> {},
+            text[offset] == 10 -> check_offsets(text, offset + 1, line +% 1, 1),
+            (text[offset] & 192) == 128 -> check_offsets(text, offset + 1, line, column),
+            _ -> check_offsets(text, offset + 1, line, column +% 1)
+        }
+    }
+}
+
+// Decode with every text length and destination size. Bytes past the decoded
+// text, and past a short destination, must keep their values.
+public machine decode_quoted_word_boundaries(
+    _bufs: @mutable LiteralsTestBufs
+)
+    satisfies LiteralsTests::run
+    crashes? Trap {
+    check_cases(0);
+
+    machine check_cases(
+        case_index: u64
+    )
+        requires case_index <= 442
+        crashes? Trap
+        terminates by 442 - case_index {
+        transition case_index < 442 {
+            true -> {
+                check_case(case_index / 26, case_index % 26);
+                check_cases(case_index + 1)
+            },
+            false -> {}
+        }
+    }
+
+    // The literal is text letters, an escaped tab, and nine more letters.
+    machine check_case(
+        text: u64,
+        room: u64
+    )
+        requires text <= 16, room <= 25
+        crashes? Trap {
+        mutable source: [u8; 40] = "\"abcdefghijklmnopqrstuvwxyzabcdefghijklm";
+        copy_bytes(@mutable source[..], text + 1, "\\t", 0);
+        source[text + 12] = 34;
+        mutable output: [u8; 40] = "########################################";
+        let result: |qb|::ScannedQuotedLiteral = scan_both(@source[..], 0, @mutable output[0..room]);
+        require_true(result.status == |qb|::QUOTED_OK && result.span_end == text + 13 && result.decoded_len == text + 10);
+        check_output(@source, @output, text, room, 0);
+    }
+
+    machine check_output(
+        source: @[u8; 40],
+        output: @[u8; 40],
+        text: u64,
+        room: u64,
+        index: u64
+    )
+        requires text <= 16, room <= 25, index <= 38
+        crashes? Trap
+        terminates by 38 - index {
+        transition index < 38 {
+            true -> {
+                let expected: u8 = match {
+                    index >= room || index >= text + 10 -> 35,
+                    index < text -> source[index + 1],
+                    index == text -> 9,
+                    _ -> source[index + 2]
+                };
+                require_true(output[index] == expected);
+                check_output(source, output, text, room, index + 1)
+            },
+            false -> {}
+        }
+    }
 }

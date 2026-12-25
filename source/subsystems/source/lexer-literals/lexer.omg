@@ -2,15 +2,18 @@
 // Both take source bytes and fill a caller-owned token window. Slot zero
 // stays empty. Successful scans expose source offsets in slots 1..=count.
 //
-// The compiler cursor shares tokens.omg without importing the window scans.
-// Both paths use numbers.omg and quoted_bytes.omg for literal rules.
+// The compiler cursor has its own loop. Both paths share tokens.omg for kinds
+// and numbers.omg, identifiers.omg, and quoted_bytes.omg for literal rules.
 // The public window tests live in lexer_test.omg.
 
+use byte_words.omg as words;
+use identifiers.omg;
 use numbers.omg;
 use quoted_bytes.omg as quoted;
 use tokens.omg as lex;
 use window_scans.omg as windows;
 use keywords.omg as keywords_mod;
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {omega_source_text}/float_literal.omg as float_lit;
 
 // A failed scan can report a specific token before the token window is reset.
@@ -60,11 +63,33 @@ public machine reset_tokens(
 
 // --- Internal helpers ---
 
-// Each byte indexes its class directly. Bytes 128 through 255 have class 8.
-//   0 = ident start (a-z, A-Z, _), 1 = digit (0-9)  [so <= 1 iff ident_cont!]
-//   2 = space (' '), 3 = other ws (\t, \n, \r), 4 = '"', 5 = '\'', 6 = '/', 7 = multi-char punct, 8 = invalid
-//   >= 40 = unconditional single-char TOK_* constant directly.
-const BYTE_CLASS: [u8; 256] = "\x08\x08\x08\x08\x08\x08\x08\x08\x08\x03\x03\x08\x08\x03\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x02\x07\x04\x41\x40\x07\x07\x05\x2a\x2b\x07\x07\x30\x07\x07\x06\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x07\x2e\x07\x07\x07\x42\x32\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x2c\x08\x2d\x3f\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x28\x07\x29\x3e\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08";
+// Each byte indexes its class directly. Classes 40 and above are the TOK_* kind
+// of a complete one-byte token. Classes 16 through 28 start an operator, and
+// the class minus 16 is its row in OPERATOR_KINDS.
+const CLASS_WORD: u8 = 0;
+const CLASS_DIGIT: u8 = 1;
+const CLASS_SPACE: u8 = 2;
+const CLASS_LINE_BREAK: u8 = 3; // \t, \n, or \r
+const CLASS_QUOTE: u8 = 4;
+const CLASS_TICK: u8 = 5;
+const CLASS_OPERATOR: u8 = 16;
+const CLASS_SINGLE: u8 = 40;
+const BYTE_CLASS: [u8; 256] = "\x08\x08\x08\x08\x08\x08\x08\x08\x08\x03\x03\x08\x08\x03\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x02\x1a\x04\x41\x40\x1b\x17\x05\x2a\x2b\x19\x14\x30\x12\x13\x1c\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x10\x2e\x15\x11\x16\x42\x32\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x2c\x08\x2d\x3f\x00\x08\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x28\x18\x29\x3e\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08\x08";
+
+// The byte after an operator selects a column: 0 = no pair, then
+// % | ! = : > < & . / * and 12 = digit.
+const OPERATOR_COLUMN: [u8; 256] = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03\x00\x00\x00\x01\x08\x00\x00\x00\x0b\x00\x00\x00\x09\x0a\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x0c\x05\x00\x07\x04\x06\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+
+// Rows : = - . + < > & | * ! % / hold the kind for each second byte, falling
+// back to the one-byte kind. Kinds below 40 are not tokens: they start a
+// comment or a number.
+const STARTS_LINE_COMMENT: u16 = 1;
+const STARTS_BLOCK_COMMENT: u16 = 2;
+const STARTS_NUMBER: u16 = 3;
+const OPERATOR_KINDS: [u8; 256] = "\x2f\x2f\x2f\x2f\x2f\x47\x2f\x2f\x2f\x2f\x2f\x2f\x2f\x2f\x2f\x2f\x39\x39\x39\x39\x48\x39\x39\x39\x39\x39\x39\x39\x39\x39\x39\x39\x35\x53\x5a\x61\x35\x35\x46\x35\x35\x35\x35\x35\x35\x35\x35\x35\x31\x31\x31\x31\x31\x31\x31\x31\x31\x4e\x31\x31\x03\x31\x31\x31\x34\x52\x59\x60\x34\x34\x34\x34\x34\x34\x34\x34\x34\x34\x34\x34\x3a\x3a\x3a\x3a\x4a\x3a\x3a\x50\x3a\x3a\x3a\x3a\x3a\x3a\x3a\x3a\x3b\x3b\x3b\x3b\x4b\x3b\x51\x3b\x3b\x3b\x3b\x3b\x3b\x3b\x3b\x3b\x3d\x3d\x3d\x3d\x3d\x3d\x3d\x3d\x4c\x3d\x3d\x3d\x3d\x3d\x3d\x3d\x33\x33\x4d\x33\x33\x33\x33\x33\x33\x33\x33\x33\x33\x33\x33\x33\x36\x54\x5b\x62\x36\x36\x36\x36\x36\x36\x36\x36\x36\x36\x36\x36\x3c\x3c\x3c\x3c\x49\x3c\x3c\x3c\x3c\x3c\x3c\x3c\x3c\x3c\x3c\x3c\x38\x56\x5d\x64\x38\x38\x38\x38\x38\x38\x38\x38\x38\x38\x38\x38\x37\x55\x5c\x63\x37\x37\x37\x37\x37\x37\x01\x02\x37\x37\x37\x37\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+
+// Byte length of each operator kind. Zero marks codes that are not operators.
+const OPERATOR_WIDTH: [u8; 128] = "\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x01\x00\x00\x00\x02\x02\x02\x02\x02\x02\x02\x02\x02\x03\x02\x02\x02\x02\x02\x02\x02\x03\x03\x02\x02\x02\x02\x02\x03\x03\x02\x02\x02\x02\x02\x03\x03\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
 
 machine is_digit(
     byte: u8
@@ -483,9 +508,12 @@ machine scan(
     source: @[u8],
     tokens: @mutable [|lex|::Token]
 ) -> ScanResult {
-    next_tok(source, 0, tokens, 0)
+    next_token(source, 0, tokens, 0)
 
-    machine next_tok(
+    // Words, punctuation, spaces, and line comments make up nearly all source
+    // text, so this loop scans them with plain values. The other tokens return
+    // a LexStep record.
+    machine next_token(
         source: @[u8],
         byte_index: u64,
         tokens: @mutable [|lex|::Token],
@@ -493,45 +521,148 @@ machine scan(
     ) -> ScanResult
         requires byte_index <= source.length
         terminates by source.length - byte_index {
-        transition byte_index < source.length {
+        let start: u64 = after_space(source, byte_index);
+        transition start < source.length {
+            false -> ScanResult { count: count, err_pos: 0, ok: true, .. },
             true -> {
-                let step: LexStep = scan_one(source, byte_index, tokens, count);
-                let end_pos: u64 = step.end;
+                let byte_class: u8 = BYTE_CLASS[source[start] as u64];
                 transition {
-                    step.status == STEP_SKIP && end_pos <= source.length && source.length - end_pos < source.length - byte_index ->
-                        next_tok(source, end_pos, tokens, count),
-                    step.status == STEP_EMIT && tokens.length > 0 && count < tokens.length - 1 && step.start <= end_pos && end_pos <= source.length && source.length - end_pos < source.length - byte_index -> {
-                        let next: u64 = count + 1;
-                        // A call or path named move differs from an ownership transfer.
-                        match count > 0 && count < tokens.length && (step.kind == |lex|::TOK_LPAREN || step.kind == |lex|::TOK_COLON2) && tokens[count].kind == |lex|::TOK_MOVE {
-                            true -> {
-                                tokens[count].kind = |lex|::TOK_IDENT;
-                            },
-                            _ -> {}
+                    byte_class == CLASS_WORD && source.length - start >= 8 -> {
+                        let word: u64 = |byte_obs|::load_u64_le(source, start);
+                        let stops: u64 = |words|::identifier_stops(word);
+                        // One load finds where a word of up to seven bytes ends
+                        // and holds the spelling the keyword table compares.
+                        let end: u64 = match stops == 0 {
+                            true -> |identifiers|::identifier_end(source, start + 8),
+                            false -> |words|::first_offset(start, source.length, stops)
                         };
-                        tokens[next].kind = step.kind;
-                        tokens[next].start = step.start;
-                        tokens[next].len = end_pos - step.start;
-                        match step.kind == |lex|::TOK_COLON2 {
-                            true -> {
-                                resolve_file_qualifier(source, tokens, next);
-                            },
-                            _ -> {}
+                        let kind: u16 = match stops == 0 {
+                            true -> long_word_kind(source, start, end),
+                            false -> |lex|::short_word_kind(|words|::keep_lanes(word, |words|::first_lane(stops)))
                         };
-                        next_tok(source, end_pos, tokens, next)
+                        transition count < tokens.length && count + 1 < tokens.length && start < end {
+                            true -> {
+                                store_token(tokens, count + 1, kind, start, end);
+                                next_token(source, end, tokens, count + 1)
+                            },
+                            false -> ScanResult { count: count, err_pos: start, ok: false, .. }
+                        }
                     },
-                    step.status == STEP_FAIL && end_pos >= step.start ->
-                        ScanResult {
-                            count: count,
-                            err_pos: step.start,
-                            err_len: end_pos - step.start,
-                            err_kind: step.kind,
-                            ok: false
-                        },
-                    _ -> ScanResult { count: count, err_pos: step.start, ok: false, .. }
+                    byte_class >= CLASS_OPERATOR -> {
+                        let kind: u16 = match byte_class >= CLASS_SINGLE {
+                            true -> byte_class as u16,
+                            false -> operator_kind(source, start, byte_class)
+                        };
+                        let width: u64 = OPERATOR_WIDTH[(kind as u64) % 128] as u64;
+                        transition {
+                            width != 0 && count < tokens.length && count + 1 < tokens.length && width <= source.length - start -> {
+                                store_operator(source, tokens, count, kind, start, start + width);
+                                next_token(source, start + width, tokens, count + 1)
+                            },
+                            kind == STARTS_LINE_COMMENT -> next_token(source, |windows|::skip_line_comment(source, start + 1), tokens, count),
+                            _ -> {
+                                let step: LexStep = scan_operator_literal(source, start, kind);
+                                let end: u64 = step.end;
+                                transition {
+                                    step.status == STEP_SKIP && end > start && end <= source.length -> next_token(source, end, tokens, count),
+                                    step.status == STEP_EMIT && count < tokens.length && count + 1 < tokens.length && end > start && end <= source.length -> {
+                                        store_token(tokens, count + 1, step.kind, start, end);
+                                        next_token(source, end, tokens, count + 1)
+                                    },
+                                    _ -> refusal(count, step)
+                                }
+                            }
+                        }
+                    },
+                    byte_class == CLASS_SPACE || byte_class == CLASS_LINE_BREAK ->
+                        next_token(source, |windows|::whitespace_end(source, start + 1), tokens, count),
+                    _ -> {
+                        let step: LexStep = scan_literal(source, start, byte_class, tokens, count);
+                        let end: u64 = step.end;
+                        transition step.status == STEP_EMIT && count < tokens.length && count + 1 < tokens.length && end > start && end <= source.length {
+                            true -> {
+                                store_token(tokens, count + 1, step.kind, start, end);
+                                next_token(source, end, tokens, count + 1)
+                            },
+                            false -> refusal(count, step)
+                        }
+                    }
                 }
+            }
+        }
+    }
+
+    // Most tokens follow a single space, so step over it without a branch.
+    machine after_space(
+        source: @[u8],
+        byte_index: u64
+    ) -> u64
+        requires byte_index <= source.length
+        ensures result >= byte_index, result <= source.length {
+        transition byte_index < source.length {
+            true ->
+                match source[byte_index] == 32 {
+                    true -> byte_index + 1,
+                    false -> byte_index
+                },
+            false -> byte_index
+        }
+    }
+
+    // Write each field on its own. Copying a whole record makes the processor
+    // wait to combine the narrow kind with the bytes around it.
+    machine store_token(
+        tokens: @mutable [|lex|::Token],
+        slot: u64,
+        kind: u16,
+        start: u64,
+        end: u64
+    )
+        requires slot < tokens.length, start <= end {
+        let row: @mutable |lex|::Token = @mutable tokens[slot];
+        row.kind = kind;
+        row.start = start;
+        row.len = end - start;
+    }
+
+    // A call or path named move differs from an ownership transfer.
+    machine store_operator(
+        source: @[u8],
+        tokens: @mutable [|lex|::Token],
+        count: u64,
+        kind: u16,
+        start: u64,
+        end: u64
+    )
+        requires count < tokens.length, count + 1 < tokens.length, start <= end {
+        match (kind == |lex|::TOK_LPAREN || kind == |lex|::TOK_COLON2) && count > 0 && tokens[count].kind == |lex|::TOK_MOVE {
+            true -> {
+                tokens[count].kind = |lex|::TOK_IDENT;
             },
-            _ -> ScanResult { count: count, err_pos: 0, ok: true, .. }
+            _ -> {}
+        };
+        store_token(tokens, count + 1, kind, start, end);
+        match kind == |lex|::TOK_COLON2 {
+            true -> {
+                resolve_file_qualifier(source, tokens, count + 1);
+            },
+            _ -> {}
+        };
+    }
+
+    machine refusal(
+        count: u64,
+        step: LexStep
+    ) -> ScanResult {
+        transition step.status == STEP_FAIL && step.end >= step.start {
+            true -> ScanResult {
+                    count: count,
+                    err_pos: step.start,
+                    err_len: step.end - step.start,
+                    err_kind: step.kind,
+                    ok: false
+                },
+            false -> ScanResult { count: count, err_pos: step.start, ok: false, .. }
         }
     }
 
@@ -543,73 +674,55 @@ machine scan(
         LexStep { status: STEP_EMIT, kind: kind, start: start, end: end }
     }
 
-    machine skip_step(
-        end: u64
-    ) -> LexStep {
-        LexStep { status: STEP_SKIP, kind: 0, start: 0, end: end }
-    }
-
     machine fail_step(
         position: u64
     ) -> LexStep {
         LexStep { status: STEP_FAIL, kind: 0, start: position, end: position }
     }
 
-    machine scan_one(
-        source: @[u8],
-        byte_index: u64,
-        tokens: @[|lex|::Token],
-        count: u64
-    ) -> LexStep
-        requires byte_index < source.length {
-        let byte: u8 = source[byte_index];
-        let byte_class: u8 = BYTE_CLASS[byte as u64];
-        transition {
-            byte_class == 2 || byte_class == 3 -> skip_step(skip_ws_after(source, byte_index + 1)),
-            byte_class == 0 -> emit_ident_step(source, byte_index, |windows|::identifier_end(source, byte_index + 1)),
-            byte_class >= 40 -> emit_step(byte_index, byte_index + 1, byte_class as u16),
-            byte_class == 7 -> scan_multi_punct(source, byte_index),
-            byte_class == 1 -> start_int(source, byte_index, tokens, count),
-            byte_class == 6 -> check_slash(source, byte_index),
-            byte_class == 4 -> scan_string(source, byte_index, byte_index + 1),
-            byte_class == 5 -> scan_tick_start(source, byte_index, byte_index + 1),
-            _ -> fail_step(byte_index)
-        }
-    }
-
-    // Fast path for single spaces between tokens: check the next byte inline and
-    // enter 16-byte SIMD loop only on multi-byte whitespace runs.
-    machine skip_ws_after(
-        source: @[u8],
-        byte_index: u64
-    ) -> u64
-        requires byte_index <= source.length
-        ensures result >= byte_index && result <= source.length {
-        transition byte_index < source.length {
-            true -> {
-                let byte: u8 = source[byte_index];
-                transition byte == 32 || byte == 10 || byte == 13 || byte == 9 {
-                    true -> |windows|::whitespace_end(source, byte_index + 1),
-                    _ -> byte_index
-                }
-            },
-            _ -> byte_index
-        }
-    }
-
-    machine emit_ident_step(
+    // Any keyword of eight bytes or more, or a word near the end of input.
+    machine long_word_kind(
         source: @[u8],
         start: u64,
         end: u64
+    ) -> u16 {
+        transition start < end && end <= source.length && end - start >= 2 && end - start <= 10 && start < 1000000000 && start + 2 <= source.length {
+            true -> |lex|::classify_keyword(source, start, end - start),
+            false -> |lex|::TOK_IDENT
+        }
+    }
+
+    machine scan_literal(
+        source: @[u8],
+        start: u64,
+        byte_class: u8,
+        tokens: @[|lex|::Token],
+        count: u64
     ) -> LexStep
-        requires start < end, end <= source.length {
-        let byte_length: u64 = end - start;
-        let first_byte: u8 = source[start];
-        let kind: u16 = match byte_length >= 2 && byte_length <= 10 && first_byte >= 97 && first_byte <= 122 && start < 1000000000 {
-            true -> |lex|::classify_keyword(source, start, byte_length),
-            _ -> |lex|::TOK_IDENT
-        };
-        emit_step(start, end, kind)
+        requires start < source.length {
+        transition {
+            byte_class == CLASS_WORD -> {
+                let end: u64 = |identifiers|::identifier_end(source, start + 1);
+                emit_step(start, end, long_word_kind(source, start, end))
+            },
+            byte_class == CLASS_DIGIT -> scan_digit(source, start, tokens, count),
+            byte_class == CLASS_QUOTE -> scan_string(source, start, start + 1),
+            byte_class == CLASS_TICK -> scan_tick(source, start),
+            _ -> fail_step(start)
+        }
+    }
+
+    machine scan_operator_literal(
+        source: @[u8],
+        start: u64,
+        kind: u16
+    ) -> LexStep
+        requires start < source.length {
+        transition {
+            kind == STARTS_NUMBER -> emit_number(source, start),
+            kind == STARTS_BLOCK_COMMENT && source.length - start >= 2 -> skip_block_comment(source, start, start + 2, 1),
+            _ -> emit_step(start, start, 0)
+        }
     }
 
     machine is_in_use_path(
@@ -650,67 +763,61 @@ machine scan(
         }
     }
 
-    machine start_int(
+    // A path component can start with a digit.
+    machine scan_digit(
         source: @[u8],
-        byte_index: u64,
+        start: u64,
         tokens: @[|lex|::Token],
         count: u64
     ) -> LexStep
-        requires byte_index < source.length {
+        requires start < source.length {
         transition {
-            is_in_use_path(tokens, count) -> emit_ident_step(source, byte_index, |windows|::identifier_end(source, byte_index + 1)),
-            _ -> emit_number(source, byte_index)
+            is_in_use_path(tokens, count) -> emit_step(start, |identifiers|::identifier_end(source, start + 1), |lex|::TOK_IDENT),
+            source.length - start >= 8 -> scan_short_integer(source, start),
+            _ -> emit_number(source, start)
+        }
+    }
+
+    // Decimal digits alone, or with a common unsigned suffix, that end inside
+    // one word. Everything else takes the full scan.
+    machine scan_short_integer(
+        source: @[u8],
+        start: u64
+    ) -> LexStep
+        requires start < source.length, source.length - start >= 8 {
+        let word: u64 = |byte_obs|::load_u64_le(source, start);
+        let stops: u64 = |words|::identifier_stops(word);
+        let end: u64 = |words|::first_offset(start, source.length, stops);
+        let digit_count: u64 = |words|::first_lane(|words|::digit_stops(word));
+        let suffix: u64 = |words|::keep_lanes(word, |words|::first_lane(stops)) >>((digit_count * 8) % 64);
+        transition {
+            stops != 0 && suffix == 0 && source[end] != 46 -> emit_step(start, end, |lex|::TOK_INT),
+            stops != 0 && (suffix == 3421813 || suffix == 14453 || suffix == 3289973 || suffix == 3551605) -> emit_step(start, end, |lex|::TOK_INT),
+            _ -> emit_number(source, start)
         }
     }
 
     // --- Lifetime identifiers ('a, 'buf) ---
 
-    machine scan_tick_start(
+    machine scan_tick(
         source: @[u8],
-        start: u64,
-        byte_index: u64
+        start: u64
     ) -> LexStep
-        requires start <= byte_index, byte_index <= source.length {
-        transition byte_index < source.length {
+        requires start < source.length {
+        transition start + 1 < source.length && |identifiers|::is_ident_start(source[start + 1]) {
             true -> {
-                let tick_byte: u8 = source[byte_index];
-                transition (tick_byte >= 97 && tick_byte <= 122) || (tick_byte >= 65 && tick_byte <= 90) || tick_byte == 95 {
-                    true -> {
-                        let end: u64 = tick_cont_end(source, byte_index + 1);
-                        match end < source.length && source[end] == 39 && start < source.length {
-                            true -> LexStep {
-                                    status: STEP_FAIL,
-                                    kind: ERR_QUOTED_TICK,
-                                    start: start,
-                                    end: start + 1
-                                },
-                            _ -> emit_step(start, end, |lex|::TOK_TICK_IDENT)
-                        }
-                    },
-                    _ -> fail_step(start)
+                let end: u64 = |identifiers|::identifier_end(source, start + 1);
+                match end < source.length && source[end] == 39 {
+                    true -> LexStep {
+                            status: STEP_FAIL,
+                            kind: ERR_QUOTED_TICK,
+                            start: start,
+                            end: start + 1
+                        },
+                    _ -> emit_step(start, end, |lex|::TOK_TICK_IDENT)
                 }
             },
             _ -> fail_step(start)
-        }
-    }
-
-    machine tick_cont_end(
-        source: @[u8],
-        byte_index: u64
-    ) -> u64
-        requires byte_index <= source.length
-        ensures result >= byte_index && result <= source.length
-        terminates by source.length - byte_index {
-        transition byte_index < source.length {
-            true -> {
-                let tick_byte: u8 = source[byte_index];
-                transition (tick_byte >= 97 && tick_byte <= 122) || (tick_byte >= 65 && tick_byte <= 90) || (tick_byte >= 48 && tick_byte <= 57)
-                        || tick_byte == 95 {
-                    true -> tick_cont_end(source, byte_index + 1),
-                    _ -> byte_index
-                }
-            },
-            _ -> byte_index
         }
     }
 
@@ -788,28 +895,7 @@ machine scan(
         }
     }
 
-    // --- Comments & '/' ---
-
-    machine check_slash(
-        source: @[u8],
-        byte_index: u64
-    ) -> LexStep
-        requires byte_index < source.length {
-        transition byte_index + 1 < source.length {
-            true -> {
-                let next_byte: u8 = source[byte_index + 1];
-                transition {
-                    next_byte == 47 -> skip_step(|windows|::skip_line_comment(source, byte_index + 2)),
-                    next_byte == 42 -> skip_block_comment(source, byte_index, byte_index + 2, 1),
-                    next_byte == 37 -> emit_step(byte_index, byte_index + 2, |lex|::TOK_SLASH_PCT),
-                    next_byte == 124 -> emit_step(byte_index, byte_index + 2, |lex|::TOK_SLASH_PIPE),
-                    next_byte == 33 -> emit_step(byte_index, byte_index + 2, |lex|::TOK_SLASH_BANG),
-                    _ -> emit_step(byte_index, byte_index + 1, |lex|::TOK_SLASH)
-                }
-            },
-            _ -> emit_step(byte_index, byte_index + 1, |lex|::TOK_SLASH)
-        }
-    }
+    // --- Block comments ---
 
     // Fail closed if nested block comment depth exceeds 64.
     machine skip_block_comment(
@@ -820,25 +906,25 @@ machine scan(
     ) -> LexStep
         requires byte_index <= source.length, depth > 0
         terminates by source.length - byte_index {
-        transition byte_index < source.length && byte_index + 1 < source.length {
+        let position: u64 = |windows|::skip_block_comment_text(source, byte_index);
+        transition position < source.length && position + 1 < source.length {
             true -> {
-                let first_byte: u8 = source[byte_index];
-                let second_byte: u8 = source[byte_index + 1];
+                let first_byte: u8 = source[position];
+                let second_byte: u8 = source[position + 1];
                 transition {
                     first_byte == 47 && second_byte == 42 -> {
                         transition depth < 64 {
-                            true -> skip_block_comment(source, start, byte_index + 2, depth + 1),
-                            _ -> fail_step(byte_index)
+                            true -> skip_block_comment(source, start, position + 2, depth + 1),
+                            _ -> fail_step(position)
                         }
                     },
                     first_byte == 42 && second_byte == 47 -> {
-                        let next_depth: u64 = depth - 1;
-                        transition next_depth == 0 {
-                            true -> skip_step(byte_index + 2),
-                            _ -> skip_block_comment(source, start, byte_index + 2, next_depth)
+                        transition depth == 1 {
+                            true -> LexStep { status: STEP_SKIP, kind: 0, start: start, end: position + 2 },
+                            _ -> skip_block_comment(source, start, position + 2, depth - 1)
                         }
                     },
-                    _ -> skip_block_comment(source, start, byte_index + 1, depth)
+                    _ -> skip_block_comment(source, start, position + 1, depth)
                 }
             },
             _ -> fail_step(start)
@@ -847,177 +933,52 @@ machine scan(
 
     // --- Punctuation & multi-character operators ---
 
-    machine scan_multi_punct(
+    // The kind of the longest operator at start, or a STARTS_* code.
+    machine operator_kind(
         source: @[u8],
-        byte_index: u64
-    ) -> LexStep
-        requires byte_index < source.length {
-        let byte: u8 = source[byte_index];
-        transition byte {
-            58 -> check_two(source, byte_index, 58, |lex|::TOK_COLON2, |lex|::TOK_COLON),
-            61 -> check_two(source, byte_index, 61, |lex|::TOK_EQ2, |lex|::TOK_EQ),
-            45 -> check_minus(source, byte_index),
-            46 -> check_dot(source, byte_index),
-            43 ->
-                match byte_index + 1 < source.length && (source[byte_index + 1] == 37 || source[byte_index + 1] == 124 || source[byte_index + 1] == 33) {
-                    true -> scan_policy_suffix(source, byte_index, |lex|::TOK_PLUS_PCT, |lex|::TOK_PLUS_PIPE, |lex|::TOK_PLUS_BANG, |lex|::TOK_PLUS),
-                    _ -> emit_step(byte_index, byte_index + 1, |lex|::TOK_PLUS)
-                },
-            60 ->
-                check_shift_op(
-                    source,
-                    byte_index,
-                    60,
-                    |lex|::TOK_LE,
-                    |lex|::TOK_SHL,
-                    |lex|::TOK_SHL_PCT,
-                    |lex|::TOK_SHL_PIPE,
-                    |lex|::TOK_SHL_BANG,
-                    |lex|::TOK_LT
-                ),
-            62 ->
-                check_shift_op(
-                    source,
-                    byte_index,
-                    62,
-                    |lex|::TOK_GE,
-                    |lex|::TOK_SHR,
-                    |lex|::TOK_SHR_PCT,
-                    |lex|::TOK_SHR_PIPE,
-                    |lex|::TOK_SHR_BANG,
-                    |lex|::TOK_GT
-                ),
-            38 -> check_two(source, byte_index, 38, |lex|::TOK_AMP2, |lex|::TOK_AMP),
-            124 -> check_two(source, byte_index, 124, |lex|::TOK_PIPE2, |lex|::TOK_PIPE),
-            42 ->
-                match byte_index + 1 < source.length && (source[byte_index + 1] == 37 || source[byte_index + 1] == 124 || source[byte_index + 1] == 33) {
-                    true -> scan_policy_suffix(source, byte_index, |lex|::TOK_STAR_PCT, |lex|::TOK_STAR_PIPE, |lex|::TOK_STAR_BANG, |lex|::TOK_STAR),
-                    _ -> emit_step(byte_index, byte_index + 1, |lex|::TOK_STAR)
-                },
-            33 -> check_two(source, byte_index, 61, |lex|::TOK_NEQ, |lex|::TOK_BANG),
-            37 ->
-                match byte_index + 1 < source.length && (source[byte_index + 1] == 37 || source[byte_index + 1] == 124 || source[byte_index + 1] == 33) {
-                    true -> scan_policy_suffix(source, byte_index, |lex|::TOK_PCT_PCT, |lex|::TOK_PCT_PIPE, |lex|::TOK_PCT_BANG, |lex|::TOK_PERCENT),
-                    _ -> emit_step(byte_index, byte_index + 1, |lex|::TOK_PERCENT)
-                },
-            _ -> fail_step(byte_index)
+        start: u64,
+        byte_class: u8
+    ) -> u16
+        requires start < source.length, byte_class >= CLASS_OPERATOR {
+        let row: u64 = ((byte_class - CLASS_OPERATOR) as u64) % 16;
+        let kind: u16 = OPERATOR_KINDS[(row * 16 + column_at(source, start, 1)) % 256] as u16;
+        transition kind == |lex|::TOK_SHL || kind == |lex|::TOK_SHR || kind == |lex|::TOK_DOT2 {
+            true -> with_third_byte(source, start, kind),
+            false -> kind
         }
     }
 
-    machine check_two(
+    // Past the end, no pair can form.
+    machine column_at(
         source: @[u8],
-        byte_index: u64,
-        second: u8,
-        kind2: u16,
-        kind1: u16
-    ) -> LexStep
-        requires byte_index < source.length {
-        transition byte_index + 1 < source.length {
-            true -> {
-                transition source[byte_index + 1] == second {
-                    true -> emit_step(byte_index, byte_index + 2, kind2),
-                    _ -> emit_step(byte_index, byte_index + 1, kind1)
-                }
-            },
-            _ -> emit_step(byte_index, byte_index + 1, kind1)
+        start: u64,
+        distance: u64
+    ) -> u64
+        requires start < source.length
+        ensures result < 16 {
+        transition distance < source.length - start {
+            true -> (OPERATOR_COLUMN[source[start + distance] as u64] as u64) % 16,
+            false -> 0
         }
     }
 
-    machine scan_policy_suffix(
+    // `<<` and `>>` take a policy suffix, and `..` takes `=`.
+    machine with_third_byte(
         source: @[u8],
-        byte_index: u64,
-        kind_pct: u16,
-        kind_pipe: u16,
-        kind_bang: u16,
-        kind_plain: u16
-    ) -> LexStep
-        requires byte_index < source.length, byte_index + 1 < source.length {
-        let next_byte: u8 = source[byte_index + 1];
-        transition next_byte {
-            37 -> emit_step(byte_index, byte_index + 2, kind_pct),
-            124 -> emit_step(byte_index, byte_index + 2, kind_pipe),
-            33 -> emit_step(byte_index, byte_index + 2, kind_bang),
-            _ -> emit_step(byte_index, byte_index + 1, kind_plain)
-        }
-    }
-
-    machine check_minus(
-        source: @[u8],
-        byte_index: u64
-    ) -> LexStep
-        requires byte_index < source.length {
-        transition byte_index + 1 < source.length {
-            true -> {
-                let next_byte: u8 = source[byte_index + 1];
-                transition next_byte {
-                    62 -> emit_step(byte_index, byte_index + 2, |lex|::TOK_ARROW),
-                    37 -> emit_step(byte_index, byte_index + 2, |lex|::TOK_MINUS_PCT),
-                    124 -> emit_step(byte_index, byte_index + 2, |lex|::TOK_MINUS_PIPE),
-                    33 -> emit_step(byte_index, byte_index + 2, |lex|::TOK_MINUS_BANG),
-                    _ -> emit_step(byte_index, byte_index + 1, |lex|::TOK_MINUS)
-                }
-            },
-            _ -> emit_step(byte_index, byte_index + 1, |lex|::TOK_MINUS)
-        }
-    }
-
-    machine check_shift_op(
-        source: @[u8],
-        byte_index: u64,
-        repeat_byte: u8,
-        kind_eq: u16,
-        kind_shift: u16,
-        kind_pct: u16,
-        kind_pipe: u16,
-        kind_bang: u16,
-        kind_plain: u16
-    ) -> LexStep
-        requires byte_index < source.length {
-        transition byte_index + 1 < source.length {
-            true -> {
-                let next_byte: u8 = source[byte_index + 1];
-                transition {
-                    next_byte == 61 -> emit_step(byte_index, byte_index + 2, kind_eq),
-                    next_byte == repeat_byte -> {
-                        transition byte_index + 2 < source.length {
-                            true -> {
-                                let third_byte: u8 = source[byte_index + 2];
-                                transition {
-                                    third_byte == 37 -> emit_step(byte_index, byte_index + 3, kind_pct),
-                                    third_byte == 124 -> emit_step(byte_index, byte_index + 3, kind_pipe),
-                                    third_byte == 33 -> emit_step(byte_index, byte_index + 3, kind_bang),
-                                    _ -> emit_step(byte_index, byte_index + 2, kind_shift)
-                                }
-                            },
-                            _ -> emit_step(byte_index, byte_index + 2, kind_shift)
-                        }
-                    },
-                    _ -> emit_step(byte_index, byte_index + 1, kind_plain)
-                }
-            },
-            _ -> emit_step(byte_index, byte_index + 1, kind_plain)
-        }
-    }
-
-    machine check_dot(
-        source: @[u8],
-        byte_index: u64
-    ) -> LexStep
-        requires byte_index < source.length {
-        transition byte_index + 1 < source.length {
-            true -> {
-                transition {
-                    is_digit(source[byte_index + 1]) -> emit_number(source, byte_index),
-                    source[byte_index + 1] == 46 -> {
-                        transition byte_index + 2 < source.length && source[byte_index + 2] == 61 {
-                            true -> emit_step(byte_index, byte_index + 3, |lex|::TOK_DOT2EQ),
-                            _ -> emit_step(byte_index, byte_index + 2, |lex|::TOK_DOT2)
-                        }
-                    },
-                    _ -> emit_step(byte_index, byte_index + 1, |lex|::TOK_DOT)
-                }
-            },
-            _ -> emit_step(byte_index, byte_index + 1, |lex|::TOK_DOT)
+        start: u64,
+        kind: u16
+    ) -> u16
+        requires start < source.length {
+        let column: u64 = column_at(source, start, 2);
+        match {
+            kind == |lex|::TOK_DOT2 && column == 4 -> |lex|::TOK_DOT2EQ,
+            kind == |lex|::TOK_SHL && column == 1 -> |lex|::TOK_SHL_PCT,
+            kind == |lex|::TOK_SHL && column == 2 -> |lex|::TOK_SHL_PIPE,
+            kind == |lex|::TOK_SHL && column == 3 -> |lex|::TOK_SHL_BANG,
+            kind == |lex|::TOK_SHR && column == 1 -> |lex|::TOK_SHR_PCT,
+            kind == |lex|::TOK_SHR && column == 2 -> |lex|::TOK_SHR_PIPE,
+            kind == |lex|::TOK_SHR && column == 3 -> |lex|::TOK_SHR_BANG,
+            _ -> kind
         }
     }
 }
