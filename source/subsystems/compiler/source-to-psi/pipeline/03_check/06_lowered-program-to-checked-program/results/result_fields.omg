@@ -492,6 +492,137 @@ machine matches_parameter_field(
     }
 }
 
+machine length_identity_depth(
+    id: |ir|::ResultFieldIdentity
+) -> u64 {
+    transition {
+        !id.source_has_field -> 0u64,
+        id.position == 0u32 -> 1u64,
+        _ -> 2u64 +| (id.extra_prefix_depth as u64)
+    }
+}
+
+machine length_identity_offset_at(
+    id: |ir|::ResultFieldIdentity,
+    step: u64
+) -> u32 {
+    let depth: u64 = length_identity_depth(id);
+    transition {
+        depth == 0u64 || step >= depth -> 0u32,
+        depth == 1u64 -> id.source_position,
+        step == 0u64 -> id.position -| 1u32,
+        step +| 1u64 == depth -> id.source_position,
+        step -| 1u64 < 6u64 -> id.extra_prefix[step -| 1u64],
+        _ -> 0u32
+    }
+}
+
+machine length_identity_suffix_matches(
+    goal: |ir|::ResultFieldIdentity,
+    entry: |ir|::ResultFieldIdentity,
+    prefix_len: u64,
+    entry_depth: u64,
+    step: u64
+) -> bool8
+    requires step <= entry_depth
+    terminates by entry_depth - step {
+    transition step == entry_depth {
+        true -> true,
+        false ->
+            match length_identity_offset_at(goal, prefix_len +| step) == length_identity_offset_at(entry, step) {
+                true -> length_identity_suffix_matches(goal, entry, prefix_len, entry_depth, step + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine matches_parameter_field_path(
+    program: @|ir|::LoweredProgram,
+    start: u64,
+    before: u64,
+    value: u32,
+    goal: |ir|::ResultFieldIdentity,
+    prefix_len: u64
+) -> bool8
+    terminates by before {
+    transition prefix_len == 0u64 {
+        true -> matches_parameter(program, start, before, value, goal.parameter),
+        false -> {
+            let id: u64 = value as u64;
+            transition id > 0u64 && id > start && id <= before && id <= program.insts.length {
+                false -> false,
+                true -> {
+                    let inst: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
+                    let expected_field: u32 = length_identity_offset_at(goal, prefix_len - 1u64);
+                    transition {
+                        inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.arg_b == expected_field ->
+                            matches_parameter_field_path(program, start, id - 1u64, inst.arg_a, goal, prefix_len - 1u64),
+                        inst.op == |ir|::OP_LOAD_LOCAL -> {
+                            let local: u64 = inst.arg_a as u64;
+                            transition {
+                                local == 0u64 || local > program.locals.length || local >(program.local_count as u64) -> false,
+                                |ir|::locals_at(program, local - 1u64).is_param || |ir|::locals_at(program, local - 1u64).is_mutable -> false,
+                                _ -> {
+                                    let init: u64 = local_store_source(program, start, id - 1u64, inst.arg_a);
+                                    transition init > start && init < id {
+                                        true -> matches_parameter_field_path(program, start, id - 1u64, init as u32, goal, prefix_len),
+                                        false -> false
+                                    }
+                                }
+                            }
+                        },
+                        (inst.op == |ir|::OP_BORROW || (inst.op == |ir|::OP_CAST && inst.imm_u64 == 0u64)) && (inst.arg_a as u64) < id ->
+                            matches_parameter_field_path(program, start, id - 1u64, inst.arg_a, goal, prefix_len),
+                        _ -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine value_projects_from_param_field(
+    program: @|ir|::LoweredProgram,
+    start: u64,
+    before: u64,
+    value: u32,
+    parameter: u32,
+    source_position: u32
+) -> bool8
+    terminates by before {
+    let id: u64 = value as u64;
+    transition id > 0u64 && id > start && id <= before && id <= program.insts.length {
+        false -> false,
+        true -> {
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
+            transition {
+                inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 ->
+                    match inst.arg_b == source_position && matches_parameter(program, start, id - 1u64, inst.arg_a, parameter) {
+                        true -> true,
+                        false -> value_projects_from_param_field(program, start, id - 1u64, inst.arg_a, parameter, source_position)
+                    },
+                inst.op == |ir|::OP_LOAD_LOCAL -> {
+                    let local: u64 = inst.arg_a as u64;
+                    transition {
+                        local == 0u64 || local > program.locals.length || local >(program.local_count as u64) -> false,
+                        |ir|::locals_at(program, local - 1u64).is_param || |ir|::locals_at(program, local - 1u64).is_mutable -> false,
+                        _ -> {
+                            let init: u64 = local_store_source(program, start, id - 1u64, inst.arg_a);
+                            transition init > start && init < id {
+                                true -> value_projects_from_param_field(program, start, id - 1u64, init as u32, parameter, source_position),
+                                false -> false
+                            }
+                        }
+                    }
+                },
+                (inst.op == |ir|::OP_BORROW || inst.op == |ir|::OP_DEREF || (inst.op == |ir|::OP_CAST && inst.imm_u64 == 0u64)) && (inst.arg_a as u64) < id ->
+                    value_projects_from_param_field(program, start, id - 1u64, inst.arg_a, parameter, source_position),
+                _ -> false
+            }
+        }
+    }
+}
+
 machine matches_goal_value(
     program: @|ir|::LoweredProgram,
     start: u64,
@@ -501,7 +632,11 @@ machine matches_goal_value(
 ) -> bool8 {
     transition goal.source_has_field {
         false -> matches_parameter(program, start, before, value, goal.parameter),
-        true -> matches_parameter_field(program, start, before, value, goal.parameter, goal.source_position)
+        true ->
+            match goal.result_is_length {
+                true -> matches_parameter_field_path(program, start, before, value, goal, length_identity_depth(goal)),
+                false -> matches_parameter_field(program, start, before, value, goal.parameter, goal.source_position)
+            }
     }
 }
 
@@ -668,7 +803,11 @@ machine proves_slice_length_identity(
                 }
             }
     };
-    let param_ok: bool8 = goal.parameter > 0u32 && param_slot < program.locals.length && param_scalar_ok && (!|ir|::locals_at(program, param_slot).is_mutable
+    let param_is_mut_ref: bool8 = param_is_ref && |types|::type_data_b(@facts.pool, |ir|::locals_at(program, param_slot).type_id as u32) == |types|::REF_ACCESS_MUTABLE;
+    let path_shape_ok: bool8 = goal.extra_prefix_depth <= 6u8 && (!goal.source_has_field || goal.position != 0u32 || goal.extra_prefix_depth == 0u8);
+    let param_writable: bool8 = goal.parameter > 0u32 && param_slot < program.locals.length && (|ir|::locals_at(program, param_slot).is_mutable
+        || param_is_mut_ref);
+    let param_ok: bool8 = path_shape_ok && goal.parameter > 0u32 && param_slot < program.locals.length && param_scalar_ok && (!param_writable
         || (goal.source_has_field && param_is_ref && (param_field_unmodified(program, start, start, end, goal.parameter, check_field_pos) || ((last.op == |ir|::OP_CALL
         || last.op == |ir|::OP_BOUNDARY_CALL) && param_field_unmodified_before_call(program, start, start, end - 1u64, goal.parameter, check_field_pos, last)))));
     transition !return_ok || !param_ok || !|types|::types_compatible(@facts.pool, row.return_type, last.type_id as u32) {
@@ -852,22 +991,23 @@ machine scan_callee_length_identities(
         true -> false,
         false -> {
             let entry: |ir|::ResultFieldIdentity = |ir|::result_field_identities_at(program, index);
-            let goal_has_outer: bool8 = goal.position > 0u32;
-            let direct_scalar: bool8 = entry.owner == callee && entry.result_is_length && !entry.source_has_field && !goal_has_outer;
-            let field_match: bool8 = entry.owner == callee && entry.result_is_length && entry.source_has_field && entry.position == 0u32 && goal.source_has_field
-                && entry.source_position == goal.source_position;
+            let entry_shape_ok: bool8 = entry.extra_prefix_depth <= 6u8 && (!entry.source_has_field || entry.position != 0u32 || entry.extra_prefix_depth == 0u8);
+            let goal_depth: u64 = length_identity_depth(goal);
+            let entry_depth: u64 = length_identity_depth(entry);
+            let direct_scalar: bool8 = entry.owner == callee && entry.result_is_length && entry_shape_ok && !entry.source_has_field;
+            let field_match: bool8 = match entry.owner == callee && entry.result_is_length && entry_shape_ok && entry.source_has_field && goal.source_has_field
+                    && entry_depth > 0u64 && entry_depth <= goal_depth {
+                false -> false,
+                true -> length_identity_suffix_matches(goal, entry, goal_depth - entry_depth, entry_depth, 0u64)
+            };
             let matched: bool8 = match {
                 direct_scalar -> {
                     let actual: u32 = parameter_argument(program, |ir|::machines_at(program, callee), call, before +| 1u64, entry.parameter);
                     actual != 0u32 && matches_goal_value(program, start, before, actual, goal)
                 },
-                field_match && goal_has_outer -> {
+                field_match -> {
                     let actual: u32 = slice_length_call_argument(program, facts, |ir|::machines_at(program, callee), call, before +| 1u64, entry.parameter);
-                    actual != 0u32 && matches_parameter_field(program, start, before, actual, goal.parameter, goal.position - 1u32)
-                },
-                field_match && !goal_has_outer -> {
-                    let actual: u32 = slice_length_call_argument(program, facts, |ir|::machines_at(program, callee), call, before +| 1u64, entry.parameter);
-                    actual != 0u32 && matches_parameter(program, start, before, actual, goal.parameter)
+                    actual != 0u32 && matches_parameter_field_path(program, start, before, actual, goal, goal_depth -| entry_depth)
                 },
                 _ -> false
             };
@@ -925,9 +1065,17 @@ machine inst_preserves_param_field(
     transition {
         is_pure_param_preserving_op(inst.op) -> true,
         inst.op == |ir|::OP_STORE_LOCAL -> inst.arg_a != parameter,
-        inst.op == |ir|::OP_FIELD_WRITE -> inst.imm_u64 != (source_position as u64) || !matches_parameter(program, start, cursor, inst.arg_a, parameter),
+        inst.op == |ir|::OP_FIELD_WRITE ->
+            (inst.imm_u64 != (source_position as u64) || !matches_parameter(program, start, cursor, inst.arg_a, parameter)) && !value_projects_from_param_field(
+                program,
+                start,
+                cursor,
+                inst.arg_a,
+                parameter,
+                source_position
+            ),
         inst.op == |ir|::OP_BORROW ->
-            inst.arg_b == 0u32 || (!matches_parameter(program, start, cursor, inst.arg_a, parameter) && !matches_parameter_field(
+            inst.arg_b == 0u32 || (!matches_parameter(program, start, cursor, inst.arg_a, parameter) && !value_projects_from_param_field(
                 program,
                 start,
                 cursor,
@@ -1303,6 +1451,32 @@ machine block_param_record_field_identity(
         }
     }
 
+    machine struct_init_forwarded_source(
+        program: @|ir|::LoweredProgram,
+        row: |ir|::LoweredMachine,
+        inst: |ir|::LoweredInst,
+        cur_pos: u32
+    ) -> ForwardedSource {
+        let arg_idx: u64 = (inst.arg_a as u64) + (cur_pos as u64);
+        transition cur_pos < inst.arg_b && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
+            false -> ForwardedSource { .. },
+            true -> {
+                let resolved_arg: u32 = resolve_immutable_scalar(program, row, |ir|::args_at(program, arg_idx), 8u64);
+                let rid: u64 = resolved_arg as u64;
+                transition rid > 0u64 && rid <= program.insts.length && rid <= (program.inst_count as u64) {
+                    false -> ForwardedSource { .. },
+                    true -> {
+                        let rinst: |ir|::LoweredInst = |ir|::insts_at(program, rid - 1u64);
+                        transition rinst.op == |ir|::OP_FIELD_READ && rinst.imm_u64 == 0u64 && rinst.arg_a != 0u32 {
+                            false -> ForwardedSource { .. },
+                            true -> ForwardedSource { val: rinst.arg_a, pos: rinst.arg_b }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine drain_rec_phi(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
@@ -1344,27 +1518,14 @@ machine block_param_record_field_identity(
                                 match constructor(program, eff_start, before, inst, item_goal) {
                                     true -> drain_rec_phi(program, facts, row, goal, stack, starts, positions, top, fuel - 1u64),
                                     false -> {
-                                        let arg_idx: u64 = (inst.arg_a as u64) + (cur_pos as u64);
-                                        transition cur_pos < inst.arg_b && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
+                                        let fwd: ForwardedSource = struct_init_forwarded_source(program, row, inst, cur_pos);
+                                        transition fwd.val != 0u32 {
                                             false -> false,
                                             true -> {
-                                                let resolved_arg: u32 = resolve_immutable_scalar(program, row, |ir|::args_at(program, arg_idx), 8u64);
-                                                let rid: u64 = resolved_arg as u64;
-                                                transition rid > 0u64 && rid <= program.insts.length && rid <= (program.inst_count as u64) {
-                                                    false -> false,
-                                                    true -> {
-                                                        let rinst: |ir|::LoweredInst = |ir|::insts_at(program, rid - 1u64);
-                                                        transition rinst.op == |ir|::OP_FIELD_READ && rinst.imm_u64 == 0u64 && rinst.arg_a != 0u32 {
-                                                            false -> false,
-                                                            true -> {
-                                                                stack[top] = rinst.arg_a;
-                                                                starts[top] = 0u64;
-                                                                positions[top] = rinst.arg_b;
-                                                                drain_rec_phi(program, facts, row, goal, stack, starts, positions, count, fuel - 1u64)
-                                                            }
-                                                        }
-                                                    }
-                                                }
+                                                stack[top] = fwd.val;
+                                                starts[top] = 0u64;
+                                                positions[top] = fwd.pos;
+                                                drain_rec_phi(program, facts, row, goal, stack, starts, positions, count, fuel - 1u64)
                                             }
                                         }
                                     }

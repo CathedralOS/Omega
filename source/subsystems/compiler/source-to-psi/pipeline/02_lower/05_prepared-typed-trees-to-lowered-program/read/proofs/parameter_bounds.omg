@@ -1134,7 +1134,8 @@ machine result_field_identity(
                     position: position,
                     source_has_field: source_has_field,
                     source_position: source_position,
-                    result_is_length: false
+                    result_is_length: false,
+                    ..
                 }
             ) {
             false -> {

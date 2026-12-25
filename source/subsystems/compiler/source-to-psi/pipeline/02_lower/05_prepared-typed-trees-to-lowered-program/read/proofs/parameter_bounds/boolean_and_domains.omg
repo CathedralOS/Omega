@@ -325,6 +325,12 @@ machine retain_machine_length_param(
     }
 }
 
+data LengthFieldWalk [copy] {
+    valid: bool8;
+    param_slot: u64;
+    depth: u64;
+}
+
 machine retain_machine_length_field(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -336,97 +342,118 @@ machine retain_machine_length_field(
     input: u64,
     input_receiver_handle: |rel|::PageHandle
 ) -> bool8 {
-    let input_receiver: u64 = input_receiver_handle.arena_index as u64;
-    let source_field: u32 = match input < typed.member_fields.length {
-        true -> |tside|::member_fields_get(typed, input),
-        false -> 0u32
-    };
-    let base_ok: bool8 = input_receiver > 0u64 && input_receiver <= input && input_receiver <= tables.expressions.nodes.length && input_receiver <= resolved.expr_syms.length
-        && input_receiver <= resolved.result_owner.length && input_receiver_handle.generation == tables.text.sources[0].generation && |rside|::result_owner_get(
-        resolved,
-        input_receiver - 1u64
-    ) == 0u32 && source_field != 0u32 && (source_field as u64) <= prepared.sym_field_offset.length;
-    transition base_ok {
+    let _: |rel|::PageHandle = input_receiver_handle;
+    mutable rev: [u32; 8];
+    let walk: LengthFieldWalk = walk_length_chain(tables, resolved, typed, prepared, input, @mutable rev, 0u64, 16u64);
+    transition walk.valid && walk.depth >= 1u64 && walk.depth <= 8u64 && walk.param_slot < resolved.expr_syms.length {
         false -> false,
-        true ->
-            match |exprs|::expr_nodes_get(@tables.expressions, input_receiver - 1u64) {
-                |exprs|::ExpressionNode::Name { .. } -> {
-                    let parameter: u32 = |ir|::find_local_by_sym(
-                        program,
-                        row.param_start,
-                        row.param_count,
-                        |rside|::expr_syms_get(resolved, input_receiver - 1u64)
-                    );
-                    let id: u64 = parameter as u64;
-                    let valid: bool8 = id > 0u64 && id <= program.locals.length && id <= (program.local_count as u64) && |ir|::locals_at(program, id - 1u64).is_param
-                        && (!|ir|::locals_at(program, id - 1u64).is_mutable || |tside|::type_kind(
-                        @typed.pool,
-                        |ir|::locals_at(program, id - 1u64).type_id as u32
-                    ) == |tside|::TY_KIND_REFERENCE);
-                    transition valid {
-                        false -> false,
-                        true ->
-                            append_length_identity(
-                                program,
-                                machine_index,
-                                row.sym_id,
-                                parameter,
-                                0u32,
-                                true,
-                                |pside|::get_sym_field_offset(prepared, source_field)
-                            )
-                    }
-                },
-                |exprs|::ExpressionNode::Member { slot as outer_slot } -> {
-                    let outer_idx: u64 = outer_slot as u64;
-                    let outer_field: u32 = |tside|::member_fields_get(typed, input_receiver - 1u64);
-                    let outer_recv_h: |rel|::PageHandle = match outer_idx < tables.expressions.member_expressions.length {
-                        true -> |exprs|::expr_member_expressions_get(@tables.expressions, outer_idx).receiver,
-                        false -> |rel|::PageHandle { .. }
-                    };
-                    let outer_recv: u64 = outer_recv_h.arena_index as u64;
-                    let outer_off: u32 = match outer_field != 0u32 && (outer_field as u64) <= prepared.sym_field_offset.length {
-                        true -> |pside|::get_sym_field_offset(prepared, outer_field),
-                        false -> 4294967295u32
-                    };
-                    let nested_ok: bool8 = outer_off < 4294967295u32 && outer_recv > 0u64 && outer_recv < input_receiver && outer_recv <= tables.expressions.nodes.length
-                        && outer_recv <= resolved.expr_syms.length && outer_recv <= resolved.result_owner.length && outer_recv_h.generation == tables.text.sources[0].generation
-                        && |rside|::result_owner_get(resolved, outer_recv - 1u64) == 0u32 && (|exprs|::expr_nodes_get(@tables.expressions, outer_recv - 1u64) in |exprs|::ExpressionNode::Name);
-                    transition nested_ok {
-                        false -> false,
-                        true -> {
-                            let parameter: u32 = |ir|::find_local_by_sym(
-                                program,
-                                row.param_start,
-                                row.param_count,
-                                |rside|::expr_syms_get(resolved, outer_recv - 1u64)
-                            );
-                            let id: u64 = parameter as u64;
-                            let valid: bool8 = id > 0u64 && id <= program.locals.length && id <= (program.local_count as u64) && |ir|::locals_at(
-                                program,
-                                id - 1u64
-                            ).is_param && (!|ir|::locals_at(program, id - 1u64).is_mutable || |tside|::type_kind(
-                                @typed.pool,
-                                |ir|::locals_at(program, id - 1u64).type_id as u32
-                            ) == |tside|::TY_KIND_REFERENCE);
-                            transition valid {
-                                false -> false,
-                                true ->
-                                    append_length_identity(
-                                        program,
-                                        machine_index,
-                                        row.sym_id,
-                                        parameter,
-                                        outer_off + 1u32,
-                                        true,
-                                        |pside|::get_sym_field_offset(prepared, source_field)
-                                    )
+        true -> {
+            let parameter: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, |rside|::expr_syms_get(resolved, walk.param_slot));
+            let id: u64 = parameter as u64;
+            let valid: bool8 = id > 0u64 && id <= program.locals.length && id <= (program.local_count as u64) && |ir|::locals_at(program, id - 1u64).is_param
+                && (!|ir|::locals_at(program, id - 1u64).is_mutable || |tside|::type_kind(@typed.pool, |ir|::locals_at(program, id - 1u64).type_id as u32) == |tside|::TY_KIND_REFERENCE);
+            transition valid {
+                false -> false,
+                true -> {
+                    let outer_off: u32 = rev[walk.depth - 1u64];
+                    transition walk.depth >= 2u64 && outer_off == 4294967295u32 {
+                        true -> false,
+                        false -> {
+                            mutable extra: [u32; 6];
+                            let extra_depth: u64 = match walk.depth >= 2u64 {
+                                true -> walk.depth - 2u64,
+                                false -> 0u64
+                            };
+                            copy_extra_prefix(@rev, @mutable extra, walk.depth, 0u64, extra_depth);
+                            let entry: |ir|::ResultFieldIdentity = |ir|::ResultFieldIdentity {
+                                owner: machine_index,
+                                parameter: parameter,
+                                position: match walk.depth >= 2u64 {
+                                    true -> outer_off + 1u32,
+                                    false -> 0u32
+                                },
+                                source_has_field: true,
+                                source_position: rev[0],
+                                result_is_length: true,
+                                extra_prefix_depth: extra_depth as u8,
+                                extra_prefix: extra
+                            };
+                            transition |ir|::append_result_field_identity(program, entry) {
+                                false -> {
+                                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, row.sym_id);
+                                    false
+                                },
+                                true -> true
                             }
                         }
                     }
-                },
-                _ -> false
+                }
             }
+        }
+    }
+
+    machine copy_extra_prefix(
+        rev: @[u32; 8],
+        dst: @mutable [u32; 6],
+        depth: u64,
+        index: u64,
+        count: u64
+    )
+        requires index <= count && count <= 6u64 && depth >= count + 1u64 && depth <= 8u64
+        terminates by count - index {
+        transition index >= count {
+            true -> {},
+            false -> {
+                dst[index] = rev[depth - 2u64 - index];
+                copy_extra_prefix(rev, dst, depth, index + 1u64, count)
+            }
+        }
+    }
+
+    machine walk_length_chain(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        cur: u64,
+        rev: @mutable [u32; 8],
+        depth: u64,
+        fuel: u64
+    ) -> LengthFieldWalk
+        terminates by fuel {
+        transition fuel == 0u64 || cur >= tables.expressions.nodes.length || cur >= resolved.expr_syms.length || cur >= resolved.result_owner.length {
+            true -> LengthFieldWalk { .. },
+            false ->
+                match |exprs|::expr_nodes_get(@tables.expressions, cur) {
+                    |exprs|::ExpressionNode::Name { .. } ->
+                        match depth > 0u64 && |rside|::result_owner_get(resolved, cur) == 0u32 {
+                            true -> LengthFieldWalk { valid: true, param_slot: cur, depth: depth },
+                            false -> LengthFieldWalk { .. }
+                        },
+                    |exprs|::ExpressionNode::Member { slot as mem_slot } -> {
+                        let m_idx: u64 = mem_slot as u64;
+                        let field_sym: u32 = match cur < typed.member_fields.length {
+                            true -> |tside|::member_fields_get(typed, cur),
+                            false -> 0u32
+                        };
+                        let recv_h: |rel|::PageHandle = match m_idx < tables.expressions.member_expressions.length {
+                            true -> |exprs|::expr_member_expressions_get(@tables.expressions, m_idx).receiver,
+                            false -> |rel|::PageHandle { .. }
+                        };
+                        let recv_id: u64 = recv_h.arena_index as u64;
+                        let step_ok: bool8 = depth < 8u64 && field_sym != 0u32 && (field_sym as u64) <= prepared.sym_field_offset.length && recv_h.generation == tables.text.sources[0].generation
+                            && recv_id > 0u64 && recv_id <= cur;
+                        transition step_ok {
+                            false -> LengthFieldWalk { .. },
+                            true -> {
+                                rev[depth] = |pside|::get_sym_field_offset(prepared, field_sym);
+                                walk_length_chain(tables, resolved, typed, prepared, recv_id - 1u64, rev, depth + 1u64, fuel - 1u64)
+                            }
+                        }
+                    },
+                    _ -> LengthFieldWalk { .. }
+                }
+        }
     }
 }
 
@@ -447,7 +474,8 @@ machine append_length_identity(
                 position: outer_field_one_based,
                 source_has_field: source_has_field,
                 source_position: source_position,
-                result_is_length: true
+                result_is_length: true,
+                ..
             }
         ) {
         false -> {
