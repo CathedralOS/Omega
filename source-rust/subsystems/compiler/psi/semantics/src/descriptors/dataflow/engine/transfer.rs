@@ -701,7 +701,26 @@ impl<'a> DescriptorDataflow<'a> {
                     .canonical_contents_packet(machine, before, location)
                     .map(TransferDestination::Slot);
             }
-            let resolution = self.resolve_indirect_storage(machine, before, location, None)?;
+            let Some(resolution) = self.resolve_indirect_storage(machine, before, location, None)
+            else {
+                // Under slot kinds that do not track view descriptors (such as
+                // `DescriptorSlotKind::References`), a borrowed block arrival
+                // captured from a local view (e.g. an indexed slice element)
+                // has no `arrival_backing`. When the written destination itself
+                // carries no tracked slots under `self.slot_kind`, the write
+                // cannot modify any tracked slot; mark it `UntrackedFamily` so
+                // case flow still clears affected case facts conservatively.
+                // Any write whose destination carries tracked slots (or whose
+                // inventory cannot be enumerated) still fails closed (`None`).
+                if !self.slot_kind.tracks_views()
+                    && self
+                        .relative_tracked_slots(machine, before, location, reads)
+                        .is_some_and(|slots| slots.is_empty())
+                {
+                    return Some(TransferDestination::UntrackedFamily);
+                }
+                return None;
+            };
             match resolution {
                 StorageResolution::Unique(slot)
                 | StorageResolution::CapturedEntry { location: slot, .. }
