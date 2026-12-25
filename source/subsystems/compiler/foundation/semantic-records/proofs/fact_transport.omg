@@ -1,4 +1,5 @@
 use {omega}/language/core/collections/slice.omg as slice_ops;
+use dense/dense_bitset.omg as bitset;
 // Target-neutral semantic fact identity, transformation history,
 // anti-escape-hatch boundary dispositions, and canonical stage-boundary
 // accounting reports shared across source checking, Psi publication, native
@@ -377,26 +378,7 @@ public machine fact_family_bit_mask(
 public machine count_ones_u16(
     mask: u16
 ) -> u64 {
-    mutable total: u64 = 0u64;
-    mutable shifted: u16 = mask;
-    count_loop(shifted, 0u64, total)
-
-    machine count_loop(
-        remaining: u16,
-        bit_index: u64,
-        accum: u64
-    ) -> u64
-        requires bit_index <= 16u64 && accum <= bit_index
-        terminates by 16u64 - bit_index {
-        transition bit_index < 16u64 {
-            true ->
-                match (remaining & 1u16) != 0u16 {
-                    true -> count_loop(remaining >> 1u16, bit_index + 1u64, accum + 1u64),
-                    false -> count_loop(remaining >> 1u16, bit_index + 1u64, accum)
-                },
-            false -> accum
-        }
-    }
+    |bitset|::word_member_count(mask as u64)
 }
 
 public machine subject_ssa_value(

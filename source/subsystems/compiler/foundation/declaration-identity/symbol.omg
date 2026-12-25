@@ -2,6 +2,8 @@
 // trust-declaration commitments, and authored root-grant descriptors.
 // Mirrors `source-rust/subsystems/compiler/foundation/declaration-identity/src/{lib,symbol,trust_declarations,root_grants}.rs` 1:1.
 
+use {omega}/language/core/collections/slice.omg as slice_ops;
+
 public const HANDLE_INVALID: u32 = 0xffffffffu32;
 
 // --- SymbolKind (exact declaration order from `symbol.rs`) ------------------
@@ -231,30 +233,8 @@ machine text_spans_eq(
 ) -> bool8
     reaches none {
     transition la == lb && sa <= buf_a.length && la <= buf_a.length - sa && sb <= buf_b.length && lb <= buf_b.length - sb {
-        true -> walk(buf_a, sa, buf_b, sb, la, 0u64),
+        true -> |slice_ops|::bytes_equal(@buf_a[sa..sa + la], @buf_b[sb..sb + lb]),
         false -> false
-    }
-
-    machine walk(
-        buf_a: @[u8],
-        sa: u64,
-        buf_b: @[u8],
-        sb: u64,
-        byte_length: u64,
-        byte_index: u64
-    ) -> bool8
-        requires sa <= buf_a.length, byte_length <= buf_a.length - sa, sb <= buf_b.length, byte_length <= buf_b.length - sb, byte_index <= byte_length
-        reaches none
-        terminates by byte_length - byte_index {
-        transition byte_index < byte_length {
-            true -> {
-                transition buf_a[sa + byte_index] == buf_b[sb + byte_index] {
-                    true -> walk(buf_a, sa, buf_b, sb, byte_length, byte_index + 1u64),
-                    false -> false
-                }
-            },
-            false -> true
-        }
     }
 }
 

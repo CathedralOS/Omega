@@ -1,0 +1,99 @@
+// Dense ID -> u32 map with an O(1) reset.
+//
+// `slots[id].epoch == table.epoch` means `id` is present. A reset advances the
+// epoch, so older slots stop matching without being written. Epoch zero is never
+// live: a zero-initialized header finds nothing and refuses writes until its first
+// reset, which clears the slots. The same clear runs when the counter wraps, once
+// every 4294967295 resets.
+//
+// One header belongs to one slot slice. A caller that grows the slice must supply
+// zeroed new slots; `system`'s `DynamicBuffer::resize_zeroed` does.
+
+const LAST_EPOCH: u32 = 4294967295u32;
+
+public data EpochSlot [copy] {
+    epoch: u32;
+    value: u32;
+}
+
+public data EpochTable [copy] {
+    epoch: u32;
+}
+
+public data EpochLookup [copy] {
+    found: bool8;
+    value: u32;
+}
+
+// Empties the table. The first reset of a zeroed header also clears `slots`, so
+// reused storage cannot expose entries from an earlier owner.
+public machine epoch_table_reset(
+    table: @mutable EpochTable,
+    slots: @mutable [EpochSlot]
+)
+    ensures table.epoch != 0u32
+    reaches none {
+    transition table.epoch == 0u32 || table.epoch == LAST_EPOCH {
+        true -> {
+            clear_slots(slots, 0u64);
+            table.epoch = 1u32;
+        },
+        false -> {
+            table.epoch = table.epoch + 1u32;
+        }
+    }
+
+    machine clear_slots(
+        slots: @mutable [EpochSlot],
+        slot_index: u64
+    )
+        requires slot_index <= slots.length
+        reaches none
+        terminates by slots.length - slot_index {
+        transition slot_index < slots.length {
+            true -> {
+                slots[slot_index] = EpochSlot { epoch: 0u32, value: 0u32 };
+                clear_slots(slots, slot_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Stores `value` for `id`, replacing any earlier value. Returns false and writes
+// nothing when `id` is outside `slots` or the table was never reset.
+public machine epoch_table_set(
+    table: @EpochTable,
+    slots: @mutable [EpochSlot],
+    id: u32,
+    value: u32
+) -> bool8
+    reaches none {
+    let slot_index: u64 = id as u64;
+    transition slot_index < slots.length && table.epoch != 0u32 {
+        true -> {
+            slots[slot_index] = EpochSlot { epoch: table.epoch, value: value };
+            true
+        },
+        false -> false
+    }
+}
+
+public machine epoch_table_get(
+    table: @EpochTable,
+    slots: @[EpochSlot],
+    id: u32
+) -> EpochLookup
+    reaches none {
+    let slot_index: u64 = id as u64;
+    transition slot_index < slots.length && table.epoch != 0u32 {
+        true -> {
+            let slot: EpochSlot = slots[slot_index];
+            match slot.epoch == table.epoch {
+                true -> EpochLookup { found: true, value: slot.value },
+                false -> EpochLookup { found: false, value: 0u32 }
+            }
+        },
+        false -> EpochLookup { found: false, value: 0u32 }
+    }
+}

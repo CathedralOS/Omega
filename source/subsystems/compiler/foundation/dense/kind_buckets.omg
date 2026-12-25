@@ -1,0 +1,239 @@
+// Stable two-pass counting sorts into flat compressed sparse rows.
+//
+// Row `r` is `items[offsets[r]..offsets[r + 1]]`, and `offsets.length - 1` is the
+// row count. This is the layout `omega_arena`'s `csr_table` reads, built here from
+// whole columns with no per-row cursor array: while scattering, `offsets[r + 1]`
+// holds row `r`'s write position, and it stops at that row's end.
+//
+// `bucket_indices_by_kind` groups record indices by tag so that a pass can run one
+// loop per kind. `bucket_edges_by_source` turns an edge list into adjacency.
+// Input order survives within each row, so equal inputs give equal bytes.
+
+public const BUCKETS_OK: u8 = 0u8;
+public const BUCKETS_ERR_CAPACITY: u8 = 1u8; // An output is too short, or the input has more than `u32` rows.
+public const BUCKETS_ERR_ROW: u8 = 2u8; // `input_index` names a kind or source with no row.
+
+const MAX_ITEMS: u64 = 4294967295u64;
+
+public data BucketOutcome [copy] {
+    status: u8;
+    input_index: u64;
+}
+
+machine refuse_capacity(
+) -> BucketOutcome
+    reaches none {
+    BucketOutcome { status: BUCKETS_ERR_CAPACITY, input_index: 0u64 }
+}
+
+public machine bucket_indices_by_kind(
+    kinds: @[u8],
+    offsets: @mutable [u32],
+    items: @mutable [u32]
+) -> BucketOutcome
+    reaches none {
+    transition offsets.length == 0u64 || kinds.length > items.length || kinds.length > MAX_ITEMS {
+        true -> refuse_capacity(),
+        false -> {
+            clear_offsets(offsets);
+            let counted: u64 = count_kinds(kinds, offsets, 0u64);
+            match counted == kinds.length {
+                false -> BucketOutcome { status: BUCKETS_ERR_ROW, input_index: counted },
+                true -> {
+                    counts_to_starts(offsets);
+                    scatter_indices(kinds, offsets, items, 0u64)
+                }
+            }
+        }
+    }
+
+    // Returns the first index whose kind has no row, or `kinds.length`.
+    machine count_kinds(
+        kinds: @[u8],
+        offsets: @mutable [u32],
+        input_index: u64
+    ) -> u64
+        requires input_index <= kinds.length
+        reaches none
+        terminates by kinds.length - input_index {
+        transition input_index < kinds.length {
+            false -> input_index,
+            true -> {
+                let slot: u64 = (kinds[input_index] as u64) + 1u64;
+                match slot < offsets.length {
+                    false -> input_index,
+                    true -> {
+                        offsets[slot] = offsets[slot] +% 1u32;
+                        count_kinds(kinds, offsets, input_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scatter_indices(
+        kinds: @[u8],
+        offsets: @mutable [u32],
+        items: @mutable [u32],
+        input_index: u64
+    ) -> BucketOutcome
+        requires input_index <= kinds.length && kinds.length <= MAX_ITEMS
+        reaches none
+        terminates by kinds.length - input_index {
+        transition input_index < kinds.length {
+            false -> BucketOutcome { status: BUCKETS_OK, input_index: input_index },
+            true ->
+                match scatter_item(offsets, items, kinds[input_index] as u32, input_index as u32) {
+                    true -> scatter_indices(kinds, offsets, items, input_index + 1u64),
+                    false -> refuse_capacity()
+                }
+        }
+    }
+}
+
+// `sources[e] -> targets[e]` for each edge `e`. Duplicate edges are kept.
+public machine bucket_edges_by_source(
+    sources: @[u32],
+    targets: @[u32],
+    offsets: @mutable [u32],
+    items: @mutable [u32]
+) -> BucketOutcome
+    requires sources.length == targets.length
+    reaches none {
+    transition offsets.length == 0u64 || sources.length > items.length || sources.length > MAX_ITEMS {
+        true -> refuse_capacity(),
+        false -> {
+            clear_offsets(offsets);
+            let counted: u64 = count_sources(sources, offsets, 0u64);
+            match counted == sources.length {
+                false -> BucketOutcome { status: BUCKETS_ERR_ROW, input_index: counted },
+                true -> {
+                    counts_to_starts(offsets);
+                    scatter_targets(sources, targets, offsets, items, 0u64)
+                }
+            }
+        }
+    }
+
+    machine count_sources(
+        sources: @[u32],
+        offsets: @mutable [u32],
+        input_index: u64
+    ) -> u64
+        requires input_index <= sources.length
+        reaches none
+        terminates by sources.length - input_index {
+        transition input_index < sources.length {
+            false -> input_index,
+            true -> {
+                let slot: u64 = (sources[input_index] as u64) + 1u64;
+                match slot < offsets.length {
+                    false -> input_index,
+                    true -> {
+                        offsets[slot] = offsets[slot] +% 1u32;
+                        count_sources(sources, offsets, input_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scatter_targets(
+        sources: @[u32],
+        targets: @[u32],
+        offsets: @mutable [u32],
+        items: @mutable [u32],
+        input_index: u64
+    ) -> BucketOutcome
+        requires sources.length == targets.length && input_index <= sources.length
+        reaches none
+        terminates by sources.length - input_index {
+        transition input_index < sources.length {
+            false -> BucketOutcome { status: BUCKETS_OK, input_index: input_index },
+            true ->
+                match scatter_item(offsets, items, sources[input_index], targets[input_index]) {
+                    true -> scatter_targets(sources, targets, offsets, items, input_index + 1u64),
+                    false -> refuse_capacity()
+                }
+        }
+    }
+}
+
+public machine clear_offsets(
+    offsets: @mutable [u32]
+)
+    reaches none {
+    clear_from(offsets, 0u64)
+
+    machine clear_from(
+        offsets: @mutable [u32],
+        slot: u64
+    )
+        requires slot <= offsets.length
+        reaches none
+        terminates by offsets.length - slot {
+        transition slot < offsets.length {
+            true -> {
+                offsets[slot] = 0u32;
+                clear_from(offsets, slot + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Turns row counts stored at `offsets[row + 1]` into row starts at the same slots,
+// ready for `scatter_item`. The caller bounds the total count by `u32`.
+public machine counts_to_starts(
+    offsets: @mutable [u32]
+)
+    reaches none {
+    transition offsets.length == 0u64 {
+        true -> {},
+        false -> accumulate(offsets, 1u64, 0u32)
+    }
+
+    machine accumulate(
+        offsets: @mutable [u32],
+        slot: u64,
+        running: u32
+    )
+        requires slot <= offsets.length
+        reaches none
+        terminates by offsets.length - slot {
+        transition slot < offsets.length {
+            true -> {
+                let row_count: u32 = offsets[slot];
+                offsets[slot] = running;
+                accumulate(offsets, slot + 1u64, running +% row_count)
+            },
+            false -> {}
+        }
+    }
+}
+
+// Appends `item` to `row` and advances that row's write position. Returns false
+// when the row or its position lies outside the supplied storage.
+public machine scatter_item(
+    offsets: @mutable [u32],
+    items: @mutable [u32],
+    row: u32,
+    item: u32
+) -> bool8
+    reaches none {
+    let slot: u64 = (row as u64) + 1u64;
+    transition slot < offsets.length {
+        false -> false,
+        true -> {
+            let position: u32 = offsets[slot];
+            match (position as u64) < items.length && position < 4294967295u32 {
+                false -> false,
+                true -> {
+                    items[position as u64] = item;
+                    offsets[slot] = position + 1u32;
+                    true
+                }
+            }
+        }
+    }
+}

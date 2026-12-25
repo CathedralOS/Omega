@@ -1,0 +1,326 @@
+// Sets of dense IDs, 64 IDs per word, in caller-owned `[u64]` storage.
+//
+// ID `n` is bit `n & 63` of word `n >> 6`. Combining and counting touch whole
+// words; iteration jumps between set bits with a trailing-zero count, so a sparse
+// word costs one step per member rather than 64.
+
+use {omega}/language/core/numeric/integer.omg;
+
+public const BITSET_NONE: u64 = 18446744073709551615u64;
+
+const ALL_MEMBERS: u64 = 18446744073709551615u64;
+
+// Highest word count whose member IDs all fit in `u32`: 2^32 / 64.
+const MAX_U32_ID_WORDS: u64 = 67108864u64;
+
+public data BitInsert [copy] {
+    ok: bool8;
+    newly_inserted: bool8;
+}
+
+public data BitExport [copy] {
+    complete: bool8;
+    written: u64;
+}
+
+// Words needed to hold IDs `0..id_count`.
+public machine bitset_word_count(
+    id_count: u64
+) -> u64
+    reaches none {
+    transition (id_count & 63u64) == 0u64 {
+        true -> id_count >> 6u64,
+        false -> (id_count >> 6u64) +% 1u64
+    }
+}
+
+// Makes the set exactly `0..id_count`: whole words below the boundary, a masked
+// boundary word, then empty words. `id_count` zero empties the set. Subtracting a
+// set from this universe gives its complement without stray tail bits.
+public machine bitset_assign_prefix(
+    words: @mutable [u64],
+    id_count: u64
+) -> bool8
+    reaches none {
+    transition bitset_word_count(id_count) <= words.length {
+        true -> {
+            assign_words(words, id_count >> 6u64, (1u64 << (id_count & 63u64)) -% 1u64, 0u64);
+            true
+        },
+        false -> false
+    }
+
+    machine assign_words(
+        words: @mutable [u64],
+        boundary_word: u64,
+        boundary_mask: u64,
+        word_index: u64
+    )
+        requires word_index <= words.length
+        reaches none
+        terminates by words.length - word_index {
+        transition word_index < words.length {
+            true -> {
+                words[word_index] = match {
+                    word_index < boundary_word -> ALL_MEMBERS,
+                    word_index == boundary_word -> boundary_mask,
+                    _ -> 0u64
+                };
+                assign_words(words, boundary_word, boundary_mask, word_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine bitset_insert(
+    words: @mutable [u64],
+    id: u64
+) -> BitInsert
+    reaches none {
+    let word_index: u64 = id >> 6u64;
+    transition word_index < words.length {
+        true -> {
+            let member: u64 = 1u64 << (id & 63u64);
+            let previous: u64 = words[word_index];
+            words[word_index] = previous | member;
+            BitInsert { ok: true, newly_inserted: (previous & member) == 0u64 }
+        },
+        false -> BitInsert { ok: false, newly_inserted: false }
+    }
+}
+
+// Removing an ID outside the storage is a no-op: it was never a member.
+public machine bitset_remove(
+    words: @mutable [u64],
+    id: u64
+)
+    reaches none {
+    let word_index: u64 = id >> 6u64;
+    transition word_index < words.length {
+        true -> {
+            let member: u64 = 1u64 << (id & 63u64);
+            words[word_index] = (words[word_index] | member) ^ member;
+        },
+        false -> {}
+    }
+}
+
+public machine bitset_contains(
+    words: @[u64],
+    id: u64
+) -> bool8
+    reaches none {
+    let word_index: u64 = id >> 6u64;
+    transition word_index < words.length {
+        true -> ((words[word_index] >>(id & 63u64)) & 1u64) != 0u64,
+        false -> false
+    }
+}
+
+// Adds every member of `source` and reports whether `target` grew, which is the
+// convergence test of a dataflow fixpoint.
+public machine bitset_union_into(
+    target: @mutable [u64],
+    source: @[u64]
+) -> bool8
+    requires target.length == source.length
+    reaches none {
+    union_words(target, source, 0u64, 0u64)
+
+    machine union_words(
+        target: @mutable [u64],
+        source: @[u64],
+        word_index: u64,
+        added_bits: u64
+    ) -> bool8
+        requires target.length == source.length && word_index <= target.length
+        reaches none
+        terminates by target.length - word_index {
+        transition word_index < target.length {
+            true -> {
+                let previous: u64 = target [word_index];
+                let combined: u64 = previous | source[word_index];
+                target [word_index] = combined;
+                union_words(target, source, word_index + 1u64, added_bits | (previous ^ combined))
+            },
+            false -> added_bits != 0u64
+        }
+    }
+}
+
+// Keeps only members of `source` and reports whether `target` shrank.
+public machine bitset_intersect_into(
+    target: @mutable [u64],
+    source: @[u64]
+) -> bool8
+    requires target.length == source.length
+    reaches none {
+    intersect_words(target, source, 0u64, 0u64)
+
+    machine intersect_words(
+        target: @mutable [u64],
+        source: @[u64],
+        word_index: u64,
+        removed_bits: u64
+    ) -> bool8
+        requires target.length == source.length && word_index <= target.length
+        reaches none
+        terminates by target.length - word_index {
+        transition word_index < target.length {
+            true -> {
+                let previous: u64 = target [word_index];
+                let combined: u64 = previous & source[word_index];
+                target [word_index] = combined;
+                intersect_words(target, source, word_index + 1u64, removed_bits | (previous ^ combined))
+            },
+            false -> removed_bits != 0u64
+        }
+    }
+}
+
+// Drops every member of `source` and reports whether `target` shrank.
+public machine bitset_subtract_from(
+    target: @mutable [u64],
+    source: @[u64]
+) -> bool8
+    requires target.length == source.length
+    reaches none {
+    subtract_words(target, source, 0u64, 0u64)
+
+    machine subtract_words(
+        target: @mutable [u64],
+        source: @[u64],
+        word_index: u64,
+        removed_bits: u64
+    ) -> bool8
+        requires target.length == source.length && word_index <= target.length
+        reaches none
+        terminates by target.length - word_index {
+        transition word_index < target.length {
+            true -> {
+                let previous: u64 = target [word_index];
+                let removed: u64 = previous & source[word_index];
+                target [word_index] = previous ^ removed;
+                subtract_words(target, source, word_index + 1u64, removed_bits | removed)
+            },
+            false -> removed_bits != 0u64
+        }
+    }
+}
+
+// Members named by one word. Sums neighbouring bit fields in place, so the cost does
+// not depend on which bits are set. Plain arithmetic keeps this inside the bootstrap
+// subset, which has no `count_ones` primitive.
+public machine word_member_count(
+    word: u64
+) -> u64
+    reaches none {
+    let pairs: u64 = (word & 6148914691236517205u64) + ((word >> 1u64) & 6148914691236517205u64);
+    let nibbles: u64 = (pairs & 3689348814741910323u64) + ((pairs >> 2u64) & 3689348814741910323u64);
+    let bytes: u64 = (nibbles + (nibbles >> 4u64)) & 1085102592571150095u64;
+    (bytes *% 72340172838076673u64) >> 56u64
+}
+
+public machine bitset_count(
+    words: @[u64]
+) -> u64
+    reaches none {
+    count_words(words, 0u64, 0u64)
+
+    // No addressable slice holds 2^64 bits, so the wrapping sum never wraps.
+    machine count_words(
+        words: @[u64],
+        word_index: u64,
+        member_count: u64
+    ) -> u64
+        requires word_index <= words.length
+        reaches none
+        terminates by words.length - word_index {
+        transition word_index < words.length {
+            true -> count_words(words, word_index + 1u64, member_count +% word_member_count(words[word_index])),
+            false -> member_count
+        }
+    }
+}
+
+// Smallest member that is at least `first_id`, or `BITSET_NONE`.
+public machine bitset_next(
+    words: @[u64],
+    first_id: u64
+) -> u64
+    reaches none {
+    let first_word: u64 = first_id >> 6u64;
+    transition first_word < words.length {
+        true -> scan_words(words, first_word, (words[first_word] >>(first_id & 63u64)) <<% (first_id & 63u64)),
+        false -> BITSET_NONE
+    }
+
+    machine scan_words(
+        words: @[u64],
+        word_index: u64,
+        pending: u64
+    ) -> u64
+        requires word_index < words.length
+        reaches none
+        terminates by words.length - word_index {
+        transition {
+            pending != 0u64 -> (word_index *% 64u64) | |integer|::trailing_zeros_u64(pending),
+            word_index + 1u64 < words.length -> scan_words(words, word_index + 1u64, words[word_index + 1u64]),
+            _ -> BITSET_NONE
+        }
+    }
+}
+
+// Writes the members in ascending order. `complete` is false when `members` filled
+// first, or when the storage could name an ID above `u32`; the latter writes nothing.
+public machine bitset_export(
+    words: @[u64],
+    members: @mutable [u32]
+) -> BitExport
+    reaches none {
+    transition words.length <= MAX_U32_ID_WORDS {
+        true -> export_words(words, members, 0u64, 0u64),
+        false -> BitExport { complete: false, written: 0u64 }
+    }
+
+    machine export_words(
+        words: @[u64],
+        members: @mutable [u32],
+        word_index: u64,
+        written: u64
+    ) -> BitExport
+        requires words.length <= MAX_U32_ID_WORDS && word_index <= words.length && written <= members.length
+        reaches none
+        terminates by words.length - word_index {
+        transition word_index < words.length {
+            false -> BitExport { complete: true, written: written },
+            true -> {
+                let exported: BitExport = export_word(members, word_index * 64u64, words[word_index], written);
+                match exported.complete && exported.written <= members.length {
+                    true -> export_words(words, members, word_index + 1u64, exported.written),
+                    false -> exported
+                }
+            }
+        }
+    }
+
+    machine export_word(
+        members: @mutable [u32],
+        first_id: u64,
+        pending: u64,
+        written: u64
+    ) -> BitExport
+        requires written <= members.length
+        reaches none
+        terminates by members.length - written {
+        transition {
+            pending == 0u64 -> BitExport { complete: true, written: written },
+            written < members.length -> {
+                members[written] = ((first_id | |integer|::trailing_zeros_u64(pending)) & 4294967295u64) as u32;
+                export_word(members, first_id, pending & (pending -% 1u64), written + 1u64)
+            },
+            _ -> BitExport { complete: false, written: written }
+        }
+    }
+}

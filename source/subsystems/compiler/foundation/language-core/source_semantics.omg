@@ -738,26 +738,11 @@ public machine place_field_span(
     reaches none {
     transition {
         label.length <= root.length -> PlaceFieldSpan { found: false, start: 0u64, length: 0u64 },
-        prefix_eq(root, label, 0u64) && label[root.length] == PLACE_MEMBER_SEPARATOR -> {
+        |slice_ops|::bytes_equal(root, @label[0u64..root.length]) && label[root.length] == PLACE_MEMBER_SEPARATOR -> {
             let start: u64 = root.length + 1u64;
             PlaceFieldSpan { found: true, start: start, length: label.length - start }
         },
         _ -> PlaceFieldSpan { found: false, start: 0u64, length: 0u64 }
-    }
-
-    machine prefix_eq(
-        root: @[u8],
-        label: @[u8],
-        index: u64
-    ) -> bool8
-        requires root.length < label.length, index <= root.length
-        reaches none
-        terminates by root.length - index {
-        transition {
-            index >= root.length -> true,
-            root[index] != label[index] -> false,
-            _ -> prefix_eq(root, label, index + 1u64)
-        }
     }
 }
 
@@ -783,30 +768,12 @@ public machine write_place_label(
             transition field.length > avail {
                 true -> 0u64,
                 false -> {
-                    copy_bytes(root, out, 0u64, 0u64);
+                    _ = |slice_ops|::copy_bytes_range(root, out, 0u64, 0u64, root.length);
                     out[root.length] = PLACE_MEMBER_SEPARATOR;
-                    copy_bytes(field, out, prefix, 0u64);
+                    _ = |slice_ops|::copy_bytes_range(field, out, 0u64, prefix, field.length);
                     let unused: u64 = avail - field.length;
                     out.length - unused
                 }
-            }
-        }
-    }
-
-    machine copy_bytes(
-        source: @[u8],
-        destination: @mutable [u8],
-        base: u64,
-        index: u64
-    )
-        requires base <= destination.length, source.length <= destination.length - base, index <= source.length
-        reaches none
-        terminates by source.length - index {
-        transition index >= source.length {
-            true -> {},
-            false -> {
-                destination[base + index] = source[index];
-                copy_bytes(source, destination, base, index + 1u64)
             }
         }
     }
