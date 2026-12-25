@@ -2,7 +2,7 @@
 // evidence, manifest and selected entry. Native consumers additionally
 // inspect the machine bodies before passing them on to emission.
 
-use {compiler_foundation}/numerics/slice_ordering.omg;
+use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {wire}/hashes/digest_encoder.omg;
 use {wire}/codec_bytes.omg;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/entry_contracts.omg as contracts;
@@ -1648,7 +1648,7 @@ machine verify_scalar_program_bodies_in_slice(
                 @machines[..],
                 @block_rows[..],
                 @workspace.scalar_operations[..],
-                @mutable workspace.scalar_arguments[..],
+                @workspace.inspection.graph,
                 @mutable workspace.inspection.row_scratch,
                 native_admission
             ),
@@ -1686,53 +1686,26 @@ machine operation_is_admitted(
     }
 }
 
-machine collect_machine_ids(
+// The catalog requires strictly increasing IDs. Closure selection preserves
+// that order. Check the decoded rows against the graph before searching it,
+// leaving every parameter, operation and call argument intact for emission.
+machine ordered_machine_rows(
+    graph: @|scope|::ScalarGraph,
     machines: @[|scalar_inspection|::MachineSummary],
-    ids: @mutable [u64],
     index: u64
-)
-    requires index <= ids.length && ids.length <= machines.length
-    terminates by ids.length - index {
-    transition index < ids.length {
-        true -> {
-            ids[index] = machines[index].id;
-            collect_machine_ids(machines, ids, index + 1u64)
-        },
-        false -> {}
+) -> bool8
+    requires index <= machines.length
+    terminates by machines.length - index {
+    transition {
+        index == machines.length -> true,
+        index >= graph.rows.length || graph.rows[index].decl.machine != machines[index].id -> false,
+        index != 0 && machines[index - 1u64].id >= machines[index].id -> false,
+        _ -> ordered_machine_rows(graph, machines, index + 1u64)
     }
 }
 
-machine sort_machine_ids_inplace(
-    ids: @mutable [u64],
-    count: u64
-)
-    requires count <= ids.length {
-    |slice_ordering|::heapsort_u64_prefix_if_unsorted(ids, count);
-}
-
-machine has_duplicate_machine_id(
-    sorted_ids: @[u64],
-    index: u64
-) -> bool8
-    requires index <= sorted_ids.length {
-    let _unused_index: u64 = index;
-    |slice_ordering|::u64_prefix_has_adjacent_duplicate(sorted_ids, sorted_ids.length)
-}
-
-machine contains_machine_id(
-    sorted_ids: @[u64],
-    target: u64,
-    start: u64,
-    remaining: u64
-) -> bool8
-    requires start <= sorted_ids.length && remaining <= sorted_ids.length - start {
-    let _unused_start: u64 = start;
-    let _unused_remaining: u64 = remaining;
-    |slice_ordering|::binary_search_u64(sorted_ids, target)
-}
-
 machine audit_machine_operations(
-    sorted_ids: @[u64],
+    graph: @|scope|::ScalarGraph,
     machine_id: u64,
     operations: @[|scalar_body|::ScalarOperation],
     first_operation: u64,
@@ -1758,14 +1731,14 @@ machine audit_machine_operations(
                                 reason: |refusals|::VerifyRefusal::MachineOperationIllegal { machine_id: machine_id, operation_kind: operation.kind }
                             },
                         false -> {
-                            transition |scalar_body|::direct_call(operation.kind) && !contains_machine_id(sorted_ids, operation.callee, 0u64, sorted_ids.length) {
+                            transition |scalar_body|::direct_call(operation.kind) && |scope|::machine_index(graph, operation.callee) == graph.count {
                                 true ->
                                     |refusals|::AspectVerifyOutcome::Refused {
                                         reason: |refusals|::VerifyRefusal::DirectCallTargetMissing { machine_id: machine_id, callee_id: operation.callee }
                                     },
                                 false ->
                                     audit_machine_operations(
-                                        sorted_ids,
+                                        graph,
                                         machine_id,
                                         operations,
                                         first_operation,
@@ -1876,22 +1849,17 @@ machine audit_all_machines(
     machines: @[|scalar_inspection|::MachineSummary],
     block_rows: @[|scalar_body|::ScalarBlock],
     operations: @[|scalar_body|::ScalarOperation],
-    id_scratch: @mutable [u64],
+    graph: @|scope|::ScalarGraph,
     machine_row: @mutable |scalar_inspection|::LoadedMachine,
     native_admission: bool8
 ) -> BodyAudit {
-    transition program.count > |catalog|::MAX_MACHINES || program.count > machines.length || program.count > id_scratch.length {
+    transition program.count > |catalog|::MAX_MACHINES || program.count > machines.length || program.count > graph.rows.length {
         true -> BodyAudit::Refused { reason: |refusals|::VerifyRefusal::ScalarClosureUnsupported },
         false -> {
-            // Reuse `workspace.scalar_arguments` (dead after `inspect_bodies`) to
-            // sort and deduplicate machine IDs off-stack in O(n log n).
             let count: u64 = program.count;
-            collect_machine_ids(machines, @mutable id_scratch[..count], 0u64);
-            sort_machine_ids_inplace(@mutable id_scratch[..count], count);
-            transition has_duplicate_machine_id(@id_scratch[..count], 0u64) {
+            transition graph.count != count || !ordered_machine_rows(graph, @machines[..count], 0u64) {
                 true -> BodyAudit::Refused { reason: |refusals|::VerifyRefusal::MachineProvenanceInvalid },
-                false ->
-                    audit_machine_step(program, machines, block_rows, @id_scratch[..count], count, 0u64, operations, 0u64, 0u64, native_admission, machine_row)
+                false -> audit_machine_step(program, machines, block_rows, graph, count, 0u64, operations, 0u64, 0u64, native_admission, machine_row)
             }
         }
     }
@@ -1900,7 +1868,7 @@ machine audit_all_machines(
         program: @|scalar_inspection|::ScalarProgram,
         machines: @[|scalar_inspection|::MachineSummary],
         block_rows: @[|scalar_body|::ScalarBlock],
-        sorted_ids: @[u64],
+        graph: @|scope|::ScalarGraph,
         machine_count: u64,
         machine_index: u64,
         operations: @[|scalar_body|::ScalarOperation],
@@ -1930,7 +1898,7 @@ machine audit_all_machines(
                         },
                     false -> {
                         let op_audit: |refusals|::AspectVerifyOutcome = audit_machine_operations(
-                            sorted_ids,
+                            graph,
                             machine_row.id,
                             operations,
                             machine_row.first_operation,
@@ -1952,7 +1920,7 @@ machine audit_all_machines(
                                             program,
                                             machines,
                                             block_rows,
-                                            sorted_ids,
+                                            graph,
                                             machine_count,
                                             machine_index + 1u64,
                                             operations,

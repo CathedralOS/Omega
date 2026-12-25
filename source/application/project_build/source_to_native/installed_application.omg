@@ -1,4 +1,4 @@
-// A portable application carries the installed calling policy with it.
+// An application carries the installed calling policy with it.
 // Keep the checked source projection alive until its program is appended.
 // Only the final, combined publication may supply bytes to the saved path.
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -10,7 +10,7 @@ use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as se
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as selection;
 use {backend_target}/target_profile.omg as targets;
 
-public machine stage_policy(
+machine stage_policy(
     slot: |targets|::EntrySlotInfo,
     entry_machine_id: u64,
     sources: @mutable |installed|::InstalledSources,
@@ -92,24 +92,5 @@ public machine publish_staged(
                 entry_machine_id: entry_machine_id
             }
         }
-    }
-}
-
-public machine publish(
-    slot: |targets|::EntrySlotInfo,
-    application: |frontend|::ApplicationPublication,
-    sources: @mutable |installed|::InstalledSources,
-    projection: @mutable |installed|::InstalledProjection,
-    workspace: @mutable |frontend|::CanonicalPsiartWorkspace,
-    output: @mutable [u8]
-) -> |frontend|::ApplicationPublication
-    reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition !application.ok || application.written == 0 || application.written > output.length {
-        true -> {
-            |publication|::record_diagnostic_step(workspace, 28u8);
-            |frontend|::ApplicationPublication { .. }
-        },
-        false -> publish_staged(slot, application.entry_machine_id, sources, projection, workspace, output)
     }
 }
