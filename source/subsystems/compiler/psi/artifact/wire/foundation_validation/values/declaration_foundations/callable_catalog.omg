@@ -16,21 +16,27 @@ public machine validate_references(
     bytes: @[u8],
     names: @[|prefix|::IdentitySlot],
     counts: @|catalog|::ModuleSectionCounts,
-    tables: @|catalog|::ModuleCatalogTables
+    tables: @|catalog|::ModuleCatalogTables,
+    boundary_machines: @[|access|::BoundaryMachineRow],
+    callable_contracts: @[|callable|::CallableContractRow],
+    callable_descriptors: @[|callable|::MachineDescriptorRow],
+    machine_envelopes: @[|callable|::OptionalEnvelopeRow],
+    machines: @[|catalog|::MachineEntryRow]
 ) -> bool8 {
-    counts.callable_contract_count <= tables.callable_contracts.length && counts.machine_envelope_count <= tables.machine_envelopes.length && counts.machine_count <= tables.machines.length
-        && counts.service_count <= tables.services.length && counts.boundary_machine_count <= tables.boundary_machines.length && boundaries(
+    counts.callable_contract_count <= callable_contracts.length && counts.machine_envelope_count <= machine_envelopes.length && counts.machine_count <= machines.length
+        && counts.service_count <= tables.services.length && counts.boundary_machine_count <= boundary_machines.length && boundaries(
         bytes,
         @tables.services[..counts.service_count],
-        @tables.boundary_machines[..counts.boundary_machine_count],
+        @boundary_machines[..counts.boundary_machine_count],
         0
-    ) && contracts(bytes, names, tables, @tables.services[..counts.service_count], counts.callable_contract_count) && envelopes(
+    ) && contracts(bytes, names, callable_contracts, @tables.services[..counts.service_count], counts.callable_contract_count) && envelopes(
         bytes,
-        tables,
+        machine_envelopes,
+        machines,
         @tables.services[..counts.service_count],
         counts.machine_count,
         counts.machine_envelope_count
-    ) && descriptors(bytes, counts, tables)
+    ) && descriptors(bytes, counts, callable_contracts, callable_descriptors, machines)
 }
 
 // The decoder checked the order and framing of all three lists. Resolve
@@ -72,23 +78,23 @@ machine boundaries(
 machine contracts(
     bytes: @[u8],
     names: @[|prefix|::IdentitySlot],
-    tables: @|catalog|::ModuleCatalogTables,
+    callable_contracts: @[|callable|::CallableContractRow],
     known: @[|services|::ServiceDeclarationRow],
     count: u64
 ) -> bool8
     terminates by count {
     transition {
         count == 0 -> true,
-        count > tables.callable_contracts.length -> false,
+        count > callable_contracts.length -> false,
         _ -> {
             let index: u64 = count - 1;
             let row: |foundation|::CatalogContractSpec = |foundation|::CatalogContractSpec {
-                id: tables.callable_contracts[index].contract_id,
-                identity_nonempty: |prefix|::has_text(bytes, names, tables.callable_contracts[index].identity),
-                has_requirement: tables.callable_contracts[index].has_requirement,
-                requirement_nonempty: |prefix|::has_text(bytes, names, tables.callable_contracts[index].requirement)
+                id: callable_contracts[index].contract_id,
+                identity_nonempty: |prefix|::has_text(bytes, names, callable_contracts[index].identity),
+                has_requirement: callable_contracts[index].has_requirement,
+                requirement_nonempty: |prefix|::has_text(bytes, names, callable_contracts[index].requirement)
             };
-            let contract: @|callable|::CallableContractRow = @tables.callable_contracts[index];
+            let contract: @|callable|::CallableContractRow = @callable_contracts[index];
             let signature: Signature = Signature {
                 scalars: contract.scalar_parameters_start,
                 order: contract.parameter_order_start,
@@ -96,7 +102,7 @@ machine contracts(
                 ..
             };
             transition |foundation|::valid_contract(row, index) && authority(bytes, known, signature, @contract.envelope) {
-                true -> contracts(bytes, names, tables, known, index),
+                true -> contracts(bytes, names, callable_contracts, known, index),
                 false -> false
             }
         }
@@ -105,7 +111,8 @@ machine contracts(
 
 machine envelopes(
     bytes: @[u8],
-    tables: @|catalog|::ModuleCatalogTables,
+    machine_envelopes: @[|callable|::OptionalEnvelopeRow],
+    machine_rows: @[|catalog|::MachineEntryRow],
     known: @[|services|::ServiceDeclarationRow],
     machines: u64,
     count: u64
@@ -113,21 +120,20 @@ machine envelopes(
     terminates by count {
     transition {
         count == 0 -> true,
-        count > tables.machine_envelopes.length -> false,
+        count > machine_envelopes.length -> false,
         _ -> {
             let index: u64 = count - 1;
-            let owner: u64 = tables.machine_envelopes[index].owner_id;
+            let owner: u64 = machine_envelopes[index].owner_id;
             let row: |foundation|::MachineEnvelopeSpec = |foundation|::MachineEnvelopeSpec {
-                present: tables.machine_envelopes[index].present,
+                present: machine_envelopes[index].present,
                 machine_id: owner,
-                machine_has_declaration: index < machines && index < tables.machines.length && tables.machines[index].body.machine_id == owner
-                    && tables.machines[index].contract.has_declaration
+                machine_has_declaration: index < machines && index < machine_rows.length && machine_rows[index].body.machine_id == owner && machine_rows[index].contract.has_declaration
             };
             transition {
                 !|foundation|::valid_machine_envelope(row, index) -> false,
-                row.present && (index >= tables.machines.length || !machine_authority(bytes, known, @tables.machines[index].contract, @tables.machine_envelopes[index].envelope)) ->
+                row.present && (index >= machine_rows.length || !machine_authority(bytes, known, @machine_rows[index].contract, @machine_envelopes[index].envelope)) ->
                     false,
-                _ -> envelopes(bytes, tables, known, machines, index)
+                _ -> envelopes(bytes, machine_envelopes, machine_rows, known, machines, index)
             }
         }
     }
@@ -296,16 +302,17 @@ machine structural(
 machine descriptors(
     bytes: @[u8],
     counts: @|catalog|::ModuleSectionCounts,
-    tables: @|catalog|::ModuleCatalogTables
+    callable_contracts: @[|callable|::CallableContractRow],
+    callable_descriptors: @[|callable|::MachineDescriptorRow],
+    machines: @[|catalog|::MachineEntryRow]
 ) -> bool8 {
     let count: u64 = counts.callable_descriptor_count;
     transition {
         count == 0 -> true,
-        count > tables.callable_descriptors.length || counts.machine_count > tables.machines.length || counts.callable_contract_count > tables.callable_contracts.length ->
-            false,
+        count > callable_descriptors.length || counts.machine_count > machines.length || counts.callable_contract_count > callable_contracts.length -> false,
         _ -> {
-            let rows: @[|callable|::MachineDescriptorRow] = @tables.callable_descriptors[..count];
-            let total: u64 = goal_count(rows, @tables.callable_contracts[..counts.callable_contract_count], @tables.machines[..counts.machine_count], 0, 0);
+            let rows: @[|callable|::MachineDescriptorRow] = @callable_descriptors[..count];
+            let total: u64 = goal_count(rows, @callable_contracts[..counts.callable_contract_count], @machines[..counts.machine_count], 0, 0);
             total != 0 && total <= bytes.length / 8 && unique_obligations(bytes, rows, total, 0)
         }
     }

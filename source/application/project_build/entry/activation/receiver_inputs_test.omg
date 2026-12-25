@@ -710,7 +710,7 @@ machine finish_without_product(
         |opts|::Selection::Absent,
         "",
         @buffers.identities[..0],
-        @buffers.tables.structural_types[..0],
+        |storage|::catalog_structural_types_prefix(@buffers.session_buffers.catalog_bufs, 0),
         @mutable buffers.product_text[..]
     )
 }

@@ -1,6 +1,8 @@
 // Ordinary builds may request native alone. Inspect the published entry
 // without evaluating any instructions on a disabled interpreter. The
 // hosted launcher cannot yet supply service bindings or private resources.
+use {omega_interpreter}/engine.omg;
+use {omega_interpreter}/memory/storage.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as report;
 use {psi_artifact_codec}/publication/closed_module.omg as closed;
@@ -21,9 +23,10 @@ public machine inspect(
     identities: @mutable [|prefix|::IdentitySlot],
     declarations: @mutable [u8],
     metadata: @mutable |inspection|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |storage|::CatalogBuffers
 ) -> Result {
-    match |inspection|::read_for_execution(bytes, |closed|::default_load_limits(), identities, declarations, metadata, tables) {
+    match |engine|::read_catalog_for_execution(bytes, |closed|::default_load_limits(), identities, declarations, metadata, tables, catalog_bufs) {
         |inspection|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let length: u64 = summary.sections.semantic_len;
@@ -39,7 +42,13 @@ public machine inspect(
                                 id != published.entry_machine_id -> Result::Invalid,
                                 summary.counts.boundary_machine_count != 0 || |frontend|::published_native_binding_count(workspace) != 0 -> Result::Unsupported,
                                 _ -> {
-                                    let review: |report|::ExecutionReview = |report|::execution_review(@bytes[start..start + length], @summary, tables, 0);
+                                    let review: |report|::ExecutionReview = |report|::execution_review(
+                                        @bytes[start..start + length],
+                                        @summary,
+                                        |storage|::catalog_callable_descriptors(catalog_bufs),
+                                        |storage|::catalog_machines(catalog_bufs),
+                                        0
+                                    );
                                     transition {
                                         review.can_exit -> Result::Unsupported,
                                         review.dispatch in |report|::ExecutionCalls::Ready -> Result::Direct,

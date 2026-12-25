@@ -3,7 +3,6 @@
 // A call is recursive exactly when caller and callee share a strongly
 // connected component. Visit every operation and folded block once, so the
 // cost follows the program rather than the square of its machine count.
-use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use inspection/scalar_inspection.omg as program;
@@ -20,12 +19,9 @@ public data Visit [copy] {
     first_member: u64;
 }
 
-public data CallComponents {
+public data CallComponents [copy] {
     discovered: u64;
     open_count: u64;
-    visits: [Visit; |catalog|::MAX_MACHINES];
-    // Machines reached but not yet assigned to a component.
-    open: [u64; |catalog|::MAX_MACHINES];
 }
 
 data Edge {
@@ -38,11 +34,11 @@ data Edge {
 // The caller must already have a direct edge to the callee. Two unassigned
 // machines never count as one cycle.
 public machine calls_back(
-    components: @CallComponents,
+    visits: @[Visit],
     caller: u64,
     callee: u64
 ) -> bool8 {
-    calls_back_in_slices(@components.visits[..], caller, callee)
+    calls_back_in_slices(visits, caller, callee)
 }
 
 public machine calls_back_in_slices(
@@ -60,21 +56,14 @@ public machine calls_back_in_slices(
 // selected for them.
 public machine find(
     components: @mutable CallComponents,
+    visits: @mutable [Visit],
+    open: @mutable [u64],
     graph: @|scope|::ScalarGraph,
-    summary: @|program|::ScalarProgram,
+    machines: @[|program|::MachineSummary],
     heads: @[u64],
     operations: @[|scalar|::ScalarOperation]
 ) -> bool8 {
-    find_in_slices(
-        @mutable components.visits[..],
-        @mutable components.open[..],
-        @mutable components.discovered,
-        @mutable components.open_count,
-        graph,
-        summary,
-        heads,
-        operations
-    )
+    find_in_slices(visits, open, @mutable components.discovered, @mutable components.open_count, graph, machines, heads, operations)
 }
 
 public machine find_in_slices(
@@ -83,15 +72,15 @@ public machine find_in_slices(
     discovered: @mutable u64,
     open_count: @mutable u64,
     graph: @|scope|::ScalarGraph,
-    summary: @|program|::ScalarProgram,
+    machines: @[|program|::MachineSummary],
     heads: @[u64],
     operations: @[|scalar|::ScalarOperation]
 ) -> bool8 {
     // Every step consumes one edge position or closes one machine.
     let steps: u64 = heads.length +| operations.length +| graph.count +| 1;
-    transition graph.count > visits.length || graph.count > summary.machines.length {
+    transition graph.count > visits.length || graph.count > machines.length {
         true -> false,
-        false -> visit_roots(visits, open, discovered, open_count, graph, summary, heads, operations, steps, 0)
+        false -> visit_roots(visits, open, discovered, open_count, graph, machines, heads, operations, steps, 0)
     }
 }
 
@@ -101,7 +90,7 @@ machine visit_roots(
     discovered: @mutable u64,
     open_count: @mutable u64,
     graph: @|scope|::ScalarGraph,
-    summary: @|program|::ScalarProgram,
+    machines: @[|program|::MachineSummary],
     heads: @[u64],
     operations: @[|scalar|::ScalarOperation],
     steps: u64,
@@ -112,10 +101,10 @@ machine visit_roots(
     transition {
         index == graph.count -> true,
         index >= visits.length -> false,
-        visits[index].discovery != 0 -> visit_roots(visits, open, discovered, open_count, graph, summary, heads, operations, steps, index + 1),
-        !discover(visits, open, discovered, open_count, index, 0) || !walk(visits, open, discovered, open_count, graph, summary, heads, operations, index + 1, steps) ->
+        visits[index].discovery != 0 -> visit_roots(visits, open, discovered, open_count, graph, machines, heads, operations, steps, index + 1),
+        !discover(visits, open, discovered, open_count, index, 0) || !walk(visits, open, discovered, open_count, graph, machines, heads, operations, index + 1, steps) ->
             false,
-        _ -> visit_roots(visits, open, discovered, open_count, graph, summary, heads, operations, steps, index + 1)
+        _ -> visit_roots(visits, open, discovered, open_count, graph, machines, heads, operations, steps, index + 1)
     }
 }
 
@@ -147,7 +136,7 @@ machine walk(
     discovered: @mutable u64,
     open_count: @mutable u64,
     graph: @|scope|::ScalarGraph,
-    summary: @|program|::ScalarProgram,
+    machines: @[|program|::MachineSummary],
     heads: @[u64],
     operations: @[|scalar|::ScalarOperation],
     current: u64,
@@ -157,20 +146,20 @@ machine walk(
     let index: u64 = current -| 1;
     transition {
         current == 0 -> true,
-        steps == 0 || index >= visits.length || index >= summary.machines.length -> false,
+        steps == 0 || index >= visits.length || index >= machines.length -> false,
         _ -> {
             let row: Visit = visits[index];
-            let edge: Edge = edge_at(graph, @summary.machines[index], heads, operations, row.next_edge);
+            let edge: Edge = edge_at(graph, @machines[index], heads, operations, row.next_edge);
             visits[index].next_edge = row.next_edge +| 1;
             match edge {
                 Edge::Invalid -> false,
-                Edge::Local -> walk(visits, open, discovered, open_count, graph, summary, heads, operations, current, steps - 1),
+                Edge::Local -> walk(visits, open, discovered, open_count, graph, machines, heads, operations, current, steps - 1),
                 Edge::Finished -> {
                     transition row.earliest != row.discovery || close(visits, open, open_count, index) {
                         false -> false,
                         true -> {
                             lower(visits, row.parent -| 1, row.parent != 0, row.earliest);
-                            walk(visits, open, discovered, open_count, graph, summary, heads, operations, row.parent, steps - 1)
+                            walk(visits, open, discovered, open_count, graph, machines, heads, operations, row.parent, steps - 1)
                         }
                     }
                 },
@@ -179,7 +168,7 @@ machine walk(
                         target >= visits.length -> false,
                         visits[target].discovery == 0 -> {
                             transition discover(visits, open, discovered, open_count, target, current) {
-                                true -> walk(visits, open, discovered, open_count, graph, summary, heads, operations, target +| 1, steps - 1),
+                                true -> walk(visits, open, discovered, open_count, graph, machines, heads, operations, target +| 1, steps - 1),
                                 false -> false
                             }
                         },
@@ -192,7 +181,7 @@ machine walk(
                                 },
                                 false -> {}
                             };
-                            walk(visits, open, discovered, open_count, graph, summary, heads, operations, current, steps - 1)
+                            walk(visits, open, discovered, open_count, graph, machines, heads, operations, current, steps - 1)
                         }
                     }
                 }
@@ -298,24 +287,26 @@ machine close(
 // for machines outside cycles. Only publish after linking has checked the
 // return and termination obligations of recursive calls.
 public machine publish_groups(
-    components: @mutable CallComponents,
-    summary: @mutable |program|::ScalarProgram,
+    visits: @mutable [Visit],
+    machine_count: u64,
+    machines: @mutable [|program|::MachineSummary],
     index: u64
 ) -> bool8
-    requires index <= summary.machines.length {
-    publish_groups_in_slices(@mutable components.visits[..], summary, index)
+    requires index <= machines.length {
+    publish_groups_in_slices(visits, machine_count, machines, index)
 }
 
 public machine publish_groups_in_slices(
     visits: @mutable [Visit],
-    summary: @mutable |program|::ScalarProgram,
+    machine_count: u64,
+    machines: @mutable [|program|::MachineSummary],
     index: u64
 ) -> bool8
-    requires index <= summary.machines.length
-    terminates by summary.machines.length - index {
+    requires index <= machines.length
+    terminates by machines.length - index {
     transition {
-        index == summary.count -> true,
-        index >= summary.machines.length || index >= visits.length -> false,
+        index == machine_count -> true,
+        index >= machines.length || index >= visits.length -> false,
         _ -> {
             let component: u64 = visits[index].component;
             let root: u64 = component -| 1;
@@ -328,11 +319,11 @@ public machine publish_groups_in_slices(
                         },
                         false -> {}
                     };
-                    summary.machines[index].recursive_group = match visits[root].recursive {
+                    machines[index].recursive_group = match visits[root].recursive {
                         true -> visits[root].first_member,
                         false -> 0
                     };
-                    publish_groups_in_slices(visits, summary, index + 1)
+                    publish_groups_in_slices(visits, machine_count, machines, index + 1)
                 }
             }
         }

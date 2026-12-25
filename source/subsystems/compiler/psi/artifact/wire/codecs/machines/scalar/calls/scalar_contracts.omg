@@ -154,6 +154,11 @@ public machine begin_clauses(
 public machine normal_clauses(
     locals: @|local_records|::Locals,
     table: @mutable |scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     arguments: @[u64],
     params: @[|scalar|::ScalarValue],
     ops: @mutable [|scalar|::ScalarOperation],
@@ -169,8 +174,25 @@ public machine normal_clauses(
         body.record_result.reference -> false,
         body.record_result.storage != 0 && !body.declared_must_crash -> {
             let start: u64 = cursor_position.offset;
-            |range_evidence|::local_ranges(bytes, body, table, arguments, params, @ops[..], 0);
-            structural_returns(bytes, cursor_position, locals, table, arguments, params, ops, body, start, 0, false)
+            |range_evidence|::local_ranges(bytes, body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, arguments, params, @ops[..], 0);
+            structural_returns(
+                bytes,
+                cursor_position,
+                locals,
+                table,
+                block_rows,
+                block_params,
+                record_rows,
+                rt_rows,
+                rr_rows,
+                arguments,
+                params,
+                ops,
+                body,
+                start,
+                0,
+                false
+            )
         },
         !body.declared_must_crash && result.id != 0 && !full.valid -> false,
         _ -> {
@@ -315,6 +337,11 @@ machine structural_returns(
     cursor_position: @mutable |cursor|::Cursor,
     locals: @|local_records|::Locals,
     table: @mutable |scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     arguments: @[u64],
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
@@ -327,12 +354,20 @@ machine structural_returns(
     terminates by body.block_count - slot {
     transition {
         slot == body.block_count -> witnessed,
-        body.first_block >= table.rows.length || slot >= table.rows.length - body.first_block -> false,
+        body.first_block >= block_rows.length || slot >= block_rows.length - body.first_block -> false,
         _ -> {
-            let row: |scalar|::ScalarBlock = table.rows[body.first_block + slot];
+            let row: |scalar|::ScalarBlock = block_rows[body.first_block + slot];
             transition row.exit {
                 |scalar|::ScalarExit::ReturnStructural { source,.. } -> {
-                    let branch: |scalar|::BooleanGuard = |crash_guards|::branch_fact(table, body, ops, row.id, body.block_count, |scalar|::BooleanGuard { .. });
+                    let branch: |scalar|::BooleanGuard = |crash_guards|::branch_fact(
+                        table,
+                        block_rows,
+                        body,
+                        ops,
+                        row.id,
+                        body.block_count,
+                        |scalar|::BooleanGuard { .. }
+                    );
                     let fact: |scalar|::BooleanGuard = |crash_guards|::normalize_guard(ops, body.operation_count, branch);
                     let parameter: u64 = match |scalar|::is_boolean(|value_checks|::parameter_type(params, body.parameter_count, fact.value)) {
                         true -> fact.value,
@@ -355,6 +390,11 @@ machine structural_returns(
                                 cursor_position,
                                 locals,
                                 table,
+                                block_rows,
+                                block_params,
+                                record_rows,
+                                rt_rows,
+                                rr_rows,
                                 params,
                                 @ops[..stop],
                                 arguments,
@@ -368,10 +408,46 @@ machine structural_returns(
                     };
                     transition proved {
                         false -> false,
-                        true -> structural_returns(bytes, cursor_position, locals, table, arguments, params, ops, body, start, slot + 1, true)
+                        true ->
+                            structural_returns(
+                                bytes,
+                                cursor_position,
+                                locals,
+                                table,
+                                block_rows,
+                                block_params,
+                                record_rows,
+                                rt_rows,
+                                rr_rows,
+                                arguments,
+                                params,
+                                ops,
+                                body,
+                                start,
+                                slot + 1,
+                                true
+                            )
                     }
                 },
-                _ -> structural_returns(bytes, cursor_position, locals, table, arguments, params, ops, body, start, slot + 1, witnessed)
+                _ ->
+                    structural_returns(
+                        bytes,
+                        cursor_position,
+                        locals,
+                        table,
+                        block_rows,
+                        block_params,
+                        record_rows,
+                        rt_rows,
+                        rr_rows,
+                        arguments,
+                        params,
+                        ops,
+                        body,
+                        start,
+                        slot + 1,
+                        witnessed
+                    )
             }
         }
     }
@@ -455,13 +531,14 @@ machine returns_affine(
 // the callee equation with those same caller identities substituted.
 public machine matches_result(
     table: @|scalar|::ScalarBlocks,
+    expr_rows: @[|conditions|::Term],
     bound: @|scalar|::ResultBound,
     ops: @[|scalar|::ScalarOperation],
     value: u64,
     interval: |ranges|::ScalarInterval
 ) -> bool8 {
     transition {
-        !matches_expression(@table.expressions, bound.expression, ops, value) -> false,
+        !matches_expression(@table.expressions, expr_rows, bound.expression, ops, value) -> false,
         bound.choices.count == 0 -> true,
         _ -> {
             let index: u64 = |crash_guards|::producer(ops, ops.length, value);
@@ -476,6 +553,7 @@ public machine matches_result(
 
 machine matches_expression(
     expressions: @|conditions|::ExpressionPool,
+    expr_rows: @[|conditions|::Term],
     expected: |conditions|::Term,
     ops: @[|scalar|::ScalarOperation],
     value: u64
@@ -491,7 +569,8 @@ machine matches_expression(
             };
             transition {
                 slot >= ops.length -> false,
-                |scalar|::direct_call(ops[slot].kind) -> |conditions|::same(expected, |conditions|::get_expression(expressions, ops[slot].expression_slot)),
+                |scalar|::direct_call(ops[slot].kind) ->
+                    |conditions|::same(expected, |conditions|::get_expression(expressions, expr_rows, ops[slot].expression_slot)),
                 expected in |conditions|::Term::Affine ->
                     match expected {
                         |conditions|::Term::Affine { id, width, scale, offset } -> returns_affine(ops, slot, id, width, scale, offset),
@@ -517,6 +596,29 @@ public machine proves_normal_bound(
     bytes: @[u8],
     body: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    params: @[|scalar|::ScalarValue],
+    ops: @[|scalar|::ScalarOperation],
+    arguments: @[u64]
+) -> bool8 {
+    let no_exprs: [|conditions|::Term; 0] = [];
+    proves_normal_bound_with_expressions(bytes, body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, @no_exprs[..], params, ops, arguments)
+}
+
+public machine proves_normal_bound_with_expressions(
+    bytes: @[u8],
+    body: @|scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    expr_rows: @[|conditions|::Term],
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
     arguments: @[u64]
@@ -526,35 +628,62 @@ public machine proves_normal_bound(
         // The body reader discharged structural guarantees with the local
         // places and must-crash guarantees with the checked exit graph.
         body.record_result.storage != 0 || body.declared_must_crash -> body.ok && body.result_bound.count != 0,
-        body.block_count == 0 || body.first_block >= table.rows.length || body.block_count > table.rows.length - body.first_block -> false,
+        body.block_count == 0 || body.first_block >= block_rows.length || body.block_count > block_rows.length - body.first_block -> false,
         body.result.id == 0 && body.result_bound.exit_conditions.count != body.result_bound.count -> false,
         (body.result.id != 0 && body.result.id != body.parameter_count +| 1) || body.parameter_count > params.length || body.operation_count > ops.length ->
             false,
         body.result.id != 0 && |value_checks|::parameter_type(params, body.parameter_count, body.result.id).tag != 0 -> false,
-        _ -> returns(bytes, body, table, arguments, @params[..body.parameter_count], @ops[..body.operation_count], 0, false)
+        _ ->
+            returns(
+                bytes,
+                body,
+                table,
+                block_rows,
+                block_params,
+                record_rows,
+                rt_rows,
+                rr_rows,
+                expr_rows,
+                arguments,
+                @params[..body.parameter_count],
+                @ops[..body.operation_count],
+                0,
+                false
+            )
     }
 
     machine returns(
         bytes: @[u8],
         body: @|scalar|::ScalarBodyResult,
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
+        record_rows: @[|inputs|::Input],
+        rt_rows: @[|scalar|::RuntimeIndex],
+        rr_rows: @[|inputs|::RecordResult],
+        expr_rows: @[|conditions|::Term],
         arguments: @[u64],
         params: @[|scalar|::ScalarValue],
         ops: @[|scalar|::ScalarOperation],
         slot: u64,
         witnessed: bool8
     ) -> bool8
-        requires body.first_block <= table.rows.length && body.block_count <= table.rows.length - body.first_block && slot <= body.block_count
+        requires body.first_block <= block_rows.length && body.block_count <= block_rows.length - body.first_block && slot <= body.block_count
         terminates by body.block_count - slot {
         transition slot == body.block_count {
             true -> witnessed,
             false -> {
                 let block: u64 = body.first_block + slot;
-                let row: |scalar|::ScalarBlock = table.rows[block];
+                let row: |scalar|::ScalarBlock = block_rows[block];
                 let normal: bool8 = row.exit in |scalar|::ScalarExit::Return || row.exit in |scalar|::ScalarExit::ReturnUnit;
                 let end: u64 = row.first_op +| row.op_count;
                 let checked: bool8 = !normal || body.result_bound.exit_conditions.count == 0 || (end <= ops.length && check_exit_conditions(
                     table,
+                    block_rows,
+                    block_params,
+                    record_rows,
+                    rt_rows,
+                    rr_rows,
                     body,
                     arguments,
                     params,
@@ -566,29 +695,77 @@ public machine proves_normal_bound(
                     |scalar|::ScalarExit::ReturnUnit { .. } -> {
                         transition checked && body.result.id == 0 {
                             false -> false,
-                            true -> returns(bytes, body, table, arguments, params, ops, slot + 1, true)
+                            true ->
+                                returns(
+                                    bytes,
+                                    body,
+                                    table,
+                                    block_rows,
+                                    block_params,
+                                    record_rows,
+                                    rt_rows,
+                                    rr_rows,
+                                    expr_rows,
+                                    arguments,
+                                    params,
+                                    ops,
+                                    slot + 1,
+                                    true
+                                )
                         }
                     },
                     |scalar|::ScalarExit::Return { value,.. } -> {
                         let incoming: |ranges|::ScalarInterval = match end <= ops.length && (body.result_bound.choices.count != 0 || !(body.result_bound.expression in |conditions|::Term::Invalid)) {
-                            true -> |operand_ranges|::matching(body, table, arguments, params, @ops[..end], value, true),
-                            false -> |operand_ranges|::of_value(body, table, arguments, params, ops, value)
+                            true -> |operand_ranges|::matching(body, table, block_rows, block_params, expr_rows, arguments, params, @ops[..end], value, true),
+                            false -> |operand_ranges|::of_value(body, table, block_rows, block_params, arguments, params, ops, value)
                         };
                         let required: |ranges|::ScalarInterval = body.result_bound.range;
                         // A guard belongs to this return edge. Never store the
                         // refined range on an SSA value shared by other exits.
                         let actual: |ranges|::ScalarInterval = match incoming.lo < required.lo || incoming.hi > required.hi {
-                            true -> |range_evidence|::guarded_range(table, body, ops, arguments, block, value, incoming),
+                            true -> |range_evidence|::guarded_range(table, block_rows, block_params, body, ops, arguments, block, value, incoming),
                             false -> incoming
                         };
                         transition {
                             !checked || end > ops.length -> false,
                             value == 0 || value == body.result.id || !actual.valid || !|scalar|::same_type(actual.ty, required.ty) -> false,
                             actual.lo > actual.hi || actual.lo < required.lo || actual.hi > required.hi -> false,
-                            _ -> returns(bytes, body, table, arguments, params, ops, slot + 1, true)
+                            _ ->
+                                returns(
+                                    bytes,
+                                    body,
+                                    table,
+                                    block_rows,
+                                    block_params,
+                                    record_rows,
+                                    rt_rows,
+                                    rr_rows,
+                                    expr_rows,
+                                    arguments,
+                                    params,
+                                    ops,
+                                    slot + 1,
+                                    true
+                                )
                         }
                     },
-                    _ -> returns(bytes, body, table, arguments, params, ops, slot + 1, witnessed)
+                    _ ->
+                        returns(
+                            bytes,
+                            body,
+                            table,
+                            block_rows,
+                            block_params,
+                            record_rows,
+                            rt_rows,
+                            rr_rows,
+                            expr_rows,
+                            arguments,
+                            params,
+                            ops,
+                            slot + 1,
+                            witnessed
+                        )
                 }
             }
         }
@@ -598,6 +775,11 @@ public machine proves_normal_bound(
     // so a different return can bind a different value or field source.
     machine check_exit_conditions(
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
+        record_rows: @[|inputs|::Input],
+        rt_rows: @[|scalar|::RuntimeIndex],
+        rr_rows: @[|inputs|::RecordResult],
         body: @|scalar|::ScalarBodyResult,
         arguments: @[u64],
         params: @[|scalar|::ScalarValue],
@@ -611,11 +793,12 @@ public machine proves_normal_bound(
             count > body.result_bound.exit_conditions.rows.length -> false,
             _ -> {
                 mutable goal: |conditions|::Comparison = body.result_bound.exit_conditions.rows[count - 1];
-                goal.left = current(table, body, arguments, params, prior, block, goal.left);
-                goal.right = current(table, body, arguments, params, prior, block, goal.right);
-                transition |call_linking|::satisfies_range(table, body, block, arguments, params, prior, goal) {
+                goal.left = current(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, params, prior, block, goal.left);
+                goal.right = current(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, params, prior, block, goal.right);
+                transition |call_linking|::satisfies_range(table, block_rows, block_params, body, block, arguments, params, prior, goal) {
                     false -> false,
-                    true -> check_exit_conditions(table, body, arguments, params, prior, block, count - 1)
+                    true ->
+                        check_exit_conditions(table, block_rows, block_params, record_rows, rt_rows, rr_rows, body, arguments, params, prior, block, count - 1)
                 }
             }
         }
@@ -623,6 +806,10 @@ public machine proves_normal_bound(
 
     machine current(
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        record_rows: @[|inputs|::Input],
+        rt_rows: @[|scalar|::RuntimeIndex],
+        rr_rows: @[|inputs|::RecordResult],
         body: @|scalar|::ScalarBodyResult,
         arguments: @[u64],
         params: @[|scalar|::ScalarValue],
@@ -631,14 +818,17 @@ public machine proves_normal_bound(
         term: |conditions|::Term
     ) -> |conditions|::Term {
         match term {
-            |conditions|::Term::Field { place, slot } -> |field_sources|::source(table, body, arguments, prior, place, slot, block),
+            |conditions|::Term::Field { place, slot } ->
+                |field_sources|::source(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, prior, place, slot, block),
             |conditions|::Term::Value { id } ->
                 match {
-                    id != 0 && id == body.result.id && block < table.rows.length ->
-                        match table.rows[block].exit {
+                    id != 0 && id == body.result.id && block < block_rows.length -> {
+                        let block_row: |scalar|::ScalarBlock = block_rows[block];
+                        match block_row.exit {
                             |scalar|::ScalarExit::Return { value,.. } -> |conditions|::Term::Value { id: value },
                             _ -> |conditions|::Term::Invalid
-                        },
+                        }
+                    },
                     |value_checks|::parameter_type(params, body.parameter_count, id).tag != 0 -> term,
                     _ -> |conditions|::Term::Invalid
                 },
@@ -758,7 +948,9 @@ machine valid_route(
 
 public machine contract_tail(
     table: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     selections: @mutable |callbacks|::SelectionPool,
+    selection_rows: @mutable [|callbacks|::Selection],
     header: @|declaration|::CheckedMachineDeclaration,
     operations: @mutable [|scalar|::ScalarOperation],
     contract: |scalar|::ContractSpans,
@@ -794,7 +986,7 @@ public machine contract_tail(
                 !|row_fields|::byte_is(bytes, cursor_position, 0) || !|row_fields|::byte_is(bytes, cursor_position, 0) || !crash_promise(bytes, cursor_position, body) ->
                     false,
                 // Published suspension and blocking, then the retained application.
-                !|row_fields|::byte_is(bytes, cursor_position, 0) || !|row_fields|::byte_is(bytes, cursor_position, blocking) || !|callbacks|::read(bytes, cursor_position, header, operations, body, table, selections, @mutable effects) ->
+                !|row_fields|::byte_is(bytes, cursor_position, 0) || !|row_fields|::byte_is(bytes, cursor_position, blocking) || !|callbacks|::read(bytes, cursor_position, header, operations, body, table, record_rows, selections, selection_rows, @mutable effects) ->
                     false,
                 // Checked service reach and synchronous entries, then optional writes.
                 !service_list(bytes, cursor_position, contract.services, false) || !service_list(bytes, cursor_position, contract.synchronous, false) || !published_writes(bytes, cursor_position, locals, body) ->

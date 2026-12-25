@@ -5,6 +5,7 @@ use {psi_wire_block_wire}/block_wire.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as rec_inputs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as target_profile_mod;
 use canonical_native_pipeline.omg as driver;
@@ -186,6 +187,7 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
     );
     require_ok(length > 0 && length <= 16384);
     let bytes: @[u8] = @bufs.psiart_bytes[..length];
+    mutable machines: [|scalar_inspection|::MachineSummary; 4];
     match |dyn|::allocate::<|scalar_body|::ScalarValue>(|canonical_publish|::CANONICAL_MAX_PARAMS) {
         |dyn|::CreateOutcome::Failed -> {
             crash Trap;
@@ -233,6 +235,7 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
                                                                 bytes,
                                                                 |closed_module|::default_load_limits(),
                                                                 "linux_x86_64",
+                                                                @mutable machines[..],
                                                                 |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable params_buf),
                                                                 |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable ops_buf),
                                                                 |dyn|::as_mut_slice::<u64>(@mutable args_buf)
@@ -241,13 +244,28 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
                                                             _ -> false
                                                         }
                                                     );
+                                                    mutable block_rows: [|scalar_body|::ScalarBlock; 32];
+                                                    mutable block_params: [|scalar_body|::ScalarValue; 32];
+                                                    mutable block_literals: [u8; 64];
+                                                    mutable record_rows: [|rec_inputs|::Input; 32];
+                                                    mutable proof_rows: [[u64; 4]; 16];
+                                                    mutable rt_rows: [|scalar_body|::RuntimeIndex; 16];
+                                                    mutable rr_rows: [|rec_inputs|::RecordResult; 16];
                                                     let inspected_status: |scalar_inspection|::InspectionStatus = |scalar_inspection|::inspect_program(
                                                         bytes,
                                                         |closed_module|::default_load_limits(),
                                                         "linux_x86_64",
+                                                        @mutable machines[..],
                                                         |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable params_buf),
                                                         |dyn|::as_mut_slice::<|scalar_body|::ScalarOperation>(@mutable ops_buf),
                                                         |dyn|::as_mut_slice::<u64>(@mutable args_buf),
+                                                        @mutable block_rows[..],
+                                                        @mutable block_params[..],
+                                                        @mutable block_literals[..],
+                                                        @mutable record_rows[..],
+                                                        @mutable proof_rows[..],
+                                                        @mutable rt_rows[..],
+                                                        @mutable rr_rows[..],
                                                         true,
                                                         @mutable bufs.ids[..],
                                                         @mutable bufs.inspection
@@ -264,8 +282,8 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
             }
     };
     require_ok(bufs.inspection.summary.count == 1);
-    require_ok(bufs.inspection.summary.machines[0].body.has_trapping_integer == true);
-    let loaded: |scalar_inspection|::LoadedMachine = |scalar_inspection|::load_machine(@bufs.inspection.summary, 0);
+    require_ok(machines[0].body.has_trapping_integer == true);
+    let loaded: |scalar_inspection|::LoadedMachine = |scalar_inspection|::load_machine(@bufs.inspection.summary, @machines[..], 0);
     require_ok(loaded.body.ok && !|scalar_body|::supports_scalar_output(@loaded.body));
     let result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         bytes,

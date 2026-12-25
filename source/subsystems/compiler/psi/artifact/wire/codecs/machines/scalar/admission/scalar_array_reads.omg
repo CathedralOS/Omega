@@ -78,7 +78,7 @@ public machine copy_frame_required_prefix(
 // Incoming arrays dominate the body. Local reads and call operands must
 // be dominated by the constructor, including across sibling blocks.
 machine array_use(
-    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
     body: @|scalar|::ScalarBodyResult,
     definitions: @mutable StorageDefinitions,
     slot: u64,
@@ -86,11 +86,11 @@ machine array_use(
     needs_storage: bool8
 ) -> bool8 {
     transition {
-        slot >= |scalar|::MAX_BLOCKS || place == 0 || place > definitions.blocks.length || place > body.layout.array_elements.length || place > definitions.storage.length ->
+        slot >= |scalar|::MAX_BLOCKS || slot >= block_rows.length || place == 0 || place > definitions.blocks.length || place > body.layout.array_elements.length || place > definitions.storage.length ->
             false,
         body.layout.array_elements[place - 1].tag == 0 -> false,
         place <= (body.layout.parameters.span.count as u64) -> true,
-        definitions.blocks[place - 1] == 0 || !|flow_analysis|::dominates(table, definitions.blocks[place - 1] - 1, slot, body.block_count) -> false,
+        definitions.blocks[place - 1] == 0 || !|flow_analysis|::dominates(block_rows, definitions.blocks[place - 1] - 1, slot, body.block_count) -> false,
         _ -> {
             match needs_storage {
                 true -> {
@@ -105,6 +105,8 @@ machine array_use(
 
 machine storage_arguments(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    record_rows: @[|inputs|::Input],
     body: @|scalar|::ScalarBodyResult,
     definitions: @mutable StorageDefinitions,
     slot: u64,
@@ -114,12 +116,12 @@ machine storage_arguments(
     terminates by remaining {
     transition {
         remaining == 0 -> true,
-        row >= table.records.count || row >= table.records.rows.length -> false,
+        row >= table.records.count || row >= record_rows.length -> false,
         _ -> {
-            let input: |inputs|::Input = table.records.rows[row];
+            let input: |inputs|::Input = record_rows[row];
             // An address first taken on one arm must still name the
             // same frame after the join. Plan storage at the definition.
-            match input.array_extent == 0 && slot < table.rows.length && table.rows[slot].id != body.entry_block && |inputs|::writable(input.access)
+            match input.array_extent == 0 && slot < block_rows.length && block_rows[slot].id != body.entry_block && |inputs|::writable(input.access)
                     && input.place >(body.layout.parameters.span.count as u64) && input.place <= definitions.storage.length {
                 true -> {
                     definitions.storage[input.place - 1] = true;
@@ -127,8 +129,8 @@ machine storage_arguments(
                 false -> {}
             };
             let projected: bool8 = input.projection.position != 0 && input.place > 0 && input.place <= body.layout.array_elements.length && body.layout.array_elements[input.place - 1].tag != 0;
-            transition (input.array_extent == 0 && !projected) || array_use(table, body, definitions, slot, input.place, true) {
-                true -> storage_arguments(table, body, definitions, slot, row + 1, remaining - 1),
+            transition (input.array_extent == 0 && !projected) || array_use(block_rows, body, definitions, slot, input.place, true) {
+                true -> storage_arguments(table, block_rows, record_rows, body, definitions, slot, row + 1, remaining - 1),
                 false -> false
             }
         }
@@ -148,7 +150,7 @@ machine is_view_measurement(
 // A parameter is defined at the head of its own block. Check the
 // incoming arrays at the predecessor, just like call arguments.
 public machine define_array_parameters(
-    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
     body: @|scalar|::ScalarBodyResult,
     locals: @|local_records|::Locals,
     definitions: @mutable StorageDefinitions,
@@ -162,12 +164,12 @@ public machine define_array_parameters(
             let home: |local_records|::Place = locals.slots[remaining - 1];
             match home.block != 0 && home.element.tag != 0 {
                 true -> {
-                    let slot: u64 = |scalar|::block_index(table, body, home.block, body.block_count);
+                    let slot: u64 = |scalar|::block_index(block_rows, body, home.block, body.block_count);
                     definitions.blocks[remaining - 1] = slot +| 1;
                 },
                 false -> {}
             };
-            define_array_parameters(table, body, locals, definitions, remaining - 1)
+            define_array_parameters(block_rows, body, locals, definitions, remaining - 1)
         }
     }
 }
@@ -182,7 +184,7 @@ machine register_array(
 }
 
 machine array_rows(
-    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
     body: @|scalar|::ScalarBodyResult,
     definitions: @mutable StorageDefinitions,
     slot: u64,
@@ -202,8 +204,8 @@ machine array_rows(
                     let position: u64 = source -| 1;
                     transition {
                         source == 0 || position >= body.layout.array_elements.length -> false,
-                        body.layout.array_elements[position].tag != 0 && !array_use(table, body, definitions, slot, source, false) -> false,
-                        _ -> array_rows(table, body, definitions, slot, place, remaining - 1)
+                        body.layout.array_elements[position].tag != 0 && !array_use(block_rows, body, definitions, slot, source, false) -> false,
+                        _ -> array_rows(block_rows, body, definitions, slot, place, remaining - 1)
                     }
                 }
             }
@@ -235,6 +237,12 @@ machine latest_view_measurement(
 public machine check_array_reads(
     params: @[|scalar|::ScalarValue],
     table: @mutable |scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    transfers: @[|inputs|::BlockInputs],
     body: @|scalar|::ScalarBodyResult,
     ops: @mutable [|scalar|::ScalarOperation],
     definitions: @mutable StorageDefinitions,
@@ -243,7 +251,7 @@ public machine check_array_reads(
     requires index <= ops.length
     terminates by ops.length - index {
     transition {
-        index == ops.length -> array_exits(table, body, definitions, body.block_count),
+        index == ops.length -> array_exits(table, block_rows, record_rows, transfers, body, definitions, body.block_count),
         _ -> {
             let operation: |scalar|::ScalarOperation = ops[index];
             let place: u64 = operation.left;
@@ -257,7 +265,7 @@ public machine check_array_reads(
             let view: bool8 = operation.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || operation.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW;
             let slice: bool8 = operation.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
             let view_write: bool8 = operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE;
-            let runtime: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(@table.runtime_indices, operation.runtime_index_slot);
+            let runtime: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(@table.runtime_indices, @rt_rows[..], operation.runtime_index_slot);
             let view_copy: bool8 = operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && runtime.value != 0 && runtime.extent == 0;
             let array_copy: bool8 = operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && runtime.value != 0 && runtime.extent != 0;
             let view_replace: bool8 = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && runtime.value != 0 && runtime.extent == 0;
@@ -270,19 +278,19 @@ public machine check_array_reads(
                 || array_write || predicate || byte_equal || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
             let output: u64 = match operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY {
                 true -> place,
-                false -> |scalar|::get_record_result(@table.record_results, operation.record_result_slot).place
+                false -> |scalar|::get_record_result(@table.record_results, rr_rows, operation.record_result_slot).place
             };
             let result: bool8 = output > 0 && output <= body.layout.array_elements.length && body.layout.array_elements[output - 1].tag != 0;
             let construct: bool8 = |scalar|::scalar_array_constructor(@operation) || result;
             let rows: bool8 = operation.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY;
             let slot: u64 = match read || construct || takes_address || rows || field_store {
-                true -> |scalar|::operation_block(table, body, index, body.block_count),
+                true -> |scalar|::operation_block(block_rows, body, index, body.block_count),
                 false -> 0
             };
             let ok: bool8 = match {
-                slot >= |scalar|::MAX_BLOCKS -> false,
+                slot >= |scalar|::MAX_BLOCKS || (slot >= block_rows.length && (read || construct || takes_address || rows || field_store)) -> false,
                 field_store -> {
-                    match slot < table.rows.length && table.rows[slot].id != body.entry_block && place >(body.layout.parameters.span.count as u64)
+                    match slot < block_rows.length && block_rows[slot].id != body.entry_block && place >(body.layout.parameters.span.count as u64)
                             && place <= definitions.storage.length {
                         true -> {
                             definitions.storage[place - 1] = true;
@@ -291,9 +299,9 @@ public machine check_array_reads(
                     };
                     true
                 },
-                rows && !array_rows(table, body, definitions, slot, place, operation.constant) -> false,
-                takes_address && !storage_arguments(table, body, definitions, slot, args.first as u64, args.count as u64) -> false,
-                operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && operation.right > 0 && operation.right <= body.layout.array_elements.length && body.layout.array_elements[operation.right - 1].tag != 0 && !array_use(table, body, definitions, slot, operation.right, register_array(@body.layout, operation.right)) ->
+                rows && !array_rows(block_rows, body, definitions, slot, place, operation.constant) -> false,
+                takes_address && !storage_arguments(table, block_rows, record_rows, body, definitions, slot, args.first as u64, args.count as u64) -> false,
+                operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && operation.right > 0 && operation.right <= body.layout.array_elements.length && body.layout.array_elements[operation.right - 1].tag != 0 && !array_use(block_rows, body, definitions, slot, operation.right, register_array(@body.layout, operation.right)) ->
                     false,
                 construct -> {
                     let destination: u64 = match result {
@@ -311,21 +319,23 @@ public machine check_array_reads(
                 },
                 !read -> true,
                 view_copy || view_replace -> {
-                    let carrier: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.value);
-                    let block_first: u64 = table.rows[slot].first_op;
+                    let carrier: |scalar|::ScalarType = |value_checks|::visible_type(block_rows, block_params, slot, params, body, ops, index, runtime.value);
+                    let block_first: u64 = match slot < block_rows.length {
+                        true -> block_rows[slot].first_op,
+                        false -> 0
+                    };
                     let view_place: u64 = match view_replace {
                         true -> place,
                         false -> operation.right
                     };
                     let meas_id: u64 = latest_view_measurement(ops, block_first, index, view_place, runtime.value);
-                    let length_ty: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, meas_id);
+                    let length_ty: |scalar|::ScalarType = |value_checks|::visible_type(block_rows, block_params, slot, params, body, ops, index, meas_id);
                     mutable updated_rt: |scalar|::RuntimeIndex = runtime;
                     updated_rt.carrier = carrier;
                     updated_rt.measurement = meas_id;
-                    |scalar|::alloc_runtime_index(@mutable table.runtime_indices, @mutable ops[index].runtime_index_slot, updated_rt) && |scalar|::same_type(
-                        carrier,
-                        |scalar|::unsigned_type(64)
-                    ) && meas_id != 0 && |scalar|::same_type(length_ty, carrier) && runtime.obligation != 0
+                    |scalar|::alloc_runtime_index(@mutable table.runtime_indices, rt_rows, @mutable ops[index].runtime_index_slot, updated_rt)
+                        && |scalar|::same_type(carrier, |scalar|::unsigned_type(64)) && meas_id != 0 && |scalar|::same_type(length_ty, carrier)
+                        && runtime.obligation != 0
                 },
                 array_replace -> {
                     match place >(body.layout.parameters.span.count as u64) && place <= definitions.storage.length {
@@ -334,34 +344,52 @@ public machine check_array_reads(
                         },
                         false -> {}
                     };
-                    let carrier: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.value);
+                    let carrier: |scalar|::ScalarType = |value_checks|::visible_type(block_rows, block_params, slot, params, body, ops, index, runtime.value);
                     let outer_carrier: |scalar|::ScalarType = match runtime.outer_value != 0 {
-                        true -> |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.outer_value),
+                        true -> |value_checks|::visible_type(block_rows, block_params, slot, params, body, ops, index, runtime.outer_value),
                         false -> |scalar|::unknown_type()
                     };
                     let outer_ok: bool8 = runtime.outer_value == 0 || (|scalar|::fixed_integer(outer_carrier) && outer_carrier.width <= 64);
                     mutable updated_rt: |scalar|::RuntimeIndex = runtime;
                     updated_rt.carrier = carrier;
                     updated_rt.outer_carrier = outer_carrier;
-                    |scalar|::alloc_runtime_index(@mutable table.runtime_indices, @mutable ops[index].runtime_index_slot, updated_rt) && outer_ok
-                        && |scalar|::fixed_integer(carrier) && carrier.width <= 64 && runtime.obligation != 0
+                    |scalar|::alloc_runtime_index(@mutable table.runtime_indices, rt_rows, @mutable ops[index].runtime_index_slot, updated_rt)
+                        && outer_ok && |scalar|::fixed_integer(carrier) && carrier.width <= 64 && runtime.obligation != 0
                 },
                 array_copy -> {
-                    let carrier: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.value);
+                    let carrier: |scalar|::ScalarType = |value_checks|::visible_type(block_rows, block_params, slot, params, body, ops, index, runtime.value);
                     mutable updated_rt: |scalar|::RuntimeIndex = runtime;
                     updated_rt.carrier = carrier;
-                    |scalar|::alloc_runtime_index(@mutable table.runtime_indices, @mutable ops[index].runtime_index_slot, updated_rt) && |scalar|::fixed_integer(carrier)
-                        && carrier.width <= 64 && runtime.obligation != 0
+                    |scalar|::alloc_runtime_index(@mutable table.runtime_indices, rt_rows, @mutable ops[index].runtime_index_slot, updated_rt)
+                        && |scalar|::fixed_integer(carrier) && carrier.width <= 64 && runtime.obligation != 0
                 },
                 predicate -> {
-                    let length: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.measurement);
+                    let length: |scalar|::ScalarType = |value_checks|::visible_type(
+                        block_rows,
+                        block_params,
+                        slot,
+                        params,
+                        body,
+                        ops,
+                        index,
+                        runtime.measurement
+                    );
                     let source: u64 = |crash_guards|::producer(ops, index, runtime.measurement);
                     |scalar|::same_type(length, |scalar|::unsigned_type(64)) && is_view_measurement(ops, source, place)
                 },
                 byte_equal -> {
-                    let left_length: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.measurement);
+                    let left_length: |scalar|::ScalarType = |value_checks|::visible_type(
+                        block_rows,
+                        block_params,
+                        slot,
+                        params,
+                        body,
+                        ops,
+                        index,
+                        runtime.measurement
+                    );
                     let left_source: u64 = |crash_guards|::producer(ops, index, runtime.measurement);
-                    let right_length: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.end);
+                    let right_length: |scalar|::ScalarType = |value_checks|::visible_type(block_rows, block_params, slot, params, body, ops, index, runtime.end);
                     let right_source: u64 = |crash_guards|::producer(ops, index, runtime.end);
                     |scalar|::same_type(left_length, |scalar|::unsigned_type(64)) && is_view_measurement(ops, left_source, place) && |scalar|::same_type(
                         right_length,
@@ -369,16 +397,23 @@ public machine check_array_reads(
                     ) && is_view_measurement(ops, right_source, operation.right)
                 },
                 operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || slice || view_write -> {
-                    let carrier: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.value);
-                    let length: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.measurement);
+                    let carrier: |scalar|::ScalarType = |value_checks|::visible_type(block_rows, block_params, slot, params, body, ops, index, runtime.value);
+                    let length: |scalar|::ScalarType = |value_checks|::visible_type(
+                        block_rows,
+                        block_params,
+                        slot,
+                        params,
+                        body,
+                        ops,
+                        index,
+                        runtime.measurement
+                    );
                     let source: u64 = |crash_guards|::producer(ops, index, runtime.measurement);
                     mutable updated_rt: |scalar|::RuntimeIndex = runtime;
                     updated_rt.carrier = carrier;
-                    |scalar|::alloc_runtime_index(@mutable table.runtime_indices, @mutable ops[index].runtime_index_slot, updated_rt) && |scalar|::same_type(
-                        carrier,
-                        |scalar|::unsigned_type(64)
-                    ) && |scalar|::same_type(length, carrier) && (!slice || |scalar|::same_type(
-                        |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.end),
+                    |scalar|::alloc_runtime_index(@mutable table.runtime_indices, rt_rows, @mutable ops[index].runtime_index_slot, updated_rt)
+                        && |scalar|::same_type(carrier, |scalar|::unsigned_type(64)) && |scalar|::same_type(length, carrier) && (!slice || |scalar|::same_type(
+                        |value_checks|::visible_type(block_rows, block_params, slot, params, body, ops, index, runtime.end),
                         carrier
                     )) && is_view_measurement(
                         ops,
@@ -398,8 +433,8 @@ public machine check_array_reads(
                     };
                     true
                 },
-                view -> array_use(table, body, definitions, slot, operation.right, true),
-                runtime.field == 0 && !array_use(table, body, definitions, slot, place, array_write || runtime.value != 0) -> false,
+                view -> array_use(block_rows, body, definitions, slot, operation.right, true),
+                runtime.field == 0 && !array_use(block_rows, body, definitions, slot, place, array_write || runtime.value != 0) -> false,
                 array_write && runtime.field != 0 -> {
                     match place >(body.layout.parameters.span.count as u64) && place <= definitions.storage.length {
                         true -> {
@@ -407,17 +442,17 @@ public machine check_array_reads(
                         },
                         false -> {}
                     };
-                    let carrier: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.value);
+                    let carrier: |scalar|::ScalarType = |value_checks|::visible_type(block_rows, block_params, slot, params, body, ops, index, runtime.value);
                     let outer_carrier: |scalar|::ScalarType = match runtime.outer_value != 0 {
-                        true -> |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.outer_value),
+                        true -> |value_checks|::visible_type(block_rows, block_params, slot, params, body, ops, index, runtime.outer_value),
                         false -> |scalar|::unknown_type()
                     };
                     let outer_ok: bool8 = runtime.outer_value == 0 || (|scalar|::fixed_integer(outer_carrier) && outer_carrier.width <= 64);
                     mutable updated_rt: |scalar|::RuntimeIndex = runtime;
                     updated_rt.carrier = carrier;
                     updated_rt.outer_carrier = outer_carrier;
-                    |scalar|::alloc_runtime_index(@mutable table.runtime_indices, @mutable ops[index].runtime_index_slot, updated_rt) && outer_ok
-                        && |scalar|::fixed_integer(carrier) && carrier.width <= 64
+                    |scalar|::alloc_runtime_index(@mutable table.runtime_indices, rt_rows, @mutable ops[index].runtime_index_slot, updated_rt)
+                        && outer_ok && |scalar|::fixed_integer(carrier) && carrier.width <= 64
                 },
                 measure -> {
                     ops[index].left = 0;
@@ -425,21 +460,21 @@ public machine check_array_reads(
                 },
                 runtime.value == 0 -> true,
                 _ -> {
-                    let carrier: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.value);
+                    let carrier: |scalar|::ScalarType = |value_checks|::visible_type(block_rows, block_params, slot, params, body, ops, index, runtime.value);
                     let outer_carrier: |scalar|::ScalarType = match runtime.outer_value != 0 {
-                        true -> |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.outer_value),
+                        true -> |value_checks|::visible_type(block_rows, block_params, slot, params, body, ops, index, runtime.outer_value),
                         false -> |scalar|::unknown_type()
                     };
                     let outer_ok: bool8 = runtime.outer_value == 0 || (|scalar|::fixed_integer(outer_carrier) && outer_carrier.width <= 64);
                     mutable updated_rt: |scalar|::RuntimeIndex = runtime;
                     updated_rt.carrier = carrier;
                     updated_rt.outer_carrier = outer_carrier;
-                    |scalar|::alloc_runtime_index(@mutable table.runtime_indices, @mutable ops[index].runtime_index_slot, updated_rt) && outer_ok
-                        && |scalar|::fixed_integer(carrier) && carrier.width <= 64
+                    |scalar|::alloc_runtime_index(@mutable table.runtime_indices, rt_rows, @mutable ops[index].runtime_index_slot, updated_rt)
+                        && outer_ok && |scalar|::fixed_integer(carrier) && carrier.width <= 64
                 }
             };
             transition ok {
-                true -> check_array_reads(params, table, body, ops, definitions, index + 1),
+                true -> check_array_reads(params, table, block_rows, block_params, record_rows, rt_rows, rr_rows, transfers, body, ops, definitions, index + 1),
                 false -> false
             }
         }
@@ -448,21 +483,25 @@ public machine check_array_reads(
 
 machine array_exits(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    record_rows: @[|inputs|::Input],
+    transfers: @[|inputs|::BlockInputs],
     body: @|scalar|::ScalarBodyResult,
     definitions: @mutable StorageDefinitions,
     remaining: u64
 ) -> bool8
     terminates by remaining {
-    let slot: u64 = body.first_block +| (remaining -| 1);
+    let local_slot: u64 = remaining -| 1;
+    let slot: u64 = body.first_block +| local_slot;
     transition {
         remaining == 0 -> true,
-        slot >= table.rows.length -> false,
+        slot >= block_rows.length || local_slot >= transfers.length -> false,
         _ -> {
-            let row: |scalar|::ScalarBlock = table.rows[slot];
+            let row: |scalar|::ScalarBlock = block_rows[slot];
             let valid: bool8 = match row.exit {
                 |scalar|::ScalarExit::ReturnStructural { source,.. } ->
                     source > 0 && source <= body.layout.array_elements.length && (body.layout.array_elements[source - 1].tag == 0 || array_use(
-                        table,
+                        block_rows,
                         body,
                         definitions,
                         slot,
@@ -477,17 +516,11 @@ machine array_exits(
                 |scalar|::ScalarExit::Crash { .. } -> true,
                 |scalar|::ScalarExit::ExternalCompletion { .. } -> true
             };
-            let taken: |inputs|::Span = table.transfers[slot].taken;
-            let other: |inputs|::Span = table.transfers[slot].other;
-            transition valid && storage_arguments(table, body, definitions, slot, taken.first as u64, taken.count as u64) && storage_arguments(
-                    table,
-                    body,
-                    definitions,
-                    slot,
-                    other.first as u64,
-                    other.count as u64
-                ) {
-                true -> array_exits(table, body, definitions, remaining - 1),
+            let taken: |inputs|::Span = transfers[local_slot].taken;
+            let other: |inputs|::Span = transfers[local_slot].other;
+            transition valid && storage_arguments(table, block_rows, record_rows, body, definitions, slot, taken.first as u64, taken.count as u64)
+                    && storage_arguments(table, block_rows, record_rows, body, definitions, slot, other.first as u64, other.count as u64) {
+                true -> array_exits(table, block_rows, record_rows, transfers, body, definitions, remaining - 1),
                 false -> false
             }
         }

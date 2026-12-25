@@ -41,6 +41,7 @@ use {psi_wire_block_wire}/block_wire.omg as bwire;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_wire_machine_wire}/machine_wire.omg as mwire;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/machines/structural_cases.omg as cases;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
@@ -62,6 +63,8 @@ use publication/sections/tables/semantic_sections.omg;
 // A published machine needs one slot in the wire module's calling and
 // identity tables. Keep publication and inspection on the same budget.
 public const CANONICAL_MAX_MACHINES: u64 = |catalog|::MAX_MACHINES;
+public const CANONICAL_MAX_BLOCKS: u64 = |scalar|::MAX_BLOCKS;
+public const CANONICAL_MAX_BLOCK_PARAMS: u64 = |scalar|::MAX_BLOCK_PARAMS;
 public const CANONICAL_MAX_BEHAVIOR_EDGES: u64 = 65536u64;
 public const CANONICAL_MAX_PARAMS: u64 = 1024u64;
 // The system Build lowers over 9,000 instructions across 54+ machines with
@@ -1412,12 +1415,20 @@ public machine publish_sum_field_bounds(
     }
 }
 
+public data PublishedBlocks {
+    count: u64;
+    rows: [|scalar|::ScalarBlock; CANONICAL_MAX_BLOCKS];
+    param_count: u64;
+    params: [|scalar|::ScalarValue; CANONICAL_MAX_BLOCK_PARAMS];
+    cases: |cases|::Table;
+}
+
 public data CanonicalPublishInput {
     candidate_count: u64;
     candidates: [|candidates|::Candidate; |candidates|::CAPACITY];
     recursion: |recursive_calls|::Scope;
     interfaces: |interfaces|::ProgramInterfaces;
-    blocks: |scalar|::ScalarBlocks;
+    blocks: PublishedBlocks;
     entry: |prefix|::CallableEntry;
     // A push found its table full. The program may be valid, so its
     // refusal reports capacity instead of a malformed operand.
@@ -1663,9 +1674,13 @@ public machine guarded_crash_sites(
             let block: |scalar|::ScalarBlock = input.blocks.rows[body.first_block + remaining - 1];
             let covered: bool8 = match block.exit {
                 |scalar|::ScalarExit::Crash { cause,.. } ->
-                    |scalar|::declared_crash(body.crash_mask, cause) || |scalar|::impossible_crash_guard(
-                        @input.blocks,
-                        body,
+                    |scalar|::declared_crash(body.crash_mask, cause) || |scalar|::impossible_crash_guard_span(
+                        @input.blocks.cases,
+                        @input.blocks.rows[..],
+                        body.first_block,
+                        body.block_count,
+                        body.entry_block,
+                        body.argument_end,
                         @input.ops[..input.op_count],
                         block.id
                     ).value != 0,
@@ -1697,7 +1712,10 @@ public machine reset_publish_input(
     input.interfaces.provider_count = 0;
     input.candidate_count = 0;
     input.machine_count = 0u64;
-    |scalar|::reset_blocks(@mutable input.blocks);
+    input.blocks.count = 0u64;
+    input.blocks.param_count = 0u64;
+    input.blocks.cases.count = 0u64;
+    input.blocks.cases.used = 0u64;
     input.param_count = 0u64;
     input.op_count = 0u64;
     input.arg_count = 0u64;

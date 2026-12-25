@@ -75,6 +75,7 @@ machine block_parameters(
 machine results(
     types: @mutable [|body|::ScalarType],
     record_results: @|body|::RecordResultPool,
+    rr_rows: @[|inputs|::RecordResult],
     fields: @[|body|::ScalarType],
     ops: @[|body|::ScalarOperation],
     entry_index: u64
@@ -83,17 +84,18 @@ machine results(
     terminates by ops.length - entry_index {
     transition {
         entry_index == ops.length -> true,
-        !define_result(types, record_results, fields, ops[entry_index]) -> false,
-        _ -> results(types, record_results, fields, ops, entry_index + 1)
+        !define_result(types, record_results, rr_rows, fields, ops[entry_index]) -> false,
+        _ -> results(types, record_results, rr_rows, fields, ops, entry_index + 1)
     }
 
     machine define_result(
         types: @mutable [|body|::ScalarType],
         record_results: @|body|::RecordResultPool,
+        rr_rows: @[|inputs|::RecordResult],
         fields: @[|body|::ScalarType],
         operation: |body|::ScalarOperation
     ) -> bool8 {
-        let rec_res: |inputs|::RecordResult = |body|::get_record_result(record_results, operation.record_result_slot);
+        let rec_res: |inputs|::RecordResult = |body|::get_record_result(record_results, rr_rows, operation.record_result_slot);
         let first: u64 = rec_res.first;
         let count: u64 = rec_res.count;
         transition {
@@ -141,6 +143,7 @@ machine clear_prefix(
 public machine reset_and_index(
     types: @mutable [|body|::ScalarType],
     record_results: @|body|::RecordResultPool,
+    rr_rows: @[|inputs|::RecordResult],
     prev_limit: u64,
     fields: @[|body|::ScalarType],
     incoming: @[|body|::ScalarType],
@@ -155,12 +158,13 @@ public machine reset_and_index(
     };
     clear_prefix(types, 0u64, clamped);
     record_fields(types, incoming, 1, 0) && parameters(types, params, 0, params.length) && block_parameters(types, block_rows, block_params, 0)
-        && results(types, record_results, fields, ops, 0)
+        && results(types, record_results, rr_rows, fields, ops, 0)
 }
 
 public machine index(
     types: @mutable [|body|::ScalarType],
     record_results: @|body|::RecordResultPool,
+    rr_rows: @[|inputs|::RecordResult],
     fields: @[|body|::ScalarType],
     incoming: @[|body|::ScalarType],
     params: @[|body|::ScalarValue],
@@ -168,5 +172,5 @@ public machine index(
     block_params: @[|body|::ScalarValue],
     ops: @[|body|::ScalarOperation]
 ) -> bool8 {
-    reset_and_index(types, record_results, types.length, fields, incoming, params, block_rows, block_params, ops)
+    reset_and_index(types, record_results, rr_rows, types.length, fields, incoming, params, block_rows, block_params, ops)
 }

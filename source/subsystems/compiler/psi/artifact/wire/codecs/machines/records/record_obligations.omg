@@ -15,24 +15,25 @@ use codecs/structural/structural_operation_encode.omg as structural;
 
 public const MAX_COLD_DOMAINS: u64 = 4096u64;
 
-public data DomainPool {
+public data DomainPool [copy] {
     count: u64;
-    rows: [Obligation; MAX_COLD_DOMAINS];
 }
 
 public machine get_domain(
     pool: @DomainPool,
+    rows: @[Obligation],
     slot: u16
 ) -> Obligation {
     let index: u64 = slot as u64;
-    match index != 0u64 && index <= pool.count && index <= pool.rows.length {
-        true -> pool.rows[index - 1u64],
+    match index != 0u64 && index <= pool.count && index <= rows.length {
+        true -> rows[index - 1u64],
         false -> Obligation { .. }
     }
 }
 
 public machine set_domain(
     pool: @mutable DomainPool,
+    rows: @mutable [Obligation],
     slot: @mutable u16,
     value: Obligation
 ) -> bool8 {
@@ -42,14 +43,14 @@ public machine set_domain(
             $slot = 0u16;
             true
         },
-        existing != 0u64 && existing <= pool.count && existing <= pool.rows.length -> {
-            pool.rows[existing - 1u64] = value;
+        existing != 0u64 && existing <= pool.count && existing <= rows.length -> {
+            rows[existing - 1u64] = value;
             true
         },
-        existing != 0u64 || pool.count >= pool.rows.length || pool.count >= 65535u64 -> false,
+        existing != 0u64 || pool.count >= rows.length || pool.count >= 65535u64 -> false,
         _ -> {
             let at: u64 = pool.count;
-            pool.rows[at] = value;
+            rows[at] = value;
             pool.count = at + 1u64;
             $slot = (at + 1u64) as u16;
             true
@@ -97,6 +98,7 @@ machine overlaps(
 public machine retain(
     locals: @|homes|::Locals,
     domains: @mutable DomainPool,
+    domain_rows: @mutable [Obligation],
     operation: @mutable |scalar|::ScalarOperation
 ) -> bool8 {
     let store: bool8 = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
@@ -140,6 +142,7 @@ public machine retain(
                 _ -> {
                     set_domain(
                         domains,
+                        domain_rows,
                         @mutable operation.domain_slot,
                         Obligation {
                             nested: nested,
@@ -164,19 +167,20 @@ public machine retain(
 public machine join_stores(
     locals: @|homes|::Locals,
     domains: @mutable DomainPool,
+    domain_rows: @mutable [Obligation],
     rows: @mutable [|scalar|::ScalarOperation],
     start: u64,
     index: u64,
     operation: @mutable |scalar|::ScalarOperation
 ) {
-    let cur_domain: Obligation = get_domain(domains, operation.domain_slot);
+    let cur_domain: Obligation = get_domain(domains, @domain_rows[..], operation.domain_slot);
     transition {
         start >= index || index > rows.length || operation.kind != |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || !pending(@cur_domain) -> {},
         _ -> {
-            let at: u64 = previous(locals, domains, @rows[start..index], operation.left, index - start);
+            let at: u64 = previous(locals, domains, @domain_rows[..], @rows[start..index], operation.left, index - start);
             let slot: u64 = start +| at;
             let prev_domain: Obligation = match slot < index && slot < rows.length {
-                true -> get_domain(domains, rows[slot].domain_slot),
+                true -> get_domain(domains, @domain_rows[..], rows[slot].domain_slot),
                 false -> Obligation { .. }
             };
             match slot < index && slot < rows.length && prev_domain.selected == cur_domain.selected {
@@ -190,7 +194,7 @@ public machine join_stores(
                         first: cur_domain.first,
                         count: cur_domain.count
                     };
-                    let _ok: bool8 = set_domain(domains, @mutable operation.domain_slot, merged);
+                    let _ok: bool8 = set_domain(domains, domain_rows, @mutable operation.domain_slot, merged);
                     rows[slot].domain_slot = 0u16;
                 },
                 false -> {}
@@ -201,6 +205,7 @@ public machine join_stores(
     machine previous(
         locals: @|homes|::Locals,
         domains: @DomainPool,
+        domain_rows: @[Obligation],
         rows: @[|scalar|::ScalarOperation],
         owner: u64,
         left: u64
@@ -210,11 +215,11 @@ public machine join_stores(
             left == 0 || left > rows.length -> rows.length,
             _ -> {
                 let prior: |scalar|::ScalarOperation = rows[left - 1];
-                let prior_domain: Obligation = get_domain(domains, prior.domain_slot);
+                let prior_domain: Obligation = get_domain(domains, domain_rows, prior.domain_slot);
                 transition {
                     prior.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && prior.left == owner && pending(@prior_domain) -> left - 1,
                     prior.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && prior.left != owner && |sets|::contains (locals.writable_parameters, owner) && |homes|::is_shared(locals, prior.left) ->
-                        previous(locals, domains, rows, owner, left - 1),
+                        previous(locals, domains, domain_rows, rows, owner, left - 1),
                     _ -> rows.length
                 }
             }
@@ -226,12 +231,18 @@ public machine proves(
     bytes: @[u8],
     body: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    domain_rows: @[Obligation],
     arguments: @[u64],
     params: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     operation: |scalar|::ScalarOperation
 ) -> bool8 {
-    let check: Obligation = get_domain(@table.domains, operation.domain_slot);
+    let check: Obligation = get_domain(@table.domains, domain_rows, operation.domain_slot);
     let span: |inputs|::RequirementSpan = check.clauses;
     let selected: u64 = match |scalar|::case_constructor(operation.kind) {
         true -> operation.right,
@@ -242,8 +253,9 @@ public machine proves(
     transition {
         !pending(@check) -> true,
         check.count > fields.length || span.end > bytes.length || check.preceding_ops > prior.length -> false,
-        store && !writes(body, table, arguments, params, prior, operation, @mutable fields[..check.count], check.preceding_ops) -> false,
-        (!store || check.selected != 0) && !bind(body, table, arguments, params, @prior[..prior.length - check.preceding_ops], operation, @mutable fields[..check.count], 0) ->
+        store && !writes(body, table, block_rows, block_params, domain_rows, arguments, params, prior, operation, @mutable fields[..check.count], check.preceding_ops) ->
+            false,
+        (!store || check.selected != 0) && !bind(body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, domain_rows, arguments, params, @prior[..prior.length - check.preceding_ops], operation, @mutable fields[..check.count], 0) ->
             false,
         store || operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL ->
             preserved(bytes, body, check, @fields[..check.count], operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL),
@@ -253,6 +265,9 @@ public machine proves(
     machine writes(
         body: @|scalar|::ScalarBodyResult,
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
+        domain_rows: @[Obligation],
         arguments: @[u64],
         params: @[|scalar|::ScalarValue],
         prior: @[|scalar|::ScalarOperation],
@@ -262,25 +277,31 @@ public machine proves(
     ) -> bool8
         terminates by remaining {
         let at: u64 = prior.length -| remaining;
-        let last_domain: Obligation = get_domain(@table.domains, last.domain_slot);
+        let last_domain: Obligation = get_domain(@table.domains, domain_rows, last.domain_slot);
         let store: |scalar|::ScalarOperation = match at < prior.length {
             true -> prior[at],
             false -> last
         };
         transition {
             remaining > 0 && store.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && store.left != last.left ->
-                writes(body, table, arguments, params, prior, last, fields, remaining - 1),
+                writes(body, table, block_rows, block_params, domain_rows, arguments, params, prior, last, fields, remaining - 1),
             store.kind != last.kind || store.left != last.left || store.right == 0 -> false,
-            store.constant < last_domain.offset || !replace(fields, store.constant - last_domain.offset, store.right, |operand_ranges|::of_value(body, table, arguments, params, @prior[..at], store.right)) ->
+            store.constant < last_domain.offset || !replace(fields, store.constant - last_domain.offset, store.right, |operand_ranges|::of_value(body, table, block_rows, block_params, arguments, params, @prior[..at], store.right)) ->
                 false,
             remaining == 0 -> true,
-            _ -> writes(body, table, arguments, params, prior, last, fields, remaining - 1)
+            _ -> writes(body, table, block_rows, block_params, domain_rows, arguments, params, prior, last, fields, remaining - 1)
         }
     }
 
     machine bind(
         body: @|scalar|::ScalarBodyResult,
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
+        record_rows: @[|inputs|::Input],
+        rt_rows: @[|scalar|::RuntimeIndex],
+        rr_rows: @[|inputs|::RecordResult],
+        domain_rows: @[Obligation],
         arguments: @[u64],
         params: @[|scalar|::ScalarValue],
         prior: @[|scalar|::ScalarOperation],
@@ -290,15 +311,32 @@ public machine proves(
     ) -> bool8
         requires index <= fields.length
         terminates by fields.length - index {
-        let op_domain: Obligation = get_domain(@table.domains, operation.domain_slot);
+        let op_domain: Obligation = get_domain(@table.domains, domain_rows, operation.domain_slot);
         let slot: u64 = op_domain.first +| index;
         transition {
             index == fields.length -> true,
-            fields[index].value.ty.tag != 0 -> bind(body, table, arguments, params, prior, operation, fields, index + 1),
+            fields[index].value.ty.tag != 0 ->
+                bind(body, table, block_rows, block_params, record_rows, rt_rows, rr_rows, domain_rows, arguments, params, prior, operation, fields, index + 1),
             slot >= body.layout.field_keys.length || slot >= body.layout.fields.length -> false,
             body.layout.field_keys[slot].depth == 0 ->
                 match operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL {
-                    true -> bind(body, table, arguments, params, prior, operation, fields, index + 1),
+                    true ->
+                        bind(
+                            body,
+                            table,
+                            block_rows,
+                            block_params,
+                            record_rows,
+                            rt_rows,
+                            rr_rows,
+                            domain_rows,
+                            arguments,
+                            params,
+                            prior,
+                            operation,
+                            fields,
+                            index + 1
+                        ),
                     false -> false
                 },
             _ -> {
@@ -309,12 +347,24 @@ public machine proves(
                     false ->
                         match operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE {
                             true -> |conditions|::Term::Field { place: operation.left, slot: op_domain.offset +| index },
-                            false -> |sources|::constructor(@table.records, arguments, operation, operation.constant_high +| index)
+                            false -> |sources|::constructor(@table.records, record_rows, arguments, operation, operation.constant_high +| index)
                         }
                 };
                 let origin: |conditions|::Term = match term {
                     |conditions|::Term::Field { place, slot as offset } ->
-                        |sources|::source(table, body, arguments, prior, place, offset, |scalar|::operation_block(table, body, prior.length, body.block_count)),
+                        |sources|::source(
+                            table,
+                            block_rows,
+                            record_rows,
+                            rt_rows,
+                            rr_rows,
+                            body,
+                            arguments,
+                            prior,
+                            place,
+                            offset,
+                            |scalar|::operation_block(block_rows, body, prior.length, body.block_count)
+                        ),
                     _ -> term
                 };
                 fields[index] = |predicates|::Field {
@@ -323,11 +373,27 @@ public machine proves(
                         |conditions|::Term::Value { id } -> id,
                         _ -> 0
                     },
-                    value: |scalar|::term_range(origin, ty, table, body, arguments, params, prior)
+                    value: |scalar|::term_range(origin, ty, table, block_rows, block_params, body, arguments, params, prior)
                 };
                 transition operation.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL && fields[index].value.ty.tag == 0 {
                     true -> false,
-                    false -> bind(body, table, arguments, params, prior, operation, fields, index + 1)
+                    false ->
+                        bind(
+                            body,
+                            table,
+                            block_rows,
+                            block_params,
+                            record_rows,
+                            rt_rows,
+                            rr_rows,
+                            domain_rows,
+                            arguments,
+                            params,
+                            prior,
+                            operation,
+                            fields,
+                            index + 1
+                        )
                 }
             }
         }

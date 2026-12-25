@@ -210,29 +210,47 @@ machine register_machine_row(
     empty_off: u64,
     blocks_off: u64,
     end_off: u64
-) {
-    bufs.tables.boundary_machines[0u64].boundary_id = boundary_id;
-    bufs.tables.boundary_machines[0u64].identity = 0u32;
-    bufs.tables.boundary_machines[0u64].has_crash_routes = false;
-    bufs.tables.boundary_machines[0u64].crash_routes_start = 0u64;
-    bufs.tables.machines[0u64].body.machine_id = 1u64;
-    bufs.tables.machines[0u64].body.entry_block = entry_block_id;
-    bufs.tables.machines[0u64].body.blocks_start = blocks_off;
-    bufs.tables.machines[0u64].body.blocks_end = end_off;
-    bufs.tables.machines[0u64].body.start = 0u64;
-    bufs.tables.machines[0u64].body.structural_places_start = 0u64;
-    bufs.tables.machines[0u64].body.structural_places_end = 0u64;
-    bufs.tables.machines[0u64].body.structural_place_count = 0u64;
-    bufs.tables.machines[0u64].contract.parameters_start = empty_off;
-    bufs.tables.machines[0u64].contract.structural_parameters_start = empty_off;
-    bufs.tables.machines[0u64].contract.scalar_parameter_count = 0u64;
-    bufs.tables.machines[0u64].contract.structural_parameter_count = 0u64;
+)
+    crashes? Trap {
+    let cat_214: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_214[0u64].boundary_id = boundary_id;
+    let cat_215: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_215[0u64].identity = 0u32;
+    let cat_216: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_216[0u64].has_crash_routes = false;
+    let cat_217: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_217[0u64].crash_routes_start = 0u64;
+    let cat_218: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_218[0u64].body.machine_id = 1u64;
+    let cat_219: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_219[0u64].body.entry_block = entry_block_id;
+    let cat_220: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_220[0u64].body.blocks_start = blocks_off;
+    let cat_221: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_221[0u64].body.blocks_end = end_off;
+    let cat_222: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_222[0u64].body.start = 0u64;
+    let cat_223: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_223[0u64].body.structural_places_start = 0u64;
+    let cat_224: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_224[0u64].body.structural_places_end = 0u64;
+    let cat_225: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_225[0u64].body.structural_place_count = 0u64;
+    let cat_226: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_226[0u64].contract.parameters_start = empty_off;
+    let cat_227: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_227[0u64].contract.structural_parameters_start = empty_off;
+    let cat_228: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_228[0u64].contract.scalar_parameter_count = 0u64;
+    let cat_229: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_229[0u64].contract.structural_parameter_count = 0u64;
 }
 
 machine step_loop_no_fs(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> |eng|::RunEvent
     terminates? {
@@ -243,13 +261,13 @@ machine step_loop_no_fs(
             let fidx: u64 = vm.frame_depth - 1u64;
             let active_frame: |st|::CallFrame = frames[fidx];
             let outcome: |eng|::OpOutcome = match {
-                active_frame.cleanup_mode != |st|::CLEANUP_NONE -> |eng|::continue_cleanup_actions(semantic, summary, tables, vm, fidx),
-                active_frame.ops_remaining > 0u64 -> |eng|::exec_one_op(semantic, summary, tables, vm),
-                _ -> |eng|::exec_terminator(semantic, summary, tables, vm)
+                active_frame.cleanup_mode != |st|::CLEANUP_NONE -> |eng|::continue_cleanup_actions(semantic, summary, tables, catalog_bufs, vm, fidx),
+                active_frame.ops_remaining > 0u64 -> |eng|::exec_one_op(semantic, summary, tables, catalog_bufs, vm),
+                _ -> |eng|::exec_terminator(semantic, summary, tables, catalog_bufs, vm)
             };
             transition outcome.kind >= 2u8 {
                 true -> outcome.event,
-                false -> step_loop_no_fs(semantic, summary, tables, vm)
+                false -> step_loop_no_fs(semantic, summary, tables, catalog_bufs, vm)
             }
         }
     }
@@ -259,6 +277,7 @@ machine step_loop(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState,
     filesystem: @mutable |pfs|::PrivateFilesystem
 ) -> |eng|::RunEvent
@@ -270,20 +289,20 @@ machine step_loop(
             let fidx: u64 = vm.frame_depth - 1u64;
             let active_frame: |st|::CallFrame = frames[fidx];
             let outcome: |eng|::OpOutcome = match {
-                active_frame.cleanup_mode != |st|::CLEANUP_NONE -> |eng|::continue_cleanup_actions(semantic, summary, tables, vm, fidx),
-                active_frame.ops_remaining > 0u64 -> |eng|::exec_one_op(semantic, summary, tables, vm),
-                _ -> |eng|::exec_terminator(semantic, summary, tables, vm)
+                active_frame.cleanup_mode != |st|::CLEANUP_NONE -> |eng|::continue_cleanup_actions(semantic, summary, tables, catalog_bufs, vm, fidx),
+                active_frame.ops_remaining > 0u64 -> |eng|::exec_one_op(semantic, summary, tables, catalog_bufs, vm),
+                _ -> |eng|::exec_terminator(semantic, summary, tables, catalog_bufs, vm)
             };
             transition {
                 outcome.kind == |eng|::OP_OUTCOME_PRIVATE_FS_BOUNDARY -> {
                     let fs_outcome: |eng|::OpOutcome = |pfs_ops|::exec_pending_private_fs_boundary(semantic, vm, filesystem);
                     transition fs_outcome.kind >= 2u8 {
                         true -> fs_outcome.event,
-                        false -> step_loop(semantic, summary, tables, vm, filesystem)
+                        false -> step_loop(semantic, summary, tables, catalog_bufs, vm, filesystem)
                     }
                 },
                 outcome.kind == 2u8 -> outcome.event,
-                _ -> step_loop(semantic, summary, tables, vm, filesystem)
+                _ -> step_loop(semantic, summary, tables, catalog_bufs, vm, filesystem)
             }
         }
     }
@@ -365,10 +384,10 @@ machine run_openat_call_no_fs(
             crash Trap;
         },
         true -> {
-            expect_true(|eng|::init(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
+            expect_true(|eng|::init(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
             let p_place: |st|::PlaceBinding = make_semantic_bytes_place(@mutable bufs.vm, path_off, path.length);
             expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, p_place));
-            step_loop_no_fs(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @mutable bufs.vm)
+            step_loop_no_fs(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
         }
     }
 }
@@ -415,10 +434,10 @@ machine run_openat_call(
             crash Trap;
         },
         true -> {
-            expect_true(|eng|::init(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
+            expect_true(|eng|::init(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
             let p_place: |st|::PlaceBinding = make_semantic_bytes_place(@mutable bufs.vm, path_off, path.length);
             expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, p_place));
-            step_loop(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @mutable bufs.vm, filesystem)
+            step_loop(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, filesystem)
         }
     }
 }
@@ -458,10 +477,10 @@ machine run_read_call(
             crash Trap;
         },
         true -> {
-            expect_true(|eng|::init(@bufs.semantic[0u64..length], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
+            expect_true(|eng|::init(@bufs.semantic[0u64..length], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
             let out_place: |st|::PlaceBinding = make_writable_bytes_place(@mutable bufs.vm, capacity);
             expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, out_place));
-            step_loop(@bufs.semantic[0u64..length], @summary, @bufs.tables, @mutable bufs.vm, filesystem)
+            step_loop(@bufs.semantic[0u64..length], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, filesystem)
         }
     }
 }
@@ -503,10 +522,10 @@ machine run_write_call(
             crash Trap;
         },
         true -> {
-            expect_true(|eng|::init(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
+            expect_true(|eng|::init(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
             let d_place: |st|::PlaceBinding = make_semantic_bytes_place(@mutable bufs.vm, data_off, data.length);
             expect_true(|st|::frame_set_place(@mutable bufs.vm, 1u64, d_place));
-            step_loop(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @mutable bufs.vm, filesystem)
+            step_loop(@bufs.semantic[0u64..byte_length], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, filesystem)
         }
     }
 }
@@ -544,8 +563,8 @@ machine run_close_call(
             crash Trap;
         },
         true -> {
-            expect_true(|eng|::init(@bufs.semantic[0u64..length], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
-            step_loop(@bufs.semantic[0u64..length], @summary, @bufs.tables, @mutable bufs.vm, filesystem)
+            expect_true(|eng|::init(@bufs.semantic[0u64..length], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
+            step_loop(@bufs.semantic[0u64..length], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm, filesystem)
         }
     }
 }

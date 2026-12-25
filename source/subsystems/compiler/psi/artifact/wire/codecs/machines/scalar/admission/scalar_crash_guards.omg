@@ -24,17 +24,19 @@ use codecs/machines/scalar/calls/scalar_range_evidence.omg as range_evidence;
 // also follow from an enclosing decision on the same unique path.
 public machine branch_fact(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
     body: @|scalar|::ScalarBodyResult,
     ops: @[|scalar|::ScalarOperation],
     target: u64,
     remaining: u64,
     wanted: |scalar|::BooleanGuard
 ) -> |scalar|::BooleanGuard {
-    branch_fact_span(table, body.first_block, body.block_count, body.entry_block, body.operation_count, ops, target, remaining, wanted)
+    branch_fact_span(@table.cases, block_rows, body.first_block, body.block_count, body.entry_block, body.operation_count, ops, target, remaining, wanted)
 }
 
 public machine branch_fact_span(
-    table: @|scalar|::ScalarBlocks,
+    cases_table: @|cases|::Table,
+    block_rows: @[|scalar|::ScalarBlock],
     first_block: u64,
     block_count: u64,
     entry_block: u64,
@@ -46,14 +48,14 @@ public machine branch_fact_span(
 ) -> |scalar|::BooleanGuard
     terminates by remaining {
     let unknown: |scalar|::BooleanGuard = |scalar|::BooleanGuard { .. };
-    let source: u64 = unique_predecessor_span(table, first_block, block_count, target);
+    let source: u64 = unique_predecessor_span(cases_table, block_rows, first_block, block_count, target);
     transition {
-        remaining == 0 || target == entry_block || source >= |scalar|::MAX_BLOCKS -> unknown,
+        remaining == 0 || target == entry_block || source >= |scalar|::MAX_BLOCKS || source >= block_rows.length -> unknown,
         _ -> {
-            let row: |scalar|::ScalarBlock = table.rows[source];
+            let row: |scalar|::ScalarBlock = block_rows[source];
             transition row.exit {
                 |scalar|::ScalarExit::Jump { .. } ->
-                    branch_fact_span(table, first_block, block_count, entry_block, operation_count, ops, row.id, remaining - 1, wanted),
+                    branch_fact_span(cases_table, block_rows, first_block, block_count, entry_block, operation_count, ops, row.id, remaining - 1, wanted),
                 |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
                     let branch: |scalar|::BooleanGuard = |scalar|::BooleanGuard { value: condition, expected: when_true.target == target };
                     transition {
@@ -63,7 +65,19 @@ public machine branch_fact_span(
                             let fact: |scalar|::BooleanGuard = normalize_guard(ops, operation_count, branch);
                             transition fact.value == wanted.value && fact.expected == wanted.expected {
                                 true -> branch,
-                                false -> branch_fact_span(table, first_block, block_count, entry_block, operation_count, ops, row.id, remaining - 1, wanted)
+                                false ->
+                                    branch_fact_span(
+                                        cases_table,
+                                        block_rows,
+                                        first_block,
+                                        block_count,
+                                        entry_block,
+                                        operation_count,
+                                        ops,
+                                        row.id,
+                                        remaining - 1,
+                                        wanted
+                                    )
                             }
                         }
                     }
@@ -78,15 +92,17 @@ public machine branch_fact_span(
 // unique predecessor in the graph. A value proof may exclude dead arms.
 public machine predecessor(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
     body: @|scalar|::ScalarBodyResult,
     target: u64,
     count: u64
 ) -> u64 {
-    predecessor_span(table, body.first_block, target, count)
+    predecessor_span(@table.cases, block_rows, body.first_block, target, count)
 }
 
 public machine predecessor_span(
-    table: @|scalar|::ScalarBlocks,
+    cases_table: @|cases|::Table,
+    block_rows: @[|scalar|::ScalarBlock],
     first_block: u64,
     target: u64,
     count: u64
@@ -94,19 +110,25 @@ public machine predecessor_span(
     terminates by count {
     transition {
         count == 0 -> |scalar|::MAX_BLOCKS,
-        first_block >= |scalar|::MAX_BLOCKS || count > |scalar|::MAX_BLOCKS - first_block -> |scalar|::MAX_BLOCKS,
+        first_block >= |scalar|::MAX_BLOCKS || count > |scalar|::MAX_BLOCKS - first_block || first_block >= block_rows.length || count > block_rows.length - first_block ->
+            |scalar|::MAX_BLOCKS,
         _ -> {
-            let index: u64 = first_block + count - 1;
-            let row: |scalar|::ScalarBlock = table.rows[index];
-            let incoming: bool8 = match row.exit {
-                |scalar|::ScalarExit::StructuralCase { dispatch } -> |cases|::has_target(@table.cases, dispatch, target),
-                |scalar|::ScalarExit::Jump { successor } -> successor.target == target,
-                |scalar|::ScalarExit::Conditional { when_true, when_false,.. } -> when_true.target == target || when_false.target == target,
-                _ -> false
-            };
-            transition {
-                incoming -> index,
-                _ -> predecessor_span(table, first_block, target, count - 1)
+            let index: u64 = first_block + (count - 1);
+            transition index >= block_rows.length {
+                true -> |scalar|::MAX_BLOCKS,
+                false -> {
+                    let row: |scalar|::ScalarBlock = block_rows[index];
+                    let incoming: bool8 = match row.exit {
+                        |scalar|::ScalarExit::StructuralCase { dispatch } -> |cases|::has_target(cases_table, dispatch, target),
+                        |scalar|::ScalarExit::Jump { successor } -> successor.target == target,
+                        |scalar|::ScalarExit::Conditional { when_true, when_false,.. } -> when_true.target == target || when_false.target == target,
+                        _ -> false
+                    };
+                    transition {
+                        incoming -> index,
+                        _ -> predecessor_span(cases_table, block_rows, first_block, target, count - 1)
+                    }
+                }
             }
         }
     }
@@ -114,21 +136,24 @@ public machine predecessor_span(
 
 public machine unique_predecessor(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
     body: @|scalar|::ScalarBodyResult,
     target: u64
 ) -> u64 {
-    unique_predecessor_span(table, body.first_block, body.block_count, target)
+    unique_predecessor_span(@table.cases, block_rows, body.first_block, body.block_count, target)
 }
 
 public machine unique_predecessor_span(
-    table: @|scalar|::ScalarBlocks,
+    cases_table: @|cases|::Table,
+    block_rows: @[|scalar|::ScalarBlock],
     first_block: u64,
     block_count: u64,
     target: u64
 ) -> u64 {
-    let last: u64 = predecessor_span(table, first_block, target, block_count);
+    let last: u64 = predecessor_span(cases_table, block_rows, first_block, target, block_count);
     transition {
-        last >= |scalar|::MAX_BLOCKS || predecessor_span(table, first_block, target, last -| first_block) != |scalar|::MAX_BLOCKS -> |scalar|::MAX_BLOCKS,
+        last >= |scalar|::MAX_BLOCKS || predecessor_span(cases_table, block_rows, first_block, target, last -| first_block) != |scalar|::MAX_BLOCKS ->
+            |scalar|::MAX_BLOCKS,
         _ -> last
     }
 }
@@ -180,15 +205,17 @@ public machine producer(
 // two same-carrier constants defined in this machine's entry block.
 public machine impossible_crash_guard(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
     body: @|scalar|::ScalarBodyResult,
     ops: @[|scalar|::ScalarOperation],
     target: u64
 ) -> |scalar|::BooleanGuard {
-    impossible_crash_guard_span(table, body.first_block, body.block_count, body.entry_block, body.operation_count, ops, target)
+    impossible_crash_guard_span(@table.cases, block_rows, body.first_block, body.block_count, body.entry_block, body.operation_count, ops, target)
 }
 
 public machine impossible_crash_guard_span(
-    table: @|scalar|::ScalarBlocks,
+    cases_table: @|cases|::Table,
+    block_rows: @[|scalar|::ScalarBlock],
     first_block: u64,
     block_count: u64,
     entry_block: u64,
@@ -199,14 +226,16 @@ public machine impossible_crash_guard_span(
     let unknown: |scalar|::BooleanGuard = |scalar|::BooleanGuard { .. };
     let first: u64 = first_block;
     transition {
-        block_count == 0 || first >= |scalar|::MAX_BLOCKS || block_count > |scalar|::MAX_BLOCKS - first -> unknown,
-        table.rows[first].id != entry_block -> unknown,
+        block_count == 0 || first >= |scalar|::MAX_BLOCKS || block_count > |scalar|::MAX_BLOCKS - first || first >= block_rows.length || block_count > block_rows.length - first ->
+            unknown,
+        block_rows[first].id != entry_block -> unknown,
         _ -> {
-            let start: u64 = table.rows[first].first_op;
-            let count: u64 = table.rows[first].op_count;
+            let start: u64 = block_rows[first].first_op;
+            let count: u64 = block_rows[first].op_count;
             let end: u64 = start +| count;
             let fact: |scalar|::BooleanGuard = branch_fact_span(
-                table,
+                cases_table,
+                block_rows,
                 first_block,
                 block_count,
                 entry_block,
@@ -247,6 +276,8 @@ public machine impossible_crash_guard_span(
 // branch using the dominating comparison, not the asserted exit guard.
 public machine route_permits(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    rt_rows: @[|scalar|::RuntimeIndex],
     body: @|scalar|::ScalarBodyResult,
     ops: @[|scalar|::ScalarOperation],
     target: u64,
@@ -260,7 +291,7 @@ public machine route_permits(
         !declared_crash(body.crash_mask, cause) -> false,
         route.subject in |conditions|::Term::Invalid -> true,
         _ -> {
-            let edge: |scalar|::BooleanGuard = branch_fact(table, body, ops, target, body.block_count, |scalar|::BooleanGuard { .. });
+            let edge: |scalar|::BooleanGuard = branch_fact(table, block_rows, body, ops, target, body.block_count, |scalar|::BooleanGuard { .. });
             let visible: u64 = match body.operation_count < ops.length {
                 true -> body.operation_count,
                 false -> ops.length
@@ -271,14 +302,14 @@ public machine route_permits(
                 fact.value == 0 || index >= ops.length -> false,
                 _ -> {
                     let test: |scalar|::ScalarOperation = ops[index];
-                    let left: bool8 = observes(@table.runtime_indices, ops, index, test.left, route.subject);
+                    let left: bool8 = observes(@table.runtime_indices, rt_rows, ops, index, test.left, route.subject);
                     let other: u64 = match left {
                         true -> test.right,
                         false -> test.left
                     };
                     let literal: u64 = producer(ops, index, other);
                     let relation: u8 = |range_evidence|::edge_relation(test.kind, fact.expected);
-                    (left || observes(@table.runtime_indices, ops, index, test.right, route.subject)) && literal < index && ops[literal].kind == |scalar|::INTEGER_CONSTANT
+                    (left || observes(@table.runtime_indices, rt_rows, ops, index, test.right, route.subject)) && literal < index && ops[literal].kind == |scalar|::INTEGER_CONSTANT
                         && ops[literal].constant == route.bits && |scalar|::same_type(ops[literal].result.scalar_type, |crash_routes|::carrier(route))
                         && relation == route.relation && (relation == |proposition|::EQUAL || route.upper == (left == fact.expected))
                 }
@@ -288,6 +319,7 @@ public machine route_permits(
 
     machine observes(
         runtime_indices: @|scalar|::RuntimeIndexPool,
+        rt_rows: @[|scalar|::RuntimeIndex],
         ops: @[|scalar|::ScalarOperation],
         end: u64,
         value: u64,
@@ -301,7 +333,7 @@ public machine route_permits(
                     false -> false,
                     true -> {
                         let read: |scalar|::ScalarOperation = ops[index];
-                        let subscript: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(runtime_indices, read.runtime_index_slot);
+                        let subscript: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(runtime_indices, rt_rows, read.runtime_index_slot);
                         first == 0 && read.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && read.left == place && subscript.field == 0
                             && subscript.value == id && subscript.extent == count && |scalar|::same_type(subscript.carrier, |scalar|::unsigned_type(width))
                     }
@@ -327,6 +359,8 @@ public machine proves_dispatch_arrival(
     spans: @[|proof_crash|::InvariantSpan],
     owner: u64,
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
     body: @|scalar|::ScalarBodyResult,
     ops: @[|scalar|::ScalarOperation],
     arguments: @[u64]
@@ -344,6 +378,8 @@ public machine proves_dispatch_arrival(
                 @bytes[span.start..span.end],
                 owner,
                 table,
+                block_rows,
+                block_params,
                 body,
                 @ops[..body.operation_count],
                 arguments,
@@ -384,6 +420,8 @@ public machine proves_dispatch_arrival(
         bytes: @[u8],
         owner: u64,
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
         body: @|scalar|::ScalarBodyResult,
         ops: @[|scalar|::ScalarOperation],
         arguments: @[u64],
@@ -399,9 +437,9 @@ public machine proves_dispatch_arrival(
         let header: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable cursor_position);
         transition {
             left == 0 || !machine_id.ok || machine_id.value != owner || !header.ok || header.value <= previous || header.value == body.entry_block -> false,
-            !arrival(bytes, @mutable cursor_position, empty, table, body, ops, arguments, prior, header.value) -> false,
+            !arrival(bytes, @mutable cursor_position, empty, table, block_rows, block_params, body, ops, arguments, prior, header.value) -> false,
             cursor_position.offset == bytes.length -> true,
-            _ -> headers(bytes, owner, table, body, ops, arguments, empty, prior, cursor_position.offset, header.value, left - 1)
+            _ -> headers(bytes, owner, table, block_rows, block_params, body, ops, arguments, empty, prior, cursor_position.offset, header.value, left - 1)
         }
     }
 
@@ -410,19 +448,21 @@ public machine proves_dispatch_arrival(
         cursor_position: @mutable |cursor|::Cursor,
         empty: @|local_records|::Locals,
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
         body: @|scalar|::ScalarBodyResult,
         ops: @[|scalar|::ScalarOperation],
         arguments: @[u64],
         prior: u64,
         header: u64
     ) -> bool8 {
-        let source: u64 = unique_predecessor(table, body, header);
-        let slot: u64 = |scalar|::block_index(table, body, header, body.block_count);
+        let source: u64 = unique_predecessor(table, block_rows, body, header);
+        let slot: u64 = |scalar|::block_index(block_rows, body, header, body.block_count);
         transition {
-            source >= |scalar|::MAX_BLOCKS || slot >= table.count || slot >= table.rows.length -> false,
+            source >= |scalar|::MAX_BLOCKS || source >= block_rows.length || slot >= table.count || slot >= block_rows.length -> false,
             _ -> {
-                let row: |scalar|::ScalarBlock = table.rows[source];
-                let target: |scalar|::ScalarBlock = table.rows[slot];
+                let row: |scalar|::ScalarBlock = block_rows[source];
+                let target: |scalar|::ScalarBlock = block_rows[slot];
                 let jump: |scalar|::ScalarSuccessor = match row.exit {
                     |scalar|::ScalarExit::Jump { successor } -> successor,
                     _ -> |scalar|::ScalarSuccessor { .. }
@@ -431,11 +471,11 @@ public machine proves_dispatch_arrival(
                 let formal: u64 = target.first_param;
                 transition {
                     jump.target != header || jump.argument_count != 1 || argument >= arguments.length || argument >= body.argument_end -> false,
-                    target.param_count != 1 || formal >= table.param_count || formal >= table.params.length -> false,
+                    target.param_count != 1 || formal >= table.param_count || formal >= block_params.length -> false,
                     _ -> {
-                        let edge: |guarantees|::Witness = binding(table, body, ops, row.id, table.params[formal], arguments[argument]);
+                        let edge: |guarantees|::Witness = binding(table, block_rows, body, ops, row.id, block_params[formal], arguments[argument]);
                         edge.parameter != 0 && |guarantees|::predicate(bytes, empty, cursor_position, edge) && |row_fields|::count_is(bytes, cursor_position, 1)
-                            && arrival_id(bytes, cursor_position, table, body, source, jump.edge, prior)
+                            && arrival_id(bytes, cursor_position, table, block_rows, body, source, jump.edge, prior)
                     }
                 }
             }
@@ -446,6 +486,7 @@ public machine proves_dispatch_arrival(
         bytes: @[u8],
         cursor_position: @mutable |cursor|::Cursor,
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
         body: @|scalar|::ScalarBodyResult,
         source: u64,
         edge: u64,
@@ -454,13 +495,13 @@ public machine proves_dispatch_arrival(
         let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
         let obligation: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
         // Joins without predicates still consume arrival IDs.
-        let before: u64 = earlier_arrivals(table, body.first_block, body.block_count, edge, 0);
-        id.ok && id.value != 0 && id.value == edge && |formations|::unique_edge_source(table, body, edge, 0, |scalar|::MAX_BLOCKS) == source && obligation.ok
-            && obligation.value == prior +| before +| 1
+        let before: u64 = earlier_arrivals(block_rows, body.first_block, body.block_count, edge, 0);
+        id.ok && id.value != 0 && id.value == edge && |formations|::unique_edge_source(table, block_rows, body, edge, 0, |scalar|::MAX_BLOCKS) == source
+            && obligation.ok && obligation.value == prior +| before +| 1
     }
 
     machine earlier_arrivals(
-        table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
         first: u64,
         remaining: u64,
         edge: u64,
@@ -468,15 +509,21 @@ public machine proves_dispatch_arrival(
     ) -> u64
         terminates by remaining {
         transition {
-            remaining == 0 || first >= table.rows.length || remaining > table.rows.length - first -> count,
+            remaining == 0 || first >= block_rows.length || remaining > block_rows.length - first -> count,
             _ -> {
-                let exit: |scalar|::ScalarExit = table.rows[first + remaining - 1].exit;
-                let add: u64 = match exit {
-                    |scalar|::ScalarExit::Jump { successor } -> earlier(successor, edge),
-                    |scalar|::ScalarExit::Conditional { when_true, when_false,.. } -> earlier(when_true, edge) +| earlier(when_false, edge),
-                    _ -> 0
-                };
-                earlier_arrivals(table, first, remaining - 1, edge, count +| add)
+                let slot: u64 = first +| (remaining - 1);
+                transition slot >= block_rows.length {
+                    true -> count,
+                    false -> {
+                        let exit: |scalar|::ScalarExit = block_rows[slot].exit;
+                        let add: u64 = match exit {
+                            |scalar|::ScalarExit::Jump { successor } -> earlier(successor, edge),
+                            |scalar|::ScalarExit::Conditional { when_true, when_false,.. } -> earlier(when_true, edge) +| earlier(when_false, edge),
+                            _ -> 0
+                        };
+                        earlier_arrivals(block_rows, first, remaining - 1, edge, count +| add)
+                    }
+                }
             }
         }
     }
@@ -493,6 +540,7 @@ public machine proves_dispatch_arrival(
 
     machine binding(
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
         body: @|scalar|::ScalarBodyResult,
         ops: @[|scalar|::ScalarOperation],
         block: u64,
@@ -512,7 +560,7 @@ public machine proves_dispatch_arrival(
                 },
             !|scalar|::is_boolean(formal.scalar_type) -> invalid,
             _ -> {
-                let branch: |scalar|::BooleanGuard = branch_fact(table, body, ops, block, body.block_count, |scalar|::BooleanGuard { .. });
+                let branch: |scalar|::BooleanGuard = branch_fact(table, block_rows, body, ops, block, body.block_count, |scalar|::BooleanGuard { .. });
                 let fact: |scalar|::BooleanGuard = normalize_guard(ops, body.operation_count, branch);
                 let claim: |scalar|::BooleanGuard = normalize_guard(ops, body.operation_count, |scalar|::BooleanGuard { value: value, expected: true });
                 transition fact.value != 0 && claim.value != 0 && (fact.value == claim.value || repeated_literal(
@@ -554,17 +602,20 @@ public machine proves_dispatch_arrival(
 // passes the condition of that branch with the claimed polarity.
 machine guard_from_transfers(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
     body: @|scalar|::ScalarBodyResult,
     arguments: @[u64],
     row: |scalar|::ScalarBlock,
     guard: |scalar|::BooleanGuard
 ) -> bool8 {
     let slot: u64 = row.first_param;
-    row.id != body.entry_block && row.param_count == 1 && slot < table.param_count && slot < table.params.length && table.params[slot].id == guard.value
-        && |scalar|::is_boolean(table.params[slot].scalar_type) && incoming(table, body, arguments, row.id, guard.expected, body.block_count, false)
+    row.id != body.entry_block && row.param_count == 1 && slot < table.param_count && slot < block_params.length && block_params[slot].id == guard.value
+        && |scalar|::is_boolean(block_params[slot].scalar_type) && incoming(table, block_rows, body, arguments, row.id, guard.expected, body.block_count, false)
 
     machine incoming(
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
         body: @|scalar|::ScalarBodyResult,
         args: @[u64],
         target: u64,
@@ -575,33 +626,42 @@ machine guard_from_transfers(
         terminates by remaining {
         transition {
             remaining == 0 -> found,
-            body.first_block >= |scalar|::MAX_BLOCKS || remaining > |scalar|::MAX_BLOCKS - body.first_block -> false,
+            body.first_block >= |scalar|::MAX_BLOCKS || remaining > |scalar|::MAX_BLOCKS - body.first_block || body.first_block >= block_rows.length || remaining > block_rows.length - body.first_block ->
+                false,
             _ -> {
-                let source: |scalar|::ScalarBlock = table.rows[body.first_block + remaining - 1];
-                transition source.exit {
-                    |scalar|::ScalarExit::Jump { successor } ->
-                        match successor.target == target {
-                            true -> false,
-                            false -> incoming(table, body, args, target, expected, remaining - 1, found)
-                        },
-                    |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
-                        let arm: |scalar|::ScalarSuccessor = match expected {
-                            true -> when_true,
-                            false -> when_false
-                        };
-                        transition {
-                            when_true.target != target && when_false.target != target -> incoming(table, body, args, target, expected, remaining - 1, found),
-                            when_true.target == when_false.target || arm.target != target || arm.argument_count != 1 -> false,
-                            arm.argument_start >= body.argument_end || arm.argument_start >= args.length || args[arm.argument_start] != condition -> false,
-                            _ -> incoming(table, body, args, target, expected, remaining - 1, true)
+                let slot: u64 = body.first_block +| (remaining - 1);
+                transition slot >= block_rows.length {
+                    true -> false,
+                    false -> {
+                        let source: |scalar|::ScalarBlock = block_rows[slot];
+                        transition source.exit {
+                            |scalar|::ScalarExit::Jump { successor } ->
+                                match successor.target == target {
+                                    true -> false,
+                                    false -> incoming(table, block_rows, body, args, target, expected, remaining - 1, found)
+                                },
+                            |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
+                                let arm: |scalar|::ScalarSuccessor = match expected {
+                                    true -> when_true,
+                                    false -> when_false
+                                };
+                                transition {
+                                    when_true.target != target && when_false.target != target ->
+                                        incoming(table, block_rows, body, args, target, expected, remaining - 1, found),
+                                    when_true.target == when_false.target || arm.target != target || arm.argument_count != 1 -> false,
+                                    arm.argument_start >= body.argument_end || arm.argument_start >= args.length || args[arm.argument_start] != condition ->
+                                        false,
+                                    _ -> incoming(table, block_rows, body, args, target, expected, remaining - 1, true)
+                                }
+                            },
+                            |scalar|::ScalarExit::StructuralCase { dispatch } ->
+                                match |cases|::has_target(@table.cases, dispatch, target) {
+                                    true -> false,
+                                    false -> incoming(table, block_rows, body, args, target, expected, remaining - 1, found)
+                                },
+                            _ -> incoming(table, block_rows, body, args, target, expected, remaining - 1, found)
                         }
-                    },
-                    |scalar|::ScalarExit::StructuralCase { dispatch } ->
-                        match |cases|::has_target(@table.cases, dispatch, target) {
-                            true -> false,
-                            false -> incoming(table, body, args, target, expected, remaining - 1, found)
-                        },
-                    _ -> incoming(table, body, args, target, expected, remaining - 1, found)
+                    }
                 }
             }
         }
@@ -611,6 +671,8 @@ machine guard_from_transfers(
 public machine valid_guards(
     bytes: @[u8],
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
     block_slot: u64,
     params: @[|scalar|::ScalarValue],
     body: @|scalar|::ScalarBodyResult,
@@ -619,13 +681,15 @@ public machine valid_guards(
     arguments: @[u64],
     guards: |scalar|::CrashGuards
 ) -> bool8
-    requires block_slot < |scalar|::MAX_BLOCKS {
-    let row: |scalar|::ScalarBlock = table.rows[block_slot];
+    requires block_slot < |scalar|::MAX_BLOCKS && block_slot < block_rows.length {
+    let row: |scalar|::ScalarBlock = block_rows[block_slot];
     mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: guards.offset };
-    (guards.count == 1 && guard_from_transfers(table, body, arguments, row, guards.first)) || all(
+    (guards.count == 1 && guard_from_transfers(table, block_rows, block_params, body, arguments, row, guards.first)) || all(
         bytes,
         @mutable cursor_position,
         table,
+        block_rows,
+        block_params,
         block_slot,
         params,
         body,
@@ -638,6 +702,8 @@ public machine valid_guards(
         bytes: @[u8],
         cursor_position: @mutable |cursor|::Cursor,
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
         block_slot: u64,
         params: @[|scalar|::ScalarValue],
         body: @|scalar|::ScalarBodyResult,
@@ -645,19 +711,20 @@ public machine valid_guards(
         at: u64,
         remaining: u64
     ) -> bool8
-        requires block_slot < |scalar|::MAX_BLOCKS
+        requires block_slot < |scalar|::MAX_BLOCKS && block_slot < block_rows.length
         terminates by remaining {
         transition remaining == 0 {
             true -> true,
             false -> {
                 let claim: |scalar|::BooleanGuard = |block_rows|::read_boolean_guard(bytes, cursor_position);
                 transition {
-                    claim.value == 0 || !|scalar|::is_boolean(|value_checks|::visible_type(table, block_slot, params, body, ops, at, claim.value)) -> false,
+                    claim.value == 0 || !|scalar|::is_boolean(|value_checks|::visible_type(block_rows, block_params, block_slot, params, body, ops, at, claim.value)) ->
+                        false,
                     _ -> {
                         let wanted: |scalar|::BooleanGuard = normalize_guard(ops, body.operation_count, claim);
-                        let fact: |scalar|::BooleanGuard = branch_fact(table, body, ops, table.rows[block_slot].id, body.block_count, wanted);
+                        let fact: |scalar|::BooleanGuard = branch_fact(table, block_rows, body, ops, block_rows[block_slot].id, body.block_count, wanted);
                         transition wanted.value != 0 && fact.value != 0 {
-                            true -> all(bytes, cursor_position, table, block_slot, params, body, ops, at, remaining - 1),
+                            true -> all(bytes, cursor_position, table, block_rows, block_params, block_slot, params, body, ops, at, remaining - 1),
                             false -> false
                         }
                     }

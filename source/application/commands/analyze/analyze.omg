@@ -46,6 +46,7 @@ use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg a
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as contracts;
 use {psi_artifact_wire}/codecs/sections/structure/machine_body_catalog.omg as mbody;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
 use {psi_wire_structural_field_wire}/structural_field_wire.omg as sfield;
@@ -101,6 +102,130 @@ const ANALYZE_TEXT_POOL_INITIAL_BYTES: u64 = 262144u64;
 
 public data AnalyzeWorkspace {
     scratch: AnalyzeScratch;
+}
+
+data AnalyzeCatalogBuffers [linear] {
+    structural_types: |db|::DynamicBuffer<|structural|::StructuralRow>;
+    boundary_machines: |db|::DynamicBuffer<|acatalog|::BoundaryMachineRow>;
+    calling_abi_signatures: |db|::DynamicBuffer<|acatalog|::CallingAbiSignatureRow>;
+    callable_descriptors: |db|::DynamicBuffer<|contracts|::MachineDescriptorRow>;
+    boundary_envelopes: |db|::DynamicBuffer<|contracts|::OptionalEnvelopeRow>;
+    machines: |db|::DynamicBuffer<|catalog|::MachineEntryRow>;
+    native_layouts: |db|::DynamicBuffer<|layouts|::NativeLayoutRecordRow>;
+}
+
+data AnalyzeCatalogBuffersOutcome {
+    case Ok(buffers: AnalyzeCatalogBuffers);
+    case Failed;
+}
+
+machine release_analyze_catalog(
+    buffers: AnalyzeCatalogBuffers
+)
+    reaches |vmem|::OsPageMemory {
+    let {
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        callable_descriptors,
+        boundary_envelopes,
+        machines,
+        native_layouts
+    } = move buffers;
+    |db|::release::<|structural|::StructuralRow>(move structural_types);
+    |db|::release::<|acatalog|::BoundaryMachineRow>(move boundary_machines);
+    |db|::release::<|acatalog|::CallingAbiSignatureRow>(move calling_abi_signatures);
+    |db|::release::<|contracts|::MachineDescriptorRow>(move callable_descriptors);
+    |db|::release::<|contracts|::OptionalEnvelopeRow>(move boundary_envelopes);
+    |db|::release::<|catalog|::MachineEntryRow>(move machines);
+    |db|::release::<|layouts|::NativeLayoutRecordRow>(move native_layouts);
+}
+
+machine allocate_analyze_catalog_tail(
+    st_buf: |db|::DynamicBuffer<|structural|::StructuralRow>,
+    bm_buf: |db|::DynamicBuffer<|acatalog|::BoundaryMachineRow>,
+    abi_buf: |db|::DynamicBuffer<|acatalog|::CallingAbiSignatureRow>,
+    desc_buf: |db|::DynamicBuffer<|contracts|::MachineDescriptorRow>
+) -> AnalyzeCatalogBuffersOutcome
+    reaches |vmem|::OsPageMemory {
+    match allocate_zeroed_buffer::<|contracts|::OptionalEnvelopeRow>(|catalog|::MAX_MACHINES) {
+        |db|::CreateOutcome::Failed -> {
+            |db|::release::<|structural|::StructuralRow>(move st_buf);
+            |db|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
+            |db|::release::<|acatalog|::CallingAbiSignatureRow>(move abi_buf);
+            |db|::release::<|contracts|::MachineDescriptorRow>(move desc_buf);
+            AnalyzeCatalogBuffersOutcome::Failed
+        },
+        |db|::CreateOutcome::Ok { buffer as benv_buf } ->
+            match allocate_zeroed_buffer::<|catalog|::MachineEntryRow>(|catalog|::MAX_MACHINES) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|structural|::StructuralRow>(move st_buf);
+                    |db|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
+                    |db|::release::<|acatalog|::CallingAbiSignatureRow>(move abi_buf);
+                    |db|::release::<|contracts|::MachineDescriptorRow>(move desc_buf);
+                    |db|::release::<|contracts|::OptionalEnvelopeRow>(move benv_buf);
+                    AnalyzeCatalogBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as mach_buf } ->
+                    match allocate_zeroed_buffer::<|layouts|::NativeLayoutRecordRow>(|catalog|::MAX_STRUCTURAL_TYPES) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|structural|::StructuralRow>(move st_buf);
+                            |db|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
+                            |db|::release::<|acatalog|::CallingAbiSignatureRow>(move abi_buf);
+                            |db|::release::<|contracts|::MachineDescriptorRow>(move desc_buf);
+                            |db|::release::<|contracts|::OptionalEnvelopeRow>(move benv_buf);
+                            |db|::release::<|catalog|::MachineEntryRow>(move mach_buf);
+                            AnalyzeCatalogBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as lay_buf } ->
+                            AnalyzeCatalogBuffersOutcome::Ok {
+                                buffers: AnalyzeCatalogBuffers {
+                                    structural_types: move st_buf,
+                                    boundary_machines: move bm_buf,
+                                    calling_abi_signatures: move abi_buf,
+                                    callable_descriptors: move desc_buf,
+                                    boundary_envelopes: move benv_buf,
+                                    machines: move mach_buf,
+                                    native_layouts: move lay_buf
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine allocate_analyze_catalog(
+) -> AnalyzeCatalogBuffersOutcome
+    reaches |vmem|::OsPageMemory {
+    match allocate_zeroed_buffer::<|structural|::StructuralRow>(|catalog|::MAX_STRUCTURAL_TYPES) {
+        |db|::CreateOutcome::Failed -> AnalyzeCatalogBuffersOutcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as st_buf } ->
+            match allocate_zeroed_buffer::<|acatalog|::BoundaryMachineRow>(|catalog|::MAX_MACHINES) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|structural|::StructuralRow>(move st_buf);
+                    AnalyzeCatalogBuffersOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as bm_buf } ->
+                    match allocate_zeroed_buffer::<|acatalog|::CallingAbiSignatureRow>(|catalog|::MAX_MACHINES) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|structural|::StructuralRow>(move st_buf);
+                            |db|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
+                            AnalyzeCatalogBuffersOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as abi_buf } ->
+                            match allocate_zeroed_buffer::<|contracts|::MachineDescriptorRow>(|catalog|::MAX_MACHINES) {
+                                |db|::CreateOutcome::Failed -> {
+                                    |db|::release::<|structural|::StructuralRow>(move st_buf);
+                                    |db|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
+                                    |db|::release::<|acatalog|::CallingAbiSignatureRow>(move abi_buf);
+                                    AnalyzeCatalogBuffersOutcome::Failed
+                                },
+                                |db|::CreateOutcome::Ok { buffer as desc_buf } ->
+                                    allocate_analyze_catalog_tail(move st_buf, move bm_buf, move abi_buf, move desc_buf)
+                            }
+                    }
+            }
+    }
 }
 
 data AnalyzeDynamicBuffers [linear] {
@@ -1488,6 +1613,11 @@ data AnalyzeViews<'buf> {
     acc_pending: @'buf mutable [|ind_rule|::PendingStep];
     cycle_workspace: |control_cycles|::Workspace<'buf>;
     regions: |control_cycles|::Regions<'buf>;
+    structural_types: @'buf [|structural|::StructuralRow];
+    boundary_machines: @'buf [|acatalog|::BoundaryMachineRow];
+    calling_abi_signatures: @'buf [|acatalog|::CallingAbiSignatureRow];
+    machines: @'buf [|catalog|::MachineEntryRow];
+    native_layouts: @'buf [|layouts|::NativeLayoutRecordRow];
 }
 
 machine run_with_views_g3(
@@ -1521,7 +1651,10 @@ machine run_with_views_g3(
                 false -> 1i32,
                 true -> {
                     transition views.acc_units.length >= 512u64 && views.acc_transfers.length >= 2048u64 && views.acc_pending.length >= 2048u64
-                            && views.regions.offsets.length >= (MAX_BLOCKS + 1u64) && views.regions.members.length >= MAX_BLOCKS && views.regions.slots.length >= MAX_BLOCKS {
+                            && views.regions.offsets.length >= (MAX_BLOCKS + 1u64) && views.regions.members.length >= MAX_BLOCKS && views.regions.slots.length >= MAX_BLOCKS
+                            && views.structural_types.length >= |catalog|::MAX_STRUCTURAL_TYPES && views.boundary_machines.length >= |catalog|::MAX_MACHINES
+                            && views.calling_abi_signatures.length >= |catalog|::MAX_MACHINES && views.machines.length >= |catalog|::MAX_MACHINES
+                            && views.native_layouts.length >= |catalog|::MAX_STRUCTURAL_TYPES {
                         false -> 1i32,
                         true ->
                             blocks? run_analysis_on_module(
@@ -1691,6 +1824,7 @@ machine run_analysis_with_borrowed_views(
     artifact_bytes: @[u8],
     scratch: @mutable AnalyzeScratch,
     extra: @mutable AnalyzeExtraBuffers,
+    catalog_bufs: @AnalyzeCatalogBuffers,
     buffers: @mutable AnalyzeDynamicBuffers
 ) -> i32
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
@@ -1788,7 +1922,12 @@ machine run_analysis_with_borrowed_views(
         acc_transfers: v_acc_transfers,
         acc_pending: v_acc_pending,
         cycle_workspace: v_cycle_ws,
-        regions: v_regions
+        regions: v_regions,
+        structural_types: |db|::as_slice::<|structural|::StructuralRow>(@catalog_bufs.structural_types),
+        boundary_machines: |db|::as_slice::<|acatalog|::BoundaryMachineRow>(@catalog_bufs.boundary_machines),
+        calling_abi_signatures: |db|::as_slice::<|acatalog|::CallingAbiSignatureRow>(@catalog_bufs.calling_abi_signatures),
+        machines: |db|::as_slice::<|catalog|::MachineEntryRow>(@catalog_bufs.machines),
+        native_layouts: |db|::as_slice::<|layouts|::NativeLayoutRecordRow>(@catalog_bufs.native_layouts)
     };
     blocks? run_with_views_g0(trace, req, target_profile, has_source_lines, source_lines, summary, artifact_bytes, scratch, @mutable views, buffers)
 }
@@ -2089,10 +2228,10 @@ machine build_decl_specs_loop(
     requires views.type_shapes.length >= MAX_TYPES
     requires type_count <= MAX_TYPES, id_count <= 16384u64, index <= type_count, id_count <= identities.length
     terminates? {
-    transition extraction.failed || index >= type_count {
+    transition extraction.failed || index >= type_count || index >= views.structural_types.length {
         true -> {},
         false -> {
-            let row: |structural|::StructuralRow = scratch.tables.structural_types[index];
+            let row: |structural|::StructuralRow = views.structural_types[index];
             let tag: u8 = row.header.shape.shape_tag;
             let shape_kind: u8 = shape_kind_from_tag(tag);
             // Record display name
@@ -2192,12 +2331,16 @@ machine extract_record_fields_scratch(
                             let field_shape: |geometry|::Shape = match is_erased {
                                 true -> |geometry|::Shape { ok: true, size: 0u32, alignment: 1u32 },
                                 false ->
-                                    |layout_reader|::lookup_field_type_shape(
-                                        field.field_type,
-                                        @scratch.tables.structural_types[..type_count],
-                                        type_count,
-                                        @views.type_shapes[..type_count]
-                                    )
+                                    match type_count <= views.structural_types.length {
+                                        true ->
+                                            |layout_reader|::lookup_field_type_shape(
+                                                field.field_type,
+                                                @views.structural_types[..type_count],
+                                                type_count,
+                                                @views.type_shapes[..type_count]
+                                            ),
+                                        false -> |geometry|::Shape { ok: false, size: 0u32, alignment: 1u32 }
+                                    }
                             };
                             let field_name_text: |model|::AppendTextOutcome = append_identity_raw(
                                 semantic,
@@ -2271,10 +2414,10 @@ machine populate_machine_names_loop(
     requires views.machine_names.length >= 512u64
     requires mcount <= 512u64, id_count <= 16384u64, index <= mcount, id_count <= identities.length
     terminates? {
-    transition index >= mcount {
+    transition index >= mcount || index >= views.machines.length {
         true -> text_used,
         false -> {
-            let machine_entry: |catalog|::MachineEntryRow = scratch.tables.machines[index];
+            let machine_entry: |catalog|::MachineEntryRow = views.machines[index];
             let cid: u32 = machine_entry.contract.declaration_callable;
             let name_res: |model|::AppendTextOutcome = match machine_entry.contract.has_declaration && (cid as u64) < id_count {
                 true -> {
@@ -2793,10 +2936,10 @@ machine collect_all_activation_claims_loop(
     requires machine_count <= 512, machine_index <= machine_count, claim_count <= 512
     ensures result.count <= 512
     terminates? {
-    transition machine_index == machine_count || claim_count == 512 {
+    transition machine_index == machine_count || claim_count == 512 || machine_index >= views.machines.length {
         true -> ClaimIndex { count: claim_count, .. },
         false -> {
-            let entry: |catalog|::MachineEntryRow = scratch.tables.machines[machine_index];
+            let entry: |catalog|::MachineEntryRow = views.machines[machine_index];
             let machine_name: |model|::TextSlice = views.machine_names[machine_index];
             let graph: MachineGraphResult = read_machine_graph(entry.body, semantic, scratch, views);
             transition graph.status == |codec|::CODEC_OK && graph.block_count <= MAX_BLOCKS {
@@ -2935,14 +3078,22 @@ machine resolve_call_declared_path(
 ) -> |model|::AppendTextOutcome
     requires machine_count <= 512u64, boundary_count <= 512u64, identity_count <= 16384u64, identity_count <= identities.length {
     let target: u32 = match is_boundary {
-        true -> |acatalog|::boundary_declaration_target(@scratch.tables.boundary_machines[..boundary_count], callee_id),
-        false -> {
-            let index: u64 = |catalog|::retained_machine_index(@scratch.tables.machines[..machine_count], callee_id);
-            match index < machine_count {
-                true -> scratch.tables.machines[index].contract.declaration_target,
+        true ->
+            match boundary_count <= views.boundary_machines.length {
+                true -> |acatalog|::boundary_declaration_target(@views.boundary_machines[..boundary_count], callee_id),
                 false -> 0
+            },
+        false ->
+            match machine_count <= views.machines.length {
+                false -> 0,
+                true -> {
+                    let index: u64 = |catalog|::retained_machine_index(@views.machines[..machine_count], callee_id);
+                    match index < machine_count {
+                        true -> views.machines[index].contract.declaration_target,
+                        false -> 0
+                    }
+                }
             }
-        }
     };
     let missing: |model|::AppendTextOutcome = |model|::AppendTextOutcome { next_used: text_used, .. };
     transition target == 0 || (target as u64) >= identity_count {
@@ -3534,7 +3685,10 @@ machine collect_machine_places_and_block_params(
     requires views.place_types.length >= 1024u64
     requires midx < 512u64, bcount <= MAX_BLOCKS
     ensures result <= 1024u64 {
-    let count: |catalog|::MachineEntryRow = scratch.tables.machines[midx];
+    let count: |catalog|::MachineEntryRow = match midx < views.machines.length {
+        true -> views.machines[midx],
+        false -> |catalog|::MachineEntryRow { .. }
+    };
     let first_param: u64 = match count.contract.result_tag == 2u8 {
         true ->
             record_place_type(
@@ -3704,14 +3858,14 @@ machine walk_prefix_type_from_wire_loop(
                 true -> 0u64,
                 false -> {
                     let segment: |places|::ReadSegmentResult = |places|::decode_path_segment_with_tag(reader, semantic, tag.value);
-                    transition segment.status != |codec|::CODEC_OK {
+                    transition segment.status != |codec|::CODEC_OK || type_count > views.structural_types.length {
                         true -> 0u64,
                         false -> {
-                            let position: u64 = |structural|::structural_type_position(@scratch.tables.structural_types[..type_count], current_type);
+                            let position: u64 = |structural|::structural_type_position(@views.structural_types[..type_count], current_type);
                             transition position >= type_count {
                                 true -> 0u64,
                                 false -> {
-                                    let row: |structural|::StructuralRow = scratch.tables.structural_types[position];
+                                    let row: |structural|::StructuralRow = views.structural_types[position];
                                     let shape_tag: u8 = row.header.shape.shape_tag;
                                     let next_type: u64 = match {
                                         tag.value == |places|::SEG_FIELD -> {
@@ -3780,14 +3934,14 @@ machine resolve_collection_element_from_wire(
                     }
                 }
             };
-            transition collection_type == 0u64 {
+            transition collection_type == 0u64 || type_count > views.structural_types.length {
                 true -> 0u64,
                 false -> {
-                    let position: u64 = |structural|::structural_type_position(@scratch.tables.structural_types[..type_count], collection_type);
+                    let position: u64 = |structural|::structural_type_position(@views.structural_types[..type_count], collection_type);
                     transition position >= type_count {
                         true -> 0u64,
                         false -> {
-                            let row: |structural|::StructuralRow = scratch.tables.structural_types[position];
+                            let row: |structural|::StructuralRow = views.structural_types[position];
                             let shape_tag: u8 = row.header.shape.shape_tag;
                             match shape_tag == |stype|::TAG_FIXED_ARRAY || shape_tag == |stype|::TAG_ELEMENT_VIEW {
                                 true -> row.target_type,
@@ -4070,31 +4224,36 @@ machine collection_field(
     requires views.acc_segs.length >= 2048u64, views.declarations.length >= MAX_TYPES, views.field_identities.length >= MAX_FIELDS
     requires views.field_specs.length >= MAX_FIELDS
     requires type_count <= MAX_TYPES {
-    let position: u64 = |structural|::structural_type_position(@scratch.tables.structural_types[..type_count], element_type);
-    transition position >= type_count || !|stype|::is_record_storage_tag(scratch.tables.structural_types[position].header.shape.shape_tag) {
+    transition type_count > views.structural_types.length {
         true -> CollectionField { .. },
         false -> {
-            let record: |layout|::RecordDeclSpec = views.declarations[position];
-            let start: u64 = record.fields_start;
-            let end: u64 = start +| record.fields_count;
-            let segment: u64 = path.start +| field_offset;
-            let field_id: u64 = match start <= end && end <= MAX_FIELDS {
-                false -> 0,
-                true ->
-                    match {
-                        field_offset == path.count && explicit_id != 0 -> find_live_field_id_by_id_loop(@views.field_specs[..], start, end, explicit_id),
-                        field_offset < path.count && segment < views.acc_segs.length && views.acc_segs[segment].kind == |access_rule|::SEGMENT_FIELD ->
-                            find_live_field_id_by_identity_loop(
-                                @views.field_identities[..],
-                                @views.field_specs[..],
-                                start,
-                                end,
-                                views.acc_segs[segment].field_identity
-                            ),
-                        _ -> 0
-                    }
-            };
-            CollectionField { is_record: true, field_id: field_id }
+            let position: u64 = |structural|::structural_type_position(@views.structural_types[..type_count], element_type);
+            transition position >= type_count || !|stype|::is_record_storage_tag(views.structural_types[position].header.shape.shape_tag) {
+                true -> CollectionField { .. },
+                false -> {
+                    let record: |layout|::RecordDeclSpec = views.declarations[position];
+                    let start: u64 = record.fields_start;
+                    let end: u64 = start +| record.fields_count;
+                    let segment: u64 = path.start +| field_offset;
+                    let field_id: u64 = match start <= end && end <= MAX_FIELDS {
+                        false -> 0,
+                        true ->
+                            match {
+                                field_offset == path.count && explicit_id != 0 -> find_live_field_id_by_id_loop(@views.field_specs[..], start, end, explicit_id),
+                                field_offset < path.count && segment < views.acc_segs.length && views.acc_segs[segment].kind == |access_rule|::SEGMENT_FIELD ->
+                                    find_live_field_id_by_identity_loop(
+                                        @views.field_identities[..],
+                                        @views.field_specs[..],
+                                        start,
+                                        end,
+                                        views.acc_segs[segment].field_identity
+                                    ),
+                                _ -> 0
+                            }
+                    };
+                    CollectionField { is_record: true, field_id: field_id }
+                }
+            }
         }
     }
 }
@@ -4134,8 +4293,8 @@ machine decode_sparse_access_op(
                 true -> lookup_place_type_loop(@views.place_ids[..], @views.place_types[..], 0u64, pcount, pid.value),
                 false -> 0u64
             };
-            let is_bd: bool8 = match pty != 0u64 {
-                true -> type_is_borrowed_descriptor(semantic, @scratch.tables.structural_types[..], tcount, pty),
+            let is_bd: bool8 = match pty != 0u64 && tcount <= views.structural_types.length {
+                true -> type_is_borrowed_descriptor(semantic, views.structural_types, tcount, pty),
                 false -> false
             };
             SparseOpDecodeOutcome {
@@ -4957,10 +5116,9 @@ machine analyze_cycle_regions(
     reaches |time_host|::TimeHost
     terminates? {
     transition {
-        group == count -> state,
-        config.allocations && literal_index.slots == 0 ->
-            CyclePassState {
-                failed_machine: scratch.tables.machines[midx].body.machine_id,
+        group == count || midx >= views.machines.length -> state,
+        config.allocations && literal_index.slots == 0 -> CyclePassState {
+                failed_machine: views.machines[midx].body.machine_id,
                 literal_failure: true,
                 ..
             },
@@ -4968,12 +5126,12 @@ machine analyze_cycle_regions(
             let start: u64 = views.regions.offsets[group];
             let end: u64 = views.regions.offsets[group + 1];
             transition start < end && end <= bcount {
-                false -> cycle_failure(scratch.tables.machines[midx].body.machine_id, |control_cycles|::Outcome::InvalidGraph),
+                false -> cycle_failure(views.machines[midx].body.machine_id, |control_cycles|::Outcome::InvalidGraph),
                 true -> {
                     let member_count: u64 = end - start;
                     let cycle_count: u64 = state.cycles +| 1;
                     let representative: u64 = views.regions.members[start];
-                    let machine_id: u64 = scratch.tables.machines[midx].body.machine_id;
+                    let machine_id: u64 = views.machines[midx].body.machine_id;
                     let machine_name: |model|::TextSlice = views.machine_names[midx];
                     // 1. Sparse field access rule
                     let sparse_start: |timings|::Sample = |timings|::sample(trace.enabled && config.sparse);
@@ -5162,7 +5320,10 @@ machine analyze_single_machine_cycles(
     requires lctx.type_count <= MAX_TYPES, lctx.record_count <= MAX_TYPES
     reaches |time_host|::TimeHost
     terminates? {
-    let entry: |catalog|::MachineEntryRow = scratch.tables.machines[midx];
+    let entry: |catalog|::MachineEntryRow = match midx < views.machines.length {
+        true -> views.machines[midx],
+        false -> |catalog|::MachineEntryRow { .. }
+    };
     let graph: MachineGraphResult = read_machine_graph(entry.body, semantic, scratch, views);
     let block_count: u64 = graph.block_count;
     transition {
@@ -5389,6 +5550,7 @@ machine run_analysis_with_extra(
     summary: |mi|::ModuleSummary,
     artifact_bytes: @[u8],
     scratch: @mutable AnalyzeScratch,
+    catalog_bufs: @AnalyzeCatalogBuffers,
     buffers: @mutable AnalyzeDynamicBuffers
 ) -> i32
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
@@ -5411,6 +5573,7 @@ machine run_analysis_with_extra(
                 artifact_bytes,
                 scratch,
                 @mutable extra,
+                catalog_bufs,
                 buffers
             );
             release_analyze_extra(move extra);
@@ -5427,6 +5590,7 @@ machine inspect_and_analyze_with_buffers(
     source_lines: u64,
     artifact_bytes: @[u8],
     scratch: @mutable AnalyzeScratch,
+    catalog_bufs: @mutable AnalyzeCatalogBuffers,
     buffers: @mutable AnalyzeDynamicBuffers
 ) -> i32
     reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
@@ -5451,17 +5615,61 @@ machine inspect_and_analyze_with_buffers(
         |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable buffers.identities),
         |db|::as_mut_slice::<u8>(@mutable buffers.shared_bytes),
         @mutable scratch.metadata,
-        @mutable scratch.tables
+        @mutable scratch.tables,
+        |db|::as_mut_slice::<|structural|::StructuralRow>(@mutable catalog_bufs.structural_types),
+        |db|::as_mut_slice::<|acatalog|::BoundaryMachineRow>(@mutable catalog_bufs.boundary_machines),
+        |db|::as_mut_slice::<|acatalog|::CallingAbiSignatureRow>(@mutable catalog_bufs.calling_abi_signatures),
+        |db|::as_mut_slice::<|contracts|::MachineDescriptorRow>(@mutable catalog_bufs.callable_descriptors),
+        |db|::as_mut_slice::<|contracts|::OptionalEnvelopeRow>(@mutable catalog_bufs.boundary_envelopes),
+        |db|::as_mut_slice::<|catalog|::MachineEntryRow>(@mutable catalog_bufs.machines),
+        |db|::as_mut_slice::<|layouts|::NativeLayoutRecordRow>(@mutable catalog_bufs.native_layouts)
     );
     match inspected {
         |mi|::ModuleInspection::Module { summary } ->
-            blocks? run_analysis_with_extra(trace, req, target_profile, has_source_lines, source_lines, summary, artifact_bytes, scratch, buffers),
+            blocks? run_analysis_with_extra(trace, req, target_profile, has_source_lines, source_lines, summary, artifact_bytes, scratch, catalog_bufs, buffers),
         other -> {
             |inspection_error|::report(other);
             |inspection_error|::refusal_exit_status(
                 false,
                 |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Diagnostics))
             )
+        }
+    }
+}
+
+machine inspect_and_analyze_with_catalog_alloc(
+    trace: @mutable |timings|::Trace,
+    req: |args|::AnalyzeRequest,
+    target_profile: u8,
+    has_source_lines: bool8,
+    source_lines: u64,
+    artifact_bytes: @[u8],
+    scratch: @mutable AnalyzeScratch,
+    buffers: @mutable AnalyzeDynamicBuffers
+) -> i32
+    reaches |vmem|::OsPageMemory + |time_host|::TimeHost + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    transition allocate_analyze_catalog() {
+        AnalyzeCatalogBuffersOutcome::Failed -> {
+            |err|::ErrorConsole::write_line("cannot analyze program: virtual memory allocation failed");
+            1i32
+        },
+        AnalyzeCatalogBuffersOutcome::Ok { buffers as owned_cat } -> {
+            mutable catalog_bufs: AnalyzeCatalogBuffers = move owned_cat;
+            let inner_code: i32 = blocks? inspect_and_analyze_with_buffers(
+                trace,
+                req,
+                target_profile,
+                has_source_lines,
+                source_lines,
+                artifact_bytes,
+                scratch,
+                @mutable catalog_bufs,
+                buffers
+            );
+            release_analyze_catalog(move catalog_bufs);
+            inner_code
         }
     }
 }
@@ -5485,7 +5693,7 @@ machine inspect_and_analyze(
         },
         AnalyzeDynamicBuffersOutcome::Ok { buffers as owned } -> {
             mutable buffers: AnalyzeDynamicBuffers = move owned;
-            let code: i32 = blocks? inspect_and_analyze_with_buffers(
+            let code: i32 = blocks? inspect_and_analyze_with_catalog_alloc(
                 trace,
                 req,
                 target_profile,
@@ -5548,9 +5756,10 @@ machine analyze_layout(
     transition {
         !config.padding && !config.sparse -> LayoutPass { status: |layout|::LAYOUT_OK, text_used: text_used, .. },
         !|layout|::target_is_hosted_native(target_family) -> LayoutPass { status: |layout|::LAYOUT_ERR_UNSUPPORTED_TARGET, .. },
+        type_count > views.structural_types.length -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
         _ -> {
             mutable extraction: ExtractState = ExtractState { padding: config.padding, text_used: text_used, .. };
-            |layout_reader|::resolve_type_shapes(semantic, @scratch.tables.structural_types[..type_count], @mutable views.type_shapes[..type_count]);
+            |layout_reader|::resolve_type_shapes(semantic, @views.structural_types[..type_count], @mutable views.type_shapes[..type_count]);
             build_decl_specs_loop(0, type_count, semantic, identity_count, scratch, views, identities, text_pool, @mutable extraction);
             transition extraction.failed || extraction.field_count > MAX_FIELDS || extraction.constraint_count > MAX_FIELDS {
                 true -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
@@ -5663,13 +5872,22 @@ machine analyze_padding_with_buffers(
     requires extraction.field_count <= MAX_FIELDS, extraction.constraint_count <= MAX_FIELDS, placement_count <= MAX_FIELDS
     reaches |time_host|::TimeHost
     terminates? {
-    transition identity_count > constrained_buf.length {
+    transition identity_count > constrained_buf.length || records.type_count > views.structural_types.length {
         true -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
         false -> {
             let type_count: u64 = records.type_count;
             let padding_start: |timings|::Sample = |timings|::sample(trace.enabled);
             mutable external_roots: [u64; MAX_TYPES];
-            let root_count: u64 = |constraint_roots|::collect(semantic, @scratch.tables, counts, @mutable external_roots[..type_count]);
+            let root_count: u64 = |constraint_roots|::collect(
+                semantic,
+                @scratch.tables,
+                views.structural_types,
+                views.boundary_machines,
+                views.calling_abi_signatures,
+                views.native_layouts,
+                counts,
+                @mutable external_roots[..type_count]
+            );
             let constrained: |constraints|::ConstraintsOutcome = |constraints|::collect_constrained_declarations(
                 @views.constraint_nodes[..type_count],
                 type_count,
@@ -6801,13 +7019,7 @@ machine run_source_in_slots(
                 },
                 |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_stage06 } -> {
                     mutable stage06: |frontend|::Stage06Workspace = move owned_stage06;
-                    let code: i32 = blocks? run_source_with_artifact_buf(
-                        trace,
-                        inventory,
-                        req,
-                        @mutable slots[0u64],
-                        @mutable stage06
-                    );
+                    let code: i32 = blocks? run_source_with_artifact_buf(trace, inventory, req, @mutable slots[0u64], @mutable stage06);
                     |frontend|::stage06_workspace_release(move stage06);
                     code
                 }

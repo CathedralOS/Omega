@@ -27,71 +27,104 @@ data Method [copy] {
 }
 
 machine intern(
-    table: @mutable |ids|::ProviderIdentityTable,
+    starts: @mutable [u64],
+    lens: @mutable [u64],
+    pool: @mutable [u8],
+    cursors: @mutable |ids|::ProviderIdentityCursors,
     value: @[u8]
-) -> u32 {
+) -> u32
+    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
+    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length {
     transition value.length == 0 {
         true -> 0,
         false -> {
-            let id: |ids|::ProviderIdentityId = |ids|::provider_table_intern(table, value);
+            let id: |ids|::ProviderIdentityId = |ids|::provider_slices_intern(starts, lens, pool, cursors, value);
             id.raw
         }
     }
 }
 
 machine collect(
-    table: @mutable |ids|::ProviderIdentityTable,
+    starts: @mutable [u64],
+    lens: @mutable [u64],
+    pool: @mutable [u8],
+    cursors: @mutable |ids|::ProviderIdentityCursors,
     row: @|methods|::Method,
     params: @mutable [u32]
-) -> Method {
+) -> Method
+    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
+    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length {
     mutable item: Method = Method { .. };
-    item.requirement = intern(table, |text|::text(@row.requirement));
-    let complete: bool8 = row.parameter_count == params.length && collect_parameters(table, row, params, 0);
+    item.requirement = intern(starts, lens, pool, cursors, |text|::text(@row.requirement));
     let result: @[u8] = |text|::text(@row.result);
-    item.result = intern(table, result);
-    item.ok = row.closed && |targets|::bytes_eq(|text|::text(@row.name), "enter") && item.requirement != 0 && complete && (result.length == 0
-        || item.result != 0);
-    item
+    match row.parameter_count == params.length {
+        true -> {
+            let complete: bool8 = collect_parameters(starts, lens, pool, cursors, row, params, 0);
+            item.result = intern(starts, lens, pool, cursors, result);
+            item.ok = row.closed && |targets|::bytes_eq(|text|::text(@row.name), "enter") && item.requirement != 0 && complete && (result.length == 0
+                || item.result != 0);
+            item
+        },
+        false -> {
+            item.result = intern(starts, lens, pool, cursors, result);
+            item.ok = false;
+            item
+        }
+    }
 }
 
 machine collect_parameters(
-    table: @mutable |ids|::ProviderIdentityTable,
+    starts: @mutable [u64],
+    lens: @mutable [u64],
+    pool: @mutable [u8],
+    cursors: @mutable |ids|::ProviderIdentityCursors,
     row: @|methods|::Method,
     params: @mutable [u32],
     index: u64
 ) -> bool8
-    requires index <= params.length
+    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length && index <= params.length
+    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
     terminates by params.length - index {
     transition {
         index == params.length -> true,
         index >= row.parameters.length -> false,
         _ -> {
-            let parameter: u32 = intern(table, |text|::text(@row.parameters[index]));
+            let parameter: u32 = intern(starts, lens, pool, cursors, |text|::text(@row.parameters[index]));
             params[index] = parameter;
             transition parameter == 0 {
                 true -> false,
-                false -> collect_parameters(table, row, params, index + 1)
+                false -> collect_parameters(starts, lens, pool, cursors, row, params, index + 1)
             }
         }
     }
 }
 
 machine parent(
-    table: @mutable |ids|::ProviderIdentityTable,
+    starts: @mutable [u64],
+    lens: @mutable [u64],
+    pool: @mutable [u8],
+    cursors: @mutable |ids|::ProviderIdentityCursors,
     owner: @[u8]
-) -> |receiver|::Receiver {
+) -> |receiver|::Receiver
+    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
+    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length {
     mutable application: |text|::Text;
     |text|::application(@mutable application, owner, "");
-    register(table, |text|::text(@application), owner)
+    register(starts, lens, pool, cursors, |text|::text(@application), owner)
 }
 
 machine register(
-    table: @mutable |ids|::ProviderIdentityTable,
+    starts: @mutable [u64],
+    lens: @mutable [u64],
+    pool: @mutable [u8],
+    cursors: @mutable |ids|::ProviderIdentityCursors,
     application: @[u8],
     owner: @[u8]
-) -> |receiver|::Receiver {
-    let applied: u32 = intern(table, application);
-    let name: u32 = intern(table, owner);
+) -> |receiver|::Receiver
+    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
+    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length {
+    let applied: u32 = intern(starts, lens, pool, cursors, application);
+    let name: u32 = intern(starts, lens, pool, cursors, owner);
     |receiver|::Receiver { application: applied, trait_name: name, .. }
 }
 
@@ -99,16 +132,26 @@ machine register(
 // text after interning. Verify the order of these closed entry pairs
 // without relying on the allocation order of their numeric identities.
 machine before(
-    table: @|ids|::ProviderIdentityTable,
+    starts: @[u64],
+    lens: @[u64],
+    pool: @[u8],
+    cursors: |ids|::ProviderIdentityCursors,
     left: u32,
     right: u32
-) -> bool8 {
-    let first: |ids|::ProviderIdentitySpan = |ids|::provider_table_span(table, |ids|::ProviderIdentityId { raw: left });
-    let second: |ids|::ProviderIdentitySpan = |ids|::provider_table_span(table, |ids|::ProviderIdentityId { raw: right });
+) -> bool8
+    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length {
+    let first: |ids|::ProviderIdentitySpan = |ids|::provider_slices_span(starts, lens, cursors.count, cursors.pool_len, |ids|::ProviderIdentityId { raw: left });
+    let second: |ids|::ProviderIdentitySpan = |ids|::provider_slices_span(
+        starts,
+        lens,
+        cursors.count,
+        cursors.pool_len,
+        |ids|::ProviderIdentityId { raw: right }
+    );
     transition {
-        first.len == 0 || second.len == 0 || first.start > table.pool.length || first.len > table.pool.length - first.start -> false,
-        second.start > table.pool.length || second.len > table.pool.length - second.start -> false,
-        _ -> |service|::cmp_bytes(@table.pool[..], first.start, first.len, second.start, second.len) == |service|::ORD_LESS
+        first.len == 0 || second.len == 0 || first.start > pool.length || first.len > pool.length - first.start -> false,
+        second.start > pool.length || second.len > pool.length - second.start -> false,
+        _ -> |service|::cmp_bytes(pool, first.start, first.len, second.start, second.len) == |service|::ORD_LESS
     }
 }
 
@@ -123,22 +166,58 @@ machine encode_with_params(
 ) -> u64
     requires entries.count == 2 && physical_param_count <= param_slots.length
     reaches |vm|::OsPageMemory {
-    mutable table: |ids|::ProviderIdentityTable;
-    |ids|::provider_table_init(@mutable table);
-    let physical: Method = collect(@mutable table, @entries.items[0], @mutable param_slots[..physical_param_count]);
-    let semantic: Method = collect(@mutable table, @entries.items[1], @mutable param_slots[physical_param_count..]);
-    let root: |receiver|::Receiver = register(@mutable table, application, path);
-    let first: |receiver|::Receiver = parent(@mutable table, |text|::text(@entries.items[1].owner));
-    let second: |receiver|::Receiver = parent(@mutable table, |text|::text(@entries.items[0].owner));
-    let argument: u32 = intern(@mutable table, |text|::text(@calling.argument));
-    let policy: |receiver|::Receiver = register(@mutable table, |text|::text(@calling.application), "Calling");
+    mutable id_starts: [u64; |ids|::MAX_PROVIDER_IDENTITIES];
+    mutable id_lens: [u64; |ids|::MAX_PROVIDER_IDENTITIES];
+    mutable id_pool: [u8; |ids|::MAX_PROVIDER_POOL_BYTES];
+    mutable cursors: |ids|::ProviderIdentityCursors = |ids|::provider_cursors_init();
+    let physical: Method = collect(
+        @mutable id_starts[..],
+        @mutable id_lens[..],
+        @mutable id_pool[..],
+        @mutable cursors,
+        @entries.items[0],
+        @mutable param_slots[..physical_param_count]
+    );
+    let semantic: Method = collect(
+        @mutable id_starts[..],
+        @mutable id_lens[..],
+        @mutable id_pool[..],
+        @mutable cursors,
+        @entries.items[1],
+        @mutable param_slots[physical_param_count..]
+    );
+    let root: |receiver|::Receiver = register(@mutable id_starts[..], @mutable id_lens[..], @mutable id_pool[..], @mutable cursors, application, path);
+    let first: |receiver|::Receiver = parent(
+        @mutable id_starts[..],
+        @mutable id_lens[..],
+        @mutable id_pool[..],
+        @mutable cursors,
+        |text|::text(@entries.items[1].owner)
+    );
+    let second: |receiver|::Receiver = parent(
+        @mutable id_starts[..],
+        @mutable id_lens[..],
+        @mutable id_pool[..],
+        @mutable cursors,
+        |text|::text(@entries.items[0].owner)
+    );
+    let argument: u32 = intern(@mutable id_starts[..], @mutable id_lens[..], @mutable id_pool[..], @mutable cursors, |text|::text(@calling.argument));
+    let policy: |receiver|::Receiver = register(
+        @mutable id_starts[..],
+        @mutable id_lens[..],
+        @mutable id_pool[..],
+        @mutable cursors,
+        |text|::text(@calling.application),
+        "Calling"
+    );
     transition {
         !physical.ok || !semantic.ok || argument == 0 || root.trait_name == 0 -> 0,
         root.application == 0 || policy.application == 0 || first.application == 0 || second.application == 0 -> 0,
-        !before(@table, policy.trait_name, first.trait_name) || !before(@table, first.trait_name, second.trait_name) -> 0,
-        !before(@table, semantic.requirement, physical.requirement) -> 0,
+        !before(@id_starts[..], @id_lens[..], @id_pool[..], cursors, policy.trait_name, first.trait_name) || !before(@id_starts[..], @id_lens[..], @id_pool[..], cursors, first.trait_name, second.trait_name) ->
+            0,
+        !before(@id_starts[..], @id_lens[..], @id_pool[..], cursors, semantic.requirement, physical.requirement) -> 0,
         _ -> {
-            let header: |wire|::WireCursor = write_header(output, @table, root.trait_name);
+            let header: |wire|::WireCursor = write_header(output, @id_starts[..], @id_lens[..], @id_pool[..], cursors, root.trait_name);
             let requirements: [u32; 2] = [semantic.requirement, physical.requirement];
             let args: [u32; 1] = [argument];
             let none: @[u32] = @args[..0];
@@ -208,18 +287,22 @@ public machine encode(
 
 public machine write_header_with_spans(
     output: @mutable [u8],
-    table: @|ids|::ProviderIdentityTable,
+    starts: @[u64],
+    lens: @[u64],
+    pool: @[u8],
+    cursors: |ids|::ProviderIdentityCursors,
     name: u32,
     spans: @mutable [|wire|::ByteSpan]
 ) -> |wire|::WireCursor {
     let header: |schema|::Header = |schema|::Header { trait_name: name, receiver_count: 4, .. };
-    transition table.count <= spans.length && table.pool_len <= table.pool.length && fill_spans(table, @mutable spans[..table.count], 0) {
-        true -> |schema|::encode_surface(output, 0, @header, @table.pool[..table.pool_len], @spans[..table.count]),
+    transition cursors.count <= spans.length && cursors.pool_len <= pool.length && fill_spans(starts, lens, @mutable spans[..cursors.count], 0) {
+        true -> |schema|::encode_surface(output, 0, @header, @pool[..cursors.pool_len], @spans[..cursors.count]),
         false -> |wire|::WireCursor { code: |wire|::ERR_COLLECTION_TOO_LONG, .. }
     }
 
     machine fill_spans(
-        table: @|ids|::ProviderIdentityTable,
+        starts: @[u64],
+        lens: @[u64],
         target: @mutable [|wire|::ByteSpan],
         index: u64
     ) -> bool8
@@ -227,10 +310,10 @@ public machine write_header_with_spans(
         terminates by target.length - index {
         transition {
             index == target.length -> true,
-            index >= table.starts.length || index >= table.lens.length -> false,
+            index >= starts.length || index >= lens.length -> false,
             _ -> {
-                target [index] = |wire|::ByteSpan { start: table.starts[index], len: table.lens[index] };
-                fill_spans(table, target, index + 1)
+                target [index] = |wire|::ByteSpan { start: starts[index], len: lens[index] };
+                fill_spans(starts, lens, target, index + 1)
             }
         }
     }
@@ -238,11 +321,14 @@ public machine write_header_with_spans(
 
 machine write_header(
     output: @mutable [u8],
-    table: @|ids|::ProviderIdentityTable,
+    starts: @[u64],
+    lens: @[u64],
+    pool: @[u8],
+    cursors: |ids|::ProviderIdentityCursors,
     name: u32
 ) -> |wire|::WireCursor
     reaches |vm|::OsPageMemory {
-    let span_count: u64 = table.count;
+    let span_count: u64 = cursors.count;
     let initial_cap: u64 = match span_count > 0u64 {
         true -> span_count,
         false -> 1u64
@@ -259,7 +345,10 @@ machine write_header(
                 true -> {
                     let result: |wire|::WireCursor = write_header_with_spans(
                         output,
-                        table,
+                        starts,
+                        lens,
+                        pool,
+                        cursors,
                         name,
                         |dynamic_buffer|::as_mut_slice::<|wire|::ByteSpan>(@mutable span_buf)
                     );

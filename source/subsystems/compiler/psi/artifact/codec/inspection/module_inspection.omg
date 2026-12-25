@@ -1,6 +1,12 @@
 // Close the checked declarations, full module catalog, and proof-sealed
 // obligation sites of a published or unpublished PSIART v4 artifact.
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as provider_schema;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
+use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
 use {psi_artifact_wire}/verification/operation_evidence.omg as evidence;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/callable_catalog.omg as callables;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/provider_candidates.omg as candidates;
@@ -86,9 +92,44 @@ public machine read_for_execution(
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
     metadata: @mutable EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machines: @mutable [|catalog|::MachineEntryRow]
 ) -> ModuleInspection {
-    read(bytes, limits, identities, declaration_scratch, @mutable metadata.entry, tables)
+    mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
+    mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
+    mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    mutable declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::MAX_MACHINES];
+    mutable descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    read_all(
+        bytes,
+        limits,
+        identities,
+        declaration_scratch,
+        @mutable metadata.entry,
+        tables,
+        @mutable scalar_invariants[..],
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        @mutable unoptimized_behavior[..],
+        callable_contracts,
+        callable_descriptors,
+        @mutable machine_envelopes[..],
+        @mutable boundary_envelopes[..],
+        @mutable declaration_contracts[..],
+        machines,
+        @mutable descriptor_edges[..],
+        @mutable native_layouts[..]
+    )
 }
 
 // Inspect a full Terminal Psi module artifact across all catalog sections
@@ -101,7 +142,67 @@ public machine read(
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
     metadata: @mutable |publication|::PublishedEntryMetadata,
-    tables: @mutable |catalog|::ModuleCatalogTables
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    machines: @mutable [|catalog|::MachineEntryRow],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
+) -> ModuleInspection {
+    mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
+    mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
+    mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
+    mutable callable_contracts: [|callable_contract|::CallableContractRow; |catalog|::MAX_MACHINES];
+    mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    mutable declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::MAX_MACHINES];
+    mutable descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
+    read_all(
+        bytes,
+        limits,
+        identities,
+        declaration_scratch,
+        metadata,
+        tables,
+        @mutable scalar_invariants[..],
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        @mutable calling_policy_requests[..],
+        @mutable unoptimized_behavior[..],
+        @mutable callable_contracts[..],
+        callable_descriptors,
+        @mutable machine_envelopes[..],
+        boundary_envelopes,
+        @mutable declaration_contracts[..],
+        machines,
+        @mutable descriptor_edges[..],
+        native_layouts
+    )
+}
+
+public machine read_all(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    declaration_contracts: @mutable [|callable_contract|::MachineContractSummary],
+    machines: @mutable [|catalog|::MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection {
     let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(
         bytes,
@@ -149,7 +250,21 @@ public machine read(
                                         size,
                                         scratch_start,
                                         metadata,
-                                        tables
+                                        tables,
+                                        scalar_invariants,
+                                        structural_types,
+                                        boundary_machines,
+                                        calling_abi_signatures,
+                                        calling_policy_requests,
+                                        unoptimized_behavior,
+                                        callable_contracts,
+                                        callable_descriptors,
+                                        machine_envelopes,
+                                        boundary_envelopes,
+                                        declaration_contracts,
+                                        machines,
+                                        descriptor_edges,
+                                        native_layouts
                                     )
                             }
                         }
@@ -171,7 +286,21 @@ machine close_module_in_tables(
     size: u64,
     scratch_start: u64,
     metadata: @|publication|::PublishedEntryMetadata,
-    tables: @mutable |catalog|::ModuleCatalogTables
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    declaration_contracts: @mutable [|callable_contract|::MachineContractSummary],
+    machines: @mutable [|catalog|::MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
     requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
     let keys_end: u64 = count + size;
@@ -180,6 +309,20 @@ machine close_module_in_tables(
         layout.next_semantic_table,
         @mutable identities[scratch_start..],
         tables,
+        scalar_invariants,
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        unoptimized_behavior,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        declaration_contracts,
+        machines,
+        descriptor_edges,
+        native_layouts,
         @identities[count..keys_end],
         work
     );
@@ -197,11 +340,11 @@ machine close_module_in_tables(
         tables.sites_scratch.exhausted -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
         !|records|::valid_goals(artifact, layout, @tables.sites_scratch, @tables.goals_scratch[..], size) ->
             ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
-        !|catalog|::valid_portable_entry(layout.entry, @module.counts, tables) ->
+        !|catalog|::valid_portable_entry(layout.entry, @module.counts, @machines[..]) ->
             ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidSemanticPrefix },
-        layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, tables) ->
+        layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, tables, @calling_policy_requests[..], @machines[..]) ->
             ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
-        !validate_declaration_references(semantic, live_identities, @module.counts, tables) ->
+        !validate_declaration_references(semantic, live_identities, @module.counts, tables, @structural_types[..], @boundary_machines[..], @callable_contracts[..], @callable_descriptors[..], @machine_envelopes[..], @machines[..]) ->
             ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
         _ ->
             ModuleInspection::Module {
@@ -223,6 +366,52 @@ machine close_module_in_tables(
     }
 }
 
+public machine read_summary_indexed(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    goals: @mutable [|evidence|::GoalLink]
+) -> ModuleInspection {
+    mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
+    mutable structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
+    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
+    mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
+    mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
+    mutable callable_contracts: [|callable_contract|::CallableContractRow; |catalog|::MAX_MACHINES];
+    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
+    mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    mutable machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
+    mutable descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    read_indexed(
+        bytes,
+        limits,
+        identities,
+        declaration_scratch,
+        metadata,
+        tables,
+        @mutable scalar_invariants[..],
+        @mutable structural_types[..],
+        @mutable boundary_machines[..],
+        @mutable calling_abi_signatures[..],
+        @mutable calling_policy_requests[..],
+        @mutable unoptimized_behavior[..],
+        @mutable callable_contracts[..],
+        @mutable callable_descriptors[..],
+        @mutable machine_envelopes[..],
+        @mutable boundary_envelopes[..],
+        @mutable machines[..],
+        @mutable descriptor_edges[..],
+        @mutable native_layouts[..],
+        goals
+    )
+}
+
 // Body readers retain the matched goal links alongside the catalog.
 // The identity prefix and the parallel key and goal spans belong to
 // one ModuleSummary and remain live until the next read.
@@ -233,6 +422,19 @@ public machine read_indexed(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |publication|::PublishedEntryMetadata,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    machines: @mutable [|catalog|::MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     goals: @mutable [|evidence|::GoalLink]
 ) -> ModuleInspection {
     let inspection_records: |records|::InspectionRecords = |records|::read_with_declarations(bytes, limits, identities, declaration_scratch, metadata, goals);
@@ -275,7 +477,20 @@ public machine read_indexed(
                                         size,
                                         scratch_start,
                                         metadata,
-                                        tables
+                                        tables,
+                                        scalar_invariants,
+                                        structural_types,
+                                        boundary_machines,
+                                        calling_abi_signatures,
+                                        calling_policy_requests,
+                                        unoptimized_behavior,
+                                        callable_contracts,
+                                        callable_descriptors,
+                                        machine_envelopes,
+                                        boundary_envelopes,
+                                        machines,
+                                        descriptor_edges,
+                                        native_layouts
                                     )
                             }
                         }
@@ -298,12 +513,26 @@ machine close_module(
     size: u64,
     scratch_start: u64,
     metadata: @|publication|::PublishedEntryMetadata,
-    tables: @mutable |catalog|::ModuleCatalogTables
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    machines: @mutable [|catalog|::MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
     requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
     let keys_end: u64 = count + size;
     mutable sites: |evidence|::SiteMatches;
     sites.work = work;
+    mutable declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::MAX_MACHINES];
     // Partition identities into three disjoint slices:
     //   [0..count): live ordered prefix identity spans
     //   [count..keys_end): indexed operation-evidence seal keys
@@ -313,6 +542,20 @@ machine close_module(
         layout.next_semantic_table,
         @mutable identities[scratch_start..],
         tables,
+        scalar_invariants,
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        unoptimized_behavior,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        @mutable declaration_contracts[..],
+        machines,
+        descriptor_edges,
+        native_layouts,
         @identities[count..keys_end],
         @mutable sites,
         goals
@@ -331,11 +574,11 @@ machine close_module(
         sites.exhausted -> ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::ResourceLimit },
         !|records|::valid_goals(artifact, layout, @sites, goals, size) ->
             ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidEvidence },
-        !|catalog|::valid_portable_entry(layout.entry, @module.counts, tables) ->
+        !|catalog|::valid_portable_entry(layout.entry, @module.counts, @machines[..]) ->
             ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidSemanticPrefix },
-        layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, tables) ->
+        layout.sections.has_publication && !validate_attached_publication(metadata, @module.counts, tables, @calling_policy_requests[..], @machines[..]) ->
             ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
-        !validate_declaration_references(semantic, live_identities, @module.counts, tables) ->
+        !validate_declaration_references(semantic, live_identities, @module.counts, tables, @structural_types[..], @boundary_machines[..], @callable_contracts[..], @callable_descriptors[..], @machine_envelopes[..], @machines[..]) ->
             ModuleInspection::RecordRefusal { reason: |records|::InspectionRecords::InvalidDeclarations },
         _ ->
             ModuleInspection::Module {
@@ -365,6 +608,12 @@ public machine validate_declaration_references_with_scratch(
     identities: @[|prefix|::IdentitySlot],
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables,
+    structural_types: @[|structural|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    callable_contracts: @[|callable_contract|::CallableContractRow],
+    callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @[|callable_contract|::OptionalEnvelopeRow],
+    machine_rows: @[|catalog|::MachineEntryRow],
     visits: @mutable [|foundation|::ServiceVisit]
 ) -> bool8 {
     let services: u64 = counts.service_count;
@@ -375,7 +624,7 @@ public machine validate_declaration_references_with_scratch(
     let selections: u64 = counts.provider_selection_count;
     let machines: u64 = counts.machine_count;
     transition selections <= tables.provider_selections.length && schemas <= tables.service_schemas.length && entries <= tables.program_entry_contracts.length
-            && machines <= tables.machines.length && services <= tables.services.length && services <= visits.length && parents <= tables.service_parents.length
+            && machines <= machine_rows.length && services <= tables.services.length && services <= visits.length && parents <= tables.service_parents.length
             && roots <= tables.concrete_reach.length {
         true ->
             |declarations|::validate_root_services(
@@ -383,18 +632,23 @@ public machine validate_declaration_references_with_scratch(
                 @tables.service_parents[..parents],
                 @mutable visits[..services],
                 @tables.concrete_reach[..roots]
-            ) == |declarations|::OK && |callables|::validate_references(semantic, identities, counts, tables) && |candidates|::validate_references(
+            ) == |declarations|::OK && |callables|::validate_references(
                 semantic,
                 identities,
                 counts,
-                tables
-            ) && |contracts|::validate_references(
+                tables,
+                boundary_machines,
+                callable_contracts,
+                callable_descriptors,
+                machine_envelopes,
+                machine_rows
+            ) && |candidates|::validate_references(semantic, identities, counts, tables, structural_types, boundary_machines, machine_rows) && |contracts|::validate_references(
                 semantic,
                 identities,
                 @tables.service_schemas[..schemas],
                 @tables.program_entry_contracts[..entries],
                 @tables.provider_selections[..selections],
-                @tables.machines[..machines]
+                @machine_rows[..machines]
             ),
         _ -> false
     }
@@ -406,10 +660,28 @@ public machine validate_declaration_references(
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     counts: @|catalog|::ModuleSectionCounts,
-    tables: @|catalog|::ModuleCatalogTables
+    tables: @|catalog|::ModuleCatalogTables,
+    structural_types: @[|structural|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    callable_contracts: @[|callable_contract|::CallableContractRow],
+    callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @[|callable_contract|::OptionalEnvelopeRow],
+    machine_rows: @[|catalog|::MachineEntryRow]
 ) -> bool8 {
     mutable visits: [|foundation|::ServiceVisit; 128];
-    validate_declaration_references_with_scratch(semantic, identities, counts, tables, @mutable visits[..])
+    validate_declaration_references_with_scratch(
+        semantic,
+        identities,
+        counts,
+        tables,
+        structural_types,
+        boundary_machines,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        machine_rows,
+        @mutable visits[..]
+    )
 }
 
 // Check published declaration owners against the complete catalog using caller-owned
@@ -419,6 +691,8 @@ public machine validate_attached_publication_with_scratch(
     metadata: @|publication|::PublishedEntryMetadata,
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables,
+    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
+    machine_rows: @[|catalog|::MachineEntryRow],
     entry_scratch: @mutable [u32],
     calling_scratch: @mutable [u32],
     known_scratch: @mutable [u64]
@@ -426,14 +700,14 @@ public machine validate_attached_publication_with_scratch(
     let entries: u64 = counts.program_entry_contract_count;
     let requests: u64 = counts.calling_policy_request_count;
     let machines: u64 = counts.machine_count;
-    transition entries <= tables.program_entry_contracts.length && entries <= entry_scratch.length && requests <= tables.calling_policy_requests.length
-            && requests <= calling_scratch.length && machines <= tables.machines.length && machines <= known_scratch.length {
+    transition entries <= tables.program_entry_contracts.length && entries <= entry_scratch.length && requests <= calling_policy_requests.length
+            && requests <= calling_scratch.length && machines <= machine_rows.length && machines <= known_scratch.length {
         true -> {
             let entry_raw: u64 = collect_entry_declarations(tables, entry_scratch, entries, 0u64);
             let ec: u64 = sort_and_dedup_u32(entry_scratch, entry_raw);
-            let calling_raw: u64 = collect_calling_declarations(tables, calling_scratch, requests, 0u64, 0u64);
+            let calling_raw: u64 = collect_calling_declarations(calling_policy_requests, calling_scratch, requests, 0u64, 0u64);
             let cc: u64 = sort_and_dedup_u32(calling_scratch, calling_raw);
-            collect_machine_ids(tables, known_scratch, machines);
+            collect_machine_ids(machine_rows, known_scratch, machines);
             |publication|::pub_validate_declarations(metadata, @entry_scratch[..ec], @calling_scratch[..cc], @known_scratch[..machines])
         },
         _ -> false
@@ -441,18 +715,18 @@ public machine validate_attached_publication_with_scratch(
 
     // The catalog decoder enforces strictly increasing machine IDs.
     machine collect_machine_ids(
-        tables: @|catalog|::ModuleCatalogTables,
+        machine_rows: @[|catalog|::MachineEntryRow],
         known: @mutable [u64],
         remaining: u64
     )
-        requires remaining <= tables.machines.length, remaining <= known.length
+        requires remaining <= machine_rows.length, remaining <= known.length
         terminates by remaining {
         transition remaining == 0u64 {
             true -> {},
             _ -> {
                 let index: u64 = remaining - 1u64;
-                known[index] = tables.machines[index].body.machine_id;
-                collect_machine_ids(tables, known, index)
+                known[index] = machine_rows[index].body.machine_id;
+                collect_machine_ids(machine_rows, known, index)
             }
         }
     }
@@ -477,23 +751,23 @@ public machine validate_attached_publication_with_scratch(
 
     // Only successfully resolved calling declarations have owners, independent of instance selection.
     machine collect_calling_declarations(
-        tables: @|catalog|::ModuleCatalogTables,
+        calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
         ids: @mutable [u32],
         count: u64,
         index: u64,
         used: u64
     ) -> u64
-        requires used <= index, index <= count, count <= tables.calling_policy_requests.length, count <= ids.length
+        requires used <= index, index <= count, count <= calling_policy_requests.length, count <= ids.length
         ensures result <= ids.length
         terminates by count - index {
         transition index < count {
             false -> used,
             true ->
-                match tables.calling_policy_requests[index].declaration_ok {
-                    false -> collect_calling_declarations(tables, ids, count, index + 1u64, used),
+                match calling_policy_requests[index].declaration_ok {
+                    false -> collect_calling_declarations(calling_policy_requests, ids, count, index + 1u64, used),
                     true -> {
-                        ids[used] = tables.calling_policy_requests[index].declaration_identity;
-                        collect_calling_declarations(tables, ids, count, index + 1u64, used + 1u64)
+                        ids[used] = calling_policy_requests[index].declaration_identity;
+                        collect_calling_declarations(calling_policy_requests, ids, count, index + 1u64, used + 1u64)
                     }
                 }
         }
@@ -639,33 +913,57 @@ public machine validate_attached_publication_with_scratch(
 public machine validate_attached_publication(
     metadata: @|publication|::PublishedEntryMetadata,
     counts: @|catalog|::ModuleSectionCounts,
-    tables: @|catalog|::ModuleCatalogTables
+    tables: @|catalog|::ModuleCatalogTables,
+    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
+    machine_rows: @[|catalog|::MachineEntryRow]
 ) -> bool8 {
     transition counts.machine_count <= 512u64 {
-        true -> validate_attached_publication_small(metadata, counts, tables),
-        false -> validate_attached_publication_large(metadata, counts, tables)
+        true -> validate_attached_publication_small(metadata, counts, tables, calling_policy_requests, machine_rows),
+        false -> validate_attached_publication_large(metadata, counts, tables, calling_policy_requests, machine_rows)
     }
 
     machine validate_attached_publication_small(
         metadata: @|publication|::PublishedEntryMetadata,
         counts: @|catalog|::ModuleSectionCounts,
-        tables: @|catalog|::ModuleCatalogTables
+        tables: @|catalog|::ModuleCatalogTables,
+        calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
+        machine_rows: @[|catalog|::MachineEntryRow]
     ) -> bool8 {
         mutable entry: [u32; 256];
         mutable calling: [u32; |catalog|::MAX_CALLING_POLICY_REQUESTS];
         mutable known: [u64; 512];
-        validate_attached_publication_with_scratch(metadata, counts, tables, @mutable entry[..], @mutable calling[..], @mutable known[..])
+        validate_attached_publication_with_scratch(
+            metadata,
+            counts,
+            tables,
+            calling_policy_requests,
+            machine_rows,
+            @mutable entry[..],
+            @mutable calling[..],
+            @mutable known[..]
+        )
     }
 
     machine validate_attached_publication_large(
         metadata: @|publication|::PublishedEntryMetadata,
         counts: @|catalog|::ModuleSectionCounts,
-        tables: @|catalog|::ModuleCatalogTables
+        tables: @|catalog|::ModuleCatalogTables,
+        calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
+        machine_rows: @[|catalog|::MachineEntryRow]
     ) -> bool8 {
         mutable entry: [u32; 256];
         mutable calling: [u32; |catalog|::MAX_CALLING_POLICY_REQUESTS];
         mutable known: [u64; |catalog|::MAX_MACHINES];
-        validate_attached_publication_with_scratch(metadata, counts, tables, @mutable entry[..], @mutable calling[..], @mutable known[..])
+        validate_attached_publication_with_scratch(
+            metadata,
+            counts,
+            tables,
+            calling_policy_requests,
+            machine_rows,
+            @mutable entry[..],
+            @mutable calling[..],
+            @mutable known[..]
+        )
     }
 }
 

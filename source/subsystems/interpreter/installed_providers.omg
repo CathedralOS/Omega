@@ -17,6 +17,8 @@ public machine install(
     target: @[u8],
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables,
+    boundary_machines: @[|calling|::BoundaryMachineRow],
+    machine_rows: @[|catalog|::MachineEntryRow],
     bodies: @mutable [u64]
 ) -> bool8 {
     let count: u64 = counts.boundary_machine_count;
@@ -24,11 +26,11 @@ public machine install(
     let candidates: u64 = counts.provider_candidate_count;
     let machines: u64 = counts.machine_count;
     transition {
-        target.length == 0 || count == 0 || count > tables.boundary_machines.length || count > bodies.length -> false,
+        target.length == 0 || count == 0 || count > boundary_machines.length || count > bodies.length -> false,
         selections == 0 || selections > tables.provider_selections.length || candidates < count || candidates > tables.provider_candidates.length -> false,
-        machines == 0 || machines > tables.machines.length -> false,
+        machines == 0 || machines > machine_rows.length -> false,
         counts.external_provider_count != 0 || counts.provider_export_count != 0 || counts.provider_instance_requirements_count != 0 -> false,
-        _ -> bind(semantic, target, tables, counts, @mutable bodies[..count], 0)
+        _ -> bind(semantic, target, tables, boundary_machines, machine_rows, counts, @mutable bodies[..count], 0)
     }
 }
 
@@ -36,6 +38,8 @@ machine bind(
     semantic: @[u8],
     target: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
+    boundary_machines: @[|calling|::BoundaryMachineRow],
+    machine_rows: @[|catalog|::MachineEntryRow],
     counts: @|catalog|::ModuleSectionCounts,
     bodies: @mutable [u64],
     index: u64
@@ -44,28 +48,28 @@ machine bind(
     terminates by bodies.length - index {
     transition {
         index == bodies.length -> true,
-        index >= tables.boundary_machines.length || counts.machine_count > tables.machines.length || counts.provider_candidate_count > tables.provider_candidates.length ->
+        index >= boundary_machines.length || counts.machine_count > machine_rows.length || counts.provider_candidate_count > tables.provider_candidates.length ->
             false,
         _ -> {
-            let boundary: |calling|::BoundaryMachineRow = tables.boundary_machines[index];
+            let boundary: |calling|::BoundaryMachineRow = boundary_machines[index];
             let member: u64 = choose(semantic, target, tables, counts, @tables.provider_candidates[..counts.provider_candidate_count], @boundary, 0, 0);
-            let slot: u64 = |catalog|::retained_machine_index(@tables.machines[..counts.machine_count], member);
+            let slot: u64 = |catalog|::retained_machine_index(@machine_rows[..counts.machine_count], member);
             transition {
                 boundary.boundary_id == 0 || boundary.role != |calling|::BOUNDARY_ROLE_CALLABLE || boundary.requirement_kind != |calling|::BOUNDARY_REQUIREMENT_TRAIT ->
                     false,
-                member == 0 || slot >= counts.machine_count || slot >= tables.machines.length -> false,
+                member == 0 || slot >= counts.machine_count || slot >= machine_rows.length -> false,
                 _ -> {
                     // The declaration verifier has compared both signatures.
                     // Structural providers also need a replay of their content
                     // guarantees before they can enter the execution map.
-                    let body: |contracts|::MachineContractSummary = tables.machines[slot].contract;
+                    let body: |contracts|::MachineContractSummary = machine_rows[slot].contract;
                     transition {
                         boundary.structural_parameter_count != 0 || body.structural_parameter_count != 0 || body.result_tag == |contracts|::MACHINE_RESULT_STRUCTURAL ->
                             false,
                         boundary.unconditional_termination && body.termination != |contracts|::TERMINATION_TERMINATES -> false,
                         _ -> {
                             bodies[index] = member;
-                            bind(semantic, target, tables, counts, bodies, index + 1)
+                            bind(semantic, target, tables, boundary_machines, machine_rows, counts, bodies, index + 1)
                         }
                     }
                 }

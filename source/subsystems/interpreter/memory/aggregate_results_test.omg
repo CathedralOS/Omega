@@ -70,7 +70,8 @@ machine declaration(
         }
     };
     |fixtures|::require_ok(|fields|::encode_field(writer, @mutable bufs.semantic[..], @field) == 0);
-    bufs.tables.structural_types[0] = |records|::StructuralRow {
+    let cat_73: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_73[0] = |records|::StructuralRow {
         header: |types|::DeclarationHeader {
             type_id: 22,
             multiplicity: |tags|::MULTIPLICITY_AFFINE,
@@ -116,7 +117,8 @@ machine begin(
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::MULTIPLICITY_AFFINE);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    bufs.tables.boundary_machines[0] = |calling|::BoundaryMachineRow {
+    let cat_119: @mutable [|storage|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_119[0] = |calling|::BoundaryMachineRow {
         start: result,
         result_start: result,
         end: writer.offset,
@@ -148,14 +150,23 @@ machine begin(
     call(@mutable writer, @mutable bufs.semantic[..], 203, 10);
     |fixtures|::write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
     |fixtures|::register_entry_machine(bufs, 0, blocks, writer.offset);
-    bufs.tables.machines[0].body.start = start;
+    let cat_151: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_151[0].body.start = start;
     |fixtures|::require_ok(|tests|::launch(bufs, calls));
     mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(1, 12);
     summary.counts.structural_type_count = 1;
     summary.sections.semantic_len = writer.offset;
     bufs.vm.next_root_id = 41;
     mutable pending: |requests|::Pending;
-    let event: |engine|::RunEvent = |engine|::step_until_event(@bufs.semantic[..], @summary, @bufs.tables, @mutable bufs.vm, calls, @mutable pending);
+    let event: |engine|::RunEvent = |engine|::step_until_event(
+        @bufs.semantic[..],
+        @summary,
+        @bufs.tables,
+        @bufs.catalog_bufs,
+        @mutable bufs.vm,
+        calls,
+        @mutable pending
+    );
     bufs.vm.waiting.summary = summary;
     |tests|::require_request(|engine|::finish_record(@bufs.semantic[..], calls, 41, pending, event, @mutable bufs.vm))
 }
@@ -168,7 +179,7 @@ machine reply(
     bytes: @[u8]
 ) -> |engine|::RecordStart
     terminates? {
-    |engine|::resume_record_with_fields(@bufs.semantic[..], calls, serial, 22, cells, bytes, @bufs.tables, @mutable bufs.vm)
+    |engine|::resume_record_with_fields(@bufs.semantic[..], calls, serial, 22, cells, bytes, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
 }
 
 machine fields_for_reply(
@@ -272,6 +283,7 @@ public machine test_resume_verified_with_fields_accepts_verified_and_refuses_mis
         @cells[..],
         "abc",
         @bufs.tables,
+        @bufs.catalog_bufs,
         @mutable bufs.vm
     ));
     |fixtures|::require_ok(first.site.operation_id == 202 && second.site.operation_id == 203 && first.serial != second.serial);
@@ -280,7 +292,18 @@ public machine test_resume_verified_with_fields_accepts_verified_and_refuses_mis
     |fixtures|::require_ok(flag.found && flag.val.lo == 1 && word.found && word.val.lo == 18446744073709551615);
     let text: |storage|::PlaceLookupResult = |storage|::byte_field_get(@bufs.vm, 42, path(11));
     |fixtures|::require_ok(text.found && text.binding.kind == |storage|::PLACE_BYTES_ARENA && text.binding.len == 2);
-    match |engine|::resume_verified_with_fields(@bufs.semantic[..], @calls[..], @verified, second.serial, 22, @cells[..], "def", @bufs.tables, @mutable bufs.vm) {
+    match |engine|::resume_verified_with_fields(
+            @bufs.semantic[..],
+            @calls[..],
+            @verified,
+            second.serial,
+            22,
+            @cells[..],
+            "def",
+            @bufs.tables,
+            @bufs.catalog_bufs,
+            @mutable bufs.vm
+        ) {
         |engine|::RecordStart::Finished { invocation } ->
             |fixtures|::require_ok(invocation.event in |engine|::RunEvent::CompleteUnit && invocation.root_id == 41),
         _ -> {
@@ -300,6 +323,7 @@ public machine test_resume_verified_with_fields_accepts_verified_and_refuses_mis
         @cells[..],
         "abc",
         @bufs.tables,
+        @bufs.catalog_bufs,
         @mutable bufs.vm
     );
     |fixtures|::require_ok(|tests|::refused(refused) && !bufs.vm.waiting.call.available && bufs.vm.next_root_id == 41);
@@ -313,13 +337,16 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     terminates?
     crashes? Trap {
     // Machine IDs: sequential 1-based fast path, non-sequential fallback, and miss.
-    bufs.tables.machines[0].body.machine_id = 1u64;
-    bufs.tables.machines[1].body.machine_id = 2u64;
-    bufs.tables.machines[2].body.machine_id = 15u64;
-    let m1: |storage|::IndexLookupResult = |storage|::find_machine_index(@bufs.tables.machines[..3], 1u64);
-    let m2: |storage|::IndexLookupResult = |storage|::find_machine_index(@bufs.tables.machines[..3], 2u64);
-    let m15: |storage|::IndexLookupResult = |storage|::find_machine_index(@bufs.tables.machines[..3], 15u64);
-    let m_miss: |storage|::IndexLookupResult = |storage|::find_machine_index(@bufs.tables.machines[..3], 9u64);
+    let cat_316: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_316[0].body.machine_id = 1u64;
+    let cat_317: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_317[1].body.machine_id = 2u64;
+    let cat_318: @mutable [|storage|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_318[2].body.machine_id = 15u64;
+    let m1: |storage|::IndexLookupResult = |storage|::find_machine_index(|storage|::catalog_machines_prefix(@bufs.catalog_bufs, 3), 1u64);
+    let m2: |storage|::IndexLookupResult = |storage|::find_machine_index(|storage|::catalog_machines_prefix(@bufs.catalog_bufs, 3), 2u64);
+    let m15: |storage|::IndexLookupResult = |storage|::find_machine_index(|storage|::catalog_machines_prefix(@bufs.catalog_bufs, 3), 15u64);
+    let m_miss: |storage|::IndexLookupResult = |storage|::find_machine_index(|storage|::catalog_machines_prefix(@bufs.catalog_bufs, 3), 9u64);
     |fixtures|::require_ok(m1.found && m1.index == 0u64 && m2.found && m2.index == 1u64 && m15.found && m15.index == 2u64 && !m_miss.found);
 
     // Block offsets: sequential 1-based fast path, non-sequential fallback, and miss.
@@ -342,12 +369,15 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     |fixtures|::require_ok(b2.found && b2.offset == 200u64 && b9.found && b9.offset == 900u64 && !b_miss.found);
 
     // Structural rows: sequential fast path, non-sequential fallback, and miss.
-    bufs.tables.structural_types[0].header.type_id = 1u64;
-    bufs.tables.structural_types[1].header.type_id = 2u64;
-    bufs.tables.structural_types[2].header.type_id = 11u64;
-    let s2: |storage|::IndexLookupResult = |idx|::find_structural_row_loop(@bufs.tables.structural_types[..3], 2u64, 0u64);
-    let s11: |storage|::IndexLookupResult = |idx|::find_structural_row_loop(@bufs.tables.structural_types[..3], 11u64, 0u64);
-    let s_miss: |storage|::IndexLookupResult = |idx|::find_structural_row_loop(@bufs.tables.structural_types[..3], 7u64, 0u64);
+    let cat_345: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_345[0].header.type_id = 1u64;
+    let cat_346: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_346[1].header.type_id = 2u64;
+    let cat_347: @mutable [|storage|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_347[2].header.type_id = 11u64;
+    let s2: |storage|::IndexLookupResult = |idx|::find_structural_row_loop(|storage|::catalog_structural_types_prefix(@bufs.catalog_bufs, 3), 2u64, 0u64);
+    let s11: |storage|::IndexLookupResult = |idx|::find_structural_row_loop(|storage|::catalog_structural_types_prefix(@bufs.catalog_bufs, 3), 11u64, 0u64);
+    let s_miss: |storage|::IndexLookupResult = |idx|::find_structural_row_loop(|storage|::catalog_structural_types_prefix(@bufs.catalog_bufs, 3), 7u64, 0u64);
     |fixtures|::require_ok(s2.found && s2.index == 1u64 && s11.found && s11.index == 2u64 && !s_miss.found);
 
     // Scoped field scans: indexed sequential type narrows to [fields_start..all_fields_end];

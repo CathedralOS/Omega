@@ -1,3 +1,4 @@
+use memory/storage.omg as st;
 use boundaries.omg as bnd;
 use callable_dispatch.omg as dispatch;
 use engine.omg;
@@ -41,7 +42,8 @@ machine header(
 // operand, descriptor, machine ID and table positions are all different.
 machine build_call(
     bufs: @mutable |fixtures|::EngineTestBufs
-) -> u64 {
+) -> u64
+    crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     let start: u64 = writer.offset;
@@ -68,18 +70,26 @@ machine build_call(
     |fixtures|::write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 81);
     let second: u64 = writer.offset;
     |fixtures|::register_entry_machine(bufs, 0, blocks, second);
-    bufs.tables.machines[0].body.start = start;
+    let cat_72: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_72[0].body.start = start;
     header(@mutable writer, @mutable bufs.semantic[..], 8);
     let next: u64 = writer.offset;
     |fixtures|::write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 0);
     |fixtures|::write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 82);
-    bufs.tables.machines[1] = bufs.tables.machines[0];
-    bufs.tables.machines[1].body.machine_id = 8;
-    bufs.tables.machines[1].body.start = second;
-    bufs.tables.machines[1].body.blocks_start = next;
-    bufs.tables.machines[1].body.blocks_end = writer.offset;
-    bufs.tables.callable_contracts[0] = |callable|::CallableContractRow { contract_id: 23, .. };
-    bufs.tables.callable_descriptors[0] = |callable|::MachineDescriptorRow { descriptor_id: 51, contract_id: 23, machine_id: 8, .. };
+    let cat_77: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_77[1] = cat_77[0];
+    let cat_78: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_78[1].body.machine_id = 8;
+    let cat_79: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_79[1].body.start = second;
+    let cat_80: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_80[1].body.blocks_start = next;
+    let cat_81: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_81[1].body.blocks_end = writer.offset;
+    let cat_82: @mutable [|st|::CatalogContractRow] = |fixtures|::test_callable_contracts_mut(@mutable bufs.catalog_bufs);
+    cat_82[0] = |callable|::CallableContractRow { contract_id: 23, .. };
+    let cat_83: @mutable [|st|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
+    cat_83[0] = |callable|::MachineDescriptorRow { descriptor_id: 51, contract_id: 23, machine_id: 8, .. };
     writer.offset
 }
 
@@ -101,25 +111,56 @@ public machine test_closed_descriptor_call_enters_selected_machine(
         },
         true -> {
             let bytes: @[u8] = @bufs.semantic[..length];
-            |fixtures|::require_ok(!|report|::matches_sync_obligation_count(bytes, @summary, @bufs.tables, 0));
-            |fixtures|::require_ok(|report|::matches_execution_calls(bytes, @summary, @bufs.tables, 0));
-            |fixtures|::require_ok(|engine|::init(bytes, @summary, @bufs.tables, 10, @mutable bufs.vm) == |engine|::INIT_OK);
-            |fixtures|::require_ok(|engine|::exec_one_op(bytes, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            |fixtures|::require_ok(|engine|::exec_one_op(bytes, @summary, @bufs.tables, @mutable bufs.vm).kind == 1);
+            |fixtures|::require_ok(!|report|::matches_sync_obligation_count(
+                bytes,
+                @summary,
+                |st|::catalog_callable_descriptors(@bufs.catalog_bufs),
+                |st|::catalog_machines(@bufs.catalog_bufs),
+                0
+            ));
+            |fixtures|::require_ok(|report|::matches_execution_calls(
+                bytes,
+                @summary,
+                |st|::catalog_callable_descriptors(@bufs.catalog_bufs),
+                |st|::catalog_machines(@bufs.catalog_bufs),
+                0
+            ));
+            |fixtures|::require_ok(|engine|::init(bytes, @summary, @bufs.tables, @bufs.catalog_bufs, 10, @mutable bufs.vm) == |engine|::INIT_OK);
+            |fixtures|::require_ok(|engine|::exec_one_op(bytes, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            |fixtures|::require_ok(|engine|::exec_one_op(bytes, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 1);
             |fixtures|::require_ok(bufs.vm.frame_depth == 2 && |fixtures|::vm_frame(@bufs.vm, 1).machine_id == 8);
             bufs.vm.next_root_id = 1u64;
-            |fixtures|::require_ok(|engine|::exec_terminator(bytes, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            |fixtures|::require_ok(|engine|::exec_terminator(bytes, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
             |fixtures|::require_ok(bufs.vm.frame_depth == 1);
-            |fixtures|::require_ok(|fixtures|::is_complete_unit(|engine|::exec_terminator(bytes, @summary, @bufs.tables, @mutable bufs.vm).event));
+            |fixtures|::require_ok(|fixtures|::is_complete_unit(|engine|::exec_terminator(bytes, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).event));
             |fixtures|::require_ok(bufs.vm.frame_depth == 0);
             summary.counts.task_activation_demand_count = 1;
-            |fixtures|::require_ok(!|report|::matches_execution_calls(bytes, @summary, @bufs.tables, 0));
+            |fixtures|::require_ok(!|report|::matches_execution_calls(
+                bytes,
+                @summary,
+                |st|::catalog_callable_descriptors(@bufs.catalog_bufs),
+                |st|::catalog_machines(@bufs.catalog_bufs),
+                0
+            ));
             summary.counts.task_activation_demand_count = 0;
             summary.counts.callable_descriptor_count = 0;
-            |fixtures|::require_ok(!|report|::matches_execution_calls(bytes, @summary, @bufs.tables, 0));
+            |fixtures|::require_ok(!|report|::matches_execution_calls(
+                bytes,
+                @summary,
+                |st|::catalog_callable_descriptors(@bufs.catalog_bufs),
+                |st|::catalog_machines(@bufs.catalog_bufs),
+                0
+            ));
             summary.counts.callable_descriptor_count = 2;
-            bufs.tables.callable_descriptors[1] = |callable|::MachineDescriptorRow { descriptor_id: 52, contract_id: 23, machine_id: 9, .. };
-            |fixtures|::require_ok(!|report|::matches_execution_calls(bytes, @summary, @bufs.tables, 0));
+            let cat_122: @mutable [|st|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
+            cat_122[1] = |callable|::MachineDescriptorRow { descriptor_id: 52, contract_id: 23, machine_id: 9, .. };
+            |fixtures|::require_ok(!|report|::matches_execution_calls(
+                bytes,
+                @summary,
+                |st|::catalog_callable_descriptors(@bufs.catalog_bufs),
+                |st|::catalog_machines(@bufs.catalog_bufs),
+                0
+            ));
         }
     }
 }
@@ -136,19 +177,22 @@ public machine test_dispatch_rejects_stale_or_mismatched_operands(
     summary.counts.callable_contract_count = 1;
     summary.counts.callable_descriptor_count = 1;
     let value: |vals|::ScalarVal = |vals|::callable_val(23, 51);
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 0, false, @summary.counts, @bufs.tables) == 8);
-    |fixtures|::require_ok(|dispatch|::resolve(value, 24, 0, false, @summary.counts, @bufs.tables) == 0);
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 1, false, @summary.counts, @bufs.tables) == 0);
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 0, true, @summary.counts, @bufs.tables) == 0);
-    bufs.tables.callable_descriptors[0].contract_id = 24;
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 0, false, @summary.counts, @bufs.tables) == 0);
-    bufs.tables.callable_descriptors[0].contract_id = 23;
-    bufs.tables.callable_descriptors[1] = bufs.tables.callable_descriptors[0];
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 0, false, @summary.counts, @bufs.catalog_bufs) == 8);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 24, 0, false, @summary.counts, @bufs.catalog_bufs) == 0);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 1, false, @summary.counts, @bufs.catalog_bufs) == 0);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 0, true, @summary.counts, @bufs.catalog_bufs) == 0);
+    let cat_144: @mutable [|st|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
+    cat_144[0].contract_id = 24;
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 0, false, @summary.counts, @bufs.catalog_bufs) == 0);
+    let cat_146: @mutable [|st|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
+    cat_146[0].contract_id = 23;
+    let cat_147: @mutable [|st|::CatalogDescriptorRow] = |fixtures|::test_callable_descriptors_mut(@mutable bufs.catalog_bufs);
+    cat_147[1] = cat_147[0];
     summary.counts.callable_descriptor_count = 2;
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 0, false, @summary.counts, @bufs.tables) == 0);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 0, false, @summary.counts, @bufs.catalog_bufs) == 0);
     summary.counts.callable_descriptor_count = 1;
     summary.counts.machine_count = 1;
-    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 0, false, @summary.counts, @bufs.tables) == 0);
+    |fixtures|::require_ok(|dispatch|::resolve(value, 23, 0, false, @summary.counts, @bufs.catalog_bufs) == 0);
 }
 
 public machine test_interpreter_entrypoints(

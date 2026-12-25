@@ -26,8 +26,9 @@ public trait ScalarStorageTests {
 public machine test_shared_address_demand_reaches_only_the_forwarded_argument()
     satisfies ScalarStorageTests::run
     crashes? Trap {
-    mutable links: |inputs|::LoanLinks;
+    mutable links: [|inputs|::Loan; |inputs|::MAX_INPUTS];
     mutable records: |inputs|::Table;
+    mutable records_rows: [|inputs|::Input; 128];
     let shared: |inputs|::Input = |inputs|::Input {
         access: |tags|::ACCESS_SHARED_BORROW,
         place: 1,
@@ -40,23 +41,31 @@ public machine test_shared_address_demand_reaches_only_the_forwarded_argument()
     let left: |inputs|::Span = |inputs|::Span { first: 0, count: 2, .. };
     let right: |inputs|::Span = |inputs|::Span { first: 2, count: 1, .. };
     records.count = 8;
-    records.rows[0] = shared;
-    records.rows[1] = shared;
-    records.rows[1].place = 2;
-    records.rows[2] = shared;
-    records.rows[2].observes_address = true;
-    records.rows[3] = records.rows[1];
-    records.rows[4] = shared;
-    records.rows[5] = shared;
-    records.rows[6] = shared;
-    records.rows[7] = records.rows[1];
-    |fixtures|::require_true(|inputs|::link_loans(@mutable links, @records, left, |inputs|::Span { first: 3, count: 1,.. }, right, 1));
-    |fixtures|::require_true(|inputs|::link_loans(@mutable links, @records, right, |inputs|::Span { first: 4, count: 2,.. }, left, 2));
-    |fixtures|::require_true(|inputs|::link_loans(@mutable links, @records, |inputs|::Span { .. }, |inputs|::Span { first: 6, count: 2,.. }, left, 2));
-    |fixtures|::require_true(|inputs|::resolve_loans(@links, @mutable records, |inputs|::MAX_INPUTS));
-    |fixtures|::require_true(!records.rows[0].observes_address && records.rows[1].observes_address && records.rows[3].observes_address);
-    |fixtures|::require_true(!records.rows[4].observes_address && records.rows[5].observes_address);
-    |fixtures|::require_true(!records.rows[6].observes_address && records.rows[7].observes_address);
+    records_rows[0] = shared;
+    records_rows[1] = shared;
+    records_rows[1].place = 2;
+    records_rows[2] = shared;
+    records_rows[2].observes_address = true;
+    records_rows[3] = records_rows[1];
+    records_rows[4] = shared;
+    records_rows[5] = shared;
+    records_rows[6] = shared;
+    records_rows[7] = records_rows[1];
+    |fixtures|::require_true(|inputs|::link_loans(@mutable links[..], @records, @records_rows[..], left, |inputs|::Span { first: 3, count: 1,.. }, right, 1));
+    |fixtures|::require_true(|inputs|::link_loans(@mutable links[..], @records, @records_rows[..], right, |inputs|::Span { first: 4, count: 2,.. }, left, 2));
+    |fixtures|::require_true(|inputs|::link_loans(
+        @mutable links[..],
+        @records,
+        @records_rows[..],
+        |inputs|::Span { .. },
+        |inputs|::Span { first: 6, count: 2, .. },
+        left,
+        2
+    ));
+    |fixtures|::require_true(|inputs|::resolve_loans(@links[..], @mutable records, @mutable records_rows[..], |inputs|::MAX_INPUTS));
+    |fixtures|::require_true(!records_rows[0].observes_address && records_rows[1].observes_address && records_rows[3].observes_address);
+    |fixtures|::require_true(!records_rows[4].observes_address && records_rows[5].observes_address);
+    |fixtures|::require_true(!records_rows[6].observes_address && records_rows[7].observes_address);
 }
 
 public machine test_shared_record_signature_retains_the_declared_referent_and_region()
@@ -95,24 +104,40 @@ public machine test_forwarded_writes_translate_by_place_and_field()
     crashes? Trap {
     let loan: u8 = |tags|::ACCESS_MUTABLE_BORROW;
     mutable table: |inputs|::Table;
+    mutable table_rows: [|inputs|::Input; 128];
     mutable parameters: |inputs|::Span;
     mutable arguments: |inputs|::Span;
-    |fixtures|::require_true(|inputs|::append(@mutable table, @mutable parameters, |inputs|::Input { place: 1, access: loan, count: 3,.. }));
-    |fixtures|::require_true(|inputs|::append(@mutable table, @mutable parameters, |inputs|::Input { place: 2, access: loan, count: 2,.. }));
-    |fixtures|::require_true(|inputs|::append(@mutable table, @mutable arguments, |inputs|::Input { place: 2, access: loan, count: 2,.. }));
+    |fixtures|::require_true(|inputs|::append(
+        @mutable table,
+        @mutable table_rows[..],
+        @mutable parameters,
+        |inputs|::Input { place: 1, access: loan, count: 3, .. }
+    ));
+    |fixtures|::require_true(|inputs|::append(
+        @mutable table,
+        @mutable table_rows[..],
+        @mutable parameters,
+        |inputs|::Input { place: 2, access: loan, count: 2, .. }
+    ));
+    |fixtures|::require_true(|inputs|::append(
+        @mutable table,
+        @mutable table_rows[..],
+        @mutable arguments,
+        |inputs|::Input { place: 2, access: loan, count: 2, .. }
+    ));
     let starts: [u16; 2] = [0, 3];
     let callee: |frames|::Frame = |frames|::Frame { writable: true, precise: true, fields: 2, .. };
     mutable caller: |frames|::Frame = |frames|::Frame { writable: true, precise: true, fields: 0, .. };
-    |fixtures|::require_true(!|frames|::covers_call(@table, arguments, parameters, caller, callee, @starts[..]));
+    |fixtures|::require_true(!|frames|::covers_call(@table, @table_rows[..], arguments, parameters, caller, callee, @starts[..]));
     caller.fields = 2;
-    |fixtures|::require_true(!|frames|::covers_call(@table, arguments, parameters, caller, callee, @starts[..]));
+    |fixtures|::require_true(!|frames|::covers_call(@table, @table_rows[..], arguments, parameters, caller, callee, @starts[..]));
     caller.fields = 16;
-    |fixtures|::require_true(|frames|::covers_call(@table, arguments, parameters, caller, callee, @starts[..]));
+    |fixtures|::require_true(|frames|::covers_call(@table, @table_rows[..], arguments, parameters, caller, callee, @starts[..]));
     let unknown: |frames|::Frame = |frames|::Frame { writable: true, .. };
-    |fixtures|::require_true(!|frames|::covers_call(@table, arguments, parameters, caller, unknown, @starts[..]));
+    |fixtures|::require_true(!|frames|::covers_call(@table, @table_rows[..], arguments, parameters, caller, unknown, @starts[..]));
     caller.fields = 24;
-    |fixtures|::require_true(|frames|::covers_call(@table, arguments, parameters, caller, unknown, @starts[..]));
-    |fixtures|::require_true(!|frames|::covers_call(@table, arguments, parameters, caller, unknown, @starts[..1]));
+    |fixtures|::require_true(|frames|::covers_call(@table, @table_rows[..], arguments, parameters, caller, unknown, @starts[..]));
+    |fixtures|::require_true(!|frames|::covers_call(@table, @table_rows[..], arguments, parameters, caller, unknown, @starts[..1]));
 }
 
 public machine test_primitive_homes_use_checked_scalar_slots()
@@ -296,6 +321,12 @@ public machine test_primitive_homes_use_checked_scalar_slots()
         mutable params: [|body|::ScalarValue; 1];
         mutable args: [u64; 1];
         mutable table: |body|::ScalarBlocks;
+        mutable table_rows: [|body|::ScalarBlock; 128];
+        mutable table_params: [|body|::ScalarValue; 128];
+        mutable table_literals: [u8; 256];
+        mutable table_records_rows: [|inputs|::Input; 128];
+        mutable table_rt_rows: [|body|::RuntimeIndex; 128];
+        mutable table_rr_rows: [|inputs|::RecordResult; 128];
         mutable heads: [u64; 2];
         let sites: [|body|::CallSite; 1] = [site];
         transition site.block != 0 {
@@ -315,6 +346,12 @@ public machine test_primitive_homes_use_checked_scalar_slots()
                     @mutable args[..],
                     0,
                     @mutable table,
+                    @mutable table_rows[..],
+                    @mutable table_params[..],
+                    @mutable table_literals[..],
+                    @mutable table_records_rows[..],
+                    @mutable table_rt_rows[..],
+                    @mutable table_rr_rows[..],
                     @mutable heads[..],
                     true,
                     records,
@@ -336,6 +373,12 @@ public machine test_primitive_homes_use_checked_scalar_slots()
                     @mutable args[..],
                     0,
                     @mutable table,
+                    @mutable table_rows[..],
+                    @mutable table_params[..],
+                    @mutable table_literals[..],
+                    @mutable table_records_rows[..],
+                    @mutable table_rt_rows[..],
+                    @mutable table_rr_rows[..],
                     @mutable heads[..],
                     true,
                     records,
@@ -355,15 +398,16 @@ public machine test_mutable_records_require_matching_access_region_and_exclusive
     ids[1] = |names|::IdentitySlot { start: 0, end: 3 };
     ids[2] = |names|::IdentitySlot { start: 3, end: 48 };
     mutable table: |inputs|::Table;
+    mutable table_rows: [|inputs|::Input; 128];
     mutable span: |inputs|::Span;
-    |fixtures|::require_true(|inputs|::append(@mutable table, @mutable span, |inputs|::Input { identity: 1, access: shared,.. }));
-    |fixtures|::require_true(|inputs|::append(@mutable table, @mutable span, |inputs|::Input { identity: 1, access: exclusive,.. }));
-    |fixtures|::require_true(span.loans == 2 && table.rows[1].region == 1);
+    |fixtures|::require_true(|inputs|::append(@mutable table, @mutable table_rows[..], @mutable span, |inputs|::Input { identity: 1, access: shared,.. }));
+    |fixtures|::require_true(|inputs|::append(@mutable table, @mutable table_rows[..], @mutable span, |inputs|::Input { identity: 1, access: exclusive,.. }));
+    |fixtures|::require_true(span.loans == 2 && table_rows[1].region == 1);
     let bytes: [u8; 48] = "Rowref-mut(Row,region(owner(schema),ordinal(1)))";
-    |fixtures|::require_true(|body|::record_signature_matches(@bytes[..], @ids[..], 2, table.rows[1]));
-    |fixtures|::require_true(!|body|::record_signature_matches("Rowref-mut(Row,region(owner(schema),ordinal(0)))", @ids[..], 2, table.rows[1]));
-    table.rows[1].access = shared;
-    |fixtures|::require_true(!|body|::record_signature_matches(@bytes[..], @ids[..], 2, table.rows[1]));
+    |fixtures|::require_true(|body|::record_signature_matches(@bytes[..], @ids[..], 2, table_rows[1]));
+    |fixtures|::require_true(!|body|::record_signature_matches("Rowref-mut(Row,region(owner(schema),ordinal(0)))", @ids[..], 2, table_rows[1]));
+    table_rows[1].access = shared;
+    |fixtures|::require_true(!|body|::record_signature_matches(@bytes[..], @ids[..], 2, table_rows[1]));
 
     mutable uses: |inputs|::Uses;
     |fixtures|::require_true(|inputs|::record_use(@mutable uses, 1, shared));
@@ -400,6 +444,7 @@ public machine test_alignment_keeps_the_live_place_and_checks_shared_access()
     satisfies ScalarStorageTests::run
     crashes? Trap {
     mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     mutable source: [u8; 13];
     source[0] = 8;
     source[8] = |tags|::ACCESS_SHARED_BORROW;
@@ -424,7 +469,8 @@ public machine test_alignment_keeps_the_live_place_and_checks_shared_access()
         @locals,
         @layout,
         true,
-        @mutable rt_pool
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
     ));
     locals.slots[0].live = true;
     source[8] = |tags|::ACCESS_MUTABLE_BORROW;
@@ -435,7 +481,8 @@ public machine test_alignment_keeps_the_live_place_and_checks_shared_access()
         @locals,
         @layout,
         true,
-        @mutable rt_pool
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
     ));
     source[8] = |tags|::ACCESS_SHARED_BORROW;
     operation.result.scalar_type = |body|::signed_type(64);
@@ -446,7 +493,8 @@ public machine test_alignment_keeps_the_live_place_and_checks_shared_access()
         @locals,
         @layout,
         true,
-        @mutable rt_pool
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
     ));
     operation.result.scalar_type = |body|::unsigned_type(64);
     |fixtures|::require_true(!|body|::read_scalar_projection(
@@ -456,10 +504,20 @@ public machine test_alignment_keeps_the_live_place_and_checks_shared_access()
         @locals,
         @layout,
         true,
-        @mutable rt_pool
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
     ));
     |fixtures|::require_true(cursor_position.offset == 0 && operation.left == 0);
-    |fixtures|::require_true(|body|::read_scalar_projection(@source[..], @mutable cursor_position, @mutable operation, @locals, @layout, true, @mutable rt_pool));
+    |fixtures|::require_true(|body|::read_scalar_projection(
+        @source[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        true,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     |fixtures|::require_true(cursor_position.offset == source.length && operation.left == 1 && operation.constant == 0 && operation.result.id == 9
         && operation.kind == |structural|::OP_STORAGE_ALIGNMENT);
     cursor_position.offset = 0;
@@ -471,12 +529,22 @@ public machine test_alignment_keeps_the_live_place_and_checks_shared_access()
         @locals,
         @layout,
         true,
-        @mutable rt_pool
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
     ));
     operation.result.scalar_type = |body|::address_type();
     locals.readable_parameters = |sets|::single(1);
     |fixtures|::require_true(cursor_position.offset == 0);
-    |fixtures|::require_true(|body|::read_scalar_projection(@source[..], @mutable cursor_position, @mutable operation, @locals, @layout, true, @mutable rt_pool));
+    |fixtures|::require_true(|body|::read_scalar_projection(
+        @source[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        true,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     |fixtures|::require_true(cursor_position.offset == source.length && operation.left == 1 && operation.constant == 0 && operation.kind == |structural|::OP_STORAGE_ADDRESS);
     locals.readable_parameters = |sets|::PlaceSet { .. };
     operation.kind = |structural|::OP_STORAGE_ALIGNMENT;
@@ -493,10 +561,20 @@ public machine test_alignment_keeps_the_live_place_and_checks_shared_access()
         @locals,
         @layout,
         true,
-        @mutable rt_pool
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
     ));
     locals.slots[0].case_count = 0;
-    |fixtures|::require_true(|body|::read_scalar_projection(@source[..], @mutable cursor_position, @mutable operation, @locals, @layout, true, @mutable rt_pool));
+    |fixtures|::require_true(|body|::read_scalar_projection(
+        @source[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        true,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     |fixtures|::require_true(cursor_position.offset == source.length && operation.left == 1 && operation.constant == 0);
 }
 
@@ -504,6 +582,7 @@ public machine test_runtime_projection_keeps_the_value_and_obligation_separate()
     satisfies ScalarStorageTests::run
     crashes? Trap {
     mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     mutable source: [u8; 29];
     source[0] = 1;
     source[8] = 1;
@@ -527,7 +606,8 @@ public machine test_runtime_projection_keeps_the_value_and_obligation_separate()
         @locals,
         @layout,
         true,
-        @mutable rt_pool
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
     ));
     operation.result.scalar_type = |body|::signed_type(16);
     source[21] = 0;
@@ -538,7 +618,8 @@ public machine test_runtime_projection_keeps_the_value_and_obligation_separate()
         @locals,
         @layout,
         true,
-        @mutable rt_pool
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
     ));
     source[21] = 9;
     source[13] = 0;
@@ -549,7 +630,8 @@ public machine test_runtime_projection_keeps_the_value_and_obligation_separate()
         @locals,
         @layout,
         true,
-        @mutable rt_pool
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
     ));
     source[13] = 7;
     |fixtures|::require_true(!|body|::read_scalar_projection(
@@ -559,7 +641,8 @@ public machine test_runtime_projection_keeps_the_value_and_obligation_separate()
         @locals,
         @layout,
         true,
-        @mutable rt_pool
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
     ));
     |fixtures|::require_true(|body|::read_scalar_projection(
         @source[..],
@@ -568,11 +651,17 @@ public machine test_runtime_projection_keeps_the_value_and_obligation_separate()
         @locals,
         @layout,
         false,
-        @mutable rt_pool
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
     ));
-    |fixtures|::require_true(cursor_position.offset == source.length && operation.left == 1 && |body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).value == 7);
-    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).obligation == 9 && |body|::get_runtime_index(
+    |fixtures|::require_true(cursor_position.offset == source.length && operation.left == 1 && |body|::get_runtime_index(
         @rt_pool,
+        @rt_pool_rows[..],
+        operation.runtime_index_slot
+    ).value == 7);
+    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, @rt_pool_rows[..], operation.runtime_index_slot).obligation == 9 && |body|::get_runtime_index(
+        @rt_pool,
+        @rt_pool_rows[..],
         operation.runtime_index_slot
     ).extent == 4 && operation.obligation == 0);
 }
@@ -581,6 +670,7 @@ public machine test_shared_byte_read_keeps_the_index_measurement_and_obligation(
     satisfies ScalarStorageTests::run
     crashes? Trap {
     mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     mutable bytes: [u8; 37];
     bytes[0] = 1;
     bytes[8] = |tags|::ACCESS_SHARED_BORROW;
@@ -594,30 +684,78 @@ public machine test_shared_byte_read_keeps_the_index_measurement_and_obligation(
     mutable operation: |body|::ScalarOperation;
     operation.kind = |structural|::OP_BYTE_SEQUENCE_READ;
     operation.result.scalar_type = |body|::unsigned_type(8);
-    |fixtures|::require_true(!|body|::read_collection(@bytes[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_collection(
+        @bytes[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     locals.slots[0].live = true;
-    |fixtures|::require_true(!|body|::read_collection(@bytes[..36], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_collection(
+        @bytes[..36],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     bytes[21] = 7;
-    |fixtures|::require_true(!|body|::read_collection(@bytes[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_collection(
+        @bytes[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     bytes[21] = 8;
     bytes[29] = 0;
-    |fixtures|::require_true(!|body|::read_collection(@bytes[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_collection(
+        @bytes[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     bytes[29] = 9;
     operation.result.scalar_type = |body|::signed_type(8);
-    |fixtures|::require_true(!|body|::read_collection(@bytes[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_collection(
+        @bytes[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     operation.result.scalar_type = |body|::unsigned_type(8);
-    |fixtures|::require_true(|body|::read_collection(@bytes[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
-    |fixtures|::require_true(cursor_position.offset == bytes.length && operation.left == 1 && |body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).extent == 0);
-    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).value == 7 && |body|::get_runtime_index(
+    |fixtures|::require_true(|body|::read_collection(
+        @bytes[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
+    |fixtures|::require_true(cursor_position.offset == bytes.length && operation.left == 1 && |body|::get_runtime_index(
         @rt_pool,
+        @rt_pool_rows[..],
         operation.runtime_index_slot
-    ).measurement == 8 && |body|::get_runtime_index(@rt_pool, operation.runtime_index_slot).obligation == 9);
+    ).extent == 0);
+    |fixtures|::require_true(|body|::get_runtime_index(@rt_pool, @rt_pool_rows[..], operation.runtime_index_slot).value == 7 && |body|::get_runtime_index(
+        @rt_pool,
+        @rt_pool_rows[..],
+        operation.runtime_index_slot
+    ).measurement == 8 && |body|::get_runtime_index(@rt_pool, @rt_pool_rows[..], operation.runtime_index_slot).obligation == 9);
 }
 
 public machine test_borrowed_byte_measure_uses_the_live_descriptor_count()
     satisfies ScalarStorageTests::run
     crashes? Trap {
     mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     mutable source: [u8; 13];
     source[0] = 1;
     source[8] = |tags|::ACCESS_SHARED_BORROW;
@@ -631,18 +769,53 @@ public machine test_borrowed_byte_measure_uses_the_live_descriptor_count()
         kind: |structural|::OP_BYTE_SEQUENCE_LENGTH,
         ..
     };
-    |fixtures|::require_true(!|body|::read_collection(@source[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_collection(
+        @source[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     locals.slots[0].live = true;
     operation.kind = |structural|::OP_FIXED_ARRAY_LENGTH;
-    |fixtures|::require_true(!|body|::read_collection(@source[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_collection(
+        @source[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     operation.kind = |structural|::OP_BYTE_SEQUENCE_LENGTH;
     locals.slots[0].byte_view = false;
-    |fixtures|::require_true(!|body|::read_collection(@source[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_collection(
+        @source[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     locals.slots[0].byte_view = true;
     source[8] = |tags|::ACCESS_MUTABLE_BORROW;
-    |fixtures|::require_true(!|body|::read_collection(@source[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_collection(
+        @source[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     source[8] = |tags|::ACCESS_SHARED_BORROW;
-    |fixtures|::require_true(|body|::read_collection(@source[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(|body|::read_collection(
+        @source[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     |fixtures|::require_true(cursor_position.offset == source.length && operation.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && operation.left == 1
         && operation.constant == 1 && operation.result.id == 6);
 }
@@ -680,6 +853,7 @@ public machine test_length_requires_a_live_array_and_shared_access()
     satisfies ScalarStorageTests::run
     crashes? Trap {
     mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     mutable source: [u8; 13];
     source[0] = 1;
     source[8] = |tags|::ACCESS_SHARED_BORROW;
@@ -694,25 +868,74 @@ public machine test_length_requires_a_live_array_and_shared_access()
         kind: |structural|::OP_FIXED_ARRAY_LENGTH,
         ..
     };
-    |fixtures|::require_true(!|body|::read_collection(@source[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_collection(
+        @source[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     locals.slots[0].live = true;
     locals.slots[0].record_element = 0;
     locals.slots[0].extent = 0;
-    |fixtures|::require_true(!|body|::read_collection(@source[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_collection(
+        @source[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     locals.slots[0].element = |body|::scalar_type_to_wire(|body|::unsigned_type(8));
     locals.slots[0].extent = 17;
     source[8] = |tags|::ACCESS_OWNED;
-    |fixtures|::require_true(!|body|::read_collection(@source[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_collection(
+        @source[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     source[8] = |tags|::ACCESS_SHARED_BORROW;
     source[0] = 2;
-    |fixtures|::require_true(!|body|::read_collection(@source[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_collection(
+        @source[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     source[0] = 1;
     operation.result.scalar_type = |body|::signed_type(64);
-    |fixtures|::require_true(!|body|::read_collection(@source[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_collection(
+        @source[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     operation.result.scalar_type = |body|::unsigned_type(64);
-    |fixtures|::require_true(!|body|::read_collection(@source[..12], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_collection(
+        @source[..12],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     |fixtures|::require_true(cursor_position.offset == 0 && operation.kind == |structural|::OP_FIXED_ARRAY_LENGTH);
-    |fixtures|::require_true(|body|::read_collection(@source[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(|body|::read_collection(
+        @source[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     |fixtures|::require_true(cursor_position.offset == source.length && operation.id == 9 && operation.result.id == 6 && operation.kind == |body|::INTEGER_CONSTANT
         && operation.constant == 17);
 
@@ -720,7 +943,14 @@ public machine test_length_requires_a_live_array_and_shared_access()
     locals.slots[0].extent = 0;
     cursor_position.offset = 0;
     operation.kind = |structural|::OP_FIXED_ARRAY_LENGTH;
-    |fixtures|::require_true(|body|::read_collection(@source[..], @mutable cursor_position, @mutable operation, @locals, @mutable rt_pool));
+    |fixtures|::require_true(|body|::read_collection(
+        @source[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     |fixtures|::require_true(cursor_position.offset == source.length && operation.kind == |body|::INTEGER_CONSTANT && operation.constant == 0);
 }
 
@@ -794,6 +1024,12 @@ public machine test_view_extent_uses_the_length_of_the_established_view()
     |fixtures|::require_true(read(@wire[..], @locals).relation == 0);
 
     mutable table: |body|::ScalarBlocks;
+    mutable table_rows: [|body|::ScalarBlock; 128];
+    mutable table_params: [|body|::ScalarValue; 128];
+    mutable table_literals: [u8; 256];
+    mutable table_records_rows: [|inputs|::Input; 128];
+    mutable table_rt_rows: [|body|::RuntimeIndex; 128];
+    mutable table_rr_rows: [|inputs|::RecordResult; 128];
     mutable caller: |body|::ScalarBodyResult;
     mutable args: [u64; 0];
     mutable ops: [|body|::ScalarOperation; 1];
@@ -804,10 +1040,46 @@ public machine test_view_extent_uses_the_length_of_the_established_view()
         constant: 4,
         ..
     };
-    let length: |conditions|::Term = |sources|::source(@table, @caller, @args[..], @ops[..], 2, 1, 0);
+    let length: |conditions|::Term = |sources|::source(
+        @table,
+        @table_rows[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        @caller,
+        @args[..],
+        @ops[..],
+        2,
+        1,
+        0
+    );
     |fixtures|::require_true(|conditions|::same(length, |conditions|::Term::Constant { bits: 4 }));
-    |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0) in |conditions|::Term::Invalid);
-    |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0) in |conditions|::Term::Invalid);
+    |fixtures|::require_true(|sources|::source(
+        @table,
+        @table_rows[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        @caller,
+        @args[..],
+        @ops[..],
+        2,
+        0,
+        0
+    ) in |conditions|::Term::Invalid);
+    |fixtures|::require_true(|sources|::source(
+        @table,
+        @table_rows[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        @caller,
+        @args[..],
+        @ops[..],
+        1,
+        1,
+        0
+    ) in |conditions|::Term::Invalid);
 
     machine read(
         bytes: @[u8],
@@ -859,18 +1131,72 @@ public machine test_only_shared_view_lengths_survive_unrelated_operations()
     satisfies ScalarStorageTests::run
     crashes? Trap {
     mutable table: |body|::ScalarBlocks;
+    mutable table_rows: [|body|::ScalarBlock; 128];
+    mutable table_params: [|body|::ScalarValue; 128];
+    mutable table_literals: [u8; 256];
+    mutable table_records_rows: [|inputs|::Input; 128];
+    mutable table_rt_rows: [|body|::RuntimeIndex; 128];
+    mutable table_rr_rows: [|inputs|::RecordResult; 128];
     mutable caller: |body|::ScalarBodyResult;
     mutable args: [u64; 0];
     mutable ops: [|body|::ScalarOperation; 1];
     ops[0].kind = |body|::UNIT_CALL;
     table.records.count = 1;
-    table.records.rows[0] = |inputs|::Input { place: 1, count: 2, access: |tags|::ACCESS_SHARED_BORROW, .. };
+    table_records_rows[0] = |inputs|::Input { place: 1, count: 2, access: |tags|::ACCESS_SHARED_BORROW, .. };
     caller.layout.parameters.span.count = 1;
-    |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0) in |conditions|::Term::Invalid);
+    |fixtures|::require_true(|sources|::source(
+        @table,
+        @table_rows[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        @caller,
+        @args[..],
+        @ops[..],
+        1,
+        1,
+        0
+    ) in |conditions|::Term::Invalid);
     caller.layout.byte_views = |sets|::single(1);
-    let length: |conditions|::Term = |sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0);
+    let length: |conditions|::Term = |sources|::source(
+        @table,
+        @table_rows[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        @caller,
+        @args[..],
+        @ops[..],
+        1,
+        1,
+        0
+    );
     |fixtures|::require_true(|conditions|::same(length, |conditions|::Term::Field { place: 1, slot: 1 }));
-    |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 0, 0) in |conditions|::Term::Invalid);
-    table.records.rows[0].access = |tags|::ACCESS_MUTABLE_BORROW;
-    |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 1, 0) in |conditions|::Term::Invalid);
+    |fixtures|::require_true(|sources|::source(
+        @table,
+        @table_rows[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        @caller,
+        @args[..],
+        @ops[..],
+        1,
+        0,
+        0
+    ) in |conditions|::Term::Invalid);
+    table_records_rows[0].access = |tags|::ACCESS_MUTABLE_BORROW;
+    |fixtures|::require_true(|sources|::source(
+        @table,
+        @table_rows[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        @caller,
+        @args[..],
+        @ops[..],
+        1,
+        1,
+        0
+    ) in |conditions|::Term::Invalid);
 }

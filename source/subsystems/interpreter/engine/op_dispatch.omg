@@ -60,6 +60,7 @@ machine exec_op_payload(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     fidx: u64,
@@ -308,17 +309,17 @@ machine exec_op_payload(
         },
         // 35: BoundaryCall. Resolve strictly via this invocation's installed
         // provider machines or exact host-installed adapter slots keyed by BoundaryMachineId.
-        35u8 -> |eng|::exec_boundary_call_op(reader, semantic, summary, tables, stypes, vm, fidx, has_sres, sres_id, sres_ty, has_pres, pres_id),
+        35u8 -> |eng|::exec_boundary_call_op(reader, semantic, summary, tables, catalog_bufs, stypes, vm, fidx, has_sres, sres_id, sres_ty, has_pres, pres_id),
         // 33: Call (scalar args only)
-        33u8 -> |eng|::exec_call_op(reader, semantic, summary, tables, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
+        33u8 -> |eng|::exec_call_op(reader, semantic, summary, tables, catalog_bufs, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
         // 34: CallUnit, 39: CallStructuralScalar, 50: CallStructuralWithScalarArguments
-        34u8 -> |eng|::exec_call_op(reader, semantic, summary, tables, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
-        39u8 -> |eng|::exec_call_op(reader, semantic, summary, tables, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
-        50u8 -> |eng|::exec_call_op(reader, semantic, summary, tables, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
+        34u8 -> |eng|::exec_call_op(reader, semantic, summary, tables, catalog_bufs, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
+        39u8 -> |eng|::exec_call_op(reader, semantic, summary, tables, catalog_bufs, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
+        50u8 -> |eng|::exec_call_op(reader, semantic, summary, tables, catalog_bufs, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
         // 41: CallStructural (structural args only)
-        41u8 -> |eng|::exec_call_op(reader, semantic, summary, tables, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
+        41u8 -> |eng|::exec_call_op(reader, semantic, summary, tables, catalog_bufs, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
         // 139: CallMachine, after exact scalar catalog selection.
-        139u8 -> |eng|::exec_call_op(reader, semantic, summary, tables, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
+        139u8 -> |eng|::exec_call_op(reader, semantic, summary, tables, catalog_bufs, stypes, vm, fidx, tag, has_sres, sres_id, has_pres, pres_id),
         // 138: SelectMachine
         138u8 -> {
             let did: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
@@ -334,14 +335,15 @@ machine exec_op_payload(
         // 40: EstablishByteSequenceLiteral
         40u8 -> {
             let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+            let m_rows: @[|catalog|::MachineEntryRow] = |st|::catalog_machines(catalog_bufs);
             transition fidx < frames_ro.length {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 43 }),
                 true -> {
                     let index: u64 = frames_ro[fidx].machine_idx;
                     transition {
-                        has_sres || has_pres || index >= summary.counts.machine_count || index >= tables.machines.length ->
+                        has_sres || has_pres || index >= summary.counts.machine_count || index >= m_rows.length ->
                             |eng|::yield_op(|eng|::RunEvent::Malformed { code: 43 }),
-                        _ -> |scalar_ops|::establish_literal(reader, semantic, index, tables.machines[index].body, stypes, vm)
+                        _ -> |scalar_ops|::establish_literal(reader, semantic, index, m_rows[index].body, stypes, vm)
                     }
                 }
             }

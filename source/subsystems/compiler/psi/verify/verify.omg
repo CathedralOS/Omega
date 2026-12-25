@@ -13,17 +13,19 @@ use {psi_artifact_codec}/inspection/inspection_records.omg;
 use {psi_artifact_codec}/inspection/module_inspection.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural_cat;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callables;
+use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
 use {psi_artifact_wire}/loading_and_sections.omg as wire_loading;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_program_identity}/identity.omg as program_identity;
 use {control_graph}/control_graph.omg;
 use refusals.omg;
-
-public data PsiVerifyWorkspace {
-    ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
-    state: VerificationState;
-}
 
 // Saved programs supply a separately sized identity index. Keep the same
 // verifier and the same target, manifest and body checks for both callers.
@@ -139,9 +141,10 @@ public data ManifestInspection {
 public machine inspect_artifact_manifest(
     artifact_bytes: @[u8],
     limits: |closed_module|::PsiLoadLimits,
-    workspace: @mutable PsiVerifyWorkspace
+    workspace: @mutable VerificationState
 ) -> ManifestInspection {
-    inspect_artifact_manifest_with_slots(artifact_bytes, limits, @mutable workspace.ids[..], @mutable workspace.state)
+    mutable ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
+    inspect_artifact_manifest_with_slots(artifact_bytes, limits, @mutable ids[..], workspace)
 }
 
 public machine inspect_artifact_manifest_with_slots(
@@ -150,7 +153,7 @@ public machine inspect_artifact_manifest_with_slots(
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     workspace: @mutable VerificationState
 ) -> ManifestInspection {
-    let inspection: |module_inspection|::ModuleInspection = |module_inspection|::read_indexed(
+    let inspection: |module_inspection|::ModuleInspection = |module_inspection|::read_summary_indexed(
         artifact_bytes,
         limits,
         ids,
@@ -182,15 +185,87 @@ public machine inspect_artifact_manifest_with_slots(
 public machine verify_psiart_v4_module(
     artifact_bytes: @[u8],
     policy: @PsiVerifyPolicy,
-    workspace: @mutable PsiVerifyWorkspace
+    workspace: @mutable VerificationState
 ) -> |refusals|::ArtifactVerifyOutcome {
-    verify_psiart_v4_module_with_slots(artifact_bytes, policy, @mutable workspace.ids[..], @mutable workspace.state)
+    mutable ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
+    verify_psiart_v4_module_with_slots(artifact_bytes, policy, @mutable ids[..], workspace)
 }
 
 public machine verify_psiart_v4_module_with_slots(
     artifact_bytes: @[u8],
     policy: @PsiVerifyPolicy,
     ids: @mutable [|semantic_prefix|::IdentitySlot],
+    workspace: @mutable VerificationState
+) -> |refusals|::ArtifactVerifyOutcome {
+    mutable no_machines: [|scalar_inspection|::MachineSummary; 0];
+    mutable no_blocks: [|scalar_body|::ScalarBlock; 0];
+    mutable no_bparams: [|scalar_body|::ScalarValue; 0];
+    mutable no_lits: [u8; 0];
+    mutable no_recs: [|inputs|::Input; 0];
+    mutable no_proofs: [[u64; 4]; 0];
+    mutable no_rts: [|scalar_body|::RuntimeIndex; 0];
+    mutable no_rrs: [|inputs|::RecordResult; 0];
+    verify_psiart_v4_module_inner(
+        artifact_bytes,
+        policy,
+        ids,
+        @mutable no_machines[..],
+        @mutable no_blocks[..],
+        @mutable no_bparams[..],
+        @mutable no_lits[..],
+        @mutable no_recs[..],
+        @mutable no_proofs[..],
+        @mutable no_rts[..],
+        @mutable no_rrs[..],
+        false,
+        workspace
+    )
+}
+
+public machine verify_psiart_v4_module_with_machines(
+    artifact_bytes: @[u8],
+    policy: @PsiVerifyPolicy,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    machines: @mutable [|scalar_inspection|::MachineSummary],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    workspace: @mutable VerificationState
+) -> |refusals|::ArtifactVerifyOutcome {
+    verify_psiart_v4_module_inner(
+        artifact_bytes,
+        policy,
+        ids,
+        machines,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        true,
+        workspace
+    )
+}
+
+machine verify_psiart_v4_module_inner(
+    artifact_bytes: @[u8],
+    policy: @PsiVerifyPolicy,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    machines: @mutable [|scalar_inspection|::MachineSummary],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    has_machines: bool8,
     workspace: @mutable VerificationState
 ) -> |refusals|::ArtifactVerifyOutcome {
     let decoded: |artifact_envelope|::EnvelopeDecodeResult = |artifact_envelope|::envelope_decode_within(artifact_bytes, policy.limits);
@@ -218,7 +293,24 @@ public machine verify_psiart_v4_module_with_slots(
                         false -> {
                             transition decoded.slices.has_debug {
                                 true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::UnsupportedDebugSection },
-                                false -> verify_decoded_module(artifact_bytes, policy, ids, workspace, decoded.slices.marker, decoded.account)
+                                false ->
+                                    verify_decoded_module(
+                                        artifact_bytes,
+                                        policy,
+                                        ids,
+                                        machines,
+                                        block_rows,
+                                        block_params,
+                                        block_literals,
+                                        record_rows,
+                                        proof_rows,
+                                        rt_rows,
+                                        rr_rows,
+                                        has_machines,
+                                        workspace,
+                                        decoded.slices.marker,
+                                        decoded.account
+                                    )
                             }
                         }
                     }
@@ -232,10 +324,32 @@ machine verify_decoded_module(
     artifact_bytes: @[u8],
     policy: @PsiVerifyPolicy,
     ids: @mutable [|semantic_prefix|::IdentitySlot],
+    machines: @mutable [|scalar_inspection|::MachineSummary],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    has_machines: bool8,
     workspace: @mutable VerificationState,
     format_marker: u16,
     envelope_account: |closed_module|::LoadAccount
 ) -> |refusals|::ArtifactVerifyOutcome {
+    mutable scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
+    mutable structural_types: [|structural_cat|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
+    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
+    mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
+    mutable unoptimized_behavior: [|providers|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
+    mutable callable_contracts: [|callables|::CallableContractRow; |catalog|::MAX_MACHINES];
+    mutable callable_descriptors: [|callables|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
+    mutable machine_envelopes: [|callables|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    mutable boundary_envelopes: [|callables|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    mutable catalog_machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
+    mutable descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
     match |module_inspection|::read_indexed(
             artifact_bytes,
             policy.limits,
@@ -243,10 +357,53 @@ machine verify_decoded_module(
             @mutable workspace.inspection.declaration_scratch[..],
             @mutable workspace.inspection.metadata,
             @mutable workspace.inspection.tables,
+            @mutable scalar_invariants[..],
+            @mutable structural_types[..],
+            @mutable boundary_machines[..],
+            @mutable calling_abi_signatures[..],
+            @mutable calling_policy_requests[..],
+            @mutable unoptimized_behavior[..],
+            @mutable callable_contracts[..],
+            @mutable callable_descriptors[..],
+            @mutable machine_envelopes[..],
+            @mutable boundary_envelopes[..],
+            @mutable catalog_machines[..],
+            @mutable descriptor_edges[..],
+            @mutable native_layouts[..],
             @mutable workspace.inspection.goals[..]
         ) {
         |module_inspection|::ModuleInspection::Module { summary } ->
-            verify_module_custody_and_admission(artifact_bytes, policy, ids, workspace, format_marker, envelope_account, @summary),
+            verify_module_custody_and_admission(
+                artifact_bytes,
+                policy,
+                ids,
+                @scalar_invariants[..],
+                @structural_types[..],
+                @boundary_machines[..],
+                @calling_abi_signatures[..],
+                @calling_policy_requests[..],
+                @unoptimized_behavior[..],
+                @callable_contracts[..],
+                @callable_descriptors[..],
+                @machine_envelopes[..],
+                @boundary_envelopes[..],
+                @catalog_machines[..],
+                @descriptor_edges[..],
+                @native_layouts[..],
+                machines,
+                block_rows,
+                block_params,
+                block_literals,
+                record_rows,
+                proof_rows,
+                rt_rows,
+                rr_rows,
+                has_machines,
+                workspace,
+                format_marker,
+                envelope_account,
+                @summary
+            ),
         |module_inspection|::ModuleInspection::RecordRefusal { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: map_record_refusal(reason) },
         |module_inspection|::ModuleInspection::InvalidCatalog { status, failed_section, failed_offset } ->
             |refusals|::ArtifactVerifyOutcome::Refused {
@@ -265,6 +422,28 @@ machine verify_module_custody_and_admission(
     artifact_bytes: @[u8],
     policy: @PsiVerifyPolicy,
     ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scalar_invariants: @[|proof_crash|::InvariantSpan],
+    structural_types: @[|structural_cat|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @[|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @[|providers|::UnoptimizedBehaviorRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    callable_descriptors: @[|callables|::MachineDescriptorRow],
+    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
+    boundary_envelopes: @[|callables|::OptionalEnvelopeRow],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    descriptor_edges: @[u64],
+    native_layouts: @[|layouts|::NativeLayoutRecordRow],
+    machines: @mutable [|scalar_inspection|::MachineSummary],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    has_machines: bool8,
     workspace: @mutable VerificationState,
     format_marker: u16,
     envelope_account: |closed_module|::LoadAccount,
@@ -310,7 +489,39 @@ machine verify_module_custody_and_admission(
                                     |refusals|::ArtifactVerifyOutcome::Refused {
                                         reason: |refusals|::VerifyRefusal::AdmissionTransitionFailed { status: admission.status }
                                     },
-                                false -> verify_entry_and_bodies(artifact_bytes, policy, ids, workspace, format_marker, summary, @manifest, @admission.module)
+                                false ->
+                                    verify_entry_and_bodies(
+                                        artifact_bytes,
+                                        policy,
+                                        ids,
+                                        scalar_invariants,
+                                        structural_types,
+                                        boundary_machines,
+                                        calling_abi_signatures,
+                                        calling_policy_requests,
+                                        unoptimized_behavior,
+                                        callable_contracts,
+                                        callable_descriptors,
+                                        machine_envelopes,
+                                        boundary_envelopes,
+                                        catalog_machines,
+                                        descriptor_edges,
+                                        native_layouts,
+                                        machines,
+                                        block_rows,
+                                        block_params,
+                                        block_literals,
+                                        record_rows,
+                                        proof_rows,
+                                        rt_rows,
+                                        rr_rows,
+                                        has_machines,
+                                        workspace,
+                                        format_marker,
+                                        summary,
+                                        @manifest,
+                                        @admission.module
+                                    )
                             }
                         }
                     }
@@ -324,6 +535,28 @@ machine verify_entry_and_bodies(
     artifact_bytes: @[u8],
     policy: @PsiVerifyPolicy,
     ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scalar_invariants: @[|proof_crash|::InvariantSpan],
+    structural_types: @[|structural_cat|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @[|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @[|providers|::UnoptimizedBehaviorRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    callable_descriptors: @[|callables|::MachineDescriptorRow],
+    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
+    boundary_envelopes: @[|callables|::OptionalEnvelopeRow],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    descriptor_edges: @[u64],
+    native_layouts: @[|layouts|::NativeLayoutRecordRow],
+    machines: @mutable [|scalar_inspection|::MachineSummary],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    has_machines: bool8,
     workspace: @mutable VerificationState,
     format_marker: u16,
     summary: @|module_inspection|::ModuleSummary,
@@ -346,6 +579,9 @@ machine verify_entry_and_bodies(
                         @artifact_bytes[start..start + size],
                         @summary.counts,
                         @workspace.inspection.tables,
+                        calling_abi_signatures,
+                        calling_policy_requests,
+                        catalog_machines,
                         ids,
                         summary.identity_count,
                         @name[..length]
@@ -362,7 +598,36 @@ machine verify_entry_and_bodies(
                         block_count: 0u64,
                         operation_count: 0u64
                     },
-                BodyInspection::ScalarClosure -> verify_scalar_program_bodies(artifact_bytes, policy, ids, workspace, summary)
+                BodyInspection::ScalarClosure ->
+                    verify_scalar_program_bodies(
+                        artifact_bytes,
+                        policy,
+                        ids,
+                        scalar_invariants,
+                        structural_types,
+                        boundary_machines,
+                        calling_abi_signatures,
+                        calling_policy_requests,
+                        unoptimized_behavior,
+                        callable_contracts,
+                        callable_descriptors,
+                        machine_envelopes,
+                        boundary_envelopes,
+                        catalog_machines,
+                        descriptor_edges,
+                        native_layouts,
+                        machines,
+                        block_rows,
+                        block_params,
+                        block_literals,
+                        record_rows,
+                        proof_rows,
+                        rt_rows,
+                        rr_rows,
+                        has_machines,
+                        workspace,
+                        summary
+                    )
             };
             match audit {
                 BodyAudit::Refused { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: reason },
@@ -405,6 +670,251 @@ machine verify_scalar_program_bodies(
     artifact_bytes: @[u8],
     policy: @PsiVerifyPolicy,
     ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scalar_invariants: @[|proof_crash|::InvariantSpan],
+    structural_types: @[|structural_cat|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @[|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @[|providers|::UnoptimizedBehaviorRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    callable_descriptors: @[|callables|::MachineDescriptorRow],
+    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
+    boundary_envelopes: @[|callables|::OptionalEnvelopeRow],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    descriptor_edges: @[u64],
+    native_layouts: @[|layouts|::NativeLayoutRecordRow],
+    machines: @mutable [|scalar_inspection|::MachineSummary],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    has_machines: bool8,
+    workspace: @mutable VerificationState,
+    module_summary: @|module_inspection|::ModuleSummary
+) -> BodyAudit {
+    transition has_machines {
+        true ->
+            verify_scalar_program_bodies_in_slice(
+                artifact_bytes,
+                policy,
+                ids,
+                scalar_invariants,
+                structural_types,
+                boundary_machines,
+                calling_abi_signatures,
+                calling_policy_requests,
+                unoptimized_behavior,
+                callable_contracts,
+                callable_descriptors,
+                machine_envelopes,
+                boundary_envelopes,
+                catalog_machines,
+                descriptor_edges,
+                native_layouts,
+                machines,
+                block_rows,
+                block_params,
+                block_literals,
+                record_rows,
+                proof_rows,
+                rt_rows,
+                rr_rows,
+                workspace,
+                module_summary
+            ),
+        false -> {
+            transition module_summary.counts.machine_count <= 512u64 {
+                true ->
+                    verify_scalar_program_bodies_small(
+                        artifact_bytes,
+                        policy,
+                        ids,
+                        scalar_invariants,
+                        structural_types,
+                        boundary_machines,
+                        calling_abi_signatures,
+                        calling_policy_requests,
+                        unoptimized_behavior,
+                        callable_contracts,
+                        callable_descriptors,
+                        machine_envelopes,
+                        boundary_envelopes,
+                        catalog_machines,
+                        descriptor_edges,
+                        native_layouts,
+                        workspace,
+                        module_summary
+                    ),
+                false ->
+                    verify_scalar_program_bodies_large(
+                        artifact_bytes,
+                        policy,
+                        ids,
+                        scalar_invariants,
+                        structural_types,
+                        boundary_machines,
+                        calling_abi_signatures,
+                        calling_policy_requests,
+                        unoptimized_behavior,
+                        callable_contracts,
+                        callable_descriptors,
+                        machine_envelopes,
+                        boundary_envelopes,
+                        catalog_machines,
+                        descriptor_edges,
+                        native_layouts,
+                        workspace,
+                        module_summary
+                    )
+            }
+        }
+    }
+}
+
+machine verify_scalar_program_bodies_small(
+    artifact_bytes: @[u8],
+    policy: @PsiVerifyPolicy,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scalar_invariants: @[|proof_crash|::InvariantSpan],
+    structural_types: @[|structural_cat|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @[|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @[|providers|::UnoptimizedBehaviorRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    callable_descriptors: @[|callables|::MachineDescriptorRow],
+    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
+    boundary_envelopes: @[|callables|::OptionalEnvelopeRow],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    descriptor_edges: @[u64],
+    native_layouts: @[|layouts|::NativeLayoutRecordRow],
+    workspace: @mutable VerificationState,
+    module_summary: @|module_inspection|::ModuleSummary
+) -> BodyAudit {
+    mutable local_machines: [|scalar_inspection|::MachineSummary; 512];
+    mutable local_blocks: [|scalar_body|::ScalarBlock; 2048];
+    mutable local_bparams: [|scalar_body|::ScalarValue; |scalar_body|::MAX_BLOCK_PARAMS];
+    mutable local_lits: [u8; |scalar_body|::MAX_BYTE_LITERAL_POOL];
+    mutable local_recs: [|inputs|::Input; 1024];
+    mutable local_proofs: [[u64; 4]; 1024];
+    mutable local_rts: [|scalar_body|::RuntimeIndex; 1024];
+    mutable local_rrs: [|inputs|::RecordResult; 1024];
+    verify_scalar_program_bodies_in_slice(
+        artifact_bytes,
+        policy,
+        ids,
+        scalar_invariants,
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        unoptimized_behavior,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        catalog_machines,
+        descriptor_edges,
+        native_layouts,
+        @mutable local_machines[..],
+        @mutable local_blocks[..],
+        @mutable local_bparams[..],
+        @mutable local_lits[..],
+        @mutable local_recs[..],
+        @mutable local_proofs[..],
+        @mutable local_rts[..],
+        @mutable local_rrs[..],
+        workspace,
+        module_summary
+    )
+}
+
+machine verify_scalar_program_bodies_large(
+    artifact_bytes: @[u8],
+    policy: @PsiVerifyPolicy,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scalar_invariants: @[|proof_crash|::InvariantSpan],
+    structural_types: @[|structural_cat|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @[|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @[|providers|::UnoptimizedBehaviorRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    callable_descriptors: @[|callables|::MachineDescriptorRow],
+    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
+    boundary_envelopes: @[|callables|::OptionalEnvelopeRow],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    descriptor_edges: @[u64],
+    native_layouts: @[|layouts|::NativeLayoutRecordRow],
+    workspace: @mutable VerificationState,
+    module_summary: @|module_inspection|::ModuleSummary
+) -> BodyAudit {
+    mutable local_machines: [|scalar_inspection|::MachineSummary; |catalog|::MAX_MACHINES];
+    mutable local_blocks: [|scalar_body|::ScalarBlock; |scalar_body|::MAX_BLOCKS];
+    mutable local_bparams: [|scalar_body|::ScalarValue; |scalar_body|::MAX_BLOCK_PARAMS];
+    mutable local_lits: [u8; |scalar_body|::MAX_BYTE_LITERAL_POOL];
+    mutable local_recs: [|inputs|::Input; |inputs|::MAX_INPUTS];
+    mutable local_proofs: [[u64; 4]; |scalar_body|::MAX_COLD_PROOFS];
+    mutable local_rts: [|scalar_body|::RuntimeIndex; |scalar_body|::MAX_COLD_RUNTIME_INDICES];
+    mutable local_rrs: [|inputs|::RecordResult; |scalar_body|::MAX_COLD_RECORD_RESULTS];
+    verify_scalar_program_bodies_in_slice(
+        artifact_bytes,
+        policy,
+        ids,
+        scalar_invariants,
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        unoptimized_behavior,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        catalog_machines,
+        descriptor_edges,
+        native_layouts,
+        @mutable local_machines[..],
+        @mutable local_blocks[..],
+        @mutable local_bparams[..],
+        @mutable local_lits[..],
+        @mutable local_recs[..],
+        @mutable local_proofs[..],
+        @mutable local_rts[..],
+        @mutable local_rrs[..],
+        workspace,
+        module_summary
+    )
+}
+
+machine verify_scalar_program_bodies_in_slice(
+    artifact_bytes: @[u8],
+    policy: @PsiVerifyPolicy,
+    ids: @mutable [|semantic_prefix|::IdentitySlot],
+    scalar_invariants: @[|proof_crash|::InvariantSpan],
+    structural_types: @[|structural_cat|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @[|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @[|providers|::UnoptimizedBehaviorRow],
+    callable_contracts: @[|callables|::CallableContractRow],
+    callable_descriptors: @[|callables|::MachineDescriptorRow],
+    machine_envelopes: @[|callables|::OptionalEnvelopeRow],
+    boundary_envelopes: @[|callables|::OptionalEnvelopeRow],
+    catalog_machines: @[|catalog|::MachineEntryRow],
+    descriptor_edges: @[u64],
+    native_layouts: @[|layouts|::NativeLayoutRecordRow],
+    machines: @mutable [|scalar_inspection|::MachineSummary],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
     workspace: @mutable VerificationState,
     module_summary: @|module_inspection|::ModuleSummary
 ) -> BodyAudit {
@@ -429,15 +939,43 @@ machine verify_scalar_program_bodies(
             artifact_bytes,
             module_summary,
             selected,
+            scalar_invariants,
+            structural_types,
+            boundary_machines,
+            calling_abi_signatures,
+            calling_policy_requests,
+            unoptimized_behavior,
+            callable_contracts,
+            callable_descriptors,
+            machine_envelopes,
+            boundary_envelopes,
+            catalog_machines,
+            descriptor_edges,
+            native_layouts,
+            machines,
             @mutable workspace.scalar_parameters[..],
             @mutable workspace.scalar_operations[..],
             @mutable workspace.scalar_arguments[..],
+            block_rows,
+            block_params,
+            block_literals,
+            record_rows,
+            proof_rows,
+            rt_rows,
+            rr_rows,
             native_admission,
             @ids[..],
             @mutable workspace.inspection
         ) {
         |scalar_inspection|::InspectionStatus::Program ->
-            audit_all_machines(@workspace.inspection.summary, @workspace.scalar_operations[..], @mutable workspace.scalar_arguments[..], native_admission),
+            audit_all_machines(
+                @workspace.inspection.summary,
+                @machines[..],
+                @block_rows[..],
+                @workspace.scalar_operations[..],
+                @mutable workspace.scalar_arguments[..],
+                native_admission
+            ),
         |scalar_inspection|::InspectionStatus::RecordRefusal { reason } -> BodyAudit::Refused { reason: map_record_refusal(reason) },
         |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } ->
             BodyAudit::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
@@ -473,16 +1011,16 @@ machine operation_is_admitted(
 }
 
 machine collect_machine_ids(
-    program: @|scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
     ids: @mutable [u64],
     index: u64
 )
-    requires index <= ids.length && ids.length <= |catalog|::MAX_MACHINES
+    requires index <= ids.length && ids.length <= machines.length
     terminates by ids.length - index {
     transition index < ids.length {
         true -> {
-            ids[index] = program.machines[index].id;
-            collect_machine_ids(program, ids, index + 1u64)
+            ids[index] = machines[index].id;
+            collect_machine_ids(machines, ids, index + 1u64)
         },
         false -> {}
     }
@@ -573,16 +1111,17 @@ machine audit_machine_operations(
 // of reachable blocks across the complete machine.
 machine audit_machine_cfg(
     blocks: @|scalar_body|::ScalarBlocks,
+    block_rows: @[|scalar_body|::ScalarBlock],
     body: @|scalar_body|::ScalarBodyResult
 ) -> u32 {
     let first: u64 = body.first_block;
     let count: u64 = body.block_count;
     transition {
-        count == 0 || blocks.count > blocks.rows.length || first > blocks.count || count > blocks.count - first -> |control_graph|::ERR_MISSING_ENTRY,
-        !ordered(@blocks.rows[first..first + count], 0) -> |control_graph|::ERR_DUPLICATE_BLOCK,
-        |scalar_body|::block_index(blocks, body, body.entry_block, count) >= |scalar_body|::MAX_BLOCKS -> |control_graph|::ERR_MISSING_ENTRY,
-        |scalar_body|::classify_blocks(blocks, body).valid -> |control_graph|::ERR_OK,
-        !known_targets(blocks, body, @blocks.rows[first..first + count], 0) -> |control_graph|::ERR_UNKNOWN_TARGET,
+        count == 0 || blocks.count > block_rows.length || first > blocks.count || count > blocks.count - first -> |control_graph|::ERR_MISSING_ENTRY,
+        !ordered(@block_rows[first..first + count], 0) -> |control_graph|::ERR_DUPLICATE_BLOCK,
+        |scalar_body|::block_index(block_rows, body, body.entry_block, count) >= |scalar_body|::MAX_BLOCKS -> |control_graph|::ERR_MISSING_ENTRY,
+        |scalar_body|::classify_blocks(blocks, block_rows, body).valid -> |control_graph|::ERR_OK,
+        !known_targets(blocks, block_rows, body, @block_rows[first..first + count], 0) -> |control_graph|::ERR_UNKNOWN_TARGET,
         _ -> |control_graph|::ERR_UNREACHABLE_BLOCK
     }
 
@@ -603,6 +1142,7 @@ machine audit_machine_cfg(
     // only when traversal failed. Restrict targets to this machine.
     machine known_targets(
         blocks: @|scalar_body|::ScalarBlocks,
+        block_rows: @[|scalar_body|::ScalarBlock],
         body: @|scalar_body|::ScalarBodyResult,
         rows: @[|scalar_body|::ScalarBlock],
         index: u64
@@ -615,10 +1155,10 @@ machine audit_machine_cfg(
                 let row: |scalar_body|::ScalarBlock = rows[index];
                 let valid: bool8 = match row.exit {
                     |scalar_body|::ScalarExit::Jump { successor } ->
-                        |scalar_body|::block_index(blocks, body, successor.target, body.block_count) < |scalar_body|::MAX_BLOCKS,
+                        |scalar_body|::block_index(block_rows, body, successor.target, body.block_count) < |scalar_body|::MAX_BLOCKS,
                     |scalar_body|::ScalarExit::Conditional { when_true, when_false,.. } ->
-                        |scalar_body|::block_index(blocks, body, when_true.target, body.block_count) < |scalar_body|::MAX_BLOCKS && |scalar_body|::block_index(
-                            blocks,
+                        |scalar_body|::block_index(block_rows, body, when_true.target, body.block_count) < |scalar_body|::MAX_BLOCKS && |scalar_body|::block_index(
+                            block_rows,
                             body,
                             when_false.target,
                             body.block_count
@@ -626,12 +1166,12 @@ machine audit_machine_cfg(
                     |scalar_body|::ScalarExit::Return { .. } -> true,
                     |scalar_body|::ScalarExit::ReturnUnit { .. } -> true,
                     |scalar_body|::ScalarExit::ReturnStructural { .. } -> true,
-                    |scalar_body|::ScalarExit::StructuralCase { dispatch } -> known_case_targets(blocks, body, dispatch.first, dispatch.count),
+                    |scalar_body|::ScalarExit::StructuralCase { dispatch } -> known_case_targets(blocks, block_rows, body, dispatch.first, dispatch.count),
                     |scalar_body|::ScalarExit::Crash { .. } -> true,
                     |scalar_body|::ScalarExit::ExternalCompletion { .. } -> true
                 };
                 transition valid {
-                    true -> known_targets(blocks, body, rows, index + 1),
+                    true -> known_targets(blocks, block_rows, body, rows, index + 1),
                     false -> false
                 }
             }
@@ -640,6 +1180,7 @@ machine audit_machine_cfg(
 
     machine known_case_targets(
         blocks: @|scalar_body|::ScalarBlocks,
+        block_rows: @[|scalar_body|::ScalarBlock],
         body: @|scalar_body|::ScalarBodyResult,
         first_arm: u64,
         remaining: u64
@@ -648,31 +1189,45 @@ machine audit_machine_cfg(
         transition {
             remaining == 0 -> true,
             first_arm >= blocks.cases.count || first_arm >= blocks.cases.arms.length -> false,
-            |scalar_body|::block_index(blocks, body, blocks.cases.arms[first_arm].target, body.block_count) >= |scalar_body|::MAX_BLOCKS -> false,
-            _ -> known_case_targets(blocks, body, first_arm + 1, remaining - 1)
+            |scalar_body|::block_index(block_rows, body, blocks.cases.arms[first_arm].target, body.block_count) >= |scalar_body|::MAX_BLOCKS -> false,
+            _ -> known_case_targets(blocks, block_rows, body, first_arm + 1, remaining - 1)
         }
     }
 }
 
 machine audit_all_machines(
     program: @|scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
+    block_rows: @[|scalar_body|::ScalarBlock],
     operations: @[|scalar_body|::ScalarOperation],
     id_scratch: @mutable [u64],
     native_admission: bool8
 ) -> BodyAudit {
-    transition program.count > |catalog|::MAX_MACHINES || program.count > id_scratch.length {
+    transition program.count > |catalog|::MAX_MACHINES || program.count > machines.length || program.count > id_scratch.length {
         true -> BodyAudit::Refused { reason: |refusals|::VerifyRefusal::ScalarClosureUnsupported },
         false -> {
             // Reuse `workspace.scalar_arguments` (dead after `inspect_bodies`) to
             // sort and deduplicate machine IDs off-stack in O(n log n).
             let count: u64 = program.count;
-            collect_machine_ids(program, @mutable id_scratch[..count], 0u64);
+            collect_machine_ids(machines, @mutable id_scratch[..count], 0u64);
             sort_machine_ids_inplace(@mutable id_scratch[..count], count);
             transition has_duplicate_machine_id(@id_scratch[..count], 0u64) {
                 true -> BodyAudit::Refused { reason: |refusals|::VerifyRefusal::MachineProvenanceInvalid },
                 false -> {
                     mutable machine_row: |scalar_inspection|::LoadedMachine;
-                    audit_machine_step(program, @id_scratch[..count], count, 0u64, operations, 0u64, 0u64, native_admission, @mutable machine_row)
+                    audit_machine_step(
+                        program,
+                        machines,
+                        block_rows,
+                        @id_scratch[..count],
+                        count,
+                        0u64,
+                        operations,
+                        0u64,
+                        0u64,
+                        native_admission,
+                        @mutable machine_row
+                    )
                 }
             }
         }
@@ -680,6 +1235,8 @@ machine audit_all_machines(
 
     machine audit_machine_step(
         program: @|scalar_inspection|::ScalarProgram,
+        machines: @[|scalar_inspection|::MachineSummary],
+        block_rows: @[|scalar_body|::ScalarBlock],
         sorted_ids: @[u64],
         machine_count: u64,
         machine_index: u64,
@@ -699,9 +1256,9 @@ machine audit_all_machines(
                     operation_count: total_operations
                 },
             false -> {
-                let loaded: bool8 = |scalar_inspection|::load_machine_into(program, machine_index, machine_row);
+                let loaded: bool8 = |scalar_inspection|::load_machine_into(program, machines, machine_index, machine_row);
                 let cfg_status: u32 = match loaded && machine_row.body.ok {
-                    true -> audit_machine_cfg(@program.blocks, @machine_row.body),
+                    true -> audit_machine_cfg(@program.blocks, block_rows, @machine_row.body),
                     false -> |control_graph|::ERR_MISSING_ENTRY
                 };
                 transition cfg_status != |control_graph|::ERR_OK {
@@ -730,6 +1287,8 @@ machine audit_all_machines(
                                     false ->
                                         audit_machine_step(
                                             program,
+                                            machines,
+                                            block_rows,
                                             sorted_ids,
                                             machine_count,
                                             machine_index + 1u64,

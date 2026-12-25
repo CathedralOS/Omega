@@ -403,28 +403,39 @@ machine check_selection(
     let start: u64 = product.file.source.start;
     let length: u64 = product.file.source.len;
     check(start <= pool.length && length <= pool.length - start);
-    let summary: |entries|::GroupRunResult = |entries|::execute_plan(
-        @mutable report,
-        session,
-        groups_streams,
-        @plan,
-        |product_pages|::Input::Single,
-        @pool[start..start + length],
-        @product.workspace,
-        @mutable empty_parsed[..],
-        @product.binding,
-        2,
-        workspace,
-        @mutable bytes[..],
-        10000,
-        @mutable identities[..],
-        @mutable declarations[..],
-        @mutable metadata,
-        @mutable tables,
-        @mutable stdout[..],
-        @mutable stderr[..],
-        vm
-    );
+    let summary: |entries|::GroupRunResult = match |storage|::create_catalog_buffers() {
+        |storage|::CatalogBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |storage|::CatalogBuffersOutcome::Ok { buffers as owned_cat } -> {
+            mutable catalog_bufs: |storage|::CatalogBuffers = move owned_cat;
+            let res: |entries|::GroupRunResult = |entries|::execute_plan(
+                @mutable report,
+                session,
+                groups_streams,
+                @plan,
+                |product_pages|::Input::Single,
+                @pool[start..start + length],
+                @product.workspace,
+                @mutable empty_parsed[..],
+                @product.binding,
+                2,
+                workspace,
+                @mutable bytes[..],
+                10000,
+                @mutable identities[..],
+                @mutable declarations[..],
+                @mutable metadata,
+                @mutable tables,
+                @mutable catalog_bufs,
+                @mutable stdout[..],
+                @mutable stderr[..],
+                vm
+            );
+            |storage|::release_catalog_buffers(move catalog_bufs);
+            res
+        }
+    };
     match summary {
         |entries|::GroupRunResult::Completed { admitted_groups, totals, last_failure } -> {
             check(admitted_groups == 2 && totals.executed == expected && totals.failed == failures && totals.skipped +| expected == 2 && !totals.unmatched[0]
@@ -498,25 +509,37 @@ machine check_entries(
             match alpha.written <= bytes.length {
                 false -> check(false),
                 true -> {
-                    let artifact: @[u8] = @bytes[..alpha.written];
-                    check(|native_admission|::inspect(
-                        artifact,
-                        alpha,
-                        @workspace,
-                        @mutable identities[..],
-                        @mutable declarations[..],
-                        @mutable metadata,
-                        @mutable tables
-                    ) in |native_admission|::Result::Direct);
-                    check(|native_admission|::inspect(
-                        artifact,
-                        beta,
-                        @workspace,
-                        @mutable identities[..],
-                        @mutable declarations[..],
-                        @mutable metadata,
-                        @mutable tables
-                    ) in |native_admission|::Result::Invalid);
+                    match |storage|::create_catalog_buffers() {
+                        |storage|::CatalogBuffersOutcome::Failed -> {
+                            |storage|::release_interpreter_state(move live_vm);
+                            crash Trap;
+                        },
+                        |storage|::CatalogBuffersOutcome::Ok { buffers as owned_cat } -> {
+                            mutable catalog_bufs: |storage|::CatalogBuffers = move owned_cat;
+                            let artifact: @[u8] = @bytes[..alpha.written];
+                            check(|native_admission|::inspect(
+                                artifact,
+                                alpha,
+                                @workspace,
+                                @mutable identities[..],
+                                @mutable declarations[..],
+                                @mutable metadata,
+                                @mutable tables,
+                                @mutable catalog_bufs
+                            ) in |native_admission|::Result::Direct);
+                            check(|native_admission|::inspect(
+                                artifact,
+                                beta,
+                                @workspace,
+                                @mutable identities[..],
+                                @mutable declarations[..],
+                                @mutable metadata,
+                                @mutable tables,
+                                @mutable catalog_bufs
+                            ) in |native_admission|::Result::Invalid);
+                            |storage|::release_catalog_buffers(move catalog_bufs);
+                        }
+                    };
                 }
             };
             // Check the real execution path. Neither registered satisfier has

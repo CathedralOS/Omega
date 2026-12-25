@@ -6,12 +6,18 @@ use {wire}/hashes/digest_encoder.omg as de;
 use {psi_publication_records}/checked_program_entry.omg as cpe;
 use {psi_publication_records}/published_entry.omg as publication;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural_cat;
+use {psi_artifact_wire}/codecs/sections/contracts/provider_and_schema_catalog.omg as provider_cat;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_cat;
+use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as proof_cat;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layout_cat;
 use publication/closed_module.omg as cm;
 use publication/sections/contracts/contract_digest.omg as declaration_digest;
 use {wire}/codec_bytes.omg as bytes;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as rec_inputs;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg as decl_tags;
@@ -49,7 +55,85 @@ use publication/providers/provider_selections.omg as providers;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/entry_contracts.omg as contracts;
 use {psi_artifact_wire}/verification/operation_evidence.omg as oevd;
 
+public data TestCatalogSlices {
+    scalar_invariants: [|proof_cat|::InvariantSpan; |catalog|::MAX_MACHINES];
+    structural_types: [|structural_cat|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    boundary_machines: [|acall|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
+    calling_abi_signatures: [|acall|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
+    calling_policy_requests: [|acall|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
+    unoptimized_behavior: [|provider_cat|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
+    callable_contracts: [|callable_cat|::CallableContractRow; |catalog|::MAX_MACHINES];
+    callable_descriptors: [|callable_cat|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
+    machine_envelopes: [|callable_cat|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    boundary_envelopes: [|callable_cat|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    declaration_contracts: [|callable_cat|::MachineContractSummary; |catalog|::MAX_MACHINES];
+    machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
+    descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
+    native_layouts: [|layout_cat|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+}
+
+public machine decode_test_semantic(
+    bytes: @[u8],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    slices: @mutable TestCatalogSlices
+) -> |catalog|::SemanticModuleResult {
+    |catalog|::decode_semantic_module(
+        bytes,
+        identity_slots,
+        tables,
+        @mutable slices.scalar_invariants[..],
+        @mutable slices.structural_types[..],
+        @mutable slices.boundary_machines[..],
+        @mutable slices.calling_abi_signatures[..],
+        @mutable slices.calling_policy_requests[..],
+        @mutable slices.unoptimized_behavior[..],
+        @mutable slices.callable_contracts[..],
+        @mutable slices.callable_descriptors[..],
+        @mutable slices.machine_envelopes[..],
+        @mutable slices.boundary_envelopes[..],
+        @mutable slices.declaration_contracts[..],
+        @mutable slices.machines[..],
+        @mutable slices.descriptor_edges[..],
+        @mutable slices.native_layouts[..]
+    )
+}
+
+public machine read_test_module(
+    bytes: @[u8],
+    limits: |cm|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    slices: @mutable TestCatalogSlices
+) -> |mi|::ModuleInspection {
+    |mi|::read_all(
+        bytes,
+        limits,
+        identities,
+        declaration_scratch,
+        metadata,
+        tables,
+        @mutable slices.scalar_invariants[..],
+        @mutable slices.structural_types[..],
+        @mutable slices.boundary_machines[..],
+        @mutable slices.calling_abi_signatures[..],
+        @mutable slices.calling_policy_requests[..],
+        @mutable slices.unoptimized_behavior[..],
+        @mutable slices.callable_contracts[..],
+        @mutable slices.callable_descriptors[..],
+        @mutable slices.machine_envelopes[..],
+        @mutable slices.boundary_envelopes[..],
+        @mutable slices.declaration_contracts[..],
+        @mutable slices.machines[..],
+        @mutable slices.descriptor_edges[..],
+        @mutable slices.native_layouts[..]
+    )
+}
+
 public data CodecTestBufs {
+    machines: [|si|::MachineSummary; 8];
     buf_a: [u8; 512];
     buf_b: [u8; 512];
     pub_buf: [u8; 256];
@@ -906,6 +990,7 @@ public machine test_scalar_inspection_refusals(
         match |si|::read_with_arguments(
                 @empty_bytes[0u64..0u64],
                 |cm|::default_load_limits(),
+                @mutable bufs.machines[..],
                 @mutable parameters[..],
                 @mutable operations[..],
                 @mutable arguments[..]
@@ -947,6 +1032,7 @@ public machine test_scalar_inspection_refusals(
         match |si|::read_with_arguments(
                 @bufs.buf_a[0..artifact_len],
                 |cm|::default_load_limits(),
+                @mutable bufs.machines[..],
                 @mutable parameters[..],
                 @mutable operations[..],
                 @mutable arguments[..]
@@ -961,6 +1047,7 @@ public data PublishTestBufs {
     input: |canon|::CanonicalPublishInput;
     scratch: |canon|::CanonicalPublishScratch;
     artifact: [u8; 16384];
+    machines: [|si|::MachineSummary; 8];
     parameters: [|scalar|::ScalarValue; 16];
     operations: [|scalar|::ScalarOperation; 16];
     arguments: [u64; 2048];
@@ -1114,15 +1201,17 @@ public machine test_publish_selected_record(
     require_ok(envelope.status == |env|::ENV_OK && start <= bufs.artifact.length && byte_length <= bufs.artifact.length - start);
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+    mutable slices: TestCatalogSlices;
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(
         @bufs.artifact[start..start + byte_length],
         @mutable ids[..],
-        @mutable tables
+        @mutable tables,
+        @mutable slices
     );
     require_ok(module.status == 0 && module.next == byte_length && module.counts.structural_type_count == 2);
-    require_ok(module.counts.native_layout_record_count == 1 && tables.native_layouts[0].record_id == 7);
-    require_ok(module.counts.target_layout_application_count == 1 && tables.structural_types[1].header.shape.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT);
-    require_ok(tables.structural_types[1].header.shape.declares_requires && tables.structural_types[1].clause_count == 1);
+    require_ok(module.counts.native_layout_record_count == 1 && slices.native_layouts[0].record_id == 7);
+    require_ok(module.counts.target_layout_application_count == 1 && slices.structural_types[1].header.shape.shape_tag == |stype|::TAG_RECORD_TARGET_LAYOUT);
+    require_ok(slices.structural_types[1].header.shape.declares_requires && slices.structural_types[1].clause_count == 1);
     require_ok(tables.target_layout_applications[0].application_id == 1 && tables.target_layout_applications[0].record_id == 11 && tables.target_layout_applications[0].schema_id == 7);
     require_ok(tables.target_layout_applications[0].realization_count == 1 && tables.target_layout_applications[0].first_byte_size == 1);
     require_ok(tables.target_layout_applications[0].policy_identity != 0 && tables.target_layout_applications[0].plan_identity != 0);
@@ -1194,7 +1283,8 @@ public machine test_public_contracts(
         param_count: 0,
         first_op: 0,
         op_count: 0,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1 },
+        ..
     };
     bufs.input.machine_count = 1;
     bufs.input.machines[0] = |canon|::PublishedMachineSpec {
@@ -1370,8 +1460,9 @@ public machine test_signed_local_borrowed_as_unsigned(
         require_ok(decoded.status == |env|::ENV_OK && start <= artifact.length && size <= artifact.length - start);
         let semantic: @[u8] = @artifact[start..start + size];
         mutable tables: |catalog|::ModuleCatalogTables;
-        let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(semantic, @mutable scratch.identity_slots[..], @mutable tables);
-        require_ok(module.status == 0 && module.next == size && tables.machines[0].body.operation_count == 5);
+        mutable slices: TestCatalogSlices;
+        let module: |catalog|::SemanticModuleResult = decode_test_semantic(semantic, @mutable scratch.identity_slots[..], @mutable tables, @mutable slices);
+        require_ok(module.status == 0 && module.next == size && slices.machines[0].body.operation_count == 5);
         // Compare the published operation to the independent wire codec.
         mutable view: |eref|::EstablishReference;
         view.source.place = 1;
@@ -1736,9 +1827,11 @@ public machine test_publish_fixed_scalar_array(
     let sem_bytes: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
 
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables);
+
+    mutable slices: TestCatalogSlices;
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables, @mutable slices);
     require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
-    require_ok(tables.machines[0].body.structural_place_count == 1 && tables.machines[0].body.operation_count == 3);
+    require_ok(slices.machines[0].body.structural_place_count == 1 && slices.machines[0].body.operation_count == 3);
 
     bufs.input.structural_places[0].kind.id_a = 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
@@ -1775,13 +1868,15 @@ machine published_profile(
     out: @mutable [u8]
 ) -> u64 {
     mutable tables: |catalog|::ModuleCatalogTables;
-    match |mi|::read(
+    mutable slices: TestCatalogSlices;
+    match read_test_module(
             artifact,
             |cm|::default_load_limits(),
             @mutable scratch.identity_slots[..],
             @mutable scratch.pub_bytes[..],
             @mutable scratch.metadata,
-            @mutable tables
+            @mutable tables,
+            @mutable slices
         ) {
         |mi|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
@@ -1794,6 +1889,8 @@ machine published_profile(
                         @scratch.identity_slots[..],
                         @summary,
                         @tables,
+                        @slices.boundary_machines[..],
+                        @slices.machines[..],
                         false,
                         @mutable workspace,
                         out
@@ -1848,7 +1945,8 @@ public machine test_scalar_leaf_program(
         param_count: 0,
         first_op: 0,
         op_count: 8,
-        exit: |scalar|::ScalarExit::Return { edge: 1, value: 10 }
+        exit: |scalar|::ScalarExit::Return { edge: 1, value: 10 },
+        ..
     };
     bufs.input.blocks.count = 1;
     bufs.input.machines[0] = |canon|::PublishedMachineSpec {
@@ -1878,6 +1976,7 @@ public machine test_scalar_leaf_program(
     let inspected: |si|::Inspection = |si|::read_with_arguments(
         @bufs.artifact[0..used],
         |cm|::default_load_limits(),
+        @mutable bufs.machines[..],
         @mutable bufs.parameters[..],
         @mutable bufs.operations[..],
         @mutable bufs.arguments[..]
@@ -1888,8 +1987,8 @@ public machine test_scalar_leaf_program(
             |si|::Inspection::Program { summary } -> {
                 let short: u64 = published_profile(@bufs.artifact[..used], @mutable bufs.scratch, @mutable profile[0..124]);
                 let length: u64 = published_profile(@bufs.artifact[..used], @mutable bufs.scratch, @mutable profile[..]);
-                summary.count == 1 && summary.machines[0].body.operation_count == 8 && summary.machines[0].body.result.id == 10 && short == 0
-                    && length == 125 && profile[37] == 2 && profile[41] == published.fingerprint[0] && profile[73] == 1 && profile[77] == 1 && profile[78] == 1
+                summary.count == 1 && bufs.machines[0].body.operation_count == 8 && bufs.machines[0].body.result.id == 10 && short == 0 && length == 125
+                    && profile[37] == 2 && profile[41] == published.fingerprint[0] && profile[73] == 1 && profile[77] == 1 && profile[78] == 1
                     && profile[86] == 2
                     // Two exact integer inputs (u13, i64), a Boolean result and five empty groups.
                     && profile[90] == 1 && profile[91] == 1 && profile[92] == 2 && profile[93] == 2 && profile[94] == 13 && profile[99] == 1 && profile[100] == 64
@@ -1918,7 +2017,8 @@ public machine test_scalar_leaf_program(
         op_count: 0,
         exit: |scalar|::ScalarExit::Jump {
             successor: |scalar|::ScalarSuccessor { edge: 3, target: 3, argument_start: 2, argument_count: 1 }
-        }
+        },
+        ..
     };
     bufs.input.blocks.rows[2] = |scalar|::ScalarBlock {
         id: 3,
@@ -1926,7 +2026,8 @@ public machine test_scalar_leaf_program(
         param_count: 1,
         first_op: 8,
         op_count: 0,
-        exit: |scalar|::ScalarExit::Return { edge: 4, value: 12 }
+        exit: |scalar|::ScalarExit::Return { edge: 4, value: 12 },
+        ..
     };
     bufs.input.blocks.params[0] = |scalar|::ScalarValue { id: 11, scalar_type: flag };
     bufs.input.blocks.params[1] = |scalar|::ScalarValue { id: 12, scalar_type: flag };
@@ -1974,17 +2075,38 @@ public machine test_scalar_leaf_program(
         let used: u64 = result.written;
         transition result.ok && used <= 8192 {
             true -> {
-                let inspected: |si|::Inspection = |si|::read_with_arguments(
+                mutable join_ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
+                mutable join_scratch: |si|::InspectionWorkspace;
+                mutable join_blocks: [|scalar|::ScalarBlock; 16];
+                mutable join_bparams: [|scalar|::ScalarValue; 16];
+                mutable join_lits: [u8; 64];
+                mutable join_recs: [|rec_inputs|::Input; 16];
+                mutable join_proofs: [[u64; 4]; 16];
+                mutable join_rts: [|scalar|::RuntimeIndex; 16];
+                mutable join_rrs: [|rec_inputs|::RecordResult; 16];
+                let inspected: |si|::InspectionStatus = |si|::inspect_program(
                     @bufs.artifact[0..used],
                     |cm|::default_load_limits(),
+                    "",
+                    @mutable bufs.machines[..],
                     @mutable bufs.parameters[..],
                     @mutable bufs.operations[..],
-                    @mutable bufs.arguments[..]
+                    @mutable bufs.arguments[..],
+                    @mutable join_blocks[..],
+                    @mutable join_bparams[..],
+                    @mutable join_lits[..],
+                    @mutable join_recs[..],
+                    @mutable join_proofs[..],
+                    @mutable join_rts[..],
+                    @mutable join_rrs[..],
+                    false,
+                    @mutable join_ids[..],
+                    @mutable join_scratch
                 );
                 transition inspected {
-                    |si|::Inspection::Program { summary } ->
-                        (summary.count == 1 && summary.blocks.count == 3 && summary.blocks.param_count == 2 && summary.blocks.params[1].id == 12
-                            && summary.machines[0].body.result.id == 13 && summary.blocks.rows[2].op_count == 0),
+                    |si|::InspectionStatus::Program ->
+                        (join_scratch.summary.count == 1 && join_scratch.summary.blocks.count == 3 && join_scratch.summary.blocks.param_count == 2
+                            && join_bparams[1].id == 12 && bufs.machines[0].body.result.id == 13 && join_blocks[2].op_count == 0),
                     _ -> false
                 }
             },
@@ -2027,6 +2149,7 @@ machine check_independent_bodies(
             let inspected: |si|::Inspection = |si|::read_with_arguments(
                 @bufs.artifact[0..used],
                 |cm|::default_load_limits(),
+                @mutable bufs.machines[..],
                 @mutable bufs.parameters[..],
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..]
@@ -2035,7 +2158,7 @@ machine check_independent_bodies(
             require_ok(
                 match inspected {
                     |si|::Inspection::Program { summary } ->
-                        accepted && summary.count == 2 && summary.machines[0].body.operation_count == 1 && summary.machines[1].body.operation_count == 2
+                        accepted && summary.count == 2 && bufs.machines[0].body.operation_count == 1 && bufs.machines[1].body.operation_count == 2
                             && published_profile(@bufs.artifact[..used], @mutable bufs.scratch, @mutable profile[..]) == 122 && profile[78] == 2,
                     |si|::Inspection::UnsupportedShape -> !accepted,
                     _ -> false
@@ -2078,6 +2201,7 @@ machine check_unowned_seal(
             let result: |si|::Inspection = |si|::read_with_arguments(
                 @bufs.artifact[..size + 82],
                 |cm|::default_load_limits(),
+                @mutable bufs.machines[..],
                 @mutable bufs.parameters[..],
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..]
@@ -2105,9 +2229,10 @@ public machine test_publication_schema_owners(
     satisfies PublishTests::run
     crashes? Trap {
     mutable tables: |catalog|::ModuleCatalogTables;
+    mutable slices: TestCatalogSlices;
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::zero_module_section_counts();
     |publication|::pub_init(@mutable bufs.scratch.metadata, false);
-    require_ok(|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables));
+    require_ok(|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables, @slices.calling_policy_requests[..], @slices.machines[..]));
 
     // Two targets share schema 7. Metadata holds one owner per declaration,
     // in declaration order even when the targets are in a different order.
@@ -2115,35 +2240,35 @@ public machine test_publication_schema_owners(
     tables.program_entry_contracts[0].schema_declaration = 7;
     tables.program_entry_contracts[1].schema_declaration = 2;
     tables.program_entry_contracts[2].schema_declaration = 7;
-    require_ok(!|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables));
+    require_ok(!|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables, @slices.calling_policy_requests[..], @slices.machines[..]));
     bufs.scratch.metadata.entry_custody_count = 2;
     bufs.scratch.metadata.entry_custody[0].declaration = 2;
     bufs.scratch.metadata.entry_custody[1].declaration = 7;
-    require_ok(|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables));
+    require_ok(|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables, @slices.calling_policy_requests[..], @slices.machines[..]));
     bufs.scratch.metadata.entry_custody[1].declaration = 2;
-    require_ok(!|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables));
+    require_ok(!|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables, @slices.calling_policy_requests[..], @slices.machines[..]));
     bufs.scratch.metadata.entry_custody[1].declaration = 7;
 
     // Ignore a refused declaration. Keep a resolved declaration even if
     // its instances were refused. A repeated lower key must not lose 9.
     counts.calling_policy_request_count = 4;
-    tables.calling_policy_requests[0].declaration_ok = true;
-    tables.calling_policy_requests[0].declaration_identity = 9;
-    tables.calling_policy_requests[1].declaration_ok = false;
-    tables.calling_policy_requests[2].declaration_ok = true;
-    tables.calling_policy_requests[2].declaration_identity = 3;
-    tables.calling_policy_requests[2].instances_ok = false;
-    tables.calling_policy_requests[3] = tables.calling_policy_requests[2];
-    require_ok(!|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables));
+    slices.calling_policy_requests[0].declaration_ok = true;
+    slices.calling_policy_requests[0].declaration_identity = 9;
+    slices.calling_policy_requests[1].declaration_ok = false;
+    slices.calling_policy_requests[2].declaration_ok = true;
+    slices.calling_policy_requests[2].declaration_identity = 3;
+    slices.calling_policy_requests[2].instances_ok = false;
+    slices.calling_policy_requests[3] = slices.calling_policy_requests[2];
+    require_ok(!|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables, @slices.calling_policy_requests[..], @slices.machines[..]));
     bufs.scratch.metadata.calling_custody_count = 2;
     bufs.scratch.metadata.calling_custody[0].declaration = 3;
     bufs.scratch.metadata.calling_custody[1].declaration = 9;
-    require_ok(|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables));
+    require_ok(|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables, @slices.calling_policy_requests[..], @slices.machines[..]));
     bufs.scratch.metadata.calling_custody[1].declaration = 7;
-    require_ok(!|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables));
+    require_ok(!|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables, @slices.calling_policy_requests[..], @slices.machines[..]));
     bufs.scratch.metadata.calling_custody[1].declaration = 9;
     counts.calling_policy_request_count = 257;
-    require_ok(!|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables));
+    require_ok(!|si|::validate_attached_publication(@bufs.scratch.metadata, @counts, @tables, @slices.calling_policy_requests[..], @slices.machines[..]));
 }
 
 // main() { sink(7u32); sink(9u32); } has four operations and two values.
@@ -2172,8 +2297,11 @@ machine read_published_graph(
     let bytes: @[u8] = @artifact[start..start + length];
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable tables: |catalog|::ModuleCatalogTables;
+    mutable slices: TestCatalogSlices;
     mutable types: [u32; 1024];
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(bytes, @mutable ids[..], @mutable tables);
+    mutable graph_sites: [|scalar|::CallSite; |scalar|::MAX_CALL_SITES];
+    mutable graph_progress: [bool8; |scalar|::MAX_CALL_SITES];
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(bytes, @mutable ids[..], @mutable tables, @mutable slices);
     require_ok(module.status == 0 && module.counts.machine_count == count && module.identity_count <= ids.length);
     require_ok(|scope|::bind_graph(
         bytes,
@@ -2181,10 +2309,21 @@ machine read_published_graph(
         @ids[..module.identity_count],
         @mutable types[..],
         @tables,
+        @slices.structural_types[..],
+        @slices.boundary_machines[..],
+        @slices.unoptimized_behavior[..],
+        @slices.callable_descriptors[..],
+        @slices.machine_envelopes[..],
+        @slices.boundary_envelopes[..],
+        @slices.machines[..],
+        @slices.descriptor_edges[..],
+        @slices.native_layouts[..],
         @module.counts,
         0,
         @ids[..0],
-        graph
+        graph,
+        @mutable graph_sites[..],
+        @mutable graph_progress[..]
     ));
 }
 
@@ -2357,6 +2496,7 @@ public machine test_unit_call_sites(
         let inspected: |si|::Inspection = |si|::read_with_arguments(
             @bufs.artifact[0..total_count],
             |cm|::default_load_limits(),
+            @mutable bufs.machines[..],
             @mutable bufs.parameters[..],
             @mutable bufs.operations[..],
             @mutable bufs.arguments[..]
@@ -2364,7 +2504,7 @@ public machine test_unit_call_sites(
         require_ok(
             match inspected {
                 |si|::Inspection::Program { summary } ->
-                    accepted && summary.count == 2 && summary.machines[0].body.site_count == 2 && bufs.operations[1].kind == |scalar|::UNIT_CALL
+                    accepted && summary.count == 2 && bufs.machines[0].body.site_count == 2 && bufs.operations[1].kind == |scalar|::UNIT_CALL
                         && bufs.operations[1].result.id == 0 && bufs.operations[2].result.id == 2 && bufs.operations[3].kind == |scalar|::UNIT_CALL
                         && bufs.operations[3].argument_start == 1 && bufs.arguments[0] == 1 && bufs.arguments[1] == 2,
                 |si|::Inspection::UnsupportedShape -> !accepted,
@@ -2390,6 +2530,7 @@ public machine test_published_scalar_call_arguments(
     let inspected: |si|::Inspection = |si|::read_with_arguments(
         @artifact[..result.written],
         |cm|::default_load_limits(),
+        @mutable bufs.machines[..],
         @mutable bufs.parameters[..],
         @mutable operations[..],
         @mutable bufs.arguments[..]
@@ -2397,7 +2538,7 @@ public machine test_published_scalar_call_arguments(
     require_ok(
         match inspected {
             |si|::Inspection::Program { summary } ->
-                summary.count == 2 && summary.machines[0].body.site_count == 128 && summary.machines[0].body.argument_end == 2048 && operations[128].argument_start == 2032
+                summary.count == 2 && bufs.machines[0].body.site_count == 128 && bufs.machines[0].body.argument_end == 2048 && operations[128].argument_start == 2032
                     && operations[128].argument_count == 16,
             _ -> false
         }
@@ -2462,13 +2603,15 @@ public machine test_published_mixed_call_arguments(
     let size: u64 = envelope.slices.semantic_len;
     require_ok(envelope.status == |env|::ENV_OK && start <= result.written && size <= result.written - start);
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+    mutable slices: TestCatalogSlices;
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(
         @artifact[start..start + size],
         @mutable bufs.scratch.identity_slots[..],
-        @mutable tables
+        @mutable tables,
+        @mutable slices
     );
-    require_ok(module.status == 0 && module.counts.machine_count == 2 && tables.machines[0].body.call_formation_count == 128 && tables.machines[0].body.operation_count == 129
-        && tables.machines[1].body.structural_place_count == 16);
+    require_ok(module.status == 0 && module.counts.machine_count == 2 && slices.machines[0].body.call_formation_count == 128 && slices.machines[0].body.operation_count == 129
+        && slices.machines[1].body.structural_place_count == 16);
     // Leave the scalar table full throughout. The last borrow must be
     // present and well formed, and the live count must fit the table.
     let last: u64 = bufs.input.struct_args.length - 1;
@@ -2599,7 +2742,8 @@ machine unit_program(
         param_count: 0,
         first_op: 0u64,
         op_count: 0u64,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
     };
     bufs.input.blocks.count = 1;
     bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
@@ -2780,14 +2924,16 @@ machine check_helper_frames(
     let size: u64 = envelope.slices.semantic_len;
     require_ok(envelope.status == |env|::ENV_OK && start <= result.written && size <= result.written - start);
     mutable tables: |catalog|::ModuleCatalogTables;
-    let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+    mutable slices: TestCatalogSlices;
+    let decoded: |catalog|::SemanticModuleResult = decode_test_semantic(
         @bufs.artifact[start..start + size],
         @mutable bufs.scratch.identity_slots[..],
-        @mutable tables
+        @mutable tables,
+        @mutable slices
     );
     require_ok(decoded.status == 0 && decoded.counts.machine_count == 2);
-    require_ok(tables.machines[0].contract.has_published_writes && tables.machines[0].contract.published_write_count == 0);
-    require_ok(!tables.machines[1].contract.has_published_writes);
+    require_ok(slices.machines[0].contract.has_published_writes && slices.machines[0].contract.published_write_count == 0);
+    require_ok(!slices.machines[1].contract.has_published_writes);
 }
 
 public machine test_published_trapping_observations(
@@ -2891,13 +3037,15 @@ public machine test_published_module_operation_budget(
     let size: u64 = envelope.slices.semantic_len;
     require_ok(envelope.status == |env|::ENV_OK && start <= result.written && size <= result.written - start);
     mutable tables: |catalog|::ModuleCatalogTables;
-    let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+    mutable slices: TestCatalogSlices;
+    let decoded: |catalog|::SemanticModuleResult = decode_test_semantic(
         @bytes[start..start + size],
         @mutable bufs.scratch.identity_slots[..],
-        @mutable tables
+        @mutable tables,
+        @mutable slices
     );
     require_ok(decoded.status == 0 && decoded.next == size && decoded.counts.machine_count == 1);
-    require_ok(tables.machines[0].body.operation_count == count);
+    require_ok(slices.machines[0].body.operation_count == count);
 
     bufs.input.blocks.rows[0].first_op = 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bytes[..]).ok);
@@ -3265,11 +3413,12 @@ machine native_entry(
                     @bufs.artifact[..length],
                     |cm|::default_load_limits(),
                     "linux_x86_64",
+                    @mutable bufs.machines[..],
                     @mutable bufs.parameters[..],
                     @mutable bufs.operations[..],
                     @mutable bufs.arguments[..]
                 ) {
-                |si|::Inspection::Program { summary } -> summary.contract.entry == 1 && summary.machines[0].id == 1,
+                |si|::Inspection::Program { summary } -> summary.contract.entry == 1 && bufs.machines[0].id == 1,
                 _ -> false
             }
     }
@@ -3364,16 +3513,18 @@ public machine test_canonical_entry_contracts(
         length: u64
     ) -> bool8 {
         mutable tables: |catalog|::ModuleCatalogTables;
+        mutable slices: TestCatalogSlices;
         transition length <= bufs.artifact.length {
             false -> false,
             true -> {
-                match |mi|::read(
+                match read_test_module(
                         @bufs.artifact[..length],
                         |cm|::default_load_limits(),
                         @mutable bufs.scratch.identity_slots[..],
                         @mutable bufs.scratch.pub_bytes[..],
                         @mutable bufs.scratch.metadata,
-                        @mutable tables
+                        @mutable tables,
+                        @mutable slices
                     ) {
                     |mi|::ModuleInspection::Module { summary } -> {
                         let start: u64 = summary.sections.semantic_start;
@@ -3382,6 +3533,9 @@ public machine test_canonical_entry_contracts(
                             @bufs.artifact[start..start + size],
                             @summary.counts,
                             @tables,
+                            @slices.calling_abi_signatures[..],
+                            @slices.calling_policy_requests[..],
+                            @slices.machines[..],
                             @bufs.scratch.identity_slots[..],
                             summary.identity_count,
                             "linux_x86_64"
@@ -3412,11 +3566,12 @@ public machine test_canonical_entry_contracts(
                         @bufs.artifact[..length],
                         |cm|::default_load_limits(),
                         target,
+                        @mutable bufs.machines[..],
                         @mutable bufs.parameters[..],
                         @mutable bufs.operations[..],
                         @mutable bufs.arguments[..]
                     ) {
-                    |si|::Inspection::Program { summary } -> summary.count == 1 && summary.machines[0].id == 1,
+                    |si|::Inspection::Program { summary } -> summary.count == 1 && bufs.machines[0].id == 1,
                     _ -> false
                 }
         }
@@ -3481,7 +3636,8 @@ public machine test_canonical_publish_roundtrip(
         param_count: 0,
         first_op: 0u64,
         op_count: 1u64,
-        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 2u64 }
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 2u64 },
+        ..
     };
     bufs.input.blocks.count = 1;
     bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
@@ -3504,7 +3660,8 @@ public machine test_canonical_publish_roundtrip(
         param_count: 0,
         first_op: 1u64,
         op_count: 2u64,
-        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 }
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 3u64 },
+        ..
     };
     bufs.input.blocks.count = 2;
     mutable missing_owner: [u8; 32];
@@ -3544,6 +3701,7 @@ public machine test_canonical_publish_roundtrip(
     let inspected: |si|::Inspection = |si|::read_with_arguments(
         @bufs.artifact[0u64..art_len],
         |cm|::default_load_limits(),
+        @mutable bufs.machines[..],
         @mutable bufs.parameters[..],
         @mutable bufs.operations[..],
         @mutable bufs.arguments[..]
@@ -3551,8 +3709,8 @@ public machine test_canonical_publish_roundtrip(
     require_ok(
         match inspected {
             |si|::Inspection::Program { summary } ->
-                (summary.count == 2u64 && summary.machines[0u64].id == 1u64 && summary.machines[1u64].id == 2u64 && summary.machines[0u64].body.operation_count == 1u64
-                    && summary.machines[1u64].body.operation_count == 2u64 && summary.identity.program_fingerprint[0u64] == pub_res.fingerprint[0u64]),
+                (summary.count == 2u64 && bufs.machines[0u64].id == 1u64 && bufs.machines[1u64].id == 2u64 && bufs.machines[0u64].body.operation_count == 1u64
+                    && bufs.machines[1u64].body.operation_count == 2u64 && summary.identity.program_fingerprint[0u64] == pub_res.fingerprint[0u64]),
             _ -> false
         }
     );
@@ -3572,6 +3730,7 @@ public machine test_canonical_publish_roundtrip(
         match |si|::read_with_arguments(
                 @bufs.artifact[0u64..art_len],
                 |cm|::default_load_limits(),
+                @mutable bufs.machines[..],
                 @mutable bufs.parameters[..],
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..]
@@ -3588,6 +3747,7 @@ public machine test_canonical_publish_roundtrip(
         match |si|::read_with_arguments(
                 @bufs.artifact[0u64..trunc_len],
                 |cm|::default_load_limits(),
+                @mutable bufs.machines[..],
                 @mutable bufs.parameters[..],
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..]
@@ -3665,16 +3825,37 @@ public machine test_canonical_publish_roundtrip(
     let moved: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     let moved_size: u64 = moved.written;
     require_ok(moved.ok && moved_size <= 8192);
+    mutable moved_ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
+    mutable moved_scratch: |si|::InspectionWorkspace;
+    mutable moved_blocks: [|scalar|::ScalarBlock; 16];
+    mutable moved_bparams: [|scalar|::ScalarValue; 16];
+    mutable moved_lits: [u8; 64];
+    mutable moved_recs: [|rec_inputs|::Input; 16];
+    mutable moved_proofs: [[u64; 4]; 16];
+    mutable moved_rts: [|scalar|::RuntimeIndex; 16];
+    mutable moved_rrs: [|rec_inputs|::RecordResult; 16];
     require_ok(
-        match |si|::read_with_arguments(
+        match |si|::inspect_program(
                 @bufs.artifact[0..moved_size],
                 |cm|::default_load_limits(),
+                "",
+                @mutable bufs.machines[..],
                 @mutable bufs.parameters[..],
                 @mutable bufs.operations[..],
-                @mutable bufs.arguments[..]
+                @mutable bufs.arguments[..],
+                @mutable moved_blocks[..],
+                @mutable moved_bparams[..],
+                @mutable moved_lits[..],
+                @mutable moved_recs[..],
+                @mutable moved_proofs[..],
+                @mutable moved_rts[..],
+                @mutable moved_rrs[..],
+                false,
+                @mutable moved_ids[..],
+                @mutable moved_scratch
             ) {
-            |si|::Inspection::Program { summary } ->
-                (summary.blocks.count == 3 && summary.blocks.rows[1].op_count == 1 && summary.machines[1].body.first_block == 2),
+            |si|::InspectionStatus::Program ->
+                (moved_scratch.summary.blocks.count == 3 && moved_blocks[1].op_count == 1 && bufs.machines[1].body.first_block == 2),
             _ -> false
         }
     );
@@ -3690,12 +3871,13 @@ public machine test_canonical_publish_roundtrip(
         match |si|::read_with_arguments(
                 @bufs.artifact[0u64..unit_len],
                 |cm|::default_load_limits(),
+                @mutable bufs.machines[..],
                 @mutable bufs.parameters[..],
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..]
             ) {
             |si|::Inspection::Program { summary } ->
-                (summary.count == 1u64 && summary.machines[0u64].body.result.id == 0u64 && published_profile(
+                (summary.count == 1u64 && bufs.machines[0u64].body.result.id == 0u64 && published_profile(
                     @bufs.artifact[..unit_len],
                     @mutable bufs.scratch,
                     @mutable unit_profile[..]
@@ -3720,15 +3902,27 @@ public machine test_canonical_publish_roundtrip(
     let used: u64 = wide.written;
     let roundtrip: bool8 = match wide.ok && used <= 8192 {
         true ->
-            match |si|::read_with_arguments(
+            match |si|::inspect_program(
                     @bufs.artifact[0..used],
                     |cm|::default_load_limits(),
+                    "",
+                    @mutable bufs.machines[..],
                     @mutable bufs.parameters[..],
                     @mutable bufs.operations[..],
-                    @mutable bufs.arguments[..]
+                    @mutable bufs.arguments[..],
+                    @mutable moved_blocks[..],
+                    @mutable moved_bparams[..],
+                    @mutable moved_lits[..],
+                    @mutable moved_recs[..],
+                    @mutable moved_proofs[..],
+                    @mutable moved_rts[..],
+                    @mutable moved_rrs[..],
+                    false,
+                    @mutable moved_ids[..],
+                    @mutable moved_scratch
                 ) {
-                |si|::Inspection::Program { summary } ->
-                    summary.count == 1 && summary.machines[0].body.entry_block == 4294967299u64 && match summary.blocks.rows[0].exit {
+                |si|::InspectionStatus::Program ->
+                    moved_scratch.summary.count == 1 && bufs.machines[0].body.entry_block == 4294967299u64 && match moved_blocks[0].exit {
                         |scalar|::ScalarExit::ReturnUnit { edge } -> (edge == 8589934595u64),
                         _ -> false
                     },
@@ -3815,7 +4009,8 @@ public machine test_canonical_publish_cyclic_cfg(
                 argument_start: 0u64,
                 argument_count: 1u64
             }
-        }
+        },
+        ..
     };
     bufs.input.blocks.rows[1u64] = |scalar|::ScalarBlock {
         id: 2u64,
@@ -3837,7 +4032,8 @@ public machine test_canonical_publish_cyclic_cfg(
                 argument_start: 2u64,
                 argument_count: 1u64
             }
-        }
+        },
+        ..
     };
     bufs.input.blocks.rows[2u64] = |scalar|::ScalarBlock {
         id: 3u64,
@@ -3845,7 +4041,8 @@ public machine test_canonical_publish_cyclic_cfg(
         param_count: 1,
         first_op: 4u64,
         op_count: 0u64,
-        exit: |scalar|::ScalarExit::Return { edge: 4u64, value: 8u64 }
+        exit: |scalar|::ScalarExit::Return { edge: 4u64, value: 8u64 },
+        ..
     };
     bufs.input.blocks.count = 3;
     bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
@@ -3871,12 +4068,12 @@ public machine test_canonical_publish_cyclic_cfg(
         match |si|::read_with_arguments(
                 @bufs.artifact[0u64..loop_len],
                 |cm|::default_load_limits(),
+                @mutable bufs.machines[..],
                 @mutable bufs.parameters[..],
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..]
             ) {
-            |si|::Inspection::Program { summary } ->
-                (summary.count == 1u64 && summary.blocks.count == 3u64 && !summary.machines[0u64].body.termination_guaranteed),
+            |si|::Inspection::Program { summary } -> (summary.count == 1u64 && summary.blocks.count == 3u64 && !bufs.machines[0u64].body.termination_guaranteed),
             _ -> false
         }
     );
@@ -3890,11 +4087,12 @@ public machine test_canonical_publish_cyclic_cfg(
         match |si|::read_with_arguments(
                 @bufs.artifact[..direct.written],
                 |cm|::default_load_limits(),
+                @mutable bufs.machines[..],
                 @mutable bufs.parameters[..],
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..]
             ) {
-            |si|::Inspection::Program { summary } -> summary.machines[0].body.cyclic,
+            |si|::Inspection::Program { summary } -> bufs.machines[0].body.cyclic,
             _ -> false
         }
     );
@@ -3948,7 +4146,8 @@ public machine test_canonical_publish_crash_routes(
         param_count: 0,
         first_op: 0u64,
         op_count: 1u64,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
     };
     // Machine 2 (guard): block 1 branches on ok -> block 2 (ReturnUnit) or block 3 (Crash Trap).
     bufs.input.blocks.rows[1u64] = |scalar|::ScalarBlock {
@@ -3971,7 +4170,8 @@ public machine test_canonical_publish_crash_routes(
                 argument_start: 1u64,
                 argument_count: 0u64
             }
-        }
+        },
+        ..
     };
     bufs.input.blocks.rows[2u64] = |scalar|::ScalarBlock {
         id: 2u64,
@@ -3979,7 +4179,8 @@ public machine test_canonical_publish_crash_routes(
         param_count: 0,
         first_op: 1u64,
         op_count: 0u64,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 3u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 3u64 },
+        ..
     };
     bufs.input.blocks.rows[3u64] = |scalar|::ScalarBlock {
         id: 3u64,
@@ -3987,7 +4188,8 @@ public machine test_canonical_publish_crash_routes(
         param_count: 0,
         first_op: 1u64,
         op_count: 0u64,
-        exit: |scalar|::ScalarExit::Crash { edge: 4u64, cause: 1u8 }
+        exit: |scalar|::ScalarExit::Crash { edge: 4u64, cause: 1u8 },
+        ..
     };
     bufs.input.blocks.count = 4;
     bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
@@ -4031,6 +4233,7 @@ public machine test_canonical_publish_crash_routes(
         match |si|::read_with_arguments(
                 @bufs.artifact[0u64..art_len],
                 |cm|::default_load_limits(),
+                @mutable bufs.machines[..],
                 @mutable bufs.parameters[..],
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..]
@@ -4038,7 +4241,7 @@ public machine test_canonical_publish_crash_routes(
             |si|::Inspection::Program { summary } -> {
                 let prof_len: u64 = published_profile(@bufs.artifact[..art_len], @mutable bufs.scratch, @mutable prof[..]);
                 // 114 bytes (1 bool param, unit result) + 26 bytes for 1 OBS_GROUP_CRASH_EDGE row = 140 bytes.
-                summary.count == 2u64 && summary.machines[0u64].body.crash_mask == |scalar|::CRASH_MASK_TRAP && summary.machines[1u64].body.crash_mask == |scalar|::CRASH_MASK_TRAP
+                summary.count == 2u64 && bufs.machines[0u64].body.crash_mask == |scalar|::CRASH_MASK_TRAP && bufs.machines[1u64].body.crash_mask == |scalar|::CRASH_MASK_TRAP
                     && bufs.operations[0].constant == (|scalar|::CRASH_MASK_TRAP as u64) && prof_len == 140u64
             },
             _ -> false
@@ -4063,12 +4266,13 @@ public machine test_canonical_publish_crash_routes(
         match |si|::read_with_arguments(
                 @bufs.artifact[..size],
                 |cm|::default_load_limits(),
+                @mutable bufs.machines[..],
                 @mutable bufs.parameters[..],
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..]
             ) {
             |si|::Inspection::Program { summary } ->
-                summary.count == 2 && !summary.machines[0].body.declared_must_crash && summary.machines[1].body.declared_must_crash && summary.machines[1].body.crash_mask == |scalar|::CRASH_MASK_TRAP,
+                summary.count == 2 && !bufs.machines[0].body.declared_must_crash && bufs.machines[1].body.declared_must_crash && bufs.machines[1].body.crash_mask == |scalar|::CRASH_MASK_TRAP,
             _ -> false
         }
     );
@@ -4087,6 +4291,7 @@ public machine test_canonical_publish_crash_routes(
         bad_caller.ok && bad_caller_len <= 8192u64 && match |si|::read_with_arguments(
                 @bufs.artifact[0u64..bad_caller_len],
                 |cm|::default_load_limits(),
+                @mutable bufs.machines[..],
                 @mutable bufs.parameters[..],
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..]
@@ -4110,7 +4315,8 @@ machine require_structural_requirements(
     bufs: @mutable PublishTestBufs,
     plain: [u8; 32],
     ids: @mutable [|prefix|::IdentitySlot],
-    tables: @mutable |catalog|::ModuleCatalogTables
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    slices: @mutable TestCatalogSlices
 )
     crashes? Trap {
     let pair: @[u8] = "\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\x02";
@@ -4133,19 +4339,19 @@ machine require_structural_requirements(
     let size: u64 = decoded.slices.semantic_len;
     require_ok(decoded.status == |env|::ENV_OK && start <= length && size <= length - start);
     let semantic: @[u8] = @bufs.artifact[start..start + size];
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(semantic, ids, tables);
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(semantic, ids, tables, slices);
     require_ok(module.status == 0 && module.next == size && module.counts.structural_type_count == 11);
-    require_ok(tables.structural_types[1].header.shape.shape_tag == |stype|::TAG_RECORD_PACKED && tables.structural_types[1].header.shape.declares_requires);
-    require_ok(tables.structural_types[1].field_count == 2 && tables.structural_types[1].clause_count == 2);
-    let first: u64 = tables.structural_types[1].payload_end;
-    let end: u64 = tables.structural_types[1].end;
+    require_ok(slices.structural_types[1].header.shape.shape_tag == |stype|::TAG_RECORD_PACKED && slices.structural_types[1].header.shape.declares_requires);
+    require_ok(slices.structural_types[1].field_count == 2 && slices.structural_types[1].clause_count == 2);
+    let first: u64 = slices.structural_types[1].payload_end;
+    let end: u64 = slices.structural_types[1].end;
     require_ok(first < end && end <= size);
     require_ok(|lists|::bytes_equal(@semantic[first..end], pair, 0));
-    require_ok(tables.structural_types[2].target_type == 2 && !tables.structural_types[2].header.shape.declares_requires);
-    require_ok(tables.structural_types[4].header.shape.shape_tag == |stype|::TAG_SUM_WITH_REQUIRES && tables.structural_types[4].header.shape.declares_requires);
-    require_ok(tables.structural_types[4].case_count == 2 && tables.structural_types[4].field_count == 1 && tables.structural_types[4].clause_count == 1);
-    let cases: u64 = tables.structural_types[4].payload_end;
-    let after: u64 = tables.structural_types[4].end;
+    require_ok(slices.structural_types[2].target_type == 2 && !slices.structural_types[2].header.shape.declares_requires);
+    require_ok(slices.structural_types[4].header.shape.shape_tag == |stype|::TAG_SUM_WITH_REQUIRES && slices.structural_types[4].header.shape.declares_requires);
+    require_ok(slices.structural_types[4].case_count == 2 && slices.structural_types[4].field_count == 1 && slices.structural_types[4].clause_count == 1);
+    let cases: u64 = slices.structural_types[4].payload_end;
+    let after: u64 = slices.structural_types[4].end;
     require_ok(cases < after && after <= size);
     require_ok(|lists|::bytes_equal(@semantic[cases..after], choice, 0));
 
@@ -4178,7 +4384,8 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         param_count: 0u64,
         first_op: 0u64,
         op_count: 0u64,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
     };
     bufs.input.blocks.count = 1u64;
     bufs.input.machines[0] = |canon|::PublishedMachineSpec {
@@ -4520,40 +4727,42 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
     // and paired Stage 13 natural native_layouts.
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable tables: |catalog|::ModuleCatalogTables;
+    mutable slices: TestCatalogSlices;
     let sem_bytes: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(sem_bytes, @mutable ids[..], @mutable tables);
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(sem_bytes, @mutable ids[..], @mutable tables, @mutable slices);
     require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
     require_ok(module.counts.structural_type_count == 11u64 && module.counts.structural_referent_count == 2u64 && module.counts.native_layout_record_count == 2u64
         && module.counts.target_layout_application_count == 0u64 && module.counts.machine_count == 1u64);
 
-    require_ok(tables.structural_types[0].header.type_id == 1u64 && tables.structural_types[0].header.shape.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR);
-    require_ok(tables.structural_types[1].header.type_id == 2u64 && tables.structural_types[1].header.shape.shape_tag == |stype|::TAG_RECORD_PACKED
-        && tables.structural_types[1].field_count == 2u64);
-    require_ok(tables.structural_types[2].header.type_id == 3u64 && tables.structural_types[2].header.shape.shape_tag == |stype|::TAG_FIXED_ARRAY
-        && tables.structural_types[2].target_type == 2u64);
-    require_ok(tables.structural_types[3].header.type_id == 4u64 && tables.structural_types[3].header.shape.shape_tag == |stype|::TAG_REFERENCE
-        && tables.structural_types[3].target_type == 2u64 && tables.structural_types[3].target_access == |sfield|::TAG_ACCESS_SHARED_BORROW);
-    require_ok(tables.structural_types[4].header.type_id == 5u64 && tables.structural_types[4].header.shape.shape_tag == |stype|::TAG_SUM && tables.structural_types[4].case_count == 2u64
-        && tables.structural_types[4].field_count == 1u64);
-    require_ok(tables.structural_types[5].header.type_id == 6u64 && tables.structural_types[5].header.shape.shape_tag == |stype|::TAG_REFERENCE
-        && tables.structural_types[5].target_type == 10u64);
-    require_ok(tables.structural_types[6].header.type_id == 7u64 && tables.structural_types[6].header.shape.shape_tag == |stype|::TAG_REFERENCE
-        && tables.structural_types[6].target_type == 11u64 && tables.structural_types[6].target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW);
-    require_ok(tables.structural_types[1].header.has_erased_lifetimes && tables.structural_types[4].header.has_erased_lifetimes);
-    require_ok(!tables.structural_types[0].header.has_erased_lifetimes && !tables.structural_types[10].header.has_erased_lifetimes);
-    require_borrowed_byte_views(sem_bytes, @tables, 0);
+    require_ok(slices.structural_types[0].header.type_id == 1u64 && slices.structural_types[0].header.shape.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR);
+    require_ok(slices.structural_types[1].header.type_id == 2u64 && slices.structural_types[1].header.shape.shape_tag == |stype|::TAG_RECORD_PACKED
+        && slices.structural_types[1].field_count == 2u64);
+    require_ok(slices.structural_types[2].header.type_id == 3u64 && slices.structural_types[2].header.shape.shape_tag == |stype|::TAG_FIXED_ARRAY
+        && slices.structural_types[2].target_type == 2u64);
+    require_ok(slices.structural_types[3].header.type_id == 4u64 && slices.structural_types[3].header.shape.shape_tag == |stype|::TAG_REFERENCE
+        && slices.structural_types[3].target_type == 2u64 && slices.structural_types[3].target_access == |sfield|::TAG_ACCESS_SHARED_BORROW);
+    require_ok(slices.structural_types[4].header.type_id == 5u64 && slices.structural_types[4].header.shape.shape_tag == |stype|::TAG_SUM && slices.structural_types[4].case_count == 2u64
+        && slices.structural_types[4].field_count == 1u64);
+    require_ok(slices.structural_types[5].header.type_id == 6u64 && slices.structural_types[5].header.shape.shape_tag == |stype|::TAG_REFERENCE
+        && slices.structural_types[5].target_type == 10u64);
+    require_ok(slices.structural_types[6].header.type_id == 7u64 && slices.structural_types[6].header.shape.shape_tag == |stype|::TAG_REFERENCE
+        && slices.structural_types[6].target_type == 11u64 && slices.structural_types[6].target_access == |sfield|::TAG_ACCESS_MUTABLE_BORROW);
+    require_ok(slices.structural_types[1].header.has_erased_lifetimes && slices.structural_types[4].header.has_erased_lifetimes);
+    require_ok(!slices.structural_types[0].header.has_erased_lifetimes && !slices.structural_types[10].header.has_erased_lifetimes);
+    require_borrowed_byte_views(sem_bytes, @tables, @slices, 0);
 
     require_ok(tables.structural_referents[0].referent_id == 10u64 && tables.structural_referents[0].foreign_descriptor && !tables.structural_referents[0].abstract_opaque);
     require_ok(tables.structural_referents[1].referent_id == 11u64 && !tables.structural_referents[1].foreign_descriptor && tables.structural_referents[1].abstract_opaque);
 
-    require_ok(tables.native_layouts[0].record_id == 2u64 && tables.native_layouts[0].field_count == 2u64 && tables.native_layouts[0].policy_identity == 0u32
-        && tables.native_layouts[0].semantic_identity == 0u32 && tables.native_layouts[0].realization_count == 0u64);
+    require_ok(slices.native_layouts[0].record_id == 2u64 && slices.native_layouts[0].field_count == 2u64 && slices.native_layouts[0].policy_identity == 0u32
+        && slices.native_layouts[0].semantic_identity == 0u32 && slices.native_layouts[0].realization_count == 0u64);
 
     // Scalar-only inspector cleanly refuses non-empty structural/layout sections.
     require_ok(
         match |si|::read_with_arguments(
                 @bufs.artifact[0u64..art_len],
                 |cm|::default_load_limits(),
+                @mutable bufs.machines[..],
                 @mutable bufs.parameters[..],
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..]
@@ -4563,7 +4772,7 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
         }
     );
 
-    require_structural_requirements(bufs, pub_res.fingerprint, @mutable ids[..], @mutable tables);
+    require_structural_requirements(bufs, pub_res.fingerprint, @mutable ids[..], @mutable tables, @mutable slices);
 
     // Negative twin 1: non-increasing structural type IDs refuse.
     bufs.input.structural_types[2].id = 2u64;
@@ -4653,9 +4862,9 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
     let length: u64 = envelope.slices.semantic_len;
     require_ok(envelope.status == |env|::ENV_OK && start <= saved.written && length <= saved.written - start);
     let bytes: @[u8] = @bufs.artifact[start..start + length];
-    let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(bytes, @mutable ids[..], @mutable tables);
+    let decoded: |catalog|::SemanticModuleResult = decode_test_semantic(bytes, @mutable ids[..], @mutable tables, @mutable slices);
     require_ok(decoded.status == 0 && decoded.next == length && decoded.counts.structural_type_count == 11);
-    require_borrowed_byte_views(bytes, @tables, |sdomain|::BYTE_PREDICATE_VALID_UTF8);
+    require_borrowed_byte_views(bytes, @tables, @slices, |sdomain|::BYTE_PREDICATE_VALID_UTF8);
 
     bufs.input.structural_fields[3].inline_carrier = 0;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
@@ -4691,20 +4900,21 @@ public machine test_canonical_publish_structural_types_and_native_layouts(
 machine require_borrowed_byte_views(
     sem_bytes: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
+    slices: @TestCatalogSlices,
     predicates: u8
 )
     crashes? Trap {
-    let shared_start: u64 = tables.structural_types[7].header.shape.offset;
-    let shared_end: u64 = tables.structural_types[7].payload_end;
-    require_ok(tables.structural_types[7].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE && shared_start <= shared_end && shared_end <= sem_bytes.length
+    let shared_start: u64 = slices.structural_types[7].header.shape.offset;
+    let shared_end: u64 = slices.structural_types[7].payload_end;
+    require_ok(slices.structural_types[7].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE && shared_start <= shared_end && shared_end <= sem_bytes.length
         && slices_eq(@sem_bytes[shared_start..shared_end], "\x01\x02"));
-    require_ok(tables.structural_types[8].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW && tables.structural_types[8].target_type == 8u64
-        && tables.structural_types[8].target_access == |sfield|::TAG_ACCESS_SHARED_BORROW);
-    let mutable_start: u64 = tables.structural_types[9].header.shape.offset;
-    let mutable_end: u64 = tables.structural_types[9].payload_end;
-    require_ok(tables.structural_types[9].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE && mutable_start <= mutable_end && mutable_end <= sem_bytes.length
+    require_ok(slices.structural_types[8].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW && slices.structural_types[8].target_type == 8u64
+        && slices.structural_types[8].target_access == |sfield|::TAG_ACCESS_SHARED_BORROW);
+    let mutable_start: u64 = slices.structural_types[9].header.shape.offset;
+    let mutable_end: u64 = slices.structural_types[9].payload_end;
+    require_ok(slices.structural_types[9].header.shape.shape_tag == |stype|::TAG_BYTE_SEQUENCE && mutable_start <= mutable_end && mutable_end <= sem_bytes.length
         && slices_eq(@sem_bytes[mutable_start..mutable_end], "\x01\x03"));
-    mutable fields: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: tables.structural_types[10].header.shape.offset };
+    mutable fields: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: slices.structural_types[10].header.shape.offset };
     let count: |decl_wire|::ReadU64Result = |decl_wire|::read_bounded_count(@mutable fields, sem_bytes, 1u64);
     require_ok(count.status == 0u8 && count.value == 2u64);
     mutable identifier: |sfield|::FieldDeclaration;
@@ -4743,7 +4953,8 @@ public machine test_canonical_publish_domains_and_services(
         param_count: 0u64,
         first_op: 0u64,
         op_count: 0u64,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
     };
     bufs.input.blocks.count = 1u64;
     bufs.input.machines[0] = |canon|::PublishedMachineSpec {
@@ -4997,8 +5208,9 @@ public machine test_canonical_publish_domains_and_services(
 
     // Verify full wire catalog decode via module_catalog::decode_semantic_module.
     mutable tables: |catalog|::ModuleCatalogTables;
+    mutable slices: TestCatalogSlices;
     let sem_bytes: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables);
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables, @mutable slices);
     require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
     require_ok(module.counts.structural_type_count == 3u64 && module.counts.structural_referent_count == 1u64 && module.counts.structural_domain_count == 3u64
         && module.counts.qualification_change_count == 0u64 && module.counts.service_count == 3u64 && module.counts.service_parent_count == 3u64
@@ -5024,13 +5236,14 @@ public machine test_canonical_publish_domains_and_services(
     // Verify full end-to-end admission through module_inspection::read (validates envelope,
     // publication metadata, evidence seal, service parent DAG, root reach, and portable entry).
     require_ok(
-        match |mi|::read(
+        match read_test_module(
                 @bufs.artifact[0u64..art_len],
                 |cm|::default_load_limits(),
                 @mutable bufs.scratch.identity_slots[..],
                 @mutable bufs.scratch.pub_bytes[..],
                 @mutable bufs.scratch.metadata,
-                @mutable tables
+                @mutable tables,
+                @mutable slices
             ) {
             |mi|::ModuleInspection::Module { summary } ->
                 summary.counts.structural_domain_count == 3u64 && summary.counts.service_count == 3u64 && summary.counts.service_parent_count == 3u64
@@ -5044,6 +5257,7 @@ public machine test_canonical_publish_domains_and_services(
         match |si|::read_with_arguments(
                 @bufs.artifact[0u64..art_len],
                 |cm|::default_load_limits(),
+                @mutable bufs.machines[..],
                 @mutable bufs.parameters[..],
                 @mutable bufs.operations[..],
                 @mutable bufs.arguments[..]
@@ -5179,7 +5393,8 @@ public machine test_canonical_publish_domains_and_services(
 // even when their owner and the kinds of their parameters agree.
 machine check_boundary_directory(
     bufs: @mutable PublishTestBufs,
-    tables: @mutable |catalog|::ModuleCatalogTables
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    slices: @mutable TestCatalogSlices
 )
     crashes? Trap {
     let count: u64 = 256;
@@ -5197,15 +5412,11 @@ machine check_boundary_directory(
     let start: u64 = envelope.slices.semantic_start;
     let size: u64 = envelope.slices.semantic_len;
     require_ok(envelope.status == |env|::ENV_OK && start <= result.written && size <= result.written - start);
-    let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
-        @bytes[start..start + size],
-        @mutable bufs.scratch.identity_slots[..],
-        tables
-    );
+    let decoded: |catalog|::SemanticModuleResult = decode_test_semantic(@bytes[start..start + size], @mutable bufs.scratch.identity_slots[..], tables, slices);
     require_ok(decoded.status == 0 && decoded.next == size && decoded.counts.boundary_machine_count == count);
     let last: u64 = count - 1;
-    require_ok(tables.boundary_machines[last].boundary_id == count && tables.boundary_machines[last].parameter_count == 3);
-    require_ok(tables.boundary_machines[last].scalar_parameter_count == 1 && tables.boundary_machines[last].structural_parameter_count == 2);
+    require_ok(slices.boundary_machines[last].boundary_id == count && slices.boundary_machines[last].parameter_count == 3);
+    require_ok(slices.boundary_machines[last].scalar_parameter_count == 1 && slices.boundary_machines[last].structural_parameter_count == 2);
 
     bufs.input.boundary_struct_param_count = count * 2 - 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bytes[..]).ok);
@@ -5389,13 +5600,15 @@ machine publish_dispatch_block(
         ..
     };
     mutable tables: |catalog|::ModuleCatalogTables;
-    check_boundary_dispatch_capacity(bufs, output, @mutable tables);
+    mutable slices: TestCatalogSlices;
+    check_boundary_dispatch_capacity(bufs, output, @mutable tables, @mutable slices);
 }
 
 machine check_boundary_dispatch_capacity(
     bufs: @mutable PublishTestBufs,
     output: @mutable [u8],
-    tables: @mutable |catalog|::ModuleCatalogTables
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    slices: @mutable TestCatalogSlices
 )
     crashes? Trap {
     let count: u64 = bufs.input.ops.length;
@@ -5411,13 +5624,9 @@ machine check_boundary_dispatch_capacity(
     let start: u64 = envelope.slices.semantic_start;
     let size: u64 = envelope.slices.semantic_len;
     require_ok(envelope.status == |env|::ENV_OK && start <= published.written && size <= published.written - start);
-    let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
-        @output[start..start + size],
-        @mutable bufs.scratch.identity_slots[..],
-        tables
-    );
+    let decoded: |catalog|::SemanticModuleResult = decode_test_semantic(@output[start..start + size], @mutable bufs.scratch.identity_slots[..], tables, slices);
     require_ok(decoded.status == 0 && decoded.next == size && decoded.counts.machine_count == 1);
-    require_ok(tables.machines[0].body.operation_count == count && !tables.machines[0].contract.has_published_writes);
+    require_ok(slices.machines[0].body.operation_count == count && !slices.machines[0].contract.has_published_writes);
 
     bufs.input.ops[0].constant = count;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, output).ok);
@@ -5461,7 +5670,8 @@ public machine test_canonical_publish_boundary_machines(
         param_count: 0u64,
         first_op: 0u64,
         op_count: 0u64,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
     };
     bufs.input.blocks.count = 1u64;
     bufs.input.machines[0] = |canon|::PublishedMachineSpec {
@@ -5742,30 +5952,32 @@ public machine test_canonical_publish_boundary_machines(
 
     // 1. Verify full wire decode through module_catalog::decode_semantic_module.
     mutable tables: |catalog|::ModuleCatalogTables;
+    mutable slices: TestCatalogSlices;
     let sem_bytes: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables);
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables, @mutable slices);
     require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
     require_ok(module.counts.boundary_machine_count == 2u64 && module.counts.concrete_reach_count == 1u64 && module.counts.reach_dependency_count == 1u64
         && module.counts.reach_upper_bound_count == 2u64 && module.counts.machine_count == 1u64);
-    require_ok(tables.boundary_machines[0].boundary_id == 1u64 && tables.boundary_machines[0].has_attachment && tables.boundary_machines[0].attachment == 2u64
-        && tables.boundary_machines[0].parameter_count == 2u64 && tables.boundary_machines[0].scalar_parameter_count == 1u64 && tables.boundary_machines[0].structural_parameter_count == 1u64
-        && tables.boundary_machines[0].result_tag == |decl_tags|::CALL_RESULT_STRUCTURAL && !tables.boundary_machines[0].service_reach_is_installation_bound
-        && !tables.boundary_machines[0].has_owning_service);
-    require_ok(tables.boundary_machines[1].boundary_id == 2u64 && !tables.boundary_machines[1].has_attachment && tables.boundary_machines[1].requirement_kind == |acall|::BOUNDARY_REQUIREMENT_TRAIT
-        && tables.boundary_machines[1].result_tag == |decl_tags|::CALL_RESULT_SCALAR && tables.boundary_machines[1].service_reach_is_installation_bound
-        && tables.boundary_machines[1].has_owning_service && tables.boundary_machines[1].owning_service == 2u64);
+    require_ok(slices.boundary_machines[0].boundary_id == 1u64 && slices.boundary_machines[0].has_attachment && slices.boundary_machines[0].attachment == 2u64
+        && slices.boundary_machines[0].parameter_count == 2u64 && slices.boundary_machines[0].scalar_parameter_count == 1u64 && slices.boundary_machines[0].structural_parameter_count == 1u64
+        && slices.boundary_machines[0].result_tag == |decl_tags|::CALL_RESULT_STRUCTURAL && !slices.boundary_machines[0].service_reach_is_installation_bound
+        && !slices.boundary_machines[0].has_owning_service);
+    require_ok(slices.boundary_machines[1].boundary_id == 2u64 && !slices.boundary_machines[1].has_attachment && slices.boundary_machines[1].requirement_kind == |acall|::BOUNDARY_REQUIREMENT_TRAIT
+        && slices.boundary_machines[1].result_tag == |decl_tags|::CALL_RESULT_SCALAR && slices.boundary_machines[1].service_reach_is_installation_bound
+        && slices.boundary_machines[1].has_owning_service && slices.boundary_machines[1].owning_service == 2u64);
     require_ok(tables.concrete_reach[0] == 1u64 && tables.reach_dependencies[0].upper_bound_start == 0u64 && tables.reach_dependencies[0].upper_bound_count == 2u64
         && tables.reach_upper_bounds[0] == 1u64 && tables.reach_upper_bounds[1] == 2u64);
 
     // 2 & 3. Verify end-to-end admission through module_inspection::read AND report rendering through module_psi_report::format_module_summary.
     mutable report_buf: [u8; 4096];
-    let inspected_and_reported: bool8 = match |mi|::read(
+    let inspected_and_reported: bool8 = match read_test_module(
             @bufs.artifact[0u64..art_len],
             |cm|::default_load_limits(),
             @mutable bufs.scratch.identity_slots[..],
             @mutable bufs.scratch.pub_bytes[..],
             @mutable bufs.scratch.metadata,
-            @mutable tables
+            @mutable tables,
+            @mutable slices
         ) {
         |mi|::ModuleInspection::Module { summary } -> {
             let counts_ok: bool8 = summary.counts.boundary_machine_count == 2u64 && summary.counts.concrete_reach_count == 1u64 && summary.counts.reach_dependency_count == 1u64
@@ -5775,6 +5987,10 @@ public machine test_canonical_publish_boundary_machines(
                 @bufs.scratch.identity_slots[..],
                 @summary,
                 @tables,
+                @slices.structural_types[..],
+                @slices.boundary_machines[..],
+                @slices.callable_descriptors[..],
+                @slices.machines[..],
                 @mutable report_buf[..]
             );
             let rep_len: u64 = rep.written;
@@ -5794,7 +6010,7 @@ public machine test_canonical_publish_boundary_machines(
 
     // A declaration alone does not change the machine's empty frame.
     // Calling it has an opaque effect until a provider is known.
-    require_ok(tables.machines[0].contract.has_published_writes && tables.machines[0].contract.published_write_count == 0);
+    require_ok(slices.machines[0].contract.has_published_writes && slices.machines[0].contract.published_write_count == 0);
     bufs.input.struct_ops[0] = |canon|::PublishedStructOp {
         op_tag: |sop_enc|::OP_BOUNDARY_CALL,
         result_kind: |decl_tags|::CALL_RESULT_SCALAR,
@@ -5816,12 +6032,13 @@ public machine test_canonical_publish_boundary_machines(
     let start: u64 = envelope.slices.semantic_start;
     let size: u64 = envelope.slices.semantic_len;
     require_ok(envelope.status == |env|::ENV_OK && start <= call.written && size <= call.written - start);
-    let invoked: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+    let invoked: |catalog|::SemanticModuleResult = decode_test_semantic(
         @bufs.artifact[start..start + size],
         @mutable bufs.scratch.identity_slots[..],
-        @mutable tables
+        @mutable tables,
+        @mutable slices
     );
-    require_ok(invoked.status == 0 && invoked.counts.machine_count == 1 && !tables.machines[0].contract.has_published_writes);
+    require_ok(invoked.status == 0 && invoked.counts.machine_count == 1 && !slices.machines[0].contract.has_published_writes);
     bufs.input.struct_op_count = 0;
     bufs.input.op_count = 0;
     bufs.input.blocks.rows[0].op_count = 0;
@@ -6000,7 +6217,7 @@ public machine test_canonical_publish_boundary_machines(
 
     // Restored fixture still publishes cleanly.
     require_ok(|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]).ok);
-    check_boundary_directory(bufs, @mutable tables);
+    check_boundary_directory(bufs, @mutable tables, @mutable slices);
 }
 
 // Populate both cases of every type. The final field, case and type
@@ -6040,10 +6257,11 @@ public machine test_structural_declaration_limits(
     // The reader needs a second slot per identity for validation.
     mutable slots: [|prefix|::IdentitySlot; 2 * |canon|::CANONICAL_MAX_IDENTITIES];
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(@artifact[start..start + size], @mutable slots[..], @mutable tables);
+    mutable slices: TestCatalogSlices;
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(@artifact[start..start + size], @mutable slots[..], @mutable tables, @mutable slices);
     require_ok(module.status == 0 && module.next == size && module.counts.structural_type_count == 768);
-    require_ok(tables.structural_types[766].case_count == 4);
-    require_ok(tables.structural_types[767].header.type_id == 768 && tables.structural_types[767].target_type == 767);
+    require_ok(slices.structural_types[766].case_count == 4);
+    require_ok(slices.structural_types[767].header.type_id == 768 && slices.structural_types[767].target_type == 767);
 
     bufs.input.structural_case_count = |canon|::CANONICAL_MAX_STRUCTURAL_CASES + 1;
     require_ok(!|canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable artifact[..]).ok);
@@ -6329,7 +6547,8 @@ public machine test_canonical_publish_floor_structural_capacity(
         param_count: 0u64,
         first_op: 0u64,
         op_count: 0u64,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
     };
     bufs.input.blocks.count = 1u64;
     bufs.input.machines[0] = |canon|::PublishedMachineSpec {
@@ -6379,13 +6598,15 @@ public machine test_canonical_publish_floor_structural_capacity(
     require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
 
     mutable tables: |catalog|::ModuleCatalogTables;
+
+    mutable slices: TestCatalogSlices;
     let sem_bytes: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables);
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables, @mutable slices);
     require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
     require_ok(module.counts.structural_type_count == 48u64 && module.counts.native_layout_record_count == 48u64 && module.counts.machine_count == 1u64);
-    require_ok(tables.structural_types[0].header.type_id == 1u64 && tables.structural_types[0].field_count == 3u64);
-    require_ok(tables.structural_types[47].header.type_id == 48u64 && tables.structural_types[47].field_count == 3u64);
-    require_ok(tables.native_layouts[47].record_id == 48u64 && tables.native_layouts[47].field_count == 3u64);
+    require_ok(slices.structural_types[0].header.type_id == 1u64 && slices.structural_types[0].field_count == 3u64);
+    require_ok(slices.structural_types[47].header.type_id == 48u64 && slices.structural_types[47].field_count == 3u64);
+    require_ok(slices.native_layouts[47].record_id == 48u64 && slices.native_layouts[47].field_count == 3u64);
 
     // Negative twin 1: exceeding CANONICAL_MAX_STRUCTURAL_TYPES fails closed.
     bufs.input.structural_type_count = |canon|::CANONICAL_MAX_STRUCTURAL_TYPES + 1;
@@ -6490,7 +6711,8 @@ public machine test_canonical_publish_scalar_spec_helpers(
         param_count: 0u64,
         first_op: 0u64,
         op_count: 0u64,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
     };
     bufs.input.blocks.count = 1u64;
     bufs.input.machines[0] = |canon|::PublishedMachineSpec {
@@ -6645,18 +6867,21 @@ public machine test_canonical_publish_scalar_spec_helpers(
     require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
 
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+
+    mutable slices: TestCatalogSlices;
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(
         @bufs.artifact[sem_start..sem_start + sem_len],
         @mutable bufs.scratch.identity_slots[..],
-        @mutable tables
+        @mutable tables,
+        @mutable slices
     );
     require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
     require_ok(module.counts.structural_type_count == 4u64 && module.counts.native_layout_record_count == 1u64 && module.counts.boundary_machine_count == 1u64);
-    require_ok(tables.structural_types[1].header.shape.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && tables.structural_types[1].header.no_code_affine_cleanup
-        && tables.structural_types[1].header.descriptor_cleanup);
-    require_ok(tables.structural_types[2].header.shape.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR);
-    require_ok(tables.structural_types[3].header.shape.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR);
-    require_ok(tables.boundary_machines[0].scalar_parameter_count == 2u64 && tables.boundary_machines[0].result_tag == 1u8);
+    require_ok(slices.structural_types[1].header.shape.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR && slices.structural_types[1].header.no_code_affine_cleanup
+        && slices.structural_types[1].header.descriptor_cleanup);
+    require_ok(slices.structural_types[2].header.shape.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR);
+    require_ok(slices.structural_types[3].header.shape.shape_tag == |stype|::TAG_PRIMITIVE_SCALAR);
+    require_ok(slices.boundary_machines[0].scalar_parameter_count == 2u64 && slices.boundary_machines[0].result_tag == 1u8);
 
     // Negative twin 1: invalid scalar in record field fails closed during build_identities.
     bufs.input.structural_fields[0].field_type = |canon|::field_type_scalar(sp_none);
@@ -6717,7 +6942,8 @@ public machine test_canonical_publish_machine_effects_and_reaches(
         param_count: 0u64,
         first_op: 0u64,
         op_count: 0u64,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
     };
     bufs.input.blocks.count = 1u64;
     bufs.input.machines[0] = |canon|::PublishedMachineSpec {
@@ -6761,27 +6987,30 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
 
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+
+    mutable slices: TestCatalogSlices;
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(
         @bufs.artifact[sem_start..sem_start + sem_len],
         @mutable bufs.scratch.identity_slots[..],
-        @mutable tables
+        @mutable tables,
+        @mutable slices
     );
     require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
-    require_ok(tables.machines[0].contract.has_declared_service_reach && tables.machines[0].contract.declared_service_reach_count == 2u64);
-    require_ok(tables.machines[0].contract.published_service_ceiling_count == 2u64);
-    require_ok(tables.machines[0].contract.has_declared_suspension && tables.machines[0].contract.declared_suspension);
-    require_ok(tables.machines[0].contract.has_declared_blocking && tables.machines[0].contract.declared_blocking);
-    require_ok(tables.machines[0].contract.published_may_suspend && tables.machines[0].contract.published_may_block);
-    require_ok(tables.machine_envelopes[0].present && tables.machine_envelopes[0].envelope.service_reach_count == 2u64);
-    require_ok(tables.machine_envelopes[0].envelope.suspends && tables.machine_envelopes[0].envelope.blocks);
+    require_ok(slices.machines[0].contract.has_declared_service_reach && slices.machines[0].contract.declared_service_reach_count == 2u64);
+    require_ok(slices.machines[0].contract.published_service_ceiling_count == 2u64);
+    require_ok(slices.machines[0].contract.has_declared_suspension && slices.machines[0].contract.declared_suspension);
+    require_ok(slices.machines[0].contract.has_declared_blocking && slices.machines[0].contract.declared_blocking);
+    require_ok(slices.machines[0].contract.published_may_suspend && slices.machines[0].contract.published_may_block);
+    require_ok(slices.machine_envelopes[0].present && slices.machine_envelopes[0].envelope.service_reach_count == 2u64);
+    require_ok(slices.machine_envelopes[0].envelope.suspends && slices.machine_envelopes[0].envelope.blocks);
 
-    require_ok(!tables.machines[0].contract.has_declared_synchronous_entries);
-    require_ok(tables.machines[0].contract.published_synchronous_entry_count == 0 && tables.machine_envelopes[0].envelope.invocation_count == 0);
+    require_ok(!slices.machines[0].contract.has_declared_synchronous_entries);
+    require_ok(slices.machines[0].contract.published_synchronous_entry_count == 0 && slices.machine_envelopes[0].envelope.invocation_count == 0);
 
     // Invoking Http names that exact service. Net is in reach only.
     bufs.input.machines[0].first_synchronous_entry = 1;
     bufs.input.machines[0].synchronous_entry_count = 1;
-    check_entries(bufs, @mutable tables, false, 1);
+    check_entries(bufs, @mutable tables, @mutable slices, false, 1);
     let inferred: u64 = bufs.scratch.decl_start[0];
     mutable inferred_digest: [u8; 32];
     match inferred <= 16285u64 {
@@ -6793,7 +7022,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     };
 
     bufs.input.machines[0].promises.authored_invokes = true;
-    check_entries(bufs, @mutable tables, true, 1);
+    check_entries(bufs, @mutable tables, @mutable slices, true, 1);
     let authored: u64 = bufs.scratch.decl_start[0];
     match authored <= 16285u64 {
         true -> {
@@ -6803,7 +7032,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     };
     bufs.input.machines[0].first_synchronous_entry = 0;
     bufs.input.machines[0].synchronous_entry_count = 2;
-    check_entries(bufs, @mutable tables, true, 2);
+    check_entries(bufs, @mutable tables, @mutable slices, true, 2);
     let both: u64 = bufs.scratch.decl_start[0];
     mutable entries_digest: [u8; 32];
     match both <= 16285u64 {
@@ -6860,7 +7089,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
 
     bufs.input.machines[0].promises.authored_invokes = true;
     bufs.input.machines[0].synchronous_entry_count = 2;
-    check_entries(bufs, @mutable tables, true, 2);
+    check_entries(bufs, @mutable tables, @mutable slices, true, 2);
     let swapped: u64 = bufs.scratch.decl_start[0];
     match swapped <= 16285u64 {
         true -> {
@@ -6925,6 +7154,7 @@ public machine test_canonical_publish_machine_effects_and_reaches(
     machine check_entries(
         bufs: @mutable PublishTestBufs,
         tables: @mutable |catalog|::ModuleCatalogTables,
+        slices: @mutable TestCatalogSlices,
         declared: bool8,
         count: u64
     )
@@ -6935,21 +7165,22 @@ public machine test_canonical_publish_machine_effects_and_reaches(
         let start: u64 = decoded.slices.semantic_start;
         let length: u64 = decoded.slices.semantic_len;
         require_ok(decoded.status == |env|::ENV_OK && start <= result.written && length <= result.written - start);
-        let parsed: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+        let parsed: |catalog|::SemanticModuleResult = decode_test_semantic(
             @bufs.artifact[start..start + length],
             @mutable bufs.scratch.identity_slots[..],
-            tables
+            tables,
+            slices
         );
         require_ok(parsed.status == 0 && parsed.next == length);
-        require_ok(tables.machines[0].contract.has_declared_synchronous_entries == declared);
+        require_ok(slices.machines[0].contract.has_declared_synchronous_entries == declared);
         require_ok(
-            tables.machines[0].contract.declared_synchronous_entry_count == match declared {
+            slices.machines[0].contract.declared_synchronous_entry_count == match declared {
                 true -> count,
                 false -> 0
             }
         );
-        require_ok(tables.machines[0].contract.published_synchronous_entry_count == count);
-        require_ok(tables.machine_envelopes[0].envelope.invocation_count == count && tables.machine_envelopes[0].envelope.service_reach_count == 2);
+        require_ok(slices.machines[0].contract.published_synchronous_entry_count == count);
+        require_ok(slices.machine_envelopes[0].envelope.invocation_count == count && slices.machine_envelopes[0].envelope.service_reach_count == 2);
     }
 
     machine copy_digest_32(
@@ -7073,7 +7304,8 @@ public machine test_canonical_publish_ranked_scc_cyclic_cfg(
                 argument_start: 0u64,
                 argument_count: 1u64
             }
-        }
+        },
+        ..
     };
     bufs.input.blocks.rows[1] = |scalar|::ScalarBlock {
         id: 2u64,
@@ -7095,7 +7327,8 @@ public machine test_canonical_publish_ranked_scc_cyclic_cfg(
                 argument_start: 2u64,
                 argument_count: 1u64
             }
-        }
+        },
+        ..
     };
     bufs.input.blocks.rows[2] = |scalar|::ScalarBlock {
         id: 3u64,
@@ -7110,7 +7343,8 @@ public machine test_canonical_publish_ranked_scc_cyclic_cfg(
                 argument_start: 3u64,
                 argument_count: 1u64
             }
-        }
+        },
+        ..
     };
     bufs.input.blocks.rows[3] = |scalar|::ScalarBlock {
         id: 4u64,
@@ -7118,7 +7352,8 @@ public machine test_canonical_publish_ranked_scc_cyclic_cfg(
         param_count: 1u64,
         first_op: 4u64,
         op_count: 0u64,
-        exit: |scalar|::ScalarExit::Return { edge: 5u64, value: 9u64 }
+        exit: |scalar|::ScalarExit::Return { edge: 5u64, value: 9u64 },
+        ..
     };
     bufs.input.blocks.count = 4u64;
 
@@ -7192,12 +7427,14 @@ public machine test_canonical_publish_ranked_scc_cyclic_cfg(
     require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
 
     mutable tables: |catalog|::ModuleCatalogTables;
+
+    mutable slices: TestCatalogSlices;
     let semantic: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(semantic, @mutable bufs.scratch.identity_slots[..], @mutable tables);
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(semantic, @mutable bufs.scratch.identity_slots[..], @mutable tables, @mutable slices);
     require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
-    require_ok(tables.machines[0].contract.termination == 1u8 && tables.machine_envelopes[0].envelope.terminates);
-    require_ok(tables.machines[0].body.block_count == 4u64);
-    let m_start: u64 = tables.machines[0].start;
+    require_ok(slices.machines[0].contract.termination == 1u8 && slices.machine_envelopes[0].envelope.terminates);
+    require_ok(slices.machines[0].body.block_count == 4u64);
+    let m_start: u64 = slices.machines[0].start;
     match semantic.length > 10u64 && m_start < semantic.length - 10u64 {
         true -> require_ok(semantic[m_start + 10u64] == 3u8),
         _ -> require_ok(false)
@@ -7328,7 +7565,8 @@ public machine test_canonical_publish_external_completion(
         param_count: 0u64,
         first_op: 0u64,
         op_count: 1u64,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
     };
     bufs.input.blocks.count = 1u64;
 
@@ -7380,14 +7618,17 @@ public machine test_canonical_publish_external_completion(
     require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
 
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+
+    mutable slices: TestCatalogSlices;
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(
         @bufs.artifact[sem_start..sem_start + sem_len],
         @mutable bufs.scratch.identity_slots[..],
-        @mutable tables
+        @mutable tables,
+        @mutable slices
     );
     require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
-    require_ok(tables.machines[0].body.call_formation_count == 1u64 && tables.unoptimized_behavior[0].operation_count == 1u64);
-    require_ok(tables.machines[0].contract.published_service_ceiling_count == 1u64);
+    require_ok(slices.machines[0].body.call_formation_count == 1u64 && slices.unoptimized_behavior[0].operation_count == 1u64);
+    require_ok(slices.machines[0].contract.published_service_ceiling_count == 1u64);
 
     // Negative twin 1: unknown boundary_id fails closed.
     bufs.input.external_exits[0].boundary_id = 99u64;
@@ -7938,7 +8179,8 @@ public machine test_canonical_publish_structural_machines_and_ops(
         param_count: 0u64,
         first_op: 0u64,
         op_count: 6u64,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
     };
     bufs.input.blocks.rows[1] = |scalar|::ScalarBlock {
         id: 2u64,
@@ -7946,7 +8188,8 @@ public machine test_canonical_publish_structural_machines_and_ops(
         param_count: 1u64,
         first_op: 6u64,
         op_count: 1u64,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 3u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 3u64 },
+        ..
     };
     bufs.input.blocks.rows[2] = |scalar|::ScalarBlock {
         id: 3u64,
@@ -7954,7 +8197,8 @@ public machine test_canonical_publish_structural_machines_and_ops(
         param_count: 0u64,
         first_op: 7u64,
         op_count: 2u64,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 4u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 4u64 },
+        ..
     };
     bufs.input.blocks.rows[3] = |scalar|::ScalarBlock {
         id: 1u64,
@@ -7962,7 +8206,8 @@ public machine test_canonical_publish_structural_machines_and_ops(
         param_count: 0u64,
         first_op: 0u64,
         op_count: 0u64,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 5u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 5u64 },
+        ..
     };
     bufs.input.blocks.count = 4u64;
 
@@ -8103,23 +8348,26 @@ public machine test_canonical_publish_structural_machines_and_ops(
     let sem_bytes: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
 
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables);
+
+    mutable slices: TestCatalogSlices;
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables, @mutable slices);
     require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
-    require_ok(tables.machines[0].body.structural_place_count == 7u64 && tables.machines[0].body.block_count == 3u64 && tables.machines[0].body.operation_count == 9u64
-        && tables.machines[0].body.call_formation_count == 1u64);
-    require_ok(tables.machines[0].contract.scalar_parameter_count == 1u64 && tables.machines[0].contract.parameter_order_count == 2u64 && tables.machines[0].contract.structural_parameter_count == 1u64
-        && tables.machines[0].contract.result_tag == |contract|::MACHINE_RESULT_STRUCTURAL && tables.machines[0].contract.result_structural_place_id == 99u64
-        && tables.machines[0].contract.result_structural_type_id == 1u64);
-    require_ok(tables.machines[1].body.structural_place_count == 2u64 && tables.machines[1].contract.result_tag == |contract|::MACHINE_RESULT_STRUCTURAL);
+    require_ok(slices.machines[0].body.structural_place_count == 7u64 && slices.machines[0].body.block_count == 3u64 && slices.machines[0].body.operation_count == 9u64
+        && slices.machines[0].body.call_formation_count == 1u64);
+    require_ok(slices.machines[0].contract.scalar_parameter_count == 1u64 && slices.machines[0].contract.parameter_order_count == 2u64 && slices.machines[0].contract.structural_parameter_count == 1u64
+        && slices.machines[0].contract.result_tag == |contract|::MACHINE_RESULT_STRUCTURAL && slices.machines[0].contract.result_structural_place_id == 99u64
+        && slices.machines[0].contract.result_structural_type_id == 1u64);
+    require_ok(slices.machines[1].body.structural_place_count == 2u64 && slices.machines[1].contract.result_tag == |contract|::MACHINE_RESULT_STRUCTURAL);
 
     mutable report_buf: [u8; 32768];
-    let inspected_and_reported: bool8 = match |mi|::read(
+    let inspected_and_reported: bool8 = match read_test_module(
             @bufs.artifact[0u64..art_len],
             |cm|::default_load_limits(),
             @mutable bufs.scratch.identity_slots[..],
             @mutable bufs.scratch.pub_bytes[..],
             @mutable bufs.scratch.metadata,
-            @mutable tables
+            @mutable tables,
+            @mutable slices
         ) {
         |mi|::ModuleInspection::Module { summary } -> {
             let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary(
@@ -8127,6 +8375,10 @@ public machine test_canonical_publish_structural_machines_and_ops(
                 @bufs.scratch.identity_slots[..],
                 @summary,
                 @tables,
+                @slices.structural_types[..],
+                @slices.boundary_machines[..],
+                @slices.callable_descriptors[..],
+                @slices.machines[..],
                 @mutable report_buf[..]
             );
             let rep_len: u64 = rep.written;
@@ -8479,7 +8731,8 @@ public machine test_canonical_publish_conditional_structural_edges(
                 argument_start: 0u64,
                 argument_count: 0u64
             }
-        }
+        },
+        ..
     };
     bufs.input.blocks.rows[1] = |scalar|::ScalarBlock {
         id: 2u64,
@@ -8487,7 +8740,8 @@ public machine test_canonical_publish_conditional_structural_edges(
         param_count: 0u64,
         first_op: 2u64,
         op_count: 0u64,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 3u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 3u64 },
+        ..
     };
     bufs.input.blocks.rows[2] = |scalar|::ScalarBlock {
         id: 3u64,
@@ -8495,7 +8749,8 @@ public machine test_canonical_publish_conditional_structural_edges(
         param_count: 0u64,
         first_op: 2u64,
         op_count: 0u64,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 4u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 4u64 },
+        ..
     };
     bufs.input.blocks.rows[3] = |scalar|::ScalarBlock {
         id: 1u64,
@@ -8503,7 +8758,8 @@ public machine test_canonical_publish_conditional_structural_edges(
         param_count: 0u64,
         first_op: 0u64,
         op_count: 0u64,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
     };
     bufs.input.blocks.count = 4u64;
 
@@ -8609,18 +8865,21 @@ public machine test_canonical_publish_conditional_structural_edges(
     let sem_bytes: @[u8] = @bufs.artifact[sem_start..sem_start + sem_len];
 
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables);
+
+    mutable slices: TestCatalogSlices;
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(sem_bytes, @mutable bufs.scratch.identity_slots[..], @mutable tables, @mutable slices);
     require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
-    require_ok(tables.machines[0].body.block_count == 3u64 && tables.machines[0].body.operation_count == 2u64);
+    require_ok(slices.machines[0].body.block_count == 3u64 && slices.machines[0].body.operation_count == 2u64);
 
     mutable report_buf: [u8; 32768];
-    let inspected_and_reported: bool8 = match |mi|::read(
+    let inspected_and_reported: bool8 = match read_test_module(
             @bufs.artifact[0u64..art_len],
             |cm|::default_load_limits(),
             @mutable bufs.scratch.identity_slots[..],
             @mutable bufs.scratch.pub_bytes[..],
             @mutable bufs.scratch.metadata,
-            @mutable tables
+            @mutable tables,
+            @mutable slices
         ) {
         |mi|::ModuleInspection::Module { summary } -> {
             let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary(
@@ -8628,6 +8887,10 @@ public machine test_canonical_publish_conditional_structural_edges(
                 @bufs.scratch.identity_slots[..],
                 @summary,
                 @tables,
+                @slices.structural_types[..],
+                @slices.boundary_machines[..],
+                @slices.callable_descriptors[..],
+                @slices.machines[..],
                 @mutable report_buf[..]
             );
             let rep_len: u64 = rep.written;
@@ -9237,7 +9500,8 @@ public machine test_canonical_publish_psioevd_seals_roundtrip_and_tamper(
         param_count: 0,
         first_op: 0u64,
         op_count: 0u64,
-        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 1u64 }
+        exit: |scalar|::ScalarExit::Return { edge: 1u64, value: 1u64 },
+        ..
     };
     bufs.input.blocks.count = 1;
     bufs.input.machines[0u64] = |canon|::PublishedMachineSpec {
@@ -9736,7 +10000,8 @@ public machine test_nested_fixed_array_publication_and_refusal(
         param_count: 0u64,
         first_op: 0u64,
         op_count: bufs.input.op_count,
-        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 }
+        exit: |scalar|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
     };
     bufs.input.blocks.count = 1u64;
     bufs.input.machines[0] = |canon|::PublishedMachineSpec {
@@ -9764,19 +10029,21 @@ public machine test_nested_fixed_array_publication_and_refusal(
     let sem_len: u64 = decoded_env.slices.semantic_len;
     require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+    mutable slices: TestCatalogSlices;
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(
         @bufs.artifact[sem_start..sem_start + sem_len],
         @mutable bufs.scratch.identity_slots[..],
-        @mutable tables
+        @mutable tables,
+        @mutable slices
     );
     require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
 
-    match row_type > 0 && row_type <= tables.structural_types.length && slice_type > 0 && slice_type <= tables.structural_types.length && matrix_type > 0
-            && matrix_type <= tables.structural_types.length && matrix_type <= module.counts.structural_type_count {
+    match row_type > 0 && row_type <= slices.structural_types.length && slice_type > 0 && slice_type <= slices.structural_types.length && matrix_type > 0
+            && matrix_type <= slices.structural_types.length && matrix_type <= module.counts.structural_type_count {
         true -> {
-            require_ok(tables.structural_types[row_type - 1].header.shape.shape_tag == |stype|::TAG_FIXED_ARRAY);
-            require_ok(tables.structural_types[slice_type - 1].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW && tables.structural_types[slice_type - 1].target_type == row_type);
-            require_ok(tables.structural_types[matrix_type - 1].header.shape.shape_tag == |stype|::TAG_FIXED_ARRAY && tables.structural_types[matrix_type - 1].target_type == row_type);
+            require_ok(slices.structural_types[row_type - 1].header.shape.shape_tag == |stype|::TAG_FIXED_ARRAY);
+            require_ok(slices.structural_types[slice_type - 1].header.shape.shape_tag == |stype|::TAG_ELEMENT_VIEW && slices.structural_types[slice_type - 1].target_type == row_type);
+            require_ok(slices.structural_types[matrix_type - 1].header.shape.shape_tag == |stype|::TAG_FIXED_ARRAY && slices.structural_types[matrix_type - 1].target_type == row_type);
         },
         false -> require_ok(false)
     };
@@ -9942,10 +10209,12 @@ public machine test_multiblock_shared_borrowed_return_origins(
     let sem_len: u64 = decoded_env.slices.semantic_len;
     require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+    mutable slices: TestCatalogSlices;
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(
         @bufs.artifact[sem_start..sem_start + sem_len],
         @mutable bufs.scratch.identity_slots[..],
-        @mutable tables
+        @mutable tables,
+        @mutable slices
     );
     require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
 
@@ -10404,10 +10673,12 @@ public machine test_write_only_reference_return_and_access_isolation(
     let sem_len: u64 = decoded_env.slices.semantic_len;
     require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+    mutable slices: TestCatalogSlices;
+    let module: |catalog|::SemanticModuleResult = decode_test_semantic(
         @bufs.artifact[sem_start..sem_start + sem_len],
         @mutable bufs.scratch.identity_slots[..],
-        @mutable tables
+        @mutable tables,
+        @mutable slices
     );
     require_ok(module.status == 0u8 && module.failed_section == |catalog|::SECTION_NONE && module.next == sem_len);
 
@@ -10646,20 +10917,23 @@ public machine test_conditional_requires_ensures_soundness(
     let sum_sem_len: u64 = sum_env.slices.semantic_len;
     require_ok(sum_sem_start <= sum_len && sum_sem_len <= sum_len - sum_sem_start);
     mutable sum_tables: |catalog|::ModuleCatalogTables;
-    let sum_mod: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+    mutable sum_slices: TestCatalogSlices;
+    let sum_mod: |catalog|::SemanticModuleResult = decode_test_semantic(
         @bufs.artifact[sum_sem_start..sum_sem_start + sum_sem_len],
         @mutable bufs.scratch.identity_slots[..],
-        @mutable sum_tables
+        @mutable sum_tables,
+        @mutable sum_slices
     );
     require_ok(sum_mod.status == 0u8 && sum_mod.failed_section == |catalog|::SECTION_NONE && sum_mod.next == sum_sem_len);
-    require_ok(sum_tables.machines[0].contract.requires_count == 2u64 && sum_tables.machines[0].contract.ensures_count == 1u64);
-    require_ok(sum_tables.machines[1].contract.requires_count == 2u64 && sum_tables.machines[1].contract.ensures_count == 1u64);
+    require_ok(sum_slices.machines[0].contract.requires_count == 2u64 && sum_slices.machines[0].contract.ensures_count == 1u64);
+    require_ok(sum_slices.machines[1].contract.requires_count == 2u64 && sum_slices.machines[1].contract.ensures_count == 1u64);
 
     // The callee has only a result obligation. On the wire, both the
     // declaration and the call must carry enough information to prove probe.
     let linked: |si|::Inspection = |si|::read_with_arguments(
         @bufs.artifact[..sum_len],
         |cm|::default_load_limits(),
+        @mutable bufs.machines[..],
         @mutable bufs.parameters[..],
         @mutable bufs.operations[..],
         @mutable bufs.arguments[..]
@@ -10667,7 +10941,7 @@ public machine test_conditional_requires_ensures_soundness(
     require_ok(
         match linked {
             |si|::Inspection::Program { summary } ->
-                summary.count == 3 && summary.machines[1].body.result_bound.range.hi == 100 && summary.blocks.intervals.rows[1].valid && summary.blocks.intervals.rows[1].hi == 100,
+                summary.count == 3 && bufs.machines[1].body.result_bound.range.hi == 100 && summary.blocks.intervals.rows[1].valid && summary.blocks.intervals.rows[1].hi == 100,
             _ -> false
         }
     );
@@ -10871,14 +11145,16 @@ public machine test_conditional_requires_ensures_soundness(
     let signed_sem_len: u64 = signed_env.slices.semantic_len;
     require_ok(signed_sem_start <= signed_len && signed_sem_len <= signed_len - signed_sem_start);
     mutable signed_tables: |catalog|::ModuleCatalogTables;
-    let signed_mod: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+    mutable signed_slices: TestCatalogSlices;
+    let signed_mod: |catalog|::SemanticModuleResult = decode_test_semantic(
         @bufs.artifact[signed_sem_start..signed_sem_start + signed_sem_len],
         @mutable bufs.scratch.identity_slots[..],
-        @mutable signed_tables
+        @mutable signed_tables,
+        @mutable signed_slices
     );
     require_ok(signed_mod.status == 0u8 && signed_mod.failed_section == |catalog|::SECTION_NONE && signed_mod.next == signed_sem_len);
-    require_ok(signed_tables.machines[0].contract.requires_count == 3u64 && signed_tables.machines[0].contract.ensures_count == 2u64);
-    require_ok(signed_tables.machines[1].contract.requires_count == 1u64 && signed_tables.machines[1].contract.ensures_count == 1u64);
+    require_ok(signed_slices.machines[0].contract.requires_count == 3u64 && signed_slices.machines[0].contract.ensures_count == 2u64);
+    require_ok(signed_slices.machines[1].contract.requires_count == 1u64 && signed_slices.machines[1].contract.ensures_count == 1u64);
 
     // Negative twin 2a: unproved signed upper bound (`result <= 14`) must be refused.
     bufs.input.contract_ensures[1].right_literal = 14i128;
@@ -11110,13 +11386,15 @@ public machine test_generalized_views_shifts_trapping_and_float_roundtrip(
     let sem_len: u64 = env_ok.slices.semantic_len;
     require_ok(sem_start <= art_len && sem_len <= art_len - sem_start);
     mutable tables: |catalog|::ModuleCatalogTables;
-    let mod_ok: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+    mutable slices: TestCatalogSlices;
+    let mod_ok: |catalog|::SemanticModuleResult = decode_test_semantic(
         @bufs.artifact[sem_start..sem_start + sem_len],
         @mutable bufs.scratch.identity_slots[..],
-        @mutable tables
+        @mutable tables,
+        @mutable slices
     );
     require_ok(mod_ok.status == 0u8 && mod_ok.failed_section == |catalog|::SECTION_NONE && mod_ok.next == sem_len);
-    require_ok(tables.machines[0].contract.requires_count == 1u64 && tables.machines[0].contract.ensures_count == 1u64);
+    require_ok(slices.machines[0].contract.requires_count == 1u64 && slices.machines[0].contract.ensures_count == 1u64);
 
     // Negative twin 2a: unproved `ensures result <= 44` for `(x << 2) +_trap 5` with `x <= 10` must be refused.
     bufs.input.contract_ensures[0].right_literal = 44i128;

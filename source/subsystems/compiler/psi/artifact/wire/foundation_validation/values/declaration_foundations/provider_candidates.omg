@@ -2,6 +2,7 @@
 // reference pass of declaration_foundations::validate_provider_candidate.
 // It grants no installation and makes no claim about scalar contracts.
 use codecs/sections/structure/module_catalog.omg as catalog;
+use codecs/sections/structure/structural_catalog.omg as structural;
 use foundation_validation/values/declaration_foundations/provider_signatures.omg as signatures;
 use codecs/sections/calling/access_and_calling_catalog.omg as calling;
 use codecs/sections/contracts/provider_and_schema_catalog.omg as providers;
@@ -13,16 +14,18 @@ public machine validate_references(
     bytes: @[u8],
     names: @[|prefix|::IdentitySlot],
     counts: @|catalog|::ModuleSectionCounts,
-    tables: @|catalog|::ModuleCatalogTables
+    tables: @|catalog|::ModuleCatalogTables,
+    structural_types: @[|structural|::StructuralRow],
+    boundary_machines: @[|calling|::BoundaryMachineRow],
+    machines: @[|catalog|::MachineEntryRow]
 ) -> bool8 {
     let size: u64 = counts.provider_candidate_count;
     transition {
         size == 0 -> true,
-        size > tables.provider_candidates.length || counts.machine_count > tables.machines.length || counts.boundary_machine_count > tables.boundary_machines.length ->
+        size > tables.provider_candidates.length || counts.machine_count > machines.length || counts.boundary_machine_count > boundary_machines.length -> false,
+        counts.structural_type_count > structural_types.length || counts.structural_domain_count > tables.structural_domains.length || counts.service_count > tables.services.length ->
             false,
-        counts.structural_type_count > tables.structural_types.length || counts.structural_domain_count > tables.structural_domains.length || counts.service_count > tables.services.length ->
-            false,
-        _ -> candidates(bytes, names, counts, tables, @tables.provider_candidates[..size], 0)
+        _ -> candidates(bytes, names, counts, tables, structural_types, boundary_machines, machines, @tables.provider_candidates[..size], 0)
     }
 }
 
@@ -31,6 +34,9 @@ machine candidates(
     names: @[|prefix|::IdentitySlot],
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables,
+    structural_types: @[|structural|::StructuralRow],
+    boundary_machines: @[|calling|::BoundaryMachineRow],
+    machine_rows: @[|catalog|::MachineEntryRow],
     rows: @[|providers|::ProviderCandidateRow],
     index: u64
 ) -> bool8
@@ -40,18 +46,18 @@ machine candidates(
     let boundaries: u64 = counts.boundary_machine_count;
     transition {
         index == rows.length -> true,
-        machines > tables.machines.length || boundaries > tables.boundary_machines.length -> false,
+        machines > machine_rows.length || boundaries > boundary_machines.length -> false,
         _ -> {
             let row: |providers|::ProviderCandidateRow = rows[index];
-            let machine_slot: u64 = |catalog|::retained_machine_index(@tables.machines[..machines], row.candidate);
-            let slot: u64 = boundary_index(@tables.boundary_machines[..boundaries], row, 0);
+            let machine_slot: u64 = |catalog|::retained_machine_index(@machine_rows[..machines], row.candidate);
+            let slot: u64 = boundary_index(@boundary_machines[..boundaries], row, 0);
             transition {
                 row.end > bytes.length || row.start >= row.end -> false,
                 !identities(bytes, names, row) -> false,
                 slot >= boundaries || machine_slot >= machines -> false,
-                !|signatures|::matches(bytes, @tables.boundary_machines[slot], @tables.machines[machine_slot].contract) -> false,
-                !signature(@bytes[..row.end], counts, tables, row) -> false,
-                _ -> candidates(bytes, names, counts, tables, rows, index + 1)
+                !|signatures|::matches(bytes, @boundary_machines[slot], @machine_rows[machine_slot].contract) -> false,
+                !signature(@bytes[..row.end], counts, tables, structural_types, row) -> false,
+                _ -> candidates(bytes, names, counts, tables, structural_types, boundary_machines, machine_rows, rows, index + 1)
             }
         }
     }
@@ -117,6 +123,7 @@ machine signature(
     bytes: @[u8],
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables,
+    structural_types: @[|structural|::StructuralRow],
     row: |providers|::ProviderCandidateRow
 ) -> bool8 {
     let end: u64 = row.realized_service_ceiling_start;
@@ -130,9 +137,10 @@ machine signature(
                 params,
                 counts,
                 tables,
+                structural_types,
                 @mutable reader,
                 count.value
-            ) && references(bytes, counts, tables, end, row.realized_service_ceiling_count, Inventory::Services)
+            ) && references(bytes, counts, tables, structural_types, end, row.realized_service_ceiling_count, Inventory::Services)
         }
     }
 
@@ -140,6 +148,7 @@ machine signature(
         bytes: @[u8],
         counts: @|catalog|::ModuleSectionCounts,
         tables: @|catalog|::ModuleCatalogTables,
+        structural_types: @[|structural|::StructuralRow],
         reader: @mutable |wire|::WireReader,
         remaining: u64
     ) -> bool8
@@ -149,10 +158,11 @@ machine signature(
             false -> {
                 let parameter: |providers|::ProviderParameter = |providers|::decode_provider_parameter(reader, bytes);
                 transition {
-                    parameter.status != |codec|::CODEC_OK || !contains (tables, Inventory::Types, parameter.structural_type, counts.structural_type_count) ->
+                    parameter.status != |codec|::CODEC_OK || !contains (tables, structural_types, Inventory::Types, parameter.structural_type, counts.structural_type_count) ->
                         false,
-                    !references(bytes, counts, tables, parameter.qualifications_start, parameter.qualification_count, Inventory::Domains) -> false,
-                    _ -> parameters(bytes, counts, tables, reader, remaining - 1)
+                    !references(bytes, counts, tables, structural_types, parameter.qualifications_start, parameter.qualification_count, Inventory::Domains) ->
+                        false,
+                    _ -> parameters(bytes, counts, tables, structural_types, reader, remaining - 1)
                 }
             }
         }
@@ -169,6 +179,7 @@ machine references(
     bytes: @[u8],
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables,
+    structural_types: @[|structural|::StructuralRow],
     offset: u64,
     count: u64,
     kind: Inventory
@@ -180,12 +191,13 @@ machine references(
         Inventory::Domains -> counts.structural_domain_count,
         _ -> 0
     };
-    total_count.status == |codec|::CODEC_OK && total_count.value == count && check(bytes, @mutable reader, tables, kind, size, count)
+    total_count.status == |codec|::CODEC_OK && total_count.value == count && check(bytes, @mutable reader, tables, structural_types, kind, size, count)
 
     machine check(
         bytes: @[u8],
         reader: @mutable |wire|::WireReader,
         tables: @|catalog|::ModuleCatalogTables,
+        structural_types: @[|structural|::StructuralRow],
         kind: Inventory,
         size: u64,
         remaining: u64
@@ -196,8 +208,8 @@ machine references(
             false -> {
                 let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
                 transition {
-                    id.status != |codec|::CODEC_OK || !contains (tables, kind, id.value, size) -> false,
-                    _ -> check(bytes, reader, tables, kind, size, remaining - 1)
+                    id.status != |codec|::CODEC_OK || !contains (tables, structural_types, kind, id.value, size) -> false,
+                    _ -> check(bytes, reader, tables, structural_types, kind, size, remaining - 1)
                 }
             }
         }
@@ -206,6 +218,7 @@ machine references(
 
 machine contains(
     tables: @|catalog|::ModuleCatalogTables,
+    structural_types: @[|structural|::StructuralRow],
     kind: Inventory,
     id: u64,
     remaining: u64
@@ -216,13 +229,13 @@ machine contains(
         false -> {
             let index: u64 = remaining - 1;
             let found: bool8 = match kind {
-                Inventory::Types -> index < tables.structural_types.length && tables.structural_types[index].header.type_id == id,
+                Inventory::Types -> index < structural_types.length && structural_types[index].header.type_id == id,
                 Inventory::Domains -> index < tables.structural_domains.length && tables.structural_domains[index].id == id,
                 Inventory::Services -> index < tables.services.length && tables.services[index].service_id == id
             };
             transition found {
                 true -> true,
-                false -> contains (tables, kind, id, index)
+                false -> contains (tables, structural_types, kind, id, index)
             }
         }
     }

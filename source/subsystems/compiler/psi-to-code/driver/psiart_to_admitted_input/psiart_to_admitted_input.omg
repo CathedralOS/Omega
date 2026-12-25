@@ -55,28 +55,28 @@ public machine arch_for_profile(
 }
 
 machine contains_machine(
-    summary: @|scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
     wanted_id: u64,
     limit: u64
 ) -> bool8
-    requires limit <= summary.machines.length {
-    transition wanted_id > 0u64 && wanted_id <= limit && summary.machines[wanted_id - 1u64].id == wanted_id {
+    requires limit <= machines.length {
+    transition wanted_id > 0u64 && wanted_id <= limit && machines[wanted_id - 1u64].id == wanted_id {
         true -> true,
-        false -> scan(summary, wanted_id, 0u64, limit)
+        false -> scan(machines, wanted_id, 0u64, limit)
     }
 
     machine scan(
-        summary: @|scalar_inspection|::ScalarProgram,
+        machines: @[|scalar_inspection|::MachineSummary],
         wanted_id: u64,
         index: u64,
         limit: u64
     ) -> bool8
-        requires index <= limit && limit <= summary.machines.length
+        requires index <= limit && limit <= machines.length
         terminates by limit - index {
         transition {
             index == limit -> false,
-            summary.machines[index].id == wanted_id -> true,
-            _ -> scan(summary, wanted_id, index + 1u64, limit)
+            machines[index].id == wanted_id -> true,
+            _ -> scan(machines, wanted_id, index + 1u64, limit)
         }
     }
 }
@@ -289,6 +289,7 @@ machine pack_call_arguments(
     homes_buf: @mutable [|record_fields|::RecordHome],
     arrays_buf: @mutable [|record_fields|::ArrayHome],
     records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     span: |inputs|::Span,
     in_entry_chain: bool8,
     scalars: @[u64],
@@ -300,10 +301,10 @@ machine pack_call_arguments(
         && fields_buf.length == |record_fields|::MAX_RECORD_FIELDS
         && homes_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY {
-    let fields: u64 = |dense_values|::arity(records, span);
+    let fields: u64 = |dense_values|::arity(records, record_rows, span);
     transition {
         fields > values.length -> false,
-        !|record_fields|::call_arguments(operation, locals, zext, fields_buf, homes_buf, arrays_buf, records, span.first as u64, span.count as u64, in_entry_chain, operations, cursor, @mutable values[..fields]) ->
+        !|record_fields|::call_arguments(operation, locals, zext, fields_buf, homes_buf, arrays_buf, records, record_rows, span.first as u64, span.count as u64, in_entry_chain, operations, cursor, @mutable values[..fields]) ->
             false,
         _ -> {
             let tail: @mutable [u32] = @mutable values[fields..];
@@ -348,6 +349,7 @@ machine pack_external_call_arguments(
     homes_buf: @mutable [|record_fields|::RecordHome],
     arrays_buf: @mutable [|record_fields|::ArrayHome],
     records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     span: |inputs|::Span,
     in_entry_chain: bool8,
     scalars: @[u64],
@@ -359,11 +361,11 @@ machine pack_external_call_arguments(
         && fields_buf.length == |record_fields|::MAX_RECORD_FIELDS
         && homes_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY {
-    let fields: u64 = |dense_values|::arity(records, span);
+    let fields: u64 = |dense_values|::arity(records, record_rows, span);
     mutable rec_vals: [u32; 16];
     transition {
         fields > rec_vals.length || (entry.param_count as u64) > entry.param_kinds.length -> false,
-        !|record_fields|::call_arguments(operation, locals, zext, fields_buf, homes_buf, arrays_buf, records, span.first as u64, span.count as u64, in_entry_chain, operations, cursor, @mutable rec_vals[..fields]) ->
+        !|record_fields|::call_arguments(operation, locals, zext, fields_buf, homes_buf, arrays_buf, records, record_rows, span.first as u64, span.count as u64, in_entry_chain, operations, cursor, @mutable rec_vals[..fields]) ->
             false,
         _ -> interleave(entry, entry.param_count as u64, @rec_vals[..fields], scalars, values, 0u64, 0u64, 0u64, 0u64)
     }
@@ -441,8 +443,11 @@ machine supports_call(
 machine lower_one_scalar_op(
     types: @[|scalar_body|::ScalarType],
     records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     runtime_indices: @|scalar_body|::RuntimeIndexPool,
+    rt_rows: @[|scalar_body|::RuntimeIndex],
     record_results: @|scalar_body|::RecordResultPool,
+    rr_rows: @[|inputs|::RecordResult],
     literals: @[u8],
     external_imports: @|publication|::ExternalImportTable,
     arguments: @[u64],
@@ -502,7 +507,7 @@ machine lower_one_scalar_op(
                 @homes_buf[..],
                 @arrays_buf[..],
                 operation,
-                |scalar_body|::get_runtime_index(runtime_indices, operation.runtime_index_slot),
+                |scalar_body|::get_runtime_index(runtime_indices, rt_rows, operation.runtime_index_slot),
                 dest_cursor,
                 out_input,
                 ad_args,
@@ -513,6 +518,7 @@ machine lower_one_scalar_op(
         |scalar_body|::local_record_operation(op_kind) -> {
             let step: |record_fields|::FieldStep = |record_fields|::lower(
                 records,
+                record_rows,
                 arguments,
                 locals,
                 zext,
@@ -520,7 +526,7 @@ machine lower_one_scalar_op(
                 homes_buf,
                 arrays_buf,
                 operation,
-                |scalar_body|::get_runtime_index(runtime_indices, operation.runtime_index_slot),
+                |scalar_body|::get_runtime_index(runtime_indices, rt_rows, operation.runtime_index_slot),
                 mapped_result_type,
                 in_entry_chain,
                 dest_cursor,
@@ -665,10 +671,10 @@ machine lower_one_scalar_op(
             lower_compare_scalar_op(types, operation, dest_cursor, out_input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops),
         op_kind == |scalar_body|::SCALAR_CALL || op_kind == |scalar_body|::UNIT_CALL -> {
             let arg_start: u64 = operation.argument_start;
-            let arg_count: u64 = |dense_values|::arity(records, operation.record_arguments) +| operation.argument_count;
+            let arg_count: u64 = |dense_values|::arity(records, record_rows, operation.record_arguments) +| operation.argument_count;
             let start: u64 = out_input.arguments.count;
             transition {
-                !supports_call(out_input.target_arch, types, arguments, operation, |scalar_body|::get_record_result(record_results, operation.record_result_slot)) ->
+                !supports_call(out_input.target_arch, types, arguments, operation, |scalar_body|::get_record_result(record_results, rr_rows, operation.record_result_slot)) ->
                     failed_scalar_op(dest_cursor),
                 arg_start > arguments.length || operation.argument_count > arguments.length - arg_start -> failed_scalar_op(dest_cursor),
                 dest_cursor >= OP_CAPACITY || start > ad_args.length || arg_count > ad_args.length - start || arg_count > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS ->
@@ -694,6 +700,7 @@ machine lower_one_scalar_op(
                                 homes_buf,
                                 arrays_buf,
                                 records,
+                                record_rows,
                                 operation.record_arguments,
                                 in_entry_chain,
                                 @arguments[arg_start..arg_start + operation.argument_count],
@@ -710,6 +717,7 @@ machine lower_one_scalar_op(
                                 homes_buf,
                                 arrays_buf,
                                 records,
+                                record_rows,
                                 operation.record_arguments,
                                 in_entry_chain,
                                 @arguments[arg_start..arg_start + operation.argument_count],
@@ -731,7 +739,7 @@ machine lower_one_scalar_op(
                                 true -> mapped_result_type,
                                 false -> |abstract_ir|::SCALAR_TYPE_UNIT
                             };
-                            let rec_res: |inputs|::RecordResult = |scalar_body|::get_record_result(record_results, operation.record_result_slot);
+                            let rec_res: |inputs|::RecordResult = |scalar_body|::get_record_result(record_results, rr_rows, operation.record_result_slot);
                             transition rec_res.count <= 0xffffffffu64 {
                                 false -> failed_scalar_op(dest_cursor),
                                 true -> {
@@ -776,6 +784,7 @@ machine lower_one_scalar_op(
 machine bind_checked_integer(
     machine_id: u64,
     proofs: @|scalar_body|::ProofWordPool,
+    proof_rows: @[[u64; 4]],
     operation: |scalar_body|::ScalarOperation,
     index: u64,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram,
@@ -799,7 +808,7 @@ machine bind_checked_integer(
     transition {
         index >= OP_CAPACITY || !|scalar_body|::native_checked_integer(operation.kind) -> false,
         ad_ops[index].psi_operation != operation.id || ad_ops[index].obligation != operation.obligation -> false,
-        !|scalar_body|::proof_bundle_bytes(@operation, proofs, @mutable fingerprint) -> false,
+        !|scalar_body|::proof_bundle_bytes(@operation, proofs, proof_rows, @mutable fingerprint) -> false,
         _ ->
             match out_input.entry {
                 |abstract_ir|::EntryInput::Published { entry } -> {
@@ -826,11 +835,15 @@ machine bind_checked_integer(
 machine translate_scalar_ops(
     types: @[|scalar_body|::ScalarType],
     proofs: @|scalar_body|::ProofWordPool,
+    proof_rows: @[[u64; 4]],
     runtime_indices: @|scalar_body|::RuntimeIndexPool,
+    rt_rows: @[|scalar_body|::RuntimeIndex],
     record_results: @|scalar_body|::RecordResultPool,
+    rr_rows: @[|inputs|::RecordResult],
     machine_id: u64,
     ops: @[|scalar_body|::ScalarOperation],
     records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     literals: @[u8],
     external_imports: @|publication|::ExternalImportTable,
     arguments: @[u64],
@@ -878,8 +891,11 @@ machine translate_scalar_ops(
             let step: ScalarOpEmitOutcome = lower_one_scalar_op(
                 types,
                 records,
+                record_rows,
                 runtime_indices,
+                rt_rows,
                 record_results,
+                rr_rows,
                 literals,
                 external_imports,
                 arguments,
@@ -904,6 +920,7 @@ machine translate_scalar_ops(
             transition step.ok && step.next_dest >= dest_cursor && step.next_dest <= OP_CAPACITY && (operation.obligation == 0 || bind_checked_integer(
                     machine_id,
                     proofs,
+                    proof_rows,
                     operation,
                     dest_cursor,
                     out_input,
@@ -921,11 +938,15 @@ machine translate_scalar_ops(
                     translate_scalar_ops(
                         types,
                         proofs,
+                        proof_rows,
                         runtime_indices,
+                        rt_rows,
                         record_results,
+                        rr_rows,
                         machine_id,
                         ops,
                         records,
+                        record_rows,
                         literals,
                         external_imports,
                         arguments,
@@ -963,27 +984,27 @@ public data BlockTranslationStatus [copy] {
 }
 
 machine find_machine_block_slot(
-    blocks_table: @|scalar_body|::ScalarBlocks,
+    block_rows: @[|scalar_body|::ScalarBlock],
     first_block: u64,
     block_count: u64,
     wanted_block_id: u64
 ) -> u64
     requires first_block <= |scalar_body|::MAX_BLOCKS && block_count <= |scalar_body|::MAX_BLOCKS - first_block {
-    transition block_count > 0u64 && first_block < |scalar_body|::MAX_BLOCKS {
+    transition block_count > 0u64 && first_block < |scalar_body|::MAX_BLOCKS && first_block < block_rows.length {
         false -> |scalar_body|::MAX_BLOCKS,
         true -> {
-            let first_id: u64 = blocks_table.rows[first_block].id;
+            let first_id: u64 = block_rows[first_block].id;
             transition wanted_block_id >= first_id {
-                false -> scan(blocks_table, first_block, block_count, 0u64, wanted_block_id),
+                false -> scan(block_rows, first_block, block_count, 0u64, wanted_block_id),
                 true -> {
                     let delta: u64 = wanted_block_id - first_id;
                     transition delta < block_count && delta < |scalar_body|::MAX_BLOCKS - first_block {
-                        false -> scan(blocks_table, first_block, block_count, 0u64, wanted_block_id),
+                        false -> scan(block_rows, first_block, block_count, 0u64, wanted_block_id),
                         true -> {
                             let direct_slot: u64 = first_block + delta;
-                            transition direct_slot < blocks_table.rows.length && blocks_table.rows[direct_slot].id == wanted_block_id {
+                            transition direct_slot < block_rows.length && block_rows[direct_slot].id == wanted_block_id {
                                 true -> direct_slot,
-                                false -> scan(blocks_table, first_block, block_count, 0u64, wanted_block_id)
+                                false -> scan(block_rows, first_block, block_count, 0u64, wanted_block_id)
                             }
                         }
                     }
@@ -993,7 +1014,7 @@ machine find_machine_block_slot(
     }
 
     machine scan(
-        blocks_table: @|scalar_body|::ScalarBlocks,
+        block_rows: @[|scalar_body|::ScalarBlock],
         first_block: u64,
         block_count: u64,
         offset: u64,
@@ -1003,11 +1024,17 @@ machine find_machine_block_slot(
         terminates by block_count - offset {
         transition offset < block_count {
             false -> |scalar_body|::MAX_BLOCKS,
-            true ->
-                match blocks_table.rows[first_block + offset].id == wanted_block_id {
-                    true -> first_block + offset,
-                    false -> scan(blocks_table, first_block, block_count, offset + 1u64, wanted_block_id)
+            true -> {
+                let slot: u64 = first_block + offset;
+                transition slot >= block_rows.length {
+                    true -> |scalar_body|::MAX_BLOCKS,
+                    false ->
+                        match block_rows[slot].id == wanted_block_id {
+                            true -> slot,
+                            false -> scan(block_rows, first_block, block_count, offset + 1u64, wanted_block_id)
+                        }
                 }
+            }
         }
     }
 }
@@ -1016,6 +1043,9 @@ machine find_machine_block_slot(
 // whether the transfers need an intermediate block or temporary registers.
 machine append_bindings(
     table: @|scalar_body|::ScalarBlocks,
+    block_rows: @[|scalar_body|::ScalarBlock],
+    block_params: @[|scalar_body|::ScalarValue],
+    record_rows: @[|inputs|::Input],
     first: u64,
     count: u64,
     arguments: @[u64],
@@ -1038,18 +1068,18 @@ machine append_bindings(
         && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && first <= |scalar_body|::MAX_BLOCKS
         && count <= |scalar_body|::MAX_BLOCKS - first {
-    let slot: u64 = find_machine_block_slot(table, first, count, successor.target);
+    let slot: u64 = find_machine_block_slot(block_rows, first, count, successor.target);
     let start: u64 = successor.argument_start;
     let total_count: u64 = successor.argument_count;
     transition {
-        slot >= |scalar_body|::MAX_BLOCKS || start > arguments.length || total_count > arguments.length - start -> false,
+        slot >= |scalar_body|::MAX_BLOCKS || slot >= block_rows.length || start > arguments.length || total_count > arguments.length - start -> false,
         _ -> {
-            let target: |scalar_body|::ScalarBlock = table.rows[slot];
+            let target: |scalar_body|::ScalarBlock = block_rows[slot];
             let position: u64 = target.first_param;
-            transition target.param_count == total_count && position <= table.params.length && total_count <= table.params.length - position {
+            transition target.param_count == total_count && position <= block_params.length && total_count <= block_params.length - position {
                 false -> false,
                 true ->
-                    append_scalars(@table.params[position..position + total_count], @arguments[start..start + total_count], bindings, ad_bindings, 0)
+                    append_scalars(@block_params[position..position + total_count], @arguments[start..start + total_count], bindings, ad_bindings, 0)
                         && |record_fields|::edge_bindings(
                         locals,
                         zext,
@@ -1057,8 +1087,9 @@ machine append_bindings(
                         homes_buf,
                         arrays_buf,
                         @table.records,
+                        record_rows,
                         records,
-                        table.transfers[slot].parameters,
+                        target.transfers.parameters,
                         operations,
                         cursor,
                         bindings,
@@ -1108,6 +1139,8 @@ machine append_scalars(
 // parameters and operations.
 machine case_blocks(
     table: @|scalar_body|::ScalarBlocks,
+    block_rows: @[|scalar_body|::ScalarBlock],
+    block_params: @[|scalar_body|::ScalarValue],
     first: u64,
     count: u64,
     source: u64,
@@ -1161,6 +1194,8 @@ machine case_blocks(
             let start: u64 = out.bindings.count;
             let ok: bool8 = payload_bindings(
                 table,
+                block_rows,
+                block_params,
                 first,
                 count,
                 source,
@@ -1199,7 +1234,7 @@ machine case_blocks(
             transition {
                 !ok || (remaining > 1 && row.terminator_value_id == 0) -> fail,
                 remaining > 2 && next_id == 18446744073709551615u64 -> fail,
-                remaining == 2 && (arm + 1 >= table.cases.arms.length || !payload_bindings(table, first, count, source, table.cases.arms[arm + 1], locals, zext, fields_buf, homes_buf, arrays_buf, ad_ops, @mutable cursor, @mutable out.bindings, ad_bindings)) ->
+                remaining == 2 && (arm + 1 >= table.cases.arms.length || !payload_bindings(table, block_rows, block_params, first, count, source, table.cases.arms[arm + 1], locals, zext, fields_buf, homes_buf, arrays_buf, ad_ops, @mutable cursor, @mutable out.bindings, ad_bindings)) ->
                     fail,
                 cursor < (row.operations_start as u64) || cursor > OP_CAPACITY -> fail,
                 _ -> {
@@ -1221,6 +1256,8 @@ machine case_blocks(
                         true ->
                             case_blocks(
                                 table,
+                                block_rows,
+                                block_params,
                                 first,
                                 count,
                                 source,
@@ -1254,6 +1291,8 @@ machine case_blocks(
 
 machine payload_bindings(
     table: @|scalar_body|::ScalarBlocks,
+    block_rows: @[|scalar_body|::ScalarBlock],
+    block_params: @[|scalar_body|::ScalarValue],
     first: u64,
     count: u64,
     source: u64,
@@ -1275,15 +1314,15 @@ machine payload_bindings(
         && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && first <= |scalar_body|::MAX_BLOCKS
         && count <= |scalar_body|::MAX_BLOCKS - first {
-    let slot: u64 = find_machine_block_slot(table, first, count, arm.target);
+    let slot: u64 = find_machine_block_slot(block_rows, first, count, arm.target);
     transition {
-        slot >= table.rows.length || arm.first > table.cases.fields.length || arm.count > table.cases.fields.length - arm.first -> false,
+        slot >= block_rows.length || arm.first > table.cases.fields.length || arm.count > table.cases.fields.length - arm.first -> false,
         _ -> {
-            let row: |scalar_body|::ScalarBlock = table.rows[slot];
+            let row: |scalar_body|::ScalarBlock = block_rows[slot];
             let start: u64 = row.first_param;
             mutable values: [u64; 64];
             transition {
-                start > table.params.length || arm.count > table.params.length - start || row.param_count != arm.count || arm.count > values.length -> false,
+                start > block_params.length || arm.count > block_params.length - start || row.param_count != arm.count || arm.count > values.length -> false,
                 _ ->
                     |record_fields|::payload_values(
                         locals,
@@ -1297,7 +1336,7 @@ machine payload_bindings(
                         cursor,
                         @mutable values[..arm.count],
                         0
-                    ) && append_scalars(@table.params[start..start + arm.count], @values[..arm.count], bindings, ad_bindings, 0)
+                    ) && append_scalars(@block_params[start..start + arm.count], @values[..arm.count], bindings, ad_bindings, 0)
             }
         }
     }
@@ -1344,6 +1383,9 @@ machine value_return(
 
 machine lower_block_exit(
     table: @|scalar_body|::ScalarBlocks,
+    block_rows: @[|scalar_body|::ScalarBlock],
+    block_params: @[|scalar_body|::ScalarValue],
+    record_rows: @[|inputs|::Input],
     first: u64,
     count: u64,
     arguments: @[u64],
@@ -1405,6 +1447,9 @@ machine lower_block_exit(
         |scalar_body|::ScalarExit::Jump { successor } ->
             match append_bindings(
                     table,
+                    block_rows,
+                    block_params,
+                    record_rows,
                     first,
                     count,
                     arguments,
@@ -1438,6 +1483,9 @@ machine lower_block_exit(
         |scalar_body|::ScalarExit::Conditional { condition, when_true, when_false } ->
             match append_bindings(
                     table,
+                    block_rows,
+                    block_params,
+                    record_rows,
                     first,
                     count,
                     arguments,
@@ -1458,6 +1506,9 @@ machine lower_block_exit(
                     let other: u64 = bindings.count;
                     match condition <= 0xffffffffu64 && append_bindings(
                             table,
+                            block_rows,
+                            block_params,
+                            record_rows,
                             first,
                             count,
                             arguments,
@@ -1518,6 +1569,13 @@ machine next_entry_block(
 machine translate_blocks(
     types: @[|scalar_body|::ScalarType],
     blocks_table: @|scalar_body|::ScalarBlocks,
+    block_rows: @[|scalar_body|::ScalarBlock],
+    block_params: @[|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @[|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     external_imports: @|publication|::ExternalImportTable,
     machine_id: u64,
     ops: @[|scalar_body|::ScalarOperation],
@@ -1558,6 +1616,8 @@ machine translate_blocks(
         && dest_block_cursor <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && first_block <= |scalar_body|::MAX_BLOCKS
         && block_count <= |scalar_body|::MAX_BLOCKS - first_block
+        && first_block <= block_rows.length
+        && block_count <= block_rows.length - first_block
         && op_cursor <= OP_CAPACITY
     terminates by block_count - block_offset {
     transition block_offset < block_count {
@@ -1569,8 +1629,8 @@ machine translate_blocks(
                 total_ops: op_cursor
             },
         true -> {
-            let current_block: |scalar_body|::ScalarBlock = blocks_table.rows[first_block + block_offset];
-            let transfers: |inputs|::BlockInputs = blocks_table.transfers[first_block + block_offset];
+            let current_block: |scalar_body|::ScalarBlock = block_rows[first_block + block_offset];
+            let transfers: |inputs|::BlockInputs = current_block.transfers;
             let local_op_start: u64 = current_block.first_op;
             let op_count: u64 = current_block.op_count;
             transition dest_block_cursor >= |abstract_ir|::MAX_ABSTRACT_BLOCKS || local_op_start > ops.length || op_count > ops.length - local_op_start
@@ -1587,11 +1647,13 @@ machine translate_blocks(
                     let op_start: u64 = local_op_start;
                     let in_entry_block: bool8 = record_entry != 0u64 && current_block.id == record_entry;
                     mutable entry_op_cursor: u64 = op_cursor;
-                    let prematerialized: bool8 = match in_entry_block && first_block <= blocks_table.rows.length && block_count <= blocks_table.rows.length - first_block {
+                    let prematerialized: bool8 = match in_entry_block && first_block <= block_rows.length && block_count <= block_rows.length - first_block {
                         false -> true,
                         true ->
                             |record_fields|::prematerialize_indexed_parameters(
                                 blocks_table,
+                                block_rows,
+                                rt_rows,
                                 ops,
                                 first_block,
                                 0u64,
@@ -1605,9 +1667,9 @@ machine translate_blocks(
                                 @mutable entry_op_cursor
                             )
                     };
-                    let literal_limit: u64 = match blocks_table.literal_count <= blocks_table.literals.length {
+                    let literal_limit: u64 = match blocks_table.literal_count <= block_literals.length {
                         true -> blocks_table.literal_count,
-                        false -> blocks_table.literals.length
+                        false -> block_literals.length
                     };
                     let ops_out: ScalarOpEmitOutcome = match prematerialized && entry_op_cursor <= OP_CAPACITY {
                         false -> ScalarOpEmitOutcome { ok: false, next_dest: op_cursor },
@@ -1615,12 +1677,16 @@ machine translate_blocks(
                             translate_scalar_ops(
                                 types,
                                 @blocks_table.proofs,
+                                proof_rows,
                                 @blocks_table.runtime_indices,
+                                rt_rows,
                                 @blocks_table.record_results,
+                                rr_rows,
                                 machine_id,
                                 ops,
                                 @blocks_table.records,
-                                @blocks_table.literals[..literal_limit],
+                                record_rows,
+                                @block_literals[..literal_limit],
                                 external_imports,
                                 arguments,
                                 op_start,
@@ -1654,15 +1720,17 @@ machine translate_blocks(
                                 total_ops: op_cursor
                             },
                         false -> {
-                            let arity: u64 = current_block.param_count +| |dense_values|::arity(@blocks_table.records, transfers.parameters);
+                            let arity: u64 = current_block.param_count +| |dense_values|::arity(@blocks_table.records, record_rows, transfers.parameters);
                             let translated: BlockTranslationStatus = match current_block.exit {
                                 |scalar_body|::ScalarExit::StructuralCase { dispatch } -> {
                                     let maximum: u64 = match dispatch.count > 2 {
-                                        true -> highest_block(@blocks_table.rows[first_block..first_block + block_count], 0, 0),
+                                        true -> highest_block(@block_rows[first_block..first_block + block_count], 0, 0),
                                         false -> 0
                                     };
                                     case_blocks(
                                         blocks_table,
+                                        block_rows,
+                                        block_params,
                                         first_block,
                                         block_count,
                                         dispatch.source,
@@ -1697,6 +1765,9 @@ machine translate_blocks(
                                     mutable post_op_cursor: u64 = ops_out.next_dest;
                                     mutable block: |abstract_ir|::AdmittedBlockInput = lower_block_exit(
                                         blocks_table,
+                                        block_rows,
+                                        block_params,
+                                        record_rows,
                                         first_block,
                                         block_count,
                                         arguments,
@@ -1743,6 +1814,13 @@ machine translate_blocks(
                                     translate_blocks(
                                         types,
                                         blocks_table,
+                                        block_rows,
+                                        block_params,
+                                        block_literals,
+                                        record_rows,
+                                        proof_rows,
+                                        rt_rows,
+                                        rr_rows,
                                         external_imports,
                                         machine_id,
                                         ops,
@@ -1835,10 +1913,18 @@ machine translate_machines(
     arrays_buf: @mutable [|record_fields|::ArrayHome],
     has_recursive: @mutable bool8,
     summary: @mutable |scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
     external_imports: @|publication|::ExternalImportTable,
     params: @mutable [|scalar_body|::ScalarValue],
     ops: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     entry_machine_id: u64,
     machine_index: u64,
     machine_count: u64,
@@ -1866,7 +1952,7 @@ machine translate_machines(
         && homes_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && arrays_buf.length == |record_fields|::LOCAL_HOMES_CAPACITY
         && machine_index <= machine_count
-        && machine_count <= summary.machines.length
+        && machine_count <= machines.length
         && machine_count <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
         && block_cursor <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
         && op_cursor <= OP_CAPACITY
@@ -1880,7 +1966,7 @@ machine translate_machines(
                 total_ops: op_cursor
             },
         true -> {
-            let loaded_ok: bool8 = |scalar_inspection|::load_machine_into(summary, machine_index, machine_summary);
+            let loaded_ok: bool8 = |scalar_inspection|::load_machine_into(summary, machines, machine_index, machine_summary);
             let machine_param_base: u64 = machine_summary.first_parameter;
             let machine_op_base: u64 = machine_summary.first_operation;
             let machine_op_count: u64 = machine_summary.body.operation_count;
@@ -1888,11 +1974,11 @@ machine translate_machines(
             let block_count: u64 = machine_summary.body.block_count;
             let param_count: u64 = machine_summary.body.parameter_count;
             let first_argument: u64 = match machine_index > 0 {
-                true -> summary.machines[machine_index - 1].body.argument_end,
+                true -> machines[machine_index - 1].body.argument_end,
                 false -> 0
             };
             let argument_end: u64 = machine_summary.body.argument_end;
-            let fields: u64 = |dense_values|::arity(@summary.blocks.records, machine_summary.body.layout.parameters.span);
+            let fields: u64 = |dense_values|::arity(@summary.blocks.records, record_rows, machine_summary.body.layout.parameters.span);
             // The checked fields occupy scalar positions. Only the call plan
             // decides which positions need stack slots on a register target.
             let runtime_count: u64 = match machine_summary.callable_parameter == 0 {
@@ -1926,7 +2012,7 @@ machine translate_machines(
                     || bad_params || unsupported_alpha || machine_param_base > params.length || param_count > params.length - machine_param_base
                     || runtime_count > params.length - machine_param_base || machine_op_base > ops.length || machine_op_count > ops.length - machine_op_base
                     || block_count == 0u64 || block_count > |abstract_ir|::MAX_ABSTRACT_BLOCKS - block_cursor || first_block > |scalar_body|::MAX_BLOCKS
-                    || block_count > |scalar_body|::MAX_BLOCKS - first_block {
+                    || block_count > |scalar_body|::MAX_BLOCKS - first_block || first_block > block_rows.length || block_count > block_rows.length - first_block {
                 true ->
                     BlockTranslationStatus {
                         ok: false,
@@ -1941,6 +2027,11 @@ machine translate_machines(
                         register_slots,
                         const_slots,
                         @mutable summary.blocks,
+                        block_rows,
+                        block_params,
+                        record_rows,
+                        rt_rows,
+                        rr_rows,
                         first_block,
                         block_count,
                         machine_summary.body.layout.parameters.span,
@@ -1965,23 +2056,25 @@ machine translate_machines(
                     let prev_type_limit: u64 = scratch.prev_registers;
                     scratch.prev_places = machine_summary.body.layout.place_count;
                     scratch.prev_incoming = fields;
-                    transition next_register == 0 || !|record_fields|::bind_parameters(
+                    transition next_register == 0 || !|record_fields|::bind_block_parameters(
                             @mutable scratch.locals,
                             zext,
                             fields_buf,
                             homes_buf,
                             arrays_buf,
                             @summary.blocks.records,
-                            @summary.blocks.transfers[first_block..first_block + block_count]
+                            record_rows,
+                            @block_rows[first_block..first_block + block_count]
                         ) || fields > scratch.locals.incoming.length || !|value_types|::reset_and_index(
                             types,
                             @summary.blocks.record_results,
+                            rr_rows,
                             prev_type_limit,
                             @scratch.locals.layout.fields[..],
                             @scratch.locals.incoming[..fields],
                             @params[machine_param_base..machine_param_base + runtime_count],
-                            @summary.blocks.rows[first_block..first_block + block_count],
-                            @summary.blocks.params[..],
+                            @block_rows[first_block..first_block + block_count],
+                            @block_params[..],
                             @ops[machine_op_base..machine_op_base + machine_op_count]
                         ) {
                         true ->
@@ -1996,6 +2089,13 @@ machine translate_machines(
                             let translated: BlockTranslationStatus = translate_blocks(
                                 types,
                                 @summary.blocks,
+                                @block_rows[..],
+                                @block_params[..],
+                                block_literals,
+                                record_rows,
+                                proof_rows,
+                                @rt_rows[..],
+                                rr_rows,
                                 external_imports,
                                 machine_summary.id,
                                 @ops[machine_op_base..machine_op_base + machine_op_count],
@@ -2086,10 +2186,18 @@ machine translate_machines(
                                                 arrays_buf,
                                                 has_recursive,
                                                 summary,
+                                                machines,
                                                 external_imports,
                                                 params,
                                                 ops,
                                                 arguments,
+                                                block_rows,
+                                                block_params,
+                                                block_literals,
+                                                record_rows,
+                                                proof_rows,
+                                                rt_rows,
+                                                rr_rows,
                                                 entry_machine_id,
                                                 machine_index + 1u64,
                                                 machine_count,
@@ -2165,7 +2273,7 @@ public machine fold_recursive_groups_with_rows(
 }
 
 machine fold_recursive_groups(
-    program: @|scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @mutable [u8],
     ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
@@ -2196,7 +2304,7 @@ machine fold_recursive_groups(
     mutable extra_blocks: u64 = 0u64;
     mutable extra_bindings: u64 = 0u64;
     let plan_ok: bool8 = populate_tail_plan_rows(
-        program,
+        machines,
         input_program,
         @ad_types[..],
         @ad_bindings[..],
@@ -2235,7 +2343,7 @@ machine fold_recursive_groups(
 }
 
 public machine populate_tail_plan_rows(
-    program: @|scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
     input_program: @|abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @[u8],
     ad_bindings: @[|abstract_ir|::ScalarBinding],
@@ -2260,7 +2368,7 @@ public machine populate_tail_plan_rows(
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
         && start <= limit {
     populate_plan(
-        program,
+        machines,
         input_program,
         ad_types,
         ad_bindings,
@@ -2476,7 +2584,7 @@ public machine populate_tail_plan_rows(
     }
 
     machine populate_plan(
-        program: @|scalar_inspection|::ScalarProgram,
+        machines: @[|scalar_inspection|::MachineSummary],
         input: @|abstract_ir|::AdmittedNativeInputProgram,
         ad_types: @[u8],
         ad_bindings: @[|abstract_ir|::ScalarBinding],
@@ -2504,11 +2612,11 @@ public machine populate_tail_plan_rows(
         transition index >= limit {
             true -> true,
             false -> {
-                transition index >= program.machines.length || index >= ad_fns.length || index >= plan_rows.length {
+                transition index >= machines.length || index >= ad_fns.length || index >= plan_rows.length {
                     true -> false,
                     false -> {
                         let fn_row: |abstract_ir|::AdmittedFunctionInput = ad_fns[index];
-                        let group_u64: u64 = program.machines[index].recursive_group;
+                        let group_u64: u64 = machines[index].recursive_group;
                         let in_group: bool8 = group_u64 != 0u64;
                         match in_group {
                             true -> {
@@ -2547,7 +2655,7 @@ public machine populate_tail_plan_rows(
                             false -> 0u32
                         };
                         populate_plan(
-                            program,
+                            machines,
                             input,
                             ad_types,
                             ad_bindings,
@@ -2589,10 +2697,18 @@ machine translate_with_scratch(
     scratch: @mutable BridgeMachineScratch,
     has_recursive: @mutable bool8,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
     external_imports: @|publication|::ExternalImportTable,
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     entry_id: u64,
     machine_count: u64,
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
@@ -2612,7 +2728,7 @@ machine translate_with_scratch(
         && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
-        && machine_count <= program.machines.length
+        && machine_count <= machines.length
         && machine_count <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS {
     mutable summary: |scalar_inspection|::LoadedMachine;
     mutable registers: [|direct_probe|::DirectProbeSlotU64U32; |dense_values|::REGISTER_PROBE_SLOTS];
@@ -2634,10 +2750,18 @@ machine translate_with_scratch(
         @mutable arrays[..],
         has_recursive,
         program,
+        machines,
         external_imports,
         parameters,
         operations,
         arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
         entry_id,
         0u64,
         machine_count,
@@ -2659,10 +2783,18 @@ public machine translate_input(
     has_recursive: @mutable bool8,
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
     external_imports: |publication|::ExternalImportTable,
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @mutable [u8],
     ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
@@ -2696,16 +2828,16 @@ public machine translate_input(
             match entry {
                 |semantic_prefix|::CallableEntry::Machine { id } -> {
                     transition {
-                        machine_count > program.machines.length || machine_count > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS ->
+                        machine_count > machines.length || machine_count > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS ->
                             BlockTranslationStatus {
                                 error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE,
                                 error_site: machine_count,
                                 ..
                             },
-                        !contains_machine(program, id, machine_count) -> BlockTranslationStatus { error_code: BRIDGE_ERR_MISSING_ENTRY, error_site: id, .. },
+                        !contains_machine(machines, id, machine_count) -> BlockTranslationStatus { error_code: BRIDGE_ERR_MISSING_ENTRY, error_site: id, .. },
                         // ScalarBlocks assigns one immutable byte range per literal across
                         // all functions. Alpha addresses those ranges in the final image.
-                        target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && (literal_count > program.blocks.literals.length || !|literals|::append(@mutable input_program.literals, @program.blocks.literals[..literal_count])) ->
+                        target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && (literal_count > block_literals.length || !|literals|::append(@mutable input_program.literals, @block_literals[..literal_count])) ->
                             BlockTranslationStatus {
                                 error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE,
                                 error_site: literal_count,
@@ -2738,10 +2870,18 @@ public machine translate_input(
                                 @mutable scratch,
                                 has_recursive,
                                 program,
+                                machines,
                                 @external_imports,
                                 parameters,
                                 operations,
                                 arguments,
+                                block_rows,
+                                block_params,
+                                block_literals,
+                                record_rows,
+                                proof_rows,
+                                rt_rows,
+                                rr_rows,
                                 id,
                                 machine_count,
                                 input_program,
@@ -2774,10 +2914,18 @@ public machine translate_input(
 public machine lower_input(
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
     external_imports: |publication|::ExternalImportTable,
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
     ad_types: @mutable [u8],
     ad_bindings: @mutable [|abstract_ir|::ScalarBinding],
@@ -2800,10 +2948,18 @@ public machine lower_input(
         @mutable has_recursive,
         selected_profile,
         program,
+        machines,
         external_imports,
         parameters,
         operations,
         arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
         input_program,
         ad_types,
         ad_bindings,
@@ -2816,7 +2972,7 @@ public machine lower_input(
     );
     transition {
         !translated.ok || !has_recursive -> translated,
-        !fold_recursive_groups(program, input_program, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops) ->
+        !fold_recursive_groups(machines, input_program, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops) ->
             BlockTranslationStatus { error_code: BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
         _ -> BlockTranslationStatus {
                 ok: true,
@@ -2873,14 +3029,30 @@ public machine inspect_and_lower_to_admitted(
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
     mutable empty_imports: |publication|::ExternalImportTable;
+    mutable machines: [|scalar_inspection|::MachineSummary; |abstract_ir|::MAX_ABSTRACT_FUNCTIONS];
+    mutable block_rows: [|scalar_body|::ScalarBlock; |scalar_body|::MAX_BLOCKS];
+    mutable block_params: [|scalar_body|::ScalarValue; |scalar_body|::MAX_BLOCK_PARAMS];
+    mutable block_literals: [u8; |scalar_body|::MAX_BYTE_LITERAL_POOL];
+    mutable record_rows: [|inputs|::Input; |inputs|::MAX_INPUTS];
+    mutable proof_rows: [[u64; 4]; |scalar_body|::MAX_COLD_PROOFS];
+    mutable rt_rows: [|scalar_body|::RuntimeIndex; |scalar_body|::MAX_COLD_RUNTIME_INDICES];
+    mutable rr_rows: [|inputs|::RecordResult; |scalar_body|::MAX_COLD_RECORD_RESULTS];
     let status: BlockTranslationStatus = inspect_saved_program(
         artifact_bytes,
         load_limits,
         selected_profile,
         @empty_imports,
+        @mutable machines[..],
         parameters,
         operations,
         arguments,
+        @mutable block_rows[..],
+        @mutable block_params[..],
+        @mutable block_literals[..],
+        @mutable record_rows[..],
+        @mutable proof_rows[..],
+        @mutable rt_rows[..],
+        @mutable rr_rows[..],
         ids,
         scratch
     );
@@ -2889,10 +3061,18 @@ public machine inspect_and_lower_to_admitted(
             lower_input(
                 selected_profile,
                 @mutable scratch.summary,
+                @machines[..],
                 empty_imports,
                 parameters,
                 operations,
                 arguments,
+                @mutable block_rows[..],
+                @mutable block_params[..],
+                @block_literals[..],
+                @record_rows[..],
+                @proof_rows[..],
+                @mutable rt_rows[..],
+                @rr_rows[..],
                 input_program,
                 ad_types,
                 ad_bindings,
@@ -2912,9 +3092,17 @@ public machine inspect_saved_program(
     load_limits: |closed_module|::PsiLoadLimits,
     selected_profile: u8,
     external_imports: @|publication|::ExternalImportTable,
+    machines: @mutable [|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> BlockTranslationStatus {
@@ -2937,9 +3125,17 @@ public machine inspect_saved_program(
                     load_limits,
                     |target_profile_mod|::profile_target_name(selected_profile),
                     @ext_ids[..ext_count],
+                    machines,
                     parameters,
                     operations,
                     arguments,
+                    block_rows,
+                    block_params,
+                    block_literals,
+                    record_rows,
+                    proof_rows,
+                    rt_rows,
+                    rr_rows,
                     true,
                     ids,
                     scratch

@@ -5,6 +5,7 @@ use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 // A default Build selects main in the named file. Use its checked publication
 // for each target. The general scalar compiler also accepts non-application
 // results, so it cannot stand in for entry-contract admission here.
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use installed_application.omg as installed;
 use {compiler_facade_installed_entry}/entry_candidates.omg;
@@ -15,6 +16,7 @@ use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {backend_target}/target_profile.omg as targets;
 use {psi_verify}/verify.omg;
 use {psi_verify}/refusals.omg;
@@ -35,7 +37,7 @@ public data SharedPsi {
 public data Workspace {
     policy_sources: |entry_candidates|::InstalledSources;
     publication: |frontend|::ApplicationPublicationWorkspace;
-    verification: |verify|::PsiVerifyWorkspace;
+    verification: |verify|::VerificationState;
     backend_workspace: |native|::Workspace;
     wasm_workspace: |native|::WasmWorkspace;
     optimizations: |native|::OptimizationSelections;
@@ -285,6 +287,7 @@ machine finish_staged_application(
                     },
                 _ -> {
                     workspace.last_written = application.written;
+                    mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
                     let emitted: Outcome = emit_image(
                         imports,
                         @artifact_buf[..application.written],
@@ -292,13 +295,13 @@ machine finish_staged_application(
                         application.entry_machine_id,
                         application.fingerprint,
                         workspace.optimizations,
-                        @mutable workspace.verification.state.scalar_parameters[..],
-                        @mutable workspace.verification.state.scalar_operations[..],
-                        @mutable workspace.verification.state.scalar_arguments[..],
+                        @mutable workspace.verification.scalar_parameters[..],
+                        @mutable workspace.verification.scalar_operations[..],
+                        @mutable workspace.verification.scalar_arguments[..],
                         @mutable workspace.backend_workspace,
                         @mutable workspace.wasm_workspace,
-                        @mutable workspace.verification.ids[..],
-                        @mutable workspace.verification.state.inspection,
+                        @mutable ids[..],
+                        @mutable workspace.verification.inspection,
                         image
                     );
                     match emitted {
@@ -373,13 +376,14 @@ public machine emit_saved_application(
     workspace: @mutable Workspace,
     image: @mutable [u8]
 ) -> Outcome {
+    mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
     emit_verified_input(
         artifact,
         manifest,
         target,
         |selections|::opt_selections_default_enabled(),
-        @mutable workspace.verification.ids[..],
-        @mutable workspace.verification.state,
+        @mutable ids[..],
+        @mutable workspace.verification,
         @mutable workspace.backend_workspace,
         image
     )
@@ -399,7 +403,7 @@ public machine emit_saved_with_slots(
         target,
         |selections|::opt_selections_default_enabled(),
         ids,
-        @mutable workspace.verification.state,
+        @mutable workspace.verification,
         @mutable workspace.backend_workspace,
         image
     )
@@ -432,20 +436,180 @@ public machine verify_saved_for_execution(
     }
 }
 
-machine emit_verified_input(
+data VerifiedBlockBuffers [linear] {
+    machines: |dyn|::DynamicBuffer<|scalar_inspection|::MachineSummary>;
+    block_rows: |dyn|::DynamicBuffer<|scalar_body|::ScalarBlock>;
+    block_params: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue>;
+    block_literals: |dyn|::DynamicBuffer<u8>;
+    record_rows: |dyn|::DynamicBuffer<|inputs|::Input>;
+    proof_rows: |dyn|::DynamicBuffer<[u64; 4]>;
+    rt_rows: |dyn|::DynamicBuffer<|scalar_body|::RuntimeIndex>;
+    rr_rows: |dyn|::DynamicBuffer<|inputs|::RecordResult>;
+}
+
+data VerifiedBlockBuffersOutcome {
+    case Failed;
+    case Ok(bufs: VerifiedBlockBuffers);
+}
+
+machine release_verified_block_buffers(
+    bufs: VerifiedBlockBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let VerifiedBlockBuffers {
+        machines,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows
+    } = move bufs;
+    |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
+    |dyn|::release::<|scalar_body|::ScalarBlock>(move block_rows);
+    |dyn|::release::<|scalar_body|::ScalarValue>(move block_params);
+    |dyn|::release::<u8>(move block_literals);
+    |dyn|::release::<|inputs|::Input>(move record_rows);
+    |dyn|::release::<[u64; 4]>(move proof_rows);
+    |dyn|::release::<|scalar_body|::RuntimeIndex>(move rt_rows);
+    |dyn|::release::<|inputs|::RecordResult>(move rr_rows);
+}
+
+machine alloc_verified_block_buffers(
+) -> VerifiedBlockBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(|canonical|::CANONICAL_MAX_MACHINES) {
+        |dyn|::CreateOutcome::Failed -> VerifiedBlockBuffersOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as m_buf } ->
+            match |dyn|::allocate_zeroed::<|scalar_body|::ScalarBlock>(|scalar_body|::MAX_BLOCKS) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_buf);
+                    VerifiedBlockBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as br_buf } ->
+                    match |dyn|::allocate_zeroed::<|scalar_body|::ScalarValue>(|scalar_body|::MAX_BLOCK_PARAMS) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_buf);
+                            |dyn|::release::<|scalar_body|::ScalarBlock>(move br_buf);
+                            VerifiedBlockBuffersOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as bp_buf } ->
+                            match |dyn|::allocate_zeroed::<u8>(|scalar_body|::MAX_BYTE_LITERAL_POOL) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_buf);
+                                    |dyn|::release::<|scalar_body|::ScalarBlock>(move br_buf);
+                                    |dyn|::release::<|scalar_body|::ScalarValue>(move bp_buf);
+                                    VerifiedBlockBuffersOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as bl_buf } ->
+                                    alloc_verified_block_buffers_tail(move m_buf, move br_buf, move bp_buf, move bl_buf)
+                            }
+                    }
+            }
+    }
+}
+
+machine alloc_verified_block_buffers_tail(
+    m_buf: |dyn|::DynamicBuffer<|scalar_inspection|::MachineSummary>,
+    br_buf: |dyn|::DynamicBuffer<|scalar_body|::ScalarBlock>,
+    bp_buf: |dyn|::DynamicBuffer<|scalar_body|::ScalarValue>,
+    bl_buf: |dyn|::DynamicBuffer<u8>
+) -> VerifiedBlockBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|inputs|::Input>(|inputs|::MAX_INPUTS) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_buf);
+            |dyn|::release::<|scalar_body|::ScalarBlock>(move br_buf);
+            |dyn|::release::<|scalar_body|::ScalarValue>(move bp_buf);
+            |dyn|::release::<u8>(move bl_buf);
+            VerifiedBlockBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as rec_buf } ->
+            match |dyn|::allocate_zeroed::<[u64; 4]>(|scalar_body|::MAX_COLD_PROOFS) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_buf);
+                    |dyn|::release::<|scalar_body|::ScalarBlock>(move br_buf);
+                    |dyn|::release::<|scalar_body|::ScalarValue>(move bp_buf);
+                    |dyn|::release::<u8>(move bl_buf);
+                    |dyn|::release::<|inputs|::Input>(move rec_buf);
+                    VerifiedBlockBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as pr_buf } ->
+                    match |dyn|::allocate_zeroed::<|scalar_body|::RuntimeIndex>(|scalar_body|::MAX_COLD_RUNTIME_INDICES) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_buf);
+                            |dyn|::release::<|scalar_body|::ScalarBlock>(move br_buf);
+                            |dyn|::release::<|scalar_body|::ScalarValue>(move bp_buf);
+                            |dyn|::release::<u8>(move bl_buf);
+                            |dyn|::release::<|inputs|::Input>(move rec_buf);
+                            |dyn|::release::<[u64; 4]>(move pr_buf);
+                            VerifiedBlockBuffersOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as rt_buf } ->
+                            match |dyn|::allocate_zeroed::<|inputs|::RecordResult>(|scalar_body|::MAX_COLD_RECORD_RESULTS) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|scalar_inspection|::MachineSummary>(move m_buf);
+                                    |dyn|::release::<|scalar_body|::ScalarBlock>(move br_buf);
+                                    |dyn|::release::<|scalar_body|::ScalarValue>(move bp_buf);
+                                    |dyn|::release::<u8>(move bl_buf);
+                                    |dyn|::release::<|inputs|::Input>(move rec_buf);
+                                    |dyn|::release::<[u64; 4]>(move pr_buf);
+                                    |dyn|::release::<|scalar_body|::RuntimeIndex>(move rt_buf);
+                                    VerifiedBlockBuffersOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as rr_buf } ->
+                                    VerifiedBlockBuffersOutcome::Ok {
+                                        bufs: VerifiedBlockBuffers {
+                                            machines: move m_buf,
+                                            block_rows: move br_buf,
+                                            block_params: move bp_buf,
+                                            block_literals: move bl_buf,
+                                            record_rows: move rec_buf,
+                                            proof_rows: move pr_buf,
+                                            rt_rows: move rt_buf,
+                                            rr_rows: move rr_buf
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine emit_verified_input_with_bufs(
     artifact: @[u8],
-    manifest: [u8; 32],
+    policy: @|verify|::PsiVerifyPolicy,
     target: u8,
     optimizations: |native|::OptimizationSelections,
     ids: @mutable [|prefix|::IdentitySlot],
+    machines: @mutable [|scalar_inspection|::MachineSummary],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    proof_rows: @mutable [[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
     verification: @mutable |verify|::VerificationState,
     backend: @mutable |native|::Workspace,
     image: @mutable [u8]
-) -> Outcome {
-    mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
-    policy.manifest = |verify|::ManifestRequirement::Identity { digest: manifest };
-    policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
-    transition |verify|::verify_psiart_v4_module_with_slots(artifact, @policy, ids, verification) {
+) -> Outcome
+    reaches |vm|::OsPageMemory {
+    match |verify|::verify_psiart_v4_module_with_machines(
+            artifact,
+            policy,
+            ids,
+            machines,
+            block_rows,
+            block_params,
+            block_literals,
+            record_rows,
+            proof_rows,
+            rt_rows,
+            rr_rows,
+            verification
+        ) {
         |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
             match reason {
                 |refusals|::VerifyRefusal::ManifestCustodyMismatch -> Outcome::ManifestMismatch,
@@ -457,13 +621,63 @@ machine emit_verified_input(
                 target,
                 optimizations,
                 @mutable verification.inspection.summary,
+                @machines[..],
                 @mutable verification.scalar_parameters[..],
                 @mutable verification.scalar_operations[..],
                 @mutable verification.scalar_arguments[..],
+                block_rows,
+                block_params,
+                @block_literals[..],
+                @record_rows[..],
+                @proof_rows[..],
+                rt_rows,
+                @rr_rows[..],
                 backend,
                 image
             );
             native_outcome(emitted, target, summary.entry_machine_id, summary.program_fingerprint, image.length)
+        }
+    }
+}
+
+machine emit_verified_input(
+    artifact: @[u8],
+    manifest: [u8; 32],
+    target: u8,
+    optimizations: |native|::OptimizationSelections,
+    ids: @mutable [|prefix|::IdentitySlot],
+    verification: @mutable |verify|::VerificationState,
+    backend: @mutable |native|::Workspace,
+    image: @mutable [u8]
+) -> Outcome
+    reaches |vm|::OsPageMemory {
+    mutable policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
+    policy.manifest = |verify|::ManifestRequirement::Identity { digest: manifest };
+    policy.entry = |verify|::target_entry(|targets|::profile_target_name(target));
+    match alloc_verified_block_buffers() {
+        VerifiedBlockBuffersOutcome::Failed -> Outcome::PublicationFailed,
+        VerifiedBlockBuffersOutcome::Ok { bufs as ready_bufs } -> {
+            mutable vbufs: VerifiedBlockBuffers = move ready_bufs;
+            let outcome: Outcome = emit_verified_input_with_bufs(
+                artifact,
+                @policy,
+                target,
+                optimizations,
+                ids,
+                |dyn|::as_mut_slice::<|scalar_inspection|::MachineSummary>(@mutable vbufs.machines),
+                |dyn|::as_mut_slice::<|scalar_body|::ScalarBlock>(@mutable vbufs.block_rows),
+                |dyn|::as_mut_slice::<|scalar_body|::ScalarValue>(@mutable vbufs.block_params),
+                |dyn|::as_mut_slice::<u8>(@mutable vbufs.block_literals),
+                |dyn|::as_mut_slice::<|inputs|::Input>(@mutable vbufs.record_rows),
+                |dyn|::as_mut_slice::<[u64; 4]>(@mutable vbufs.proof_rows),
+                |dyn|::as_mut_slice::<|scalar_body|::RuntimeIndex>(@mutable vbufs.rt_rows),
+                |dyn|::as_mut_slice::<|inputs|::RecordResult>(@mutable vbufs.rr_rows),
+                verification,
+                backend,
+                image
+            );
+            release_verified_block_buffers(move vbufs);
+            outcome
         }
     }
 }
@@ -479,7 +693,8 @@ public machine emit_published_image(
 ) -> Outcome {
     transition artifact_length == 0 || artifact_length > artifact_buf.length {
         true -> Outcome::PublicationFailed,
-        false ->
+        false -> {
+            mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
             emit_image(
                 |native|::no_imports(),
                 @artifact_buf[..artifact_length],
@@ -487,15 +702,16 @@ public machine emit_published_image(
                 entry,
                 fingerprint,
                 |selections|::opt_selections_default_enabled(),
-                @mutable workspace.verification.state.scalar_parameters[..],
-                @mutable workspace.verification.state.scalar_operations[..],
-                @mutable workspace.verification.state.scalar_arguments[..],
+                @mutable workspace.verification.scalar_parameters[..],
+                @mutable workspace.verification.scalar_operations[..],
+                @mutable workspace.verification.scalar_arguments[..],
                 @mutable workspace.backend_workspace,
                 @mutable workspace.wasm_workspace,
-                @mutable workspace.verification.ids[..],
-                @mutable workspace.verification.state.inspection,
+                @mutable ids[..],
+                @mutable workspace.verification.inspection,
                 image
             )
+        }
     }
 }
 
@@ -671,7 +887,8 @@ public machine inspect_saved_application(
     manifest: [u8; 32],
     workspace: @mutable Workspace
 ) -> SavedInspection {
-    inspect_saved_input(artifact, manifest, @mutable workspace.verification.ids[..], @mutable workspace.verification.state)
+    mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
+    inspect_saved_input(artifact, manifest, @mutable ids[..], @mutable workspace.verification)
 }
 
 public machine inspect_saved_with_slots(
@@ -680,7 +897,7 @@ public machine inspect_saved_with_slots(
     ids: @mutable [|prefix|::IdentitySlot],
     workspace: @mutable Workspace
 ) -> SavedInspection {
-    inspect_saved_input(artifact, manifest, ids, @mutable workspace.verification.state)
+    inspect_saved_input(artifact, manifest, ids, @mutable workspace.verification)
 }
 
 machine inspect_saved_input(

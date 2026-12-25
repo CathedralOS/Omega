@@ -1,4 +1,4 @@
-// Dense 1-based `ProviderIdentityId` and flat string-pool `ProviderIdentityTable`.
+// Dense 1-based `ProviderIdentityId` and caller-slice provider identity pool.
 // Mirrors `source-rust/subsystems/compiler/psi/interfaces/service-surface/service_surface.rs::identities` 1:1.
 
 use {wire}/codec_bytes.omg as cb;
@@ -22,14 +22,6 @@ public data ProviderIdentityCursors [copy] {
     pool_len: u64;
 }
 
-public data ProviderIdentityTable {
-    count: u64;
-    starts: [u64; 128];
-    lens: [u64; 128];
-    pool_len: u64;
-    pool: [u8; MAX_PROVIDER_POOL_BYTES];
-}
-
 public machine provider_id_invalid(
 ) -> ProviderIdentityId {
     ProviderIdentityId { raw: 0u32 }
@@ -39,13 +31,6 @@ public machine provider_id_is_valid(
     id: ProviderIdentityId
 ) -> bool8 {
     id.raw != 0u32
-}
-
-public machine provider_table_init(
-    table: @mutable ProviderIdentityTable
-) {
-    table.count = 0u64;
-    table.pool_len = 0u64;
 }
 
 public machine provider_cursors_init(
@@ -184,59 +169,4 @@ public machine provider_slices_span(
             }
         }
     }
-}
-
-public machine provider_table_find(
-    table: @ProviderIdentityTable,
-    text: @[u8]
-) -> ProviderIdentityId {
-    let entry_count: u64 = match table.count <= MAX_PROVIDER_IDENTITIES {
-        true -> table.count,
-        false -> MAX_PROVIDER_IDENTITIES
-    };
-    let pool_len: u64 = match table.pool_len <= MAX_PROVIDER_POOL_BYTES {
-        true -> table.pool_len,
-        false -> MAX_PROVIDER_POOL_BYTES
-    };
-    provider_slices_find(@table.starts[..], @table.lens[..], entry_count, @table.pool[..], pool_len, text)
-}
-
-// Interns `text` into `table`, returning existing or newly allocated 1-based `ProviderIdentityId`,
-// or invalid id (`raw == 0`) if capacity is exceeded.
-public machine provider_table_intern(
-    table: @mutable ProviderIdentityTable,
-    text: @[u8]
-) -> ProviderIdentityId {
-    match table.count <= MAX_PROVIDER_IDENTITIES && table.pool_len <= MAX_PROVIDER_POOL_BYTES {
-        false -> provider_id_invalid(),
-        true -> {
-            mutable cursors: ProviderIdentityCursors = ProviderIdentityCursors { count: table.count, pool_len: table.pool_len };
-            let result_id: ProviderIdentityId = provider_slices_intern(
-                @mutable table.starts[..],
-                @mutable table.lens[..],
-                @mutable table.pool[..],
-                @mutable cursors,
-                text
-            );
-            table.count = cursors.count;
-            table.pool_len = cursors.pool_len;
-            result_id
-        }
-    }
-}
-
-// Returns `(start, len)` into `table.pool` for `id`, or `(0, 0)` when invalid.
-public machine provider_table_span(
-    table: @ProviderIdentityTable,
-    id: ProviderIdentityId
-) -> ProviderIdentitySpan {
-    let entry_count: u64 = match table.count <= MAX_PROVIDER_IDENTITIES {
-        true -> table.count,
-        false -> MAX_PROVIDER_IDENTITIES
-    };
-    let pool_len: u64 = match table.pool_len <= MAX_PROVIDER_POOL_BYTES {
-        true -> table.pool_len,
-        false -> MAX_PROVIDER_POOL_BYTES
-    };
-    provider_slices_span(@table.starts[..], @table.lens[..], entry_count, pool_len, id)
 }

@@ -522,6 +522,9 @@ public machine test_program_entry_uses_only_one_live_target()
     crashes? Trap {
     let names: @[u8] = "linux_arm64linux_x86_64";
     mutable tables: |catalog|::ModuleCatalogTables;
+    mutable abi_sigs: [|calls|::CallingAbiSignatureRow; 4];
+    mutable policy_reqs: [|calls|::CallingPolicyRequestRow; 4];
+    mutable machines: [|catalog|::MachineEntryRow; 4];
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts { program_entry_contract_count: 2, .. };
     let ids: [|prefix|::IdentitySlot; 0] = [];
     tables.program_entry_contracts[0] = |providers|::ProgramEntryContractRow { target_start: 0, target_length: 11, entry: 43, .. };
@@ -535,20 +538,39 @@ public machine test_program_entry_uses_only_one_live_target()
     };
     tables.program_entry_contracts[1].physical_source_digest[31] = 99;
     tables.program_entry_contracts[2] = tables.program_entry_contracts[0];
-    let x64: |providers|::ProgramEntryContractRow = |entries|::selected_contract(names, @counts, @tables, @ids[..], "linux_x86_64", false);
+    let x64: |providers|::ProgramEntryContractRow = |entries|::selected_contract(
+        names,
+        @counts,
+        @tables,
+        @abi_sigs[..],
+        @policy_reqs[..],
+        @machines[..],
+        @ids[..],
+        "linux_x86_64",
+        false
+    );
     assert_entry(x64.entry, 17);
     assert_entry(x64.schema_declaration as u64, 3);
     assert_entry(x64.schema_application as u64, 11);
     assert_entry(x64.physical_source_digest[31] as u64, 99);
-    assert_entry(|entries|::selected_contract(names, @counts, @tables, @ids[..], "linux_arm64", false).entry, 43);
-    assert_entry(|entries|::selected_contract(names, @counts, @tables, @ids[..], "linux", false).entry, 0);
+    assert_entry(
+        |entries|::selected_contract(names, @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @ids[..], "linux_arm64", false).entry,
+        43
+    );
+    assert_entry(|entries|::selected_contract(names, @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @ids[..], "linux", false).entry, 0);
     counts.program_entry_contract_count = 3;
-    assert_entry(|entries|::selected_contract(names, @counts, @tables, @ids[..], "linux_arm64", false).entry, 0);
+    assert_entry(|entries|::selected_contract(names, @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @ids[..], "linux_arm64", false).entry, 0);
     counts.program_entry_contract_count = tables.program_entry_contracts.length +| 1;
-    assert_entry(|entries|::selected_contract(names, @counts, @tables, @ids[..], "linux_x86_64", false).entry, 0);
+    assert_entry(
+        |entries|::selected_contract(names, @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @ids[..], "linux_x86_64", false).entry,
+        0
+    );
     counts.program_entry_contract_count = 2;
     tables.program_entry_contracts[1].target_length = 13;
-    assert_entry(|entries|::selected_contract(names, @counts, @tables, @ids[..], "linux_x86_64", false).entry, 0);
+    assert_entry(
+        |entries|::selected_contract(names, @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @ids[..], "linux_x86_64", false).entry,
+        0
+    );
 }
 
 public machine test_program_entry_requires_one_callable_policy()
@@ -559,6 +581,9 @@ public machine test_program_entry_requires_one_callable_policy()
     // The proof rows bind declaration 4 to machine 2 and 8 to machine 1.
     mutable bytes: [u8; 70] = "test\x07\0\0\0\x01\x08\0\0\0\x01\x01\x01\0\0\0\0\0\0\0\x01\x02\0\0\0\x09\0\0\0\0\0\0\0\x0A\0\0\0\0\0\0\0\x04\0\0\0\x01\x02\0\0\0\0\0\0\0\x08\0\0\0\x01\x01\0\0\0\0\0\0\0";
     mutable tables: |catalog|::ModuleCatalogTables;
+    mutable abi_sigs: [|calls|::CallingAbiSignatureRow; 4];
+    mutable policy_reqs: [|calls|::CallingPolicyRequestRow; 4];
+    mutable machines: [|catalog|::MachineEntryRow; 4];
     mutable counts: |catalog|::ModuleSectionCounts = |catalog|::ModuleSectionCounts {
         program_entry_contract_count: 1,
         machine_count: 1,
@@ -588,21 +613,21 @@ public machine test_program_entry_requires_one_callable_policy()
         schema_application: 7,
         ..
     };
-    tables.machines[0].body.machine_id = 1;
-    tables.machines[0].contract.has_declaration = true;
-    tables.calling_abi_signatures[0] = |calls|::CallingAbiSignatureRow {
+    machines[0].body.machine_id = 1;
+    machines[0].contract.has_declaration = true;
+    abi_sigs[0] = |calls|::CallingAbiSignatureRow {
         signature_id: 9,
         declaring_application: 7,
         requirement_identity: 12,
         ..
     };
-    tables.calling_abi_signatures[1] = |calls|::CallingAbiSignatureRow {
+    abi_sigs[1] = |calls|::CallingAbiSignatureRow {
         signature_id: 10,
         declaring_application: 7,
         requirement_identity: 13,
         ..
     };
-    tables.calling_policy_requests[0] = |calls|::CallingPolicyRequestRow {
+    policy_reqs[0] = |calls|::CallingPolicyRequestRow {
         end: 44,
         declaration_ok: true,
         declaration_identity: 5,
@@ -611,63 +636,120 @@ public machine test_program_entry_requires_one_callable_policy()
         instances_start: 4,
         ..
     };
-    assert_entry(|entries|::selected_contract(@bytes[..], @counts, @tables, @names[..], "test", false).entry, 1);
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 0);
+    assert_entry(|entries|::selected_contract(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], "test", false).entry, 1);
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        0
+    );
     counts.calling_policy_request_count = 1;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 1);
-    tables.calling_abi_signatures[1].requirement_identity = 14;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 0);
-    tables.calling_abi_signatures[1].requirement_identity = 13;
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        1
+    );
+    abi_sigs[1].requirement_identity = 14;
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        0
+    );
+    abi_sigs[1].requirement_identity = 13;
     bytes[24] = 1;
-    tables.calling_policy_requests[0].end = 36;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 0);
+    policy_reqs[0].end = 36;
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        0
+    );
     // A direct physical schema uses its one method for both arrivals.
     tables.service_schemas[0].second_requirement.start = 0;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 1);
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        1
+    );
     tables.service_schemas[0].second_requirement.start = 1;
     bytes[24] = 2;
-    tables.calling_policy_requests[0].end = 44;
+    policy_reqs[0].end = 44;
     // Two checked signature IDs for the same requirement cannot describe
     // both arrivals, even when their declaring applications differ.
-    tables.calling_abi_signatures[1].requirement_identity = 12;
-    tables.calling_abi_signatures[1].declaring_application = 6;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 0);
-    tables.calling_abi_signatures[1].requirement_identity = 13;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 1);
-    tables.calling_abi_signatures[1].declaring_application = 7;
+    abi_sigs[1].requirement_identity = 12;
+    abi_sigs[1].declaring_application = 6;
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        0
+    );
+    abi_sigs[1].requirement_identity = 13;
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        1
+    );
+    abi_sigs[1].declaring_application = 7;
     // The declaration and the callable each exist, but do not form a pair.
     bytes[9] = 4;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 0);
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        0
+    );
     bytes[9] = 8;
     bytes[61] = |calls|::CALLABLE_TARGET_BOUNDARY;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 0);
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        0
+    );
     bytes[61] = |calls|::CALLABLE_TARGET_MACHINE;
     tables.proof_callable_associations.end = 69;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 0);
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        0
+    );
     tables.proof_callable_associations.end = bytes.length;
-    tables.calling_policy_requests[1] = tables.calling_policy_requests[0];
+    policy_reqs[1] = policy_reqs[0];
     counts.calling_policy_request_count = 2;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 0);
-    tables.calling_policy_requests[1].declaration_identity = 6;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 1);
-    tables.calling_policy_requests[0].instances_ok = false;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 0);
-    tables.calling_policy_requests[0].instances_ok = true;
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        0
+    );
+    policy_reqs[1].declaration_identity = 6;
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        1
+    );
+    policy_reqs[0].instances_ok = false;
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        0
+    );
+    policy_reqs[0].instances_ok = true;
     // The policy owns application 7 but inherits this ABI from 6.
-    tables.calling_abi_signatures[1].declaring_application = 6;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 1);
-    tables.calling_abi_signatures[1].declaring_application = 0;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 0);
-    tables.calling_abi_signatures[1].declaring_application = 7;
+    abi_sigs[1].declaring_application = 6;
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        1
+    );
+    abi_sigs[1].declaring_application = 0;
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        0
+    );
+    abi_sigs[1].declaring_application = 7;
     counts.calling_abi_signature_count = 1;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 0);
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        0
+    );
     counts.calling_abi_signature_count = 2;
     bytes[36] = 9;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 0);
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        0
+    );
     bytes[36] = 10;
     bytes[4] = 6;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 0);
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        0
+    );
     bytes[4] = 7;
     bytes[15] = 2;
-    assert_entry(|entries|::entry_for_execution(@bytes[..], @counts, @tables, @names[..], names.length, "test"), 0);
+    assert_entry(
+        |entries|::entry_for_execution(@bytes[..], @counts, @tables, @abi_sigs[..], @policy_reqs[..], @machines[..], @names[..], names.length, "test"),
+        0
+    );
 }

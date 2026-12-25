@@ -7,6 +7,7 @@ use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/tests/fixtures/entry/program.omg as entry_fixture;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as rec_inputs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {backend_target}/target_profile.omg as profile;
 use canonical_native_pipeline.omg as driver;
@@ -389,17 +390,33 @@ public machine test_arm64_process_exit_imports(
 
     // The decoded program carries the same completion even without publication metadata.
     mutable repeat: [u8; 131072];
+    mutable machines: [|scalar_inspection|::MachineSummary; 4];
     mutable parameters: [|scalar|::ScalarValue; 0] = [];
     mutable operations: [|scalar|::ScalarOperation; 1];
     mutable arguments: [u64; 0] = [];
+    mutable block_rows: [|scalar|::ScalarBlock; 32];
+    mutable block_params: [|scalar|::ScalarValue; 32];
+    mutable block_literals: [u8; 64];
+    mutable record_rows: [|rec_inputs|::Input; 32];
+    mutable proof_rows: [[u64; 4]; 16];
+    mutable rt_rows: [|scalar|::RuntimeIndex; 16];
+    mutable rr_rows: [|rec_inputs|::RecordResult; 16];
     |fixtures|::require_ok(
         match |scalar_inspection|::inspect_program(
                 @bufs.psiart_bytes[..length],
                 |closed_module|::default_load_limits(),
                 |profile|::profile_target_name(|profile|::PROFILE_WINDOWS_ARM64),
+                @mutable machines[..],
                 @mutable parameters[..],
                 @mutable operations[..],
                 @mutable arguments[..],
+                @mutable block_rows[..],
+                @mutable block_params[..],
+                @mutable block_literals[..],
+                @mutable record_rows[..],
+                @mutable proof_rows[..],
+                @mutable rt_rows[..],
+                @mutable rr_rows[..],
                 true,
                 @mutable bufs.ids[..],
                 @mutable bufs.inspection
@@ -411,9 +428,17 @@ public machine test_arm64_process_exit_imports(
     let again: |driver|::CanonicalNativeResult = |bridge|::compile_program(
         |profile|::PROFILE_WINDOWS_ARM64,
         @mutable bufs.inspection.summary,
+        @machines[..],
         @mutable parameters[..],
         @mutable operations[..],
         @mutable arguments[..],
+        @mutable block_rows[..],
+        @mutable block_params[..],
+        @block_literals[..],
+        @record_rows[..],
+        @proof_rows[..],
+        @mutable rt_rows[..],
+        @rr_rows[..],
         @mutable bufs.bridge_workspace,
         @mutable repeat[..]
     );

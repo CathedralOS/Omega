@@ -144,13 +144,17 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
     // Construct the same schema from method spellings. The existing selection
     // accepts the duplicate only if both paths produced identical bytes.
     mutable declaration: |services|::Declaration;
+    mutable decl_text: [u8; |services|::MAX_TEXT_BYTES];
+    mutable decl_methods: [|services|::Method; |services|::MAX_METHODS];
+    mutable decl_params: [|commitment|::TextSpan; |services|::MAX_TEXT_BYTES];
+    mutable decl_indices: [u32; |services|::MAX_TEXT_BYTES];
     mutable encoded: [u8; 2048];
     |services|::reset(@mutable declaration);
-    check(!|services|::append_parameter(@mutable declaration, "bool"));
-    check(|services|::begin_method(@mutable declaration, "Entry", "zulu", |services|::Method { .. }, "u8"));
-    check(|services|::begin_method(@mutable declaration, "Entry", "alpha", |services|::Method { .. }, ""));
-    check(!|services|::append_parameter(@mutable declaration, ""));
-    check(|services|::append_parameter(@mutable declaration, "bool"));
+    check(!|services|::append_parameter(@mutable declaration, @mutable decl_text[..], @mutable decl_methods[..], @mutable decl_params[..], "bool"));
+    check(|services|::begin_method(@mutable declaration, @mutable decl_text[..], @mutable decl_methods[..], "Entry", "zulu", |services|::Method { .. }, "u8"));
+    check(|services|::begin_method(@mutable declaration, @mutable decl_text[..], @mutable decl_methods[..], "Entry", "alpha", |services|::Method { .. }, ""));
+    check(!|services|::append_parameter(@mutable declaration, @mutable decl_text[..], @mutable decl_methods[..], @mutable decl_params[..], ""));
+    check(|services|::append_parameter(@mutable declaration, @mutable decl_text[..], @mutable decl_methods[..], @mutable decl_params[..], "bool"));
     check(!|services|::publish_fused(
         @mutable bufs.input,
         "linux_x86_64",
@@ -158,11 +162,39 @@ public machine test_fused_provider_selection_is_atomic_per_schema_and_target(
         owner.package_digest,
         "Actual",
         @mutable declaration,
+        @decl_text[..],
+        @decl_methods[..],
+        @decl_params[..],
+        @mutable decl_indices[..],
         @mutable encoded[..size - 1]
     ));
-    check(|services|::publish_fused(@mutable bufs.input, "linux_x86_64", "Entry", owner.package_digest, "Actual", @mutable declaration, @mutable encoded[..]));
+    check(|services|::publish_fused(
+        @mutable bufs.input,
+        "linux_x86_64",
+        "Entry",
+        owner.package_digest,
+        "Actual",
+        @mutable declaration,
+        @decl_text[..],
+        @decl_methods[..],
+        @decl_params[..],
+        @mutable decl_indices[..],
+        @mutable encoded[..]
+    ));
     |services|::reset(@mutable declaration);
-    check(!|services|::publish_fused(@mutable bufs.input, "linux_x86_64", "Entry", owner.package_digest, "Actual", @mutable declaration, @mutable encoded[..]));
+    check(!|services|::publish_fused(
+        @mutable bufs.input,
+        "linux_x86_64",
+        "Entry",
+        owner.package_digest,
+        "Actual",
+        @mutable declaration,
+        @decl_text[..],
+        @decl_methods[..],
+        @decl_params[..],
+        @mutable decl_indices[..],
+        @mutable encoded[..]
+    ));
     check(!|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", surface, "Other", owner));
     let other: |publication|::DeclarationCustody = |publication|::custody_package(|program|::sample_digest(42));
     check(!|canon|::append_fused_provider(@mutable bufs.input, "linux_x86_64", "Entry", surface, "Actual", other));
@@ -199,7 +231,8 @@ machine verify(
     let bytes: @[u8] = @artifact[start..start + length];
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(bytes, @mutable ids[..], @mutable tables);
+    mutable slices: |fixture|::TestCatalogSlices;
+    let module: |catalog|::SemanticModuleResult = |fixture|::decode_test_semantic(bytes, @mutable ids[..], @mutable tables, @mutable slices);
     check(module.status == 0 && module.counts.provider_selection_count == 2);
     let first: |selected|::ProviderSelectionRow = tables.provider_selections[0];
     let second: |selected|::ProviderSelectionRow = tables.provider_selections[1];
@@ -233,7 +266,7 @@ machine verify(
     check(first.provider_package_offset < bytes.length && first.custody_package_offset < bytes.length);
     check(bytes[first.provider_package_offset] == 17 && bytes[first.custody_package_offset] == 17);
     match fused {
-        true -> checked_selection(bytes, @mutable tables),
+        true -> checked_selection(bytes, @mutable tables, @mutable slices),
         false -> {}
     };
 }
@@ -255,7 +288,8 @@ machine target_matches(
 // candidates sparse boundary IDs and their own module identity numbering.
 machine checked_selection(
     bytes: @[u8],
-    tables: @mutable |catalog|::ModuleCatalogTables
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    slices: @mutable |fixture|::TestCatalogSlices
 )
     crashes? Trap {
     let choice: |selected|::ProviderSelectionRow = tables.provider_selections[0];
@@ -275,18 +309,18 @@ machine checked_selection(
     };
     tables.services[0].service_id = 9;
     tables.services[0].identity = 1;
-    tables.machines[0].body.machine_id = 1;
-    tables.machines[0].contract.has_declaration = true;
-    tables.machines[0].contract.declaration_callable = 7;
-    tables.machines[1].body.machine_id = 2;
+    slices.machines[0].body.machine_id = 1;
+    slices.machines[0].contract.has_declaration = true;
+    slices.machines[0].contract.declaration_callable = 7;
+    slices.machines[1].body.machine_id = 2;
     // Both synthetic signatures use the published unit machine's
     // empty interleave, including its offset in the semantic bytes.
-    tables.machines[1].contract = tables.machines[0].contract;
-    tables.machines[1].contract.has_declaration = true;
-    tables.machines[1].contract.declaration_callable = 8;
-    tables.boundary_machines[0] = |calling|::BoundaryMachineRow {
+    slices.machines[1].contract = slices.machines[0].contract;
+    slices.machines[1].contract.has_declaration = true;
+    slices.machines[1].contract.declaration_callable = 8;
+    slices.boundary_machines[0] = |calling|::BoundaryMachineRow {
         boundary_id: 17,
-        parameter_order_start: tables.machines[0].contract.parameter_order_start,
+        parameter_order_start: slices.machines[0].contract.parameter_order_start,
         has_declaration: true,
         identity: 2,
         has_owning_service: true,
@@ -296,9 +330,9 @@ machine checked_selection(
         completion: |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN,
         ..
     };
-    tables.boundary_machines[1] = tables.boundary_machines[0];
-    tables.boundary_machines[1].boundary_id = 4294967301;
-    tables.boundary_machines[1].identity = 3;
+    slices.boundary_machines[1] = slices.boundary_machines[0];
+    slices.boundary_machines[1].boundary_id = 4294967301;
+    slices.boundary_machines[1].identity = 3;
     tables.provider_candidates[0] = |selected|::ProviderCandidateRow {
         provider_identity: choice.provider_identity,
         provider_declaration: choice.provider_declaration,
@@ -324,26 +358,26 @@ machine checked_selection(
     tables.provider_candidates[1].source_candidate_package_offset = choice.custody_package_offset;
     mutable bodies: [|scope|::ProviderBody; 2];
     let linux: @[u8] = "linux_x86_64";
-    check(|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    check(|install|::install(bytes, linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     check(bodies[0].boundary == 17 && bodies[0].callee == 2 && bodies[1].boundary == 4294967301 && bodies[1].callee == 1);
-    check(!|install|::install(bytes, "other", @ids[..], @counts, tables, @mutable bodies[..]));
+    check(!|install|::install(bytes, "other", @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     // Matching provider signatures cannot implement a target-sealed operation.
-    tables.boundary_machines[0].execution.tag = |execution|::ALPHA_CONSOLE_READ_BYTE;
-    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
-    tables.boundary_machines[0].execution.tag = |execution|::ALPHA_CONSOLE_WRITE_BYTE;
-    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
-    tables.boundary_machines[0].execution.tag = |execution|::PROVIDER;
+    slices.boundary_machines[0].execution.tag = |execution|::ALPHA_CONSOLE_READ_BYTE;
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    slices.boundary_machines[0].execution.tag = |execution|::ALPHA_CONSOLE_WRITE_BYTE;
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    slices.boundary_machines[0].execution.tag = |execution|::PROVIDER;
     // Rust can spell a closed result with an explicit empty lifetime list.
-    tables.boundary_machines[0].has_result_lifetimes = true;
-    check(|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
-    tables.boundary_machines[0].result_lifetime_count = 1;
-    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
-    tables.boundary_machines[0].result_lifetime_count = 0;
-    tables.boundary_machines[0].has_crash_routes = true;
-    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
-    tables.boundary_machines[0].has_crash_routes = false;
-    tables.boundary_machines[0].has_contract_clauses = true;
-    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    slices.boundary_machines[0].has_result_lifetimes = true;
+    check(|install|::install(bytes, linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    slices.boundary_machines[0].result_lifetime_count = 1;
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    slices.boundary_machines[0].result_lifetime_count = 0;
+    slices.boundary_machines[0].has_crash_routes = true;
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    slices.boundary_machines[0].has_crash_routes = false;
+    slices.boundary_machines[0].has_contract_clauses = true;
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     // Reuse this two-method surface. The first boundary and the second
     // machine agree on one premise and two ordered guarantees. Only the
     // implementation carries obligation IDs (11 and 17).
@@ -369,22 +403,22 @@ machine checked_selection(
     clauses[61] = 1;
     clauses[65] = 2;
     check(|codec_bytes|::write_bytes(@mutable extended[..], 16384, @clauses[..]).ok);
-    let saved: |contracts|::MachineContractSummary = tables.machines[1].contract;
-    tables.boundary_machines[0].predicates = |contracts|::ScalarPredicates {
+    let saved: |contracts|::MachineContractSummary = slices.machines[1].contract;
+    slices.boundary_machines[0].predicates = |contracts|::ScalarPredicates {
         requires_start: 16384,
         requires_end: 16393,
         ensures_start: 16393,
         ensures_end: 16407
     };
-    tables.machines[1].contract.predicates = |contracts|::ScalarPredicates {
+    slices.machines[1].contract.predicates = |contracts|::ScalarPredicates {
         requires_start: 16407,
         requires_end: 16416,
         ensures_start: 16420,
         ensures_end: 16450
     };
-    tables.machines[1].contract.requires_count = 1;
-    tables.machines[1].contract.ensures_count = 2;
-    check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    slices.machines[1].contract.requires_count = 1;
+    slices.machines[1].contract.ensures_count = 2;
+    check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     // One fixed service, independently declared at each layer.
     extended[16470] = 1;
     extended[16474] = 9;
@@ -394,15 +428,15 @@ machine checked_selection(
     extended[16498] = 9;
     extended[16506] = 1;
     extended[16510] = 9;
-    tables.boundary_machines[0].fixed_reach_start = 16470;
-    tables.boundary_machines[0].fixed_reach_count = 1;
-    tables.boundary_machines[0].ceiling_start = 16482;
-    tables.boundary_machines[0].ceiling_count = 1;
+    slices.boundary_machines[0].fixed_reach_start = 16470;
+    slices.boundary_machines[0].fixed_reach_count = 1;
+    slices.boundary_machines[0].ceiling_start = 16482;
+    slices.boundary_machines[0].ceiling_count = 1;
     tables.provider_candidates[0].realized_service_ceiling_start = 16494;
     tables.provider_candidates[0].realized_service_ceiling_count = 1;
-    tables.machines[1].contract.published_service_ceiling_start = 16506;
-    tables.machines[1].contract.published_service_ceiling_count = 1;
-    check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    slices.machines[1].contract.published_service_ceiling_start = 16506;
+    slices.machines[1].contract.published_service_ceiling_count = 1;
+    check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     // Synchronous entries are a separate promise. Matching reach alone
     // cannot authorize a different service or a missing entry.
     extended[16518] = 1;
@@ -413,100 +447,100 @@ machine checked_selection(
     synced.service_count = 2;
     tables.services[1].service_id = 10;
     tables.services[1].identity = 1;
-    tables.boundary_machines[1].owning_service = 10;
-    tables.boundary_machines[0].synchronous_start = 16518;
-    tables.boundary_machines[0].synchronous_count = 1;
-    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
-    tables.machines[1].contract.published_synchronous_entries_start = 16530;
-    tables.machines[1].contract.published_synchronous_entry_count = 1;
-    check(|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
+    slices.boundary_machines[1].owning_service = 10;
+    slices.boundary_machines[0].synchronous_start = 16518;
+    slices.boundary_machines[0].synchronous_count = 1;
+    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    slices.machines[1].contract.published_synchronous_entries_start = 16530;
+    slices.machines[1].contract.published_synchronous_entry_count = 1;
+    check(|install|::install(@extended[..], linux, @ids[..], @synced, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     let previous: u32 = tables.provider_selections[1].provider_identity;
     tables.provider_selections[1].provider_identity = choice.provider_declaration;
-    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
+    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     tables.provider_selections[1].provider_identity = previous;
     // An empty declared service (zero boundary machines) is admitted (#24028),
     // while an undeclared synchronous service ID is refused.
-    tables.boundary_machines[1].has_owning_service = false;
-    check(|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
+    slices.boundary_machines[1].has_owning_service = false;
+    check(|install|::install(@extended[..], linux, @ids[..], @synced, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     extended[16522] = 11;
     extended[16534] = 11;
-    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
+    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     extended[16522] = 10;
     extended[16534] = 10;
-    tables.boundary_machines[1].has_owning_service = true;
+    slices.boundary_machines[1].has_owning_service = true;
     extended[16534] = 9;
     extended[16522] = 9;
-    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
+    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     extended[16522] = 10;
-    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
-    tables.boundary_machines[0].synchronous_count = 0;
-    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @mutable bodies[..]));
-    tables.machines[1].contract.published_synchronous_entry_count = 0;
-    tables.boundary_machines[1].owning_service = 9;
+    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    slices.boundary_machines[0].synchronous_count = 0;
+    check(!|install|::install(@extended[..], linux, @ids[..], @synced, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    slices.machines[1].contract.published_synchronous_entry_count = 0;
+    slices.boundary_machines[1].owning_service = 9;
     extended[16486] = 8;
-    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     extended[16486] = 9;
     extended[16498] = 8;
-    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     extended[16498] = 9;
     extended[16510] = 8;
-    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
-    tables.boundary_machines[0].fixed_reach_count = 0;
-    tables.boundary_machines[0].ceiling_count = 0;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    slices.boundary_machines[0].fixed_reach_count = 0;
+    slices.boundary_machines[0].ceiling_count = 0;
     tables.provider_candidates[0].realized_service_ceiling_count = 0;
-    tables.machines[1].contract.published_service_ceiling_count = 0;
+    slices.machines[1].contract.published_service_ceiling_count = 0;
     // Both sides promise Abort. The second method is still total.
     check(|codec_bytes|::write_bytes(@mutable extended[..], 16450, "\x01\0\0\0\x02\x01\0\0\0\0\x01\0\0\0\x02\x01\0\0\0\0").ok);
-    tables.boundary_machines[0].has_crash_routes = true;
-    tables.boundary_machines[0].crash_routes_start = 16450;
-    tables.machines[1].contract.crash_route_count = 1;
-    tables.machines[1].contract.crash_routes_start = 16460;
-    check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    slices.boundary_machines[0].has_crash_routes = true;
+    slices.boundary_machines[0].crash_routes_start = 16450;
+    slices.machines[1].contract.crash_route_count = 1;
+    slices.machines[1].contract.crash_routes_start = 16460;
+    check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     check(bodies[0].crash_mask == |scalar|::CRASH_MASK_ABORT && bodies[1].crash_mask == 0);
     extended[16464] = 1;
-    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     extended[16454] = 1;
-    check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     check(bodies[0].crash_mask == |scalar|::CRASH_MASK_TRAP);
     // A truncated guard must not turn into an unconditional permission.
     extended[16469] = 1;
-    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     extended[16469] = 0;
-    tables.boundary_machines[0].has_crash_routes = false;
-    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
-    tables.machines[1].contract.crash_route_count = 0;
-    check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    slices.boundary_machines[0].has_crash_routes = false;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    slices.machines[1].contract.crash_route_count = 0;
+    check(|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     check(bodies[0].crash_mask == 0);
     extended[16415] = 2;
-    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     extended[16415] = 1;
     extended[16449] = 1;
-    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     extended[16449] = 2;
     extended[16420] = 1;
-    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     extended[16420] = 2;
-    tables.machines[1].contract.source_checked_requires_count = 1;
-    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @mutable bodies[..]));
-    tables.machines[1].contract = saved;
-    tables.boundary_machines[0].has_contract_clauses = false;
-    tables.machines[0].contract.parameter_order_count = 1;
-    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
-    tables.machines[0].contract.parameter_order_count = 0;
+    slices.machines[1].contract.source_checked_requires_count = 1;
+    check(!|install|::install(@extended[..], linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    slices.machines[1].contract = saved;
+    slices.boundary_machines[0].has_contract_clauses = false;
+    slices.machines[0].contract.parameter_order_count = 1;
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    slices.machines[0].contract.parameter_order_count = 0;
     tables.services[0].identity = 2;
-    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     tables.services[0].identity = 1;
     tables.provider_candidates[1].source_candidate_package_offset = choice.target_start;
-    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     tables.provider_candidates[1].source_candidate_package_offset = choice.custody_package_offset;
-    tables.machines[0].contract.declaration_callable = 8;
-    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
-    tables.machines[0].contract.declaration_callable = 7;
+    slices.machines[0].contract.declaration_callable = 8;
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
+    slices.machines[0].contract.declaration_callable = 7;
     tables.provider_candidates[1].provider_identity = choice.provider_declaration;
-    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
     tables.provider_candidates[1].provider_identity = choice.provider_identity;
     tables.provider_selections[0].composition_mode = |wire|::TAG_COMPOSITION_INDEPENDENT;
-    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @mutable bodies[..]));
+    check(!|install|::install(bytes, linux, @ids[..], @counts, tables, @slices.boundary_machines[..], @slices.machines[..], @mutable bodies[..]));
 }
 
 machine identity(

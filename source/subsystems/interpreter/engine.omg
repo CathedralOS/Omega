@@ -1,7 +1,7 @@
 // Interpreter execution engine entry point (`engine`).
 //
 // Directory map (`engine/`):
-// - `engine/indexing.omg`: module indexing, structural type layout tables, and zero-value establishment
+// - `engine/indexing.omg`: module indexing, structural type layout tables, catalog_bufs, and zero-value establishment
 // - `engine/paths_and_views.omg`: structural path evaluation, argument projection, and view layouts
 // - `engine/scalar_and_atomic_ops.omg`: scalar arithmetic, literals, floats, atomics, and numeric boundaries
 // - `engine/byte_and_elem_ops.omg`: byte-sequence ops, structural byte-field ops, and element views
@@ -92,6 +92,32 @@ public data OpOutcome [copy] {
     // 0=continue, 1=pushed_call (do not overwrite active frame), 2=yield_event, 3=private_fs_boundary
     kind: u8;
     event: RunEvent;
+}
+
+public machine read_catalog_for_execution(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |mi|::EntryMetadataBuffer,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |st|::CatalogBuffers
+) -> |mi|::ModuleInspection {
+    |mi|::read_for_execution(
+        bytes,
+        limits,
+        identities,
+        declaration_scratch,
+        metadata,
+        tables,
+        |dyn|::as_mut_slice::<|structural|::StructuralRow>(@mutable catalog_bufs.structural_types),
+        |dyn|::as_mut_slice::<|access_calling|::BoundaryMachineRow>(@mutable catalog_bufs.boundary_machines),
+        |dyn|::as_mut_slice::<|access_calling|::CallingAbiSignatureRow>(@mutable catalog_bufs.calling_abi_signatures),
+        |dyn|::as_mut_slice::<|access_calling|::CallingPolicyRequestRow>(@mutable catalog_bufs.calling_policy_requests),
+        |dyn|::as_mut_slice::<|callable|::CallableContractRow>(@mutable catalog_bufs.callable_contracts),
+        |dyn|::as_mut_slice::<|callable|::MachineDescriptorRow>(@mutable catalog_bufs.callable_descriptors),
+        |dyn|::as_mut_slice::<|catalog|::MachineEntryRow>(@mutable catalog_bufs.machines)
+    )
 }
 
 machine cont_op(
@@ -996,29 +1022,32 @@ machine init(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     work_budget: u64,
     vm: @mutable |st|::InterpreterState
 ) -> u8 {
     mutable input: EntryInput = EntryInput { .. };
-    init_with_input(semantic, summary, tables, work_budget, @mutable input, vm)
+    init_with_input(semantic, summary, tables, catalog_bufs, work_budget, @mutable input, vm)
 }
 
 machine init_with_input(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     work_budget: u64,
     input: @mutable EntryInput,
     vm: @mutable |st|::InterpreterState
 ) -> u8 {
     mutable empty: [|views|::FieldSpan; 1];
-    init_with_contents(semantic, summary, tables, work_budget, input, @empty[..0], "", vm)
+    init_with_contents(semantic, summary, tables, catalog_bufs, work_budget, input, @empty[..0], "", vm)
 }
 
 machine init_with_contents(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     work_budget: u64,
     input: @mutable EntryInput,
     spans: @[|views|::FieldSpan],
@@ -1026,7 +1055,7 @@ machine init_with_contents(
     vm: @mutable |st|::InterpreterState
 ) -> u8 {
     let empty: [|requests|::Site; 0] = [];
-    init_with_requests(semantic, summary, tables, work_budget, input, spans, bytes, @empty[..], vm)
+    init_with_requests(semantic, summary, tables, catalog_bufs, work_budget, input, spans, bytes, @empty[..], vm)
 }
 
 // Public launchers can reject a target or artifact before frame
@@ -1043,6 +1072,7 @@ machine init_with_requests(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     work_budget: u64,
     input: @mutable EntryInput,
     spans: @[|views|::FieldSpan],
@@ -1051,15 +1081,26 @@ machine init_with_requests(
     vm: @mutable |st|::InterpreterState
 ) -> u8 {
     mutable entry: IndexedEntry;
-    let status: u8 = index_entry(semantic, summary, tables, work_budget, input, false, spans, bytes, calls, vm, @mutable entry);
+    let status: u8 = index_entry(semantic, summary, tables, catalog_bufs, work_budget, input, false, spans, bytes, calls, vm, @mutable entry);
     let machines: u64 = summary.counts.machine_count;
     let types: u64 = summary.counts.structural_type_count;
     transition {
         status != INIT_OK -> status,
         // Defaults cannot establish the entry record's invariant.
         entry.shape in RecordShape::RequiresValue -> INIT_ERR_ENTRY_PARAMS,
-        machines > tables.machines.length || types > tables.structural_types.length -> INIT_ERR_MALFORMED,
-        _ -> launch_entry(semantic, @tables.machines[..machines], @tables.structural_types[..types], entry.id, entry.cli_element, input, spans, bytes, vm)
+        machines > |st|::catalog_machines(catalog_bufs).length || types > |st|::catalog_structural_types(catalog_bufs).length -> INIT_ERR_MALFORMED,
+        _ ->
+            launch_entry(
+                semantic,
+                |st|::catalog_machines_prefix(catalog_bufs, machines),
+                |st|::catalog_structural_types_prefix(catalog_bufs, types),
+                entry.id,
+                entry.cli_element,
+                input,
+                spans,
+                bytes,
+                vm
+            )
     }
 }
 
@@ -1075,6 +1116,7 @@ machine index_entry(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     work_budget: u64,
     input: @mutable EntryInput,
     from_signature: bool8,
@@ -1130,11 +1172,11 @@ machine index_entry(
     vm.next_root_id = 0u64;
     let mcount: u64 = summary.counts.machine_count;
     let stcount: u64 = summary.counts.structural_type_count;
-    transition mcount <= tables.machines.length && stcount <= tables.structural_types.length {
+    transition mcount <= |st|::catalog_machines(catalog_bufs).length && stcount <= |st|::catalog_structural_types(catalog_bufs).length {
         false -> INIT_ERR_MALFORMED,
         true -> {
-            let machines: @[|catalog|::MachineEntryRow] = @tables.machines[..mcount];
-            let stypes: @[|structural|::StructuralRow] = @tables.structural_types[..stcount];
+            let machines: @[|catalog|::MachineEntryRow] = |st|::catalog_machines_prefix(catalog_bufs, mcount);
+            let stypes: @[|structural|::StructuralRow] = |st|::catalog_structural_types_prefix(catalog_bufs, stcount);
             match summary.entry {
                 |prefix|::CallableEntry::Machine { id } -> {
                     let found: |st|::IndexLookupResult = |st|::find_machine_index(machines, id);
@@ -1169,12 +1211,12 @@ machine index_entry(
                                         && input.contents.sequence_field_id == 0 && spans.length == 0 && bytes.length == 0,
                                 _ -> {
                                     let count: u64 = summary.counts.boundary_machine_count;
-                                    match count <= tables.boundary_machines.length {
+                                    match count <= |st|::catalog_boundary_machines(catalog_bufs).length {
                                         true ->
                                             !(shape in RecordShape::Invalid) && accepts_structural_entry(
                                                 semantic,
                                                 entry_m,
-                                                @tables.boundary_machines[..count],
+                                                |st|::catalog_boundary_machines_prefix(catalog_bufs, count),
                                                 calls,
                                                 input.context_type != 0
                                             ),
@@ -1372,28 +1414,31 @@ machine exec_one_op(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> OpOutcome {
     let none: [|requests|::Site; 0] = [];
     mutable pending: |requests|::Pending;
-    exec_with_requests_mode(semantic, summary, tables, vm, @none[..], @mutable pending, false)
+    exec_with_requests_mode(semantic, summary, tables, catalog_bufs, vm, @none[..], @mutable pending, false)
 }
 
 machine exec_with_requests(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState,
     calls: @[|requests|::Site],
     pending: @mutable |requests|::Pending
 ) -> OpOutcome {
-    exec_with_requests_mode(semantic, summary, tables, vm, calls, pending, false)
+    exec_with_requests_mode(semantic, summary, tables, catalog_bufs, vm, calls, pending, false)
 }
 
 machine exec_with_requests_mode(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState,
     calls: @[|requests|::Site],
     pending: @mutable |requests|::Pending,
@@ -1402,14 +1447,14 @@ machine exec_with_requests_mode(
     let count: u64 = summary.counts.machine_count;
     let stcount: u64 = summary.counts.structural_type_count;
     let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
-    transition vm.frame_depth > 0u64 && vm.frame_depth <= frames_ro.length && count <= tables.machines.length && stcount <= tables.structural_types.length {
+    transition vm.frame_depth > 0u64 && vm.frame_depth <= frames_ro.length && count <= |st|::catalog_machines(catalog_bufs).length && stcount <= |st|::catalog_structural_types(catalog_bufs).length {
         false -> yield_op(RunEvent::Malformed { code: 1u8 }),
         true -> {
             let fidx: u64 = vm.frame_depth - 1u64;
             let frame_op_offset: u64 = frames_ro[fidx].op_offset;
             let frame_op_index: u64 = frames_ro[fidx].op_index;
             let frame_ops_remaining: u64 = frames_ro[fidx].ops_remaining;
-            let machines: @[|catalog|::MachineEntryRow] = @tables.machines[..count];
+            let machines: @[|catalog|::MachineEntryRow] = |st|::catalog_machines_prefix(catalog_bufs, count);
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: frame_op_offset };
             let ops_ro: @[|st|::IndexedOp] = |dyn|::as_slice::<|st|::IndexedOp>(@vm.indexed_ops);
             let use_indexed: bool8 = immutable_module && vm.all_machines_indexed && frame_op_index < ops_ro.length && ops_ro[frame_op_index].op_offset == frame_op_offset;
@@ -1428,8 +1473,8 @@ machine exec_with_requests_mode(
                 site.tag == 35u8 && calls.length != 0 ->
                     |ctl|::stage_request(
                         semantic,
-                        tables,
-                        @tables.structural_types[..stcount],
+                        |st|::catalog_boundary_machines(catalog_bufs),
+                        |st|::catalog_structural_types_prefix(catalog_bufs, stcount),
                         summary.counts.boundary_machine_count,
                         vm,
                         fidx,
@@ -1450,10 +1495,35 @@ machine exec_with_requests_mode(
                             transition charged.kind != 0u8 {
                                 true -> charged,
                                 false ->
-                                    dispatch_charged_op(semantic, summary, tables, stcount, vm, fidx, frame_op_index, frame_ops_remaining, reader.offset, @site)
+                                    dispatch_charged_op(
+                                        semantic,
+                                        summary,
+                                        tables,
+                                        catalog_bufs,
+                                        |st|::catalog_structural_types_prefix(catalog_bufs, stcount),
+                                        vm,
+                                        fidx,
+                                        frame_op_index,
+                                        frame_ops_remaining,
+                                        reader.offset,
+                                        @site
+                                    )
                             }
                         },
-                        true -> dispatch_charged_op(semantic, summary, tables, stcount, vm, fidx, frame_op_index, frame_ops_remaining, reader.offset, @site)
+                        true ->
+                            dispatch_charged_op(
+                                semantic,
+                                summary,
+                                tables,
+                                catalog_bufs,
+                                |st|::catalog_structural_types_prefix(catalog_bufs, stcount),
+                                vm,
+                                fidx,
+                                frame_op_index,
+                                frame_ops_remaining,
+                                reader.offset,
+                                @site
+                            )
                     }
                 }
             }
@@ -1464,7 +1534,8 @@ machine exec_with_requests_mode(
         semantic: @[u8],
         summary: @|mi|::ModuleSummary,
         tables: @|catalog|::ModuleCatalogTables,
-        stcount: u64,
+        catalog_bufs: @|st|::CatalogBuffers,
+        stypes: @[|structural|::StructuralRow],
         vm: @mutable |st|::InterpreterState,
         fidx: u64,
         frame_op_index: u64,
@@ -1472,7 +1543,7 @@ machine exec_with_requests_mode(
         next_offset: u64,
         site: @|operations|::Operation
     ) -> OpOutcome
-        requires stcount <= tables.structural_types.length && frame_ops_remaining > 0u64 {
+        requires frame_ops_remaining > 0u64 {
         let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
         transition fidx < frames_mut.length {
             false -> yield_op(RunEvent::Malformed { code: 1u8 }),
@@ -1481,7 +1552,7 @@ machine exec_with_requests_mode(
                 frames_mut[fidx].op_index = frame_op_index +% 1u64;
                 frames_mut[fidx].ops_remaining = frame_ops_remaining - 1u64;
                 mutable payload_reader: |wire|::WireReader = |wire|::WireReader { offset: site.payload_start };
-                |op_disp|::exec_op_payload(@mutable payload_reader, semantic, summary, tables, @tables.structural_types[..stcount], vm, fidx, site)
+                |op_disp|::exec_op_payload(@mutable payload_reader, semantic, summary, tables, catalog_bufs, stypes, vm, fidx, site)
             }
         }
     }
@@ -1492,6 +1563,7 @@ machine exec_call_op(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     fidx: u64,
@@ -1505,7 +1577,7 @@ machine exec_call_op(
     let has_scalars: bool8 = tag != 41u8;
     let has_structs: bool8 = tag != 33u8;
     let callee_id: |wire|::ReadU64Result = match tag == 139u8 {
-        true -> |dispatch|::target (reader, semantic, @summary.counts, tables, vm, has_sres),
+        true -> |dispatch|::target (reader, semantic, @summary.counts, catalog_bufs, vm, has_sres),
         false -> |wire|::read_id(reader, semantic)
     };
     match callee_id.status != |codec|::CODEC_OK {
@@ -1543,7 +1615,7 @@ machine exec_call_op(
                     }
             };
             let mcount: u64 = summary.counts.machine_count;
-            transition st_ok && mcount <= tables.machines.length {
+            transition st_ok && mcount <= |st|::catalog_machines(catalog_bufs).length {
                 false -> yield_op(RunEvent::Malformed { code: 91u8 }),
                 true -> {
                     let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
@@ -1554,7 +1626,16 @@ machine exec_call_op(
                             frames_mut[fidx].result_value_id = sres_id;
                             frames_mut[fidx].has_struct_result = has_pres;
                             frames_mut[fidx].result_place_id = pres_id;
-                            match push_call_frame(semantic, @tables.machines[..mcount], stypes, vm, callee_id.value, in_sc, in_st, false) {
+                            match push_call_frame(
+                                    semantic,
+                                    |st|::catalog_machines_prefix(catalog_bufs, mcount),
+                                    stypes,
+                                    vm,
+                                    callee_id.value,
+                                    in_sc,
+                                    in_st,
+                                    false
+                                ) {
                                 true -> pushed_op(),
                                 false -> yield_op(RunEvent::Malformed { code: 92u8 })
                             }
@@ -1599,6 +1680,7 @@ machine exec_boundary_call_op(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     fidx: u64,
@@ -1616,14 +1698,15 @@ machine exec_boundary_call_op(
     };
     let bcount: u64 = summary.counts.boundary_machine_count;
     let mcount: u64 = summary.counts.machine_count;
-    transition counts.ok && bcount <= tables.boundary_machines.length && mcount <= tables.machines.length {
+    let bm_rows: @[|access_calling|::BoundaryMachineRow] = |st|::catalog_boundary_machines(catalog_bufs);
+    transition counts.ok && bcount <= bm_rows.length && mcount <= |st|::catalog_machines(catalog_bufs).length {
         false -> yield_op(RunEvent::Malformed { code: 95u8 }),
         true -> {
-            let bl: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(@tables.boundary_machines[..bcount], bid.value);
+            let bl: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(@bm_rows[..bcount], bid.value);
             transition bl.found && bl.index < bcount {
                 false -> yield_op(RunEvent::Unavailable),
                 true -> {
-                    let row: |access_calling|::BoundaryMachineRow = tables.boundary_machines[bl.index];
+                    let row: |access_calling|::BoundaryMachineRow = bm_rows[bl.index];
                     let providers_ro: @[u64] = |dyn|::as_slice::<u64>(@vm.provider_machines);
                     let has_installed_provider: bool8 = vm.provider_count == bcount && bl.index < providers_ro.length && providers_ro[bl.index] != 0u64;
                     transition has_installed_provider {
@@ -1634,7 +1717,7 @@ machine exec_boundary_call_op(
                                 false ->
                                     |ctl|::call_provider(
                                         semantic,
-                                        @tables.machines[..mcount],
+                                        |st|::catalog_machines_prefix(catalog_bufs, mcount),
                                         stypes,
                                         vm,
                                         fidx,
@@ -1966,6 +2049,7 @@ machine begin_successor_cleanup(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState,
     target_block: u64,
     in_scalars: u64,
@@ -2013,7 +2097,7 @@ machine begin_successor_cleanup(
                             frames_mut[fidx].cleanup_place_base = pl_base;
                             frames_mut[fidx].cleanup_place_count = in_structs;
                             frames_mut[fidx].cleanup_invoked_owned = false;
-                            continue_cleanup_actions(semantic, summary, tables, vm, fidx)
+                            continue_cleanup_actions(semantic, summary, tables, catalog_bufs, vm, fidx)
                         }
                     }
                 }
@@ -2026,6 +2110,7 @@ machine begin_return_cleanup(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState,
     fidx: u64,
     mode: u8,
@@ -2128,7 +2213,7 @@ machine begin_return_cleanup(
                     frames_mut[fidx].cleanup_return_place = return_place;
                     frames_mut[fidx].cleanup_return_place_id = return_place_id;
                     frames_mut[fidx].cleanup_invoked_owned = false;
-                    continue_cleanup_actions(semantic, summary, tables, vm, fidx)
+                    continue_cleanup_actions(semantic, summary, tables, catalog_bufs, vm, fidx)
                 }
             }
         }
@@ -2139,6 +2224,7 @@ machine finish_cleanup_continuation(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState,
     fidx: u64
 ) -> OpOutcome
@@ -2238,15 +2324,15 @@ machine finish_cleanup_continuation(
                     let src_q: @[|st|::PlaceQualificationSpans] = |dyn|::as_slice::<|st|::PlaceQualificationSpans>(@vm.cleanup_place_quals);
                     let dst_pl: @mutable [|st|::PlaceBinding] = |dyn|::as_mut_slice::<|st|::PlaceBinding>(@mutable vm.tmp_places);
                     let dst_q: @mutable [|st|::PlaceQualificationSpans] = |dyn|::as_mut_slice::<|st|::PlaceQualificationSpans>(@mutable vm.tmp_place_quals);
-                    transition stcount > tables.structural_types.length || sc_base > src_sc.length || sc_cnt > src_sc.length - sc_base || sc_cnt > dst_sc.length
-                            || pl_base > src_pl.length || pl_cnt > src_pl.length - pl_base || pl_cnt > dst_pl.length {
+                    transition stcount > |st|::catalog_structural_types(catalog_bufs).length || sc_base > src_sc.length || sc_cnt > src_sc.length - sc_base
+                            || sc_cnt > dst_sc.length || pl_base > src_pl.length || pl_cnt > src_pl.length - pl_base || pl_cnt > dst_pl.length {
                         true -> yield_op(RunEvent::Malformed { code: 111u8 }),
                         false -> {
                             restore_cleanup_scalars_loop(src_sc, dst_sc, sc_base, 0u64, sc_cnt);
                             restore_cleanup_places_loop(src_pl, src_q, dst_pl, dst_q, has_quals, pl_base, 0u64, pl_cnt);
                             vm.cleanup_scalar_top = sc_base;
                             vm.cleanup_place_top = pl_base;
-                            let stypes: @[|structural|::StructuralRow] = @tables.structural_types[..stcount];
+                            let stypes: @[|structural|::StructuralRow] = |st|::catalog_structural_types_prefix(catalog_bufs, stcount);
                             match enter_block(semantic, stypes, vm, frame.cleanup_target_block, false, sc_cnt, pl_cnt) {
                                 true -> cont_op(),
                                 false -> yield_op(RunEvent::Malformed { code: 111u8 })
@@ -2264,21 +2350,22 @@ machine continue_cleanup_actions(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState,
     fidx: u64
 ) -> OpOutcome
     requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
     let remaining: u64 = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames)[fidx].cleanup_remaining;
     transition remaining == 0u64 {
-        true -> finish_cleanup_continuation(semantic, summary, tables, vm, fidx),
+        true -> finish_cleanup_continuation(semantic, summary, tables, catalog_bufs, vm, fidx),
         false -> {
             let stcount: u64 = summary.counts.structural_type_count;
             let mcount: u64 = summary.counts.machine_count;
-            transition stcount > tables.structural_types.length || mcount > tables.machines.length {
+            transition stcount > |st|::catalog_structural_types(catalog_bufs).length || mcount > |st|::catalog_machines(catalog_bufs).length {
                 true -> yield_op(RunEvent::Malformed { code: 136u8 }),
                 false -> {
-                    let stypes: @[|structural|::StructuralRow] = @tables.structural_types[..stcount];
-                    let machines: @[|catalog|::MachineEntryRow] = @tables.machines[..mcount];
+                    let stypes: @[|structural|::StructuralRow] = |st|::catalog_structural_types_prefix(catalog_bufs, stcount);
+                    let machines: @[|catalog|::MachineEntryRow] = |st|::catalog_machines_prefix(catalog_bufs, mcount);
                     mutable reader: |wire|::WireReader = |wire|::WireReader {
                         offset: |dyn|::as_slice::<|st|::CallFrame>(@vm.frames)[fidx].cleanup_offset
                     };
@@ -2424,31 +2511,33 @@ machine exec_terminator(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> OpOutcome {
-    exec_terminator_mode(semantic, summary, tables, vm, false)
+    exec_terminator_mode(semantic, summary, tables, catalog_bufs, vm, false)
 }
 
 machine exec_terminator_mode(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState,
     immutable_module: bool8
 ) -> OpOutcome {
     let stcount: u64 = summary.counts.structural_type_count;
     let count: u64 = summary.counts.machine_count;
     let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
-    transition vm.frame_depth > 0u64 && vm.frame_depth <= frames_ro.length && count <= tables.machines.length && stcount <= tables.structural_types.length {
+    transition vm.frame_depth > 0u64 && vm.frame_depth <= frames_ro.length && count <= |st|::catalog_machines(catalog_bufs).length && stcount <= |st|::catalog_structural_types(catalog_bufs).length {
         false -> yield_op(RunEvent::Malformed { code: 120u8 }),
         true -> {
-            let stypes: @[|structural|::StructuralRow] = @tables.structural_types[..stcount];
+            let stypes: @[|structural|::StructuralRow] = |st|::catalog_structural_types_prefix(catalog_bufs, stcount);
             let fidx: u64 = vm.frame_depth - 1u64;
             let frame_op_offset: u64 = frames_ro[fidx].op_offset;
             let frame_ops_remaining: u64 = frames_ro[fidx].ops_remaining;
             let frame_no_normal: bool8 = frames_ro[fidx].no_normal;
             let frame_term_tag: u8 = frames_ro[fidx].term_tag;
-            let machines: @[|catalog|::MachineEntryRow] = @tables.machines[..count];
+            let machines: @[|catalog|::MachineEntryRow] = |st|::catalog_machines_prefix(catalog_bufs, count);
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: frame_op_offset };
             let use_indexed_term: bool8 = immutable_module && vm.all_machines_indexed && frame_term_tag != 0u8;
             let ttag: |wire|::ReadU8Result = match use_indexed_term {
@@ -2482,6 +2571,7 @@ machine exec_terminator_mode(
                                                 semantic,
                                                 summary,
                                                 tables,
+                                                catalog_bufs,
                                                 vm,
                                                 fidx,
                                                 |st|::CLEANUP_RETURN_UNIT,
@@ -2512,6 +2602,7 @@ machine exec_terminator_mode(
                                                 semantic,
                                                 summary,
                                                 tables,
+                                                catalog_bufs,
                                                 vm,
                                                 fidx,
                                                 |st|::CLEANUP_RETURN_SCALAR,
@@ -2546,6 +2637,7 @@ machine exec_terminator_mode(
                                                 semantic,
                                                 summary,
                                                 tables,
+                                                catalog_bufs,
                                                 vm,
                                                 fidx,
                                                 |st|::CLEANUP_RETURN_STRUCTURAL,
@@ -2570,7 +2662,7 @@ machine exec_terminator_mode(
                                     }
                                 },
                                 // 14: Jump
-                                14u8 -> |ctl|::exec_successor_edge(@mutable reader, semantic, summary, tables, stypes, vm, |schedule|::TERM_JUMP),
+                                14u8 -> |ctl|::exec_successor_edge(@mutable reader, semantic, summary, tables, catalog_bufs, stypes, vm, |schedule|::TERM_JUMP),
                                 // 15: Conditional
                                 15u8 -> {
                                     let cid: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
@@ -2585,6 +2677,7 @@ machine exec_terminator_mode(
                                                         semantic,
                                                         summary,
                                                         tables,
+                                                        catalog_bufs,
                                                         stypes,
                                                         vm,
                                                         |schedule|::TERM_CONDITIONAL
@@ -2597,6 +2690,7 @@ machine exec_terminator_mode(
                                                                 semantic,
                                                                 summary,
                                                                 tables,
+                                                                catalog_bufs,
                                                                 stypes,
                                                                 vm,
                                                                 |schedule|::TERM_CONDITIONAL
@@ -2635,6 +2729,7 @@ machine exec_terminator_mode(
                                                         semantic,
                                                         summary,
                                                         tables,
+                                                        catalog_bufs,
                                                         stypes,
                                                         vm,
                                                         pl.binding.root_id,
@@ -2682,12 +2777,12 @@ machine exec_terminator_mode(
                                         stcnt.value as u64
                                     );
                                     let mcount: u64 = summary.counts.machine_count;
-                                    transition st_ok && mcount <= tables.machines.length {
+                                    transition st_ok && mcount <= |st|::catalog_machines(catalog_bufs).length {
                                         false -> yield_op(RunEvent::Malformed { code: 135u8 }),
                                         true ->
                                             match push_call_frame(
                                                     semantic,
-                                                    @tables.machines[..mcount],
+                                                    |st|::catalog_machines_prefix(catalog_bufs, mcount),
                                                     stypes,
                                                     vm,
                                                     callee.value,
@@ -2766,6 +2861,7 @@ public machine execute_compilation(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates? {
@@ -2782,6 +2878,7 @@ public machine execute_compilation(
         declaration_scratch,
         metadata,
         tables,
+        catalog_bufs,
         @mutable input,
         @empty[..0],
         "",
@@ -2803,6 +2900,7 @@ public machine execute_compilation_capturing(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState,
     stdout_buffer: @mutable [u8],
     stderr_buffer: @mutable [u8]
@@ -2821,6 +2919,7 @@ public machine execute_compilation_capturing(
         declaration_scratch,
         metadata,
         tables,
+        catalog_bufs,
         @mutable input,
         @empty[..0],
         "",
@@ -2834,7 +2933,7 @@ public machine execute_compilation_capturing(
             let length: u64 = summary.sections.semantic_len;
             let count: u64 = summary.counts.boundary_machine_count;
             transition {
-                start > artifact.length || length > artifact.length - start || count > tables.boundary_machines.length ->
+                start > artifact.length || length > artifact.length - start || count > |st|::catalog_boundary_machines(catalog_bufs).length ->
                     CapturedExecution { event: RunEvent::InvalidArtifact, .. },
                 _ -> {
                     let semantic: @[u8] = @artifact[start..start + length];
@@ -2842,6 +2941,7 @@ public machine execute_compilation_capturing(
                         semantic,
                         @summary,
                         tables,
+                        catalog_bufs,
                         vm,
                         @calls[..],
                         @mutable input.pending,
@@ -2880,6 +2980,7 @@ machine capture_stream_loop(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState,
     calls: @[|requests|::Site],
     pending: @mutable |requests|::Pending,
@@ -2905,8 +3006,8 @@ machine capture_stream_loop(
                         false -> {
                             copy_captured_bytes(stdout_buffer, current.stdout_length, |dyn|::as_slice::<u8>(@vm.out_buf), length, 0);
                             next.stdout_length = current.stdout_length + length;
-                            next.event = step_until_event(semantic, summary, tables, vm, calls, pending);
-                            capture_stream_loop(semantic, summary, tables, vm, calls, pending, stdout_buffer, stderr_buffer, next)
+                            next.event = step_until_event(semantic, summary, tables, catalog_bufs, vm, calls, pending);
+                            capture_stream_loop(semantic, summary, tables, catalog_bufs, vm, calls, pending, stdout_buffer, stderr_buffer, next)
                         }
                     }
             },
@@ -2925,8 +3026,8 @@ machine capture_stream_loop(
                         false -> {
                             copy_captured_bytes(stderr_buffer, current.stderr_length, |dyn|::as_slice::<u8>(@vm.out_buf), length, 0);
                             next.stderr_length = current.stderr_length + length;
-                            next.event = step_until_event(semantic, summary, tables, vm, calls, pending);
-                            capture_stream_loop(semantic, summary, tables, vm, calls, pending, stdout_buffer, stderr_buffer, next)
+                            next.event = step_until_event(semantic, summary, tables, catalog_bufs, vm, calls, pending);
+                            capture_stream_loop(semantic, summary, tables, catalog_bufs, vm, calls, pending, stdout_buffer, stderr_buffer, next)
                         }
                     }
             },
@@ -2949,6 +3050,7 @@ public machine execute_linux_cli_compilation(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates? {
@@ -2969,6 +3071,7 @@ public machine execute_linux_cli_compilation(
                 declaration_scratch,
                 metadata,
                 tables,
+                catalog_bufs,
                 @mutable input,
                 spans,
                 bytes,
@@ -2997,11 +3100,12 @@ public machine prepare_record_value(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordPreparation {
     begin_launch(vm);
     vm.contained = false;
-    match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, metadata, tables) {
+    match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, metadata, tables, catalog_bufs) {
         BoundEntry::Refused { event } -> RecordPreparation::Stopped { event: event },
         BoundEntry::Selected { summary } -> {
             let start: u64 = summary.sections.semantic_start;
@@ -3012,10 +3116,16 @@ public machine prepare_record_value(
                 summary.counts.boundary_machine_count != 0 -> RecordPreparation::Stopped { event: RunEvent::NoTargetEntry },
                 _ -> {
                     let semantic: @[u8] = @artifact[start..start + length];
-                    let review: |report|::ExecutionReview = |report|::execution_review(semantic, @summary, tables, 0);
+                    let review: |report|::ExecutionReview = |report|::execution_review(
+                        semantic,
+                        @summary,
+                        |st|::catalog_callable_descriptors(catalog_bufs),
+                        |st|::catalog_machines(catalog_bufs),
+                        0
+                    );
                     transition {
                         !(review.dispatch in |report|::ExecutionCalls::Ready) -> RecordPreparation::Stopped { event: RunEvent::SynchronizationRefused },
-                        !index_record_value(semantic, @summary, tables, work_budget, vm) -> RecordPreparation::InvalidInput,
+                        !index_record_value(semantic, @summary, tables, catalog_bufs, work_budget, vm) -> RecordPreparation::InvalidInput,
                         _ -> RecordPreparation::Ready { summary: summary }
                     }
                 }
@@ -3028,6 +3138,7 @@ machine index_record_value(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     work_budget: u64,
     vm: @mutable |st|::InterpreterState
 ) -> bool8 {
@@ -3036,7 +3147,8 @@ machine index_record_value(
     mutable entry: IndexedEntry;
     mutable input: EntryInput = EntryInput { .. };
     transition {
-        index_entry(semantic, summary, tables, work_budget, @mutable input, true, @spans[..], "", @calls[..], vm, @mutable entry) != INIT_OK -> false,
+        index_entry(semantic, summary, tables, catalog_bufs, work_budget, @mutable input, true, @spans[..], "", @calls[..], vm, @mutable entry) != INIT_OK ->
+            false,
         _ -> {
             vm.waiting.summary = $summary;
             vm.prepared_record = |st|::PreparedRecord {
@@ -3056,6 +3168,7 @@ public machine run_record_value(
     artifact: @[u8],
     root: u64,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates? {
@@ -3071,9 +3184,9 @@ public machine run_record_value(
             let semantic: @[u8] = @artifact[start..start + length];
             let calls: [|requests|::Site; 0] = [];
             mutable pending: |requests|::Pending;
-            transition bind_record_value(semantic, @summary, tables, prepared, root, vm) {
+            transition bind_record_value(semantic, @summary, tables, catalog_bufs, prepared, root, vm) {
                 false -> RunEvent::Malformed { code: 138u8 },
-                true -> step_until_event(semantic, @summary, tables, vm, @calls[..], @mutable pending)
+                true -> step_until_event(semantic, @summary, tables, catalog_bufs, vm, @calls[..], @mutable pending)
             }
         }
     }
@@ -3083,6 +3196,7 @@ machine bind_record_value(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     prepared: |st|::PreparedRecord,
     root: u64,
     vm: @mutable |st|::InterpreterState
@@ -3090,9 +3204,9 @@ machine bind_record_value(
     let machines: u64 = summary.counts.machine_count;
     let types: u64 = summary.counts.structural_type_count;
     transition {
-        machines > tables.machines.length || types > tables.structural_types.length -> false,
+        machines > |st|::catalog_machines(catalog_bufs).length || types > |st|::catalog_structural_types(catalog_bufs).length -> false,
         _ -> {
-            let records: @[|structural|::StructuralRow] = @tables.structural_types[..types];
+            let records: @[|structural|::StructuralRow] = |st|::catalog_structural_types_prefix(catalog_bufs, types);
             let binding: |st|::PlaceBinding = |st|::PlaceBinding {
                 access: |tags|::ACCESS_OWNED,
                 kind: |st|::PLACE_HOME,
@@ -3107,7 +3221,7 @@ machine bind_record_value(
                 true ->
                     stage_context(records, prepared.context_type, vm) && push_call_frame(
                         semantic,
-                        @tables.machines[..machines],
+                        |st|::catalog_machines_prefix(catalog_bufs, machines),
                         records,
                         vm,
                         prepared.machine_id,
@@ -3137,6 +3251,7 @@ public machine execute_record_function(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates? {
@@ -3161,6 +3276,7 @@ public machine execute_record_function(
                 declaration_scratch,
                 metadata,
                 tables,
+                catalog_bufs,
                 @mutable input,
                 spans,
                 bytes,
@@ -3188,6 +3304,7 @@ public machine execute_record_compilation(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordInvocation
     terminates? {
@@ -3205,6 +3322,7 @@ public machine execute_record_compilation(
         declaration_scratch,
         metadata,
         tables,
+        catalog_bufs,
         vm
     )
 }
@@ -3224,6 +3342,7 @@ public machine execute_record_with_contents(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordInvocation
     terminates? {
@@ -3242,6 +3361,7 @@ public machine execute_record_with_contents(
             declaration_scratch,
             metadata,
             tables,
+            catalog_bufs,
             vm
         ) {
         RecordStart::Finished { invocation } -> invocation,
@@ -3270,6 +3390,7 @@ public machine start_record_with_requests(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
     terminates? {
@@ -3288,6 +3409,7 @@ public machine start_record_with_requests(
                 declaration_scratch,
                 metadata,
                 tables,
+                catalog_bufs,
                 @mutable input,
                 spans,
                 bytes,
@@ -3392,11 +3514,12 @@ public machine resume_verified_response(
     binding: @[u8; 32],
     response: |requests|::Response,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
     terminates? {
     let empty: [|aggregates|::Field; 0] = [];
-    resume_reply_with_binding(artifact, calls, $binding, response, @empty[..], "", tables, vm)
+    resume_reply_with_binding(artifact, calls, $binding, response, @empty[..], "", tables, catalog_bufs, vm)
 }
 
 public machine resume_verified_with_fields(
@@ -3408,11 +3531,12 @@ public machine resume_verified_with_fields(
     fields: @[|aggregates|::Field],
     bytes: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
     terminates? {
     let response: |requests|::Response = |requests|::Response::Fields { serial: serial, result_type: result_type };
-    resume_reply_with_binding(artifact, calls, $binding, response, fields, bytes, tables, vm)
+    resume_reply_with_binding(artifact, calls, $binding, response, fields, bytes, tables, catalog_bufs, vm)
 }
 
 public machine resume_record_with_requests(
@@ -3420,10 +3544,11 @@ public machine resume_record_with_requests(
     calls: @[|requests|::Site],
     reply: |requests|::Reply,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
     terminates? {
-    resume_record_response(artifact, calls, |requests|::Response::Opaque { reply: reply }, tables, vm)
+    resume_record_response(artifact, calls, |requests|::Response::Opaque { reply: reply }, tables, catalog_bufs, vm)
 }
 
 machine supplied(
@@ -3441,15 +3566,23 @@ machine supply_result(
     bytes: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState,
     call: |requests|::Pending,
     response: |requests|::Response
 ) -> OpOutcome {
     let count: u64 = summary.counts.structural_type_count;
     transition response {
-        |requests|::Response::ScopedReference { serial, result_type } -> |resident|::supply(semantic, summary, tables, vm, serial, result_type),
+        |requests|::Response::ScopedReference { serial, result_type } -> |resident|::supply(semantic, summary, tables, catalog_bufs, vm, serial, result_type),
         |requests|::Response::Fields { serial as _, result_type as _ } ->
-            supplied(count <= tables.structural_types.length && |aggregates|::bind(semantic, @tables.structural_types[..count], call, fields, bytes, vm)),
+            supplied(count <= |st|::catalog_structural_types(catalog_bufs).length && |aggregates|::bind(
+                semantic,
+                |st|::catalog_structural_types_prefix(catalog_bufs, count),
+                call,
+                fields,
+                bytes,
+                vm
+            )),
         |requests|::Response::Opaque { reply } -> supplied(|st|::bind_opaque_result(vm, call.result_place, call.result_type, reply.identity)),
         |requests|::Response::Unsigned { serial as _, value } ->
             supplied(!|st|::frame_get_scalar(vm, call.result_scalar).found && |st|::frame_set_scalar(vm, call.result_scalar, |vals|::u64_val(value))),
@@ -3465,11 +3598,12 @@ public machine resume_record_response(
     calls: @[|requests|::Site],
     response: |requests|::Response,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
     terminates? {
     let empty: [|aggregates|::Field; 0] = [];
-    resume_reply(artifact, calls, response, @empty[..], "", tables, vm)
+    resume_reply(artifact, calls, response, @empty[..], "", tables, catalog_bufs, vm)
 }
 
 // Each byte view is copied into the activation before execution continues.
@@ -3481,11 +3615,12 @@ public machine resume_record_with_fields(
     fields: @[|aggregates|::Field],
     bytes: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
     terminates? {
     let response: |requests|::Response = |requests|::Response::Fields { serial: serial, result_type: result_type };
-    resume_reply(artifact, calls, response, fields, bytes, tables, vm)
+    resume_reply(artifact, calls, response, fields, bytes, tables, catalog_bufs, vm)
 }
 
 machine resume_reply_with_binding(
@@ -3496,6 +3631,7 @@ machine resume_reply_with_binding(
     fields: @[|aggregates|::Field],
     bytes: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
     terminates? {
@@ -3514,12 +3650,12 @@ machine resume_reply_with_binding(
         start > artifact.length || length > artifact.length - start -> refused,
         !same_fingerprint(@binding, @vm.waiting.binding, 0) -> refused,
         _ -> {
-            let outcome: OpOutcome = supply_result(@artifact[start..start + length], fields, bytes, @summary, tables, vm, call, response);
+            let outcome: OpOutcome = supply_result(@artifact[start..start + length], fields, bytes, @summary, tables, catalog_bufs, vm, call, response);
             transition outcome.kind != 0 {
                 true -> finished(outcome.event, 0),
                 false -> {
                     mutable pending: |requests|::Pending;
-                    let next: RunEvent = step_until_event(@artifact[start..start + length], @summary, tables, vm, calls, @mutable pending);
+                    let next: RunEvent = step_until_event(@artifact[start..start + length], @summary, tables, catalog_bufs, vm, calls, @mutable pending);
                     finish_record_with_binding(binding, call.receiver_root, pending, next, vm)
                 }
             }
@@ -3534,6 +3670,7 @@ machine resume_reply(
     fields: @[|aggregates|::Field],
     bytes: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RecordStart
     terminates? {
@@ -3547,7 +3684,7 @@ machine resume_reply(
             vm.waiting.call.available = false;
             finished(RunEvent::SynchronizationRefused, 0)
         },
-        _ -> resume_reply_with_binding(artifact, calls, |requests|::binding(artifact, calls), response, fields, bytes, tables, vm)
+        _ -> resume_reply_with_binding(artifact, calls, |requests|::binding(artifact, calls), response, fields, bytes, tables, catalog_bufs, vm)
     }
 }
 
@@ -3577,6 +3714,7 @@ machine execute_bound(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |st|::CatalogBuffers,
     input: @mutable EntryInput,
     spans: @[|views|::FieldSpan],
     bytes: @[u8],
@@ -3586,7 +3724,7 @@ machine execute_bound(
     terminates? {
     begin_launch(vm);
     vm.contained = false;
-    match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, metadata, tables) {
+    match inspect_bound(artifact, fingerprint, bound_entry, identities, declaration_scratch, metadata, tables, catalog_bufs) {
         BoundEntry::Refused { event } -> BoundStart::Refused { event: event },
         BoundEntry::Selected { summary } -> {
             let start: u64 = summary.sections.semantic_start;
@@ -3597,7 +3735,7 @@ machine execute_bound(
                     BoundStart::Refused { event: RunEvent::NoTargetEntry },
                 calls.length != 0 && (input.record_type == 0 || summary.counts.boundary_machine_count == 0) ->
                     BoundStart::Refused { event: RunEvent::NoTargetEntry },
-                _ -> execute_selected(@artifact[start..start + length], @summary, tables, target, work_budget, input, spans, bytes, calls, vm)
+                _ -> execute_selected(@artifact[start..start + length], @summary, tables, catalog_bufs, target, work_budget, input, spans, bytes, calls, vm)
             }
         }
     }
@@ -3615,9 +3753,10 @@ machine inspect_bound(
     identities: @mutable [|prefix|::IdentitySlot],
     declaration_scratch: @mutable [u8],
     metadata: @mutable |mi|::EntryMetadataBuffer,
-    tables: @mutable |catalog|::ModuleCatalogTables
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |st|::CatalogBuffers
 ) -> BoundEntry {
-    match |mi|::read_for_execution(artifact, |closed|::default_load_limits(), identities, declaration_scratch, metadata, tables) {
+    match read_catalog_for_execution(artifact, |closed|::default_load_limits(), identities, declaration_scratch, metadata, tables, catalog_bufs) {
         |mi|::ModuleInspection::Module { summary } -> {
             transition {
                 summary.matched_seal_count != summary.seal_count -> BoundEntry::Refused { event: RunEvent::InvalidArtifact },
@@ -3656,6 +3795,7 @@ machine execute_selected(
     semantic: @[u8],
     selected: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     target: @[u8],
     work_budget: u64,
     input: @mutable EntryInput,
@@ -3665,17 +3805,23 @@ machine execute_selected(
     vm: @mutable |st|::InterpreterState
 ) -> BoundStart
     terminates? {
-    let review: |report|::ExecutionReview = |report|::execution_review(semantic, selected, tables, calls.length);
+    let review: |report|::ExecutionReview = |report|::execution_review(
+        semantic,
+        selected,
+        |st|::catalog_callable_descriptors(catalog_bufs),
+        |st|::catalog_machines(catalog_bufs),
+        calls.length
+    );
     let dispatch: |report|::ExecutionCalls = review.dispatch;
     let init_status: u8 = match dispatch in |report|::ExecutionCalls::Refused {
         true -> INIT_ERR_MALFORMED,
-        false -> init_with_requests(semantic, selected, tables, work_budget, input, spans, bytes, calls, vm)
+        false -> init_with_requests(semantic, selected, tables, catalog_bufs, work_budget, input, spans, bytes, calls, vm)
     };
     let first: RunEvent = match {
         dispatch in |report|::ExecutionCalls::Refused -> RunEvent::SynchronizationRefused,
         init_status == INIT_ERR_UNAVAILABLE -> RunEvent::Unavailable,
         init_status != INIT_OK -> RunEvent::Malformed { code: 138u8 },
-        dispatch in |report|::ExecutionCalls::NeedsProviders && (!|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.provider_machines, selected.counts.boundary_machine_count) || !|providers|::install(semantic, target, @selected.counts, tables, |dyn|::as_mut_slice::<u64>(@mutable vm.provider_machines))) ->
+        dispatch in |report|::ExecutionCalls::NeedsProviders && (!|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.provider_machines, selected.counts.boundary_machine_count) || !|providers|::install(semantic, target, @selected.counts, tables, |st|::catalog_boundary_machines(catalog_bufs), |st|::catalog_machines(catalog_bufs), |dyn|::as_mut_slice::<u64>(@mutable vm.provider_machines))) ->
             RunEvent::SynchronizationRefused,
         _ -> {
             match dispatch {
@@ -3685,7 +3831,7 @@ machine execute_selected(
                 |report|::ExecutionCalls::Ready -> {},
                 |report|::ExecutionCalls::Refused -> {}
             };
-            let event: RunEvent = step_until_event(semantic, selected, tables, vm, calls, @mutable input.pending);
+            let event: RunEvent = step_until_event(semantic, selected, tables, catalog_bufs, vm, calls, @mutable input.pending);
             match input.pending.available {
                 true -> {
                     vm.waiting.summary = $selected;
@@ -3703,14 +3849,15 @@ machine step_until_event(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState,
     calls: @[|requests|::Site],
     pending: @mutable |requests|::Pending
 ) -> RunEvent
     terminates? {
     transition vm.all_machines_indexed && !vm.work.track_sites && !vm.work.payment.bounded {
-        true -> |fast_loop|::run_fast_loop(semantic, summary, tables, vm, calls, pending),
-        false -> step_until_event_slow(semantic, summary, tables, vm, calls, pending)
+        true -> |fast_loop|::run_fast_loop(semantic, summary, tables, catalog_bufs, vm, calls, pending),
+        false -> step_until_event_slow(semantic, summary, tables, catalog_bufs, vm, calls, pending)
     }
 }
 
@@ -3718,6 +3865,7 @@ machine step_until_event_slow(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState,
     calls: @[|requests|::Site],
     pending: @mutable |requests|::Pending
@@ -3730,13 +3878,13 @@ machine step_until_event_slow(
             let fidx: u64 = vm.frame_depth - 1u64;
             let ops_rem: u64 = frames_ro[fidx].ops_remaining;
             let outcome: OpOutcome = match {
-                frames_ro[fidx].cleanup_mode != |st|::CLEANUP_NONE -> continue_cleanup_actions(semantic, summary, tables, vm, fidx),
-                ops_rem > 0u64 -> exec_with_requests_mode(semantic, summary, tables, vm, calls, pending, true),
-                _ -> exec_terminator_mode(semantic, summary, tables, vm, true)
+                frames_ro[fidx].cleanup_mode != |st|::CLEANUP_NONE -> continue_cleanup_actions(semantic, summary, tables, catalog_bufs, vm, fidx),
+                ops_rem > 0u64 -> exec_with_requests_mode(semantic, summary, tables, catalog_bufs, vm, calls, pending, true),
+                _ -> exec_terminator_mode(semantic, summary, tables, catalog_bufs, vm, true)
             };
             transition outcome.kind >= 2u8 {
                 true -> outcome.event,
-                false -> step_until_event_slow(semantic, summary, tables, vm, calls, pending)
+                false -> step_until_event_slow(semantic, summary, tables, catalog_bufs, vm, calls, pending)
             }
         }
     }
@@ -3754,6 +3902,7 @@ public machine execute_trusted_artifact(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates? {
@@ -3762,7 +3911,20 @@ public machine execute_trusted_artifact(
         true -> RunEvent::ManifestMismatch,
         false -> {
             vm.contained = false;
-            execute_artifact_checked(artifact, limits, trusted_manifest, false, target, work_budget, identities, declaration_scratch, metadata, tables, vm)
+            execute_artifact_checked(
+                artifact,
+                limits,
+                trusted_manifest,
+                false,
+                target,
+                work_budget,
+                identities,
+                declaration_scratch,
+                metadata,
+                tables,
+                catalog_bufs,
+                vm
+            )
         }
     }
 }
@@ -3778,12 +3940,13 @@ public machine execute_contained_artifact(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates? {
     begin_launch(vm);
     vm.contained = true;
-    execute_artifact_checked(artifact, limits, "", true, target, work_budget, identities, declaration_scratch, metadata, tables, vm)
+    execute_artifact_checked(artifact, limits, "", true, target, work_budget, identities, declaration_scratch, metadata, tables, catalog_bufs, vm)
 }
 
 machine execute_artifact_checked(
@@ -3797,6 +3960,7 @@ machine execute_artifact_checked(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates? {
@@ -3807,7 +3971,7 @@ machine execute_artifact_checked(
     transition {
         contained && (work_budget == 0u64 || host_cpu_observed) -> RunEvent::SynchronizationRefused,
         _ ->
-            match |mi|::read_for_execution(artifact, limits, identities, declaration_scratch, metadata, tables) {
+            match read_catalog_for_execution(artifact, limits, identities, declaration_scratch, metadata, tables, catalog_bufs) {
                 |mi|::ModuleInspection::Module { summary } -> {
                     let start: u64 = summary.sections.semantic_start;
                     let length: u64 = summary.sections.semantic_len;
@@ -3823,6 +3987,9 @@ machine execute_artifact_checked(
                                 semantic,
                                 @summary.counts,
                                 tables,
+                                |st|::catalog_calling_abi_signatures(catalog_bufs),
+                                |st|::catalog_calling_policy_requests(catalog_bufs),
+                                |st|::catalog_machines(catalog_bufs),
                                 @identities[..],
                                 summary.identity_count,
                                 target
@@ -3839,6 +4006,7 @@ machine execute_artifact_checked(
                                         semantic,
                                         @selected,
                                         tables,
+                                        catalog_bufs,
                                         target,
                                         work_budget,
                                         @mutable input,
@@ -3871,14 +4039,27 @@ public machine execute_artifact(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |mi|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> RunEvent
     terminates? {
     transition {
         trusted_manifest.length == 64u64 ->
-            execute_trusted_artifact(artifact, limits, trusted_manifest, target, work_budget, identities, declaration_scratch, metadata, tables, vm),
+            execute_trusted_artifact(
+                artifact,
+                limits,
+                trusted_manifest,
+                target,
+                work_budget,
+                identities,
+                declaration_scratch,
+                metadata,
+                tables,
+                catalog_bufs,
+                vm
+            ),
         trusted_manifest.length == 0u64 ->
-            execute_contained_artifact(artifact, limits, target, work_budget, identities, declaration_scratch, metadata, tables, vm),
+            execute_contained_artifact(artifact, limits, target, work_budget, identities, declaration_scratch, metadata, tables, catalog_bufs, vm),
         _ -> {
             begin_launch(vm);
             RunEvent::ManifestMismatch

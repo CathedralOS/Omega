@@ -3,6 +3,7 @@
 // intervening operation. Follow the exact argument position on each
 // edge, retaining only facts already established at this point.
 use codecs/machines/scalar_machine_body.omg as scalar;
+use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use codecs/machines/scalar/rows/scalar_intervals.omg as ranges;
 use codecs/machines/structural_cases.omg as cases;
 
@@ -16,7 +17,6 @@ data BlockParameter [copy] {
 // changes its arithmetic policy. Resolve every contributing parameter
 // once and merge the ranges of the actual definitions at the leaves.
 data RangeInputs {
-    ids: [u64; |scalar|::MAX_BLOCK_PARAMS];
     count: u64;
     forward: bool8;
     covered: bool8;
@@ -32,12 +32,15 @@ data RangeInputs {
 public machine of_value(
     body: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
     arguments: @[u64],
     params: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     id: u64
 ) -> |ranges|::ScalarInterval {
-    matching(body, table, arguments, params, prior, id, false)
+    let no_exprs: [|conditions|::Term; 0] = [];
+    matching(body, table, block_rows, block_params, @no_exprs[..], arguments, params, prior, id, false)
 }
 
 // Ranges merge at a join. An exact expression must hold at every
@@ -45,6 +48,9 @@ public machine of_value(
 public machine matching(
     body: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    expr_rows: @[|conditions|::Term],
     arguments: @[u64],
     params: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
@@ -53,16 +59,19 @@ public machine matching(
 ) -> |ranges|::ScalarInterval {
     let known: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, @table.intervals.rows[..], params, prior, id);
     transition {
-        known.valid && check_result && !|scalar|::matches_result(table, @body.result_bound, prior, id, known) -> |ranges|::ScalarInterval { .. },
+        known.valid && check_result && !|scalar|::matches_result(table, expr_rows, @body.result_bound, prior, id, known) -> |ranges|::ScalarInterval { .. },
         known.valid || id == 0 || table.param_count == 0 -> known,
-        body.first_block > table.rows.length || body.block_count > table.rows.length - body.first_block -> known,
-        _ -> matching_pending(body, table, arguments, params, prior, id, check_result, known)
+        body.first_block > block_rows.length || body.block_count > block_rows.length - body.first_block -> known,
+        _ -> matching_pending(body, table, block_rows, block_params, expr_rows, arguments, params, prior, id, check_result, known)
     }
 }
 
 machine matching_pending(
     body: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    expr_rows: @[|conditions|::Term],
     arguments: @[u64],
     params: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
@@ -70,16 +79,17 @@ machine matching_pending(
     check_result: bool8,
     known: |ranges|::ScalarInterval
 ) -> |ranges|::ScalarInterval
-    requires body.first_block <= table.rows.length && body.block_count <= table.rows.length - body.first_block {
-    let blocks: @[|scalar|::ScalarBlock] = @table.rows[body.first_block..body.first_block + body.block_count];
+    requires body.first_block <= block_rows.length && body.block_count <= block_rows.length - body.first_block {
+    let blocks: @[|scalar|::ScalarBlock] = @block_rows[body.first_block..body.first_block + body.block_count];
     mutable pending: RangeInputs;
+    mutable pending_ids: [u64; |scalar|::MAX_BLOCK_PARAMS];
     // A repeated formal on an acyclic graph is a shared input.
     // On a loop it could denote an unproved recurrence.
     pending.check_result = check_result;
     pending.forward = !body.cyclic;
-    pending.ids[0] = id;
+    pending_ids[0] = id;
     pending.count = 1;
-    transition resolve(body, table, blocks, arguments, params, prior, @mutable pending, 0) {
+    transition resolve(body, table, block_rows, block_params, expr_rows, blocks, arguments, params, prior, @mutable pending, @mutable pending_ids[..], 0) {
         true -> pending.bounds,
         false -> known
     }
@@ -87,20 +97,24 @@ machine matching_pending(
     machine resolve(
         body: @|scalar|::ScalarBodyResult,
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
+        expr_rows: @[|conditions|::Term],
         blocks: @[|scalar|::ScalarBlock],
         arguments: @[u64],
         params: @[|scalar|::ScalarValue],
         prior: @[|scalar|::ScalarOperation],
         pending: @mutable RangeInputs,
+        pending_ids: @mutable [u64],
         index: u64
     ) -> bool8
-        requires index <= |scalar|::MAX_BLOCK_PARAMS
-        terminates by |scalar|::MAX_BLOCK_PARAMS - index {
+        requires index <= pending_ids.length
+        terminates by pending_ids.length - index {
         transition {
             index == pending.count -> pending.bounds.valid,
-            index >= |scalar|::MAX_BLOCK_PARAMS -> false,
+            index >= pending_ids.length -> false,
             _ -> {
-                let formal: BlockParameter = find_parameter(table, blocks, pending.ids[index], blocks.length);
+                let formal: BlockParameter = find_parameter(table, block_params, blocks, pending_ids[index], blocks.length);
                 match index == 0 {
                     true -> {
                         pending.ty = formal.ty;
@@ -110,8 +124,9 @@ machine matching_pending(
                 pending.covered = false;
                 transition {
                     formal.block == 0 || formal.block == body.entry_block || !|scalar|::same_type(formal.ty, pending.ty) -> false,
-                    !incoming(body, table, blocks, arguments, params, prior, formal, blocks.length, pending) || !pending.covered -> false,
-                    _ -> resolve(body, table, blocks, arguments, params, prior, pending, index + 1)
+                    !incoming(body, table, block_rows, expr_rows, blocks, arguments, params, prior, formal, blocks.length, pending, pending_ids) || !pending.covered ->
+                        false,
+                    _ -> resolve(body, table, block_rows, block_params, expr_rows, blocks, arguments, params, prior, pending, pending_ids, index + 1)
                 }
             }
         }
@@ -119,26 +134,28 @@ machine matching_pending(
 
     machine enqueue(
         pending: @mutable RangeInputs,
+        pending_ids: @mutable [u64],
         id: u64,
         remaining: u64
     ) -> bool8
         terminates by remaining {
         let end: u64 = pending.count;
         transition {
-            id == 0 || !pending.forward || remaining > pending.ids.length -> false,
-            remaining == 0 && end < pending.ids.length -> {
-                pending.ids[end] = id;
+            id == 0 || !pending.forward || remaining > pending_ids.length -> false,
+            remaining == 0 && end < pending_ids.length -> {
+                pending_ids[end] = id;
                 pending.count = end + 1;
                 true
             },
             remaining == 0 -> false,
-            pending.ids[remaining - 1] == id -> true,
-            _ -> enqueue(pending, id, remaining - 1)
+            pending_ids[remaining - 1] == id -> true,
+            _ -> enqueue(pending, pending_ids, id, remaining - 1)
         }
     }
 
     machine find_parameter(
         table: @|scalar|::ScalarBlocks,
+        block_params: @[|scalar|::ScalarValue],
         blocks: @[|scalar|::ScalarBlock],
         id: u64,
         count: u64
@@ -151,14 +168,14 @@ machine matching_pending(
                 let first: u64 = row.first_param;
                 let end: u64 = first +| row.param_count;
                 transition {
-                    row.param_count == 0 -> find_parameter(table, blocks, id, count - 1),
-                    first > end || end > table.param_count || end > table.params.length -> BlockParameter { .. },
+                    row.param_count == 0 -> find_parameter(table, block_params, blocks, id, count - 1),
+                    first > end || end > table.param_count || end > block_params.length -> BlockParameter { .. },
                     _ -> {
-                        let values: @[|scalar|::ScalarValue] = @table.params[first..end];
+                        let values: @[|scalar|::ScalarValue] = @block_params[first..end];
                         let slot: u64 = |scalar|::parameter_position(values, values.length, id);
                         transition slot < values.length {
                             true -> BlockParameter { block: row.id, position: slot, ty: values[slot].scalar_type },
-                            false -> find_parameter(table, blocks, id, count - 1)
+                            false -> find_parameter(table, block_params, blocks, id, count - 1)
                         }
                     }
                 }
@@ -169,13 +186,16 @@ machine matching_pending(
     machine incoming(
         body: @|scalar|::ScalarBodyResult,
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        expr_rows: @[|conditions|::Term],
         blocks: @[|scalar|::ScalarBlock],
         arguments: @[u64],
         params: @[|scalar|::ScalarValue],
         prior: @[|scalar|::ScalarOperation],
         formal: BlockParameter,
         count: u64,
-        pending: @mutable RangeInputs
+        pending: @mutable RangeInputs,
+        pending_ids: @mutable [u64]
     ) -> bool8
         terminates by count {
         transition {
@@ -185,11 +205,38 @@ machine matching_pending(
                 let block: |scalar|::ScalarBlock = blocks[count - 1];
                 let ok: bool8 = match block.exit {
                     |scalar|::ScalarExit::StructuralCase { dispatch } -> payloads(@table.cases, dispatch.first, dispatch.count, formal, pending),
-                    |scalar|::ScalarExit::Jump { successor } -> include(body, table, block.id, arguments, params, prior, formal, successor, pending),
+                    |scalar|::ScalarExit::Jump { successor } ->
+                        include(body, table, block_rows, expr_rows, block.id, arguments, params, prior, formal, successor, pending, pending_ids),
                     |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
                         let guard: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, @table.intervals.rows[..], params, prior, condition);
-                        let yes: bool8 = decided(guard, 0) || include(body, table, block.id, arguments, params, prior, formal, when_true, pending);
-                        yes && (decided(guard, 1) || include(body, table, block.id, arguments, params, prior, formal, when_false, pending))
+                        let yes: bool8 = decided(guard, 0) || include(
+                            body,
+                            table,
+                            block_rows,
+                            expr_rows,
+                            block.id,
+                            arguments,
+                            params,
+                            prior,
+                            formal,
+                            when_true,
+                            pending,
+                            pending_ids
+                        );
+                        yes && (decided(guard, 1) || include(
+                            body,
+                            table,
+                            block_rows,
+                            expr_rows,
+                            block.id,
+                            arguments,
+                            params,
+                            prior,
+                            formal,
+                            when_false,
+                            pending,
+                            pending_ids
+                        ))
                     },
                     |scalar|::ScalarExit::Return { .. } -> true,
                     |scalar|::ScalarExit::ReturnUnit { .. } -> true,
@@ -199,7 +246,7 @@ machine matching_pending(
                 };
                 transition ok {
                     false -> false,
-                    true -> incoming(body, table, blocks, arguments, params, prior, formal, count - 1, pending)
+                    true -> incoming(body, table, block_rows, expr_rows, blocks, arguments, params, prior, formal, count - 1, pending, pending_ids)
                 }
             }
         }
@@ -208,31 +255,31 @@ machine matching_pending(
     machine include(
         body: @|scalar|::ScalarBodyResult,
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        expr_rows: @[|conditions|::Term],
         source: u64,
         arguments: @[u64],
         params: @[|scalar|::ScalarValue],
         prior: @[|scalar|::ScalarOperation],
         formal: BlockParameter,
         edge: |scalar|::ScalarSuccessor,
-        pending: @mutable RangeInputs
+        pending: @mutable RangeInputs,
+        pending_ids: @mutable [u64]
     ) -> bool8 {
         let index: u64 = edge.argument_start +| formal.position;
         transition {
-            edge.target != formal.block || excluded(body, table, params, prior, source, body.block_count) -> true,
+            edge.target != formal.block || excluded(body, table, block_rows, params, prior, source, body.block_count) -> true,
             formal.position >= edge.argument_count || index >= arguments.length -> false,
             _ -> {
                 let value: |ranges|::ScalarInterval = |scalar|::direct_range(@body.requirements, @table.intervals.rows[..], params, prior, arguments[index]);
                 transition value.valid {
                     true ->
-                        (!pending.check_result || |scalar|::matches_result(table, @body.result_bound, prior, arguments[index], value)) && merge_range(
-                            formal,
-                            value,
-                            pending
-                        ),
+                        (!pending.check_result || |scalar|::matches_result(table, expr_rows, @body.result_bound, prior, arguments[index], value))
+                            && merge_range(formal, value, pending),
                     false -> {
                         let count: u64 = pending.count;
                         pending.covered = true;
-                        enqueue(pending, arguments[index], count)
+                        enqueue(pending, pending_ids, arguments[index], count)
                     }
                 }
             }
@@ -295,6 +342,7 @@ machine decided(
 machine excluded(
     body: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
     params: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     target: u64,
@@ -304,14 +352,14 @@ machine excluded(
     transition {
         remaining == 0 || target == body.entry_block || body.cyclic -> false,
         _ -> {
-            let index: u64 = |scalar|::unique_predecessor(table, body, target);
+            let index: u64 = |scalar|::unique_predecessor(table, block_rows, body, target);
             transition {
-                index >= table.rows.length -> false,
+                index >= block_rows.length -> false,
                 _ -> {
-                    let source: |scalar|::ScalarBlock = table.rows[index];
+                    let source: |scalar|::ScalarBlock = block_rows[index];
                     transition blocked(table, body, params, prior, source, target) {
                         true -> true,
-                        false -> excluded(body, table, params, prior, source.id, remaining - 1)
+                        false -> excluded(body, table, block_rows, params, prior, source.id, remaining - 1)
                     }
                 }
             }
@@ -341,19 +389,21 @@ machine blocked(
 // parameter types only results computed before the read can decide it.
 public machine reaching_predecessor(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
     body: @|scalar|::ScalarBodyResult,
     prior: @[|scalar|::ScalarOperation],
     target: u64
 ) -> u64 {
     mutable none: [|scalar|::ScalarValue; 0];
-    let single: u64 = |scalar|::unique_predecessor(table, body, target);
+    let single: u64 = |scalar|::unique_predecessor(table, block_rows, body, target);
     transition single != |scalar|::MAX_BLOCKS || body.cyclic || target == body.entry_block {
         true -> single,
-        false -> search(table, body, @none[..], prior, target, body.block_count, |scalar|::MAX_BLOCKS)
+        false -> search(table, block_rows, body, @none[..], prior, target, body.block_count, |scalar|::MAX_BLOCKS)
     }
 
     machine search(
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
         body: @|scalar|::ScalarBodyResult,
         params: @[|scalar|::ScalarValue],
         prior: @[|scalar|::ScalarOperation],
@@ -362,18 +412,18 @@ public machine reaching_predecessor(
         found: u64
     ) -> u64
         terminates by remaining {
-        let index: u64 = |scalar|::predecessor(table, body, target, remaining);
+        let index: u64 = |scalar|::predecessor(table, block_rows, body, target, remaining);
         let next: u64 = index -| body.first_block;
         transition {
             index == |scalar|::MAX_BLOCKS -> found,
-            index >= table.rows.length || next >= remaining -> |scalar|::MAX_BLOCKS,
+            index >= block_rows.length || next >= remaining -> |scalar|::MAX_BLOCKS,
             _ -> {
-                let row: |scalar|::ScalarBlock = table.rows[index];
+                let row: |scalar|::ScalarBlock = block_rows[index];
                 transition {
-                    blocked(table, body, params, prior, row, target) || excluded(body, table, params, prior, row.id, body.block_count) ->
-                        search(table, body, params, prior, target, next, found),
+                    blocked(table, body, params, prior, row, target) || excluded(body, table, block_rows, params, prior, row.id, body.block_count) ->
+                        search(table, block_rows, body, params, prior, target, next, found),
                     found != |scalar|::MAX_BLOCKS -> |scalar|::MAX_BLOCKS,
-                    _ -> search(table, body, params, prior, target, next, index)
+                    _ -> search(table, block_rows, body, params, prior, target, next, index)
                 }
             }
         }

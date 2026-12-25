@@ -17,6 +17,9 @@ use {interpreter_storage_access}/storage_access.omg as sa_check;
 use {psi_artifact_codec}/inspection/operation_reader.omg as operations;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural_cat;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as access_cat;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_cat;
 use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
 use memory/owned_provider_policy.omg as fixed_image;
@@ -9908,5 +9911,281 @@ public machine find_literal_entry_type(
                 false -> 0u64
             }
         }
+    }
+}
+
+public data CatalogStructuralRow = |structural_cat|::StructuralRow;
+public data CatalogBoundaryRow = |access_cat|::BoundaryMachineRow;
+public data CatalogAbiSignatureRow = |access_cat|::CallingAbiSignatureRow;
+public data CatalogPolicyRequestRow = |access_cat|::CallingPolicyRequestRow;
+public data CatalogContractRow = |callable_cat|::CallableContractRow;
+public data CatalogDescriptorRow = |callable_cat|::MachineDescriptorRow;
+public data CatalogMachineRow = |catalog|::MachineEntryRow;
+
+public data CatalogBuffers [linear] {
+    structural_types: |dyn|::DynamicBuffer<|structural_cat|::StructuralRow>;
+    boundary_machines: |dyn|::DynamicBuffer<|access_cat|::BoundaryMachineRow>;
+    calling_abi_signatures: |dyn|::DynamicBuffer<|access_cat|::CallingAbiSignatureRow>;
+    calling_policy_requests: |dyn|::DynamicBuffer<|access_cat|::CallingPolicyRequestRow>;
+    callable_contracts: |dyn|::DynamicBuffer<|callable_cat|::CallableContractRow>;
+    callable_descriptors: |dyn|::DynamicBuffer<|callable_cat|::MachineDescriptorRow>;
+    machines: |dyn|::DynamicBuffer<|catalog|::MachineEntryRow>;
+}
+
+public data CatalogBuffersOutcome {
+    case Failed;
+    case Ok(buffers: CatalogBuffers);
+}
+
+machine create_catalog_buffers_tail(
+    st_buf: |dyn|::DynamicBuffer<|structural_cat|::StructuralRow>,
+    bm_buf: |dyn|::DynamicBuffer<|access_cat|::BoundaryMachineRow>,
+    abi_buf: |dyn|::DynamicBuffer<|access_cat|::CallingAbiSignatureRow>,
+    pol_buf: |dyn|::DynamicBuffer<|access_cat|::CallingPolicyRequestRow>
+) -> CatalogBuffersOutcome
+    reaches |vmem|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|callable_cat|::CallableContractRow>(|catalog|::MAX_MACHINES) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|structural_cat|::StructuralRow>(move st_buf);
+            |dyn|::release::<|access_cat|::BoundaryMachineRow>(move bm_buf);
+            |dyn|::release::<|access_cat|::CallingAbiSignatureRow>(move abi_buf);
+            |dyn|::release::<|access_cat|::CallingPolicyRequestRow>(move pol_buf);
+            CatalogBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as cc_buf } ->
+            match |dyn|::allocate_zeroed::<|callable_cat|::MachineDescriptorRow>(|catalog|::MAX_MACHINES) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|structural_cat|::StructuralRow>(move st_buf);
+                    |dyn|::release::<|access_cat|::BoundaryMachineRow>(move bm_buf);
+                    |dyn|::release::<|access_cat|::CallingAbiSignatureRow>(move abi_buf);
+                    |dyn|::release::<|access_cat|::CallingPolicyRequestRow>(move pol_buf);
+                    |dyn|::release::<|callable_cat|::CallableContractRow>(move cc_buf);
+                    CatalogBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as cd_buf } ->
+                    match |dyn|::allocate_zeroed::<|catalog|::MachineEntryRow>(|catalog|::MAX_MACHINES) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|structural_cat|::StructuralRow>(move st_buf);
+                            |dyn|::release::<|access_cat|::BoundaryMachineRow>(move bm_buf);
+                            |dyn|::release::<|access_cat|::CallingAbiSignatureRow>(move abi_buf);
+                            |dyn|::release::<|access_cat|::CallingPolicyRequestRow>(move pol_buf);
+                            |dyn|::release::<|callable_cat|::CallableContractRow>(move cc_buf);
+                            |dyn|::release::<|callable_cat|::MachineDescriptorRow>(move cd_buf);
+                            CatalogBuffersOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as mc_buf } ->
+                            CatalogBuffersOutcome::Ok {
+                                buffers: CatalogBuffers {
+                                    structural_types: move st_buf,
+                                    boundary_machines: move bm_buf,
+                                    calling_abi_signatures: move abi_buf,
+                                    calling_policy_requests: move pol_buf,
+                                    callable_contracts: move cc_buf,
+                                    callable_descriptors: move cd_buf,
+                                    machines: move mc_buf
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine create_catalog_buffers(
+) -> CatalogBuffersOutcome
+    reaches |vmem|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|structural_cat|::StructuralRow>(|catalog|::MAX_STRUCTURAL_TYPES) {
+        |dyn|::CreateOutcome::Failed -> CatalogBuffersOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as st_buf } ->
+            match |dyn|::allocate_zeroed::<|access_cat|::BoundaryMachineRow>(|catalog|::MAX_MACHINES) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|structural_cat|::StructuralRow>(move st_buf);
+                    CatalogBuffersOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as bm_buf } ->
+                    match |dyn|::allocate_zeroed::<|access_cat|::CallingAbiSignatureRow>(|catalog|::MAX_MACHINES) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|structural_cat|::StructuralRow>(move st_buf);
+                            |dyn|::release::<|access_cat|::BoundaryMachineRow>(move bm_buf);
+                            CatalogBuffersOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as abi_buf } ->
+                            match |dyn|::allocate_zeroed::<|access_cat|::CallingPolicyRequestRow>(|catalog|::MAX_CALLING_POLICY_REQUESTS) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<|structural_cat|::StructuralRow>(move st_buf);
+                                    |dyn|::release::<|access_cat|::BoundaryMachineRow>(move bm_buf);
+                                    |dyn|::release::<|access_cat|::CallingAbiSignatureRow>(move abi_buf);
+                                    CatalogBuffersOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as pol_buf } ->
+                                    create_catalog_buffers_tail(move st_buf, move bm_buf, move abi_buf, move pol_buf)
+                            }
+                    }
+            }
+    }
+}
+
+public machine release_catalog_buffers(
+    buffers: CatalogBuffers
+)
+    reaches |vmem|::OsPageMemory {
+    let {
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        callable_contracts,
+        callable_descriptors,
+        machines
+    } = move buffers;
+    |dyn|::release::<|structural_cat|::StructuralRow>(move structural_types);
+    |dyn|::release::<|access_cat|::BoundaryMachineRow>(move boundary_machines);
+    |dyn|::release::<|access_cat|::CallingAbiSignatureRow>(move calling_abi_signatures);
+    |dyn|::release::<|access_cat|::CallingPolicyRequestRow>(move calling_policy_requests);
+    |dyn|::release::<|callable_cat|::CallableContractRow>(move callable_contracts);
+    |dyn|::release::<|callable_cat|::MachineDescriptorRow>(move callable_descriptors);
+    |dyn|::release::<|catalog|::MachineEntryRow>(move machines);
+}
+
+public machine catalog_calling_abi_signatures(
+    buffers: @CatalogBuffers
+) -> @[|access_cat|::CallingAbiSignatureRow]
+    reaches none {
+    |dyn|::as_slice::<|access_cat|::CallingAbiSignatureRow>(@buffers.calling_abi_signatures)
+}
+
+public machine catalog_calling_policy_requests(
+    buffers: @CatalogBuffers
+) -> @[|access_cat|::CallingPolicyRequestRow]
+    reaches none {
+    |dyn|::as_slice::<|access_cat|::CallingPolicyRequestRow>(@buffers.calling_policy_requests)
+}
+
+public machine catalog_structural_types(
+    buffers: @CatalogBuffers
+) -> @[|structural_cat|::StructuralRow]
+    reaches none {
+    |dyn|::as_slice::<|structural_cat|::StructuralRow>(@buffers.structural_types)
+}
+
+public machine catalog_structural_types_mut(
+    buffers: @mutable CatalogBuffers
+) -> @mutable [|structural_cat|::StructuralRow]
+    reaches none {
+    |dyn|::as_mut_slice::<|structural_cat|::StructuralRow>(@mutable buffers.structural_types)
+}
+
+public machine catalog_boundary_machines(
+    buffers: @CatalogBuffers
+) -> @[|access_cat|::BoundaryMachineRow]
+    reaches none {
+    |dyn|::as_slice::<|access_cat|::BoundaryMachineRow>(@buffers.boundary_machines)
+}
+
+public machine catalog_boundary_machines_mut(
+    buffers: @mutable CatalogBuffers
+) -> @mutable [|access_cat|::BoundaryMachineRow]
+    reaches none {
+    |dyn|::as_mut_slice::<|access_cat|::BoundaryMachineRow>(@mutable buffers.boundary_machines)
+}
+
+public machine catalog_callable_contracts(
+    buffers: @CatalogBuffers
+) -> @[|callable_cat|::CallableContractRow]
+    reaches none {
+    |dyn|::as_slice::<|callable_cat|::CallableContractRow>(@buffers.callable_contracts)
+}
+
+public machine catalog_callable_contracts_mut(
+    buffers: @mutable CatalogBuffers
+) -> @mutable [|callable_cat|::CallableContractRow]
+    reaches none {
+    |dyn|::as_mut_slice::<|callable_cat|::CallableContractRow>(@mutable buffers.callable_contracts)
+}
+
+public machine catalog_callable_descriptors(
+    buffers: @CatalogBuffers
+) -> @[|callable_cat|::MachineDescriptorRow]
+    reaches none {
+    |dyn|::as_slice::<|callable_cat|::MachineDescriptorRow>(@buffers.callable_descriptors)
+}
+
+public machine catalog_callable_descriptors_mut(
+    buffers: @mutable CatalogBuffers
+) -> @mutable [|callable_cat|::MachineDescriptorRow]
+    reaches none {
+    |dyn|::as_mut_slice::<|callable_cat|::MachineDescriptorRow>(@mutable buffers.callable_descriptors)
+}
+
+public machine catalog_machines(
+    buffers: @CatalogBuffers
+) -> @[|catalog|::MachineEntryRow]
+    reaches none {
+    |dyn|::as_slice::<|catalog|::MachineEntryRow>(@buffers.machines)
+}
+
+public machine catalog_machines_mut(
+    buffers: @mutable CatalogBuffers
+) -> @mutable [|catalog|::MachineEntryRow]
+    reaches none {
+    |dyn|::as_mut_slice::<|catalog|::MachineEntryRow>(@mutable buffers.machines)
+}
+
+public machine catalog_structural_types_prefix(
+    buffers: @CatalogBuffers,
+    count: u64
+) -> @[|structural_cat|::StructuralRow]
+    reaches none {
+    let rows: @[|structural_cat|::StructuralRow] = |dyn|::as_slice::<|structural_cat|::StructuralRow>(@buffers.structural_types);
+    transition count <= rows.length {
+        true -> @rows[..count],
+        false -> rows
+    }
+}
+
+public machine catalog_boundary_machines_prefix(
+    buffers: @CatalogBuffers,
+    count: u64
+) -> @[|access_cat|::BoundaryMachineRow]
+    reaches none {
+    let rows: @[|access_cat|::BoundaryMachineRow] = |dyn|::as_slice::<|access_cat|::BoundaryMachineRow>(@buffers.boundary_machines);
+    transition count <= rows.length {
+        true -> @rows[..count],
+        false -> rows
+    }
+}
+
+public machine catalog_callable_contracts_prefix(
+    buffers: @CatalogBuffers,
+    count: u64
+) -> @[|callable_cat|::CallableContractRow]
+    reaches none {
+    let rows: @[|callable_cat|::CallableContractRow] = |dyn|::as_slice::<|callable_cat|::CallableContractRow>(@buffers.callable_contracts);
+    transition count <= rows.length {
+        true -> @rows[..count],
+        false -> rows
+    }
+}
+
+public machine catalog_callable_descriptors_prefix(
+    buffers: @CatalogBuffers,
+    count: u64
+) -> @[|callable_cat|::MachineDescriptorRow]
+    reaches none {
+    let rows: @[|callable_cat|::MachineDescriptorRow] = |dyn|::as_slice::<|callable_cat|::MachineDescriptorRow>(@buffers.callable_descriptors);
+    transition count <= rows.length {
+        true -> @rows[..count],
+        false -> rows
+    }
+}
+
+public machine catalog_machines_prefix(
+    buffers: @CatalogBuffers,
+    count: u64
+) -> @[|catalog|::MachineEntryRow]
+    reaches none {
+    let rows: @[|catalog|::MachineEntryRow] = |dyn|::as_slice::<|catalog|::MachineEntryRow>(@buffers.machines);
+    transition count <= rows.length {
+        true -> @rows[..count],
+        false -> rows
     }
 }

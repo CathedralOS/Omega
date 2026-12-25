@@ -28,22 +28,23 @@ machine records(
     right: @mutable |fixtures|::EngineTestBufs
 )
     crashes? Trap {
-    right.tables.structural_types[0].header.type_id = 15;
-    right.tables.structural_types[0].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
-    right.tables.structural_types[0].header.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
-    right.tables.structural_types[0].header.descriptor_cleanup = true;
-    right.tables.structural_types[0].header.no_code_affine_cleanup = true;
-    right.tables.structural_types[0].field_count = 1;
-    right.tables.structural_types[1] = right.tables.structural_types[0];
-    right.tables.structural_types[1].header.type_id = 21;
-    right.tables.structural_types[1].field_count = 2;
-    right.tables.structural_types[2].header.type_id = 22;
-    right.tables.structural_types[2].header.shape.shape_tag = |types|::TAG_REFERENCE;
-    right.tables.structural_types[2].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
-    right.tables.structural_types[2].header.descriptor_cleanup = true;
-    right.tables.structural_types[2].header.no_code_affine_cleanup = true;
-    right.tables.structural_types[2].target_access = |tags|::ACCESS_MUTABLE_BORROW;
-    right.tables.structural_types[2].target_type = 21;
+    let st_rows: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable right.catalog_bufs);
+    st_rows[0].header.type_id = 15;
+    st_rows[0].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
+    st_rows[0].header.multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+    st_rows[0].header.descriptor_cleanup = true;
+    st_rows[0].header.no_code_affine_cleanup = true;
+    st_rows[0].field_count = 1;
+    st_rows[1] = st_rows[0];
+    st_rows[1].header.type_id = 21;
+    st_rows[1].field_count = 2;
+    st_rows[2].header.type_id = 22;
+    st_rows[2].header.shape.shape_tag = |types|::TAG_REFERENCE;
+    st_rows[2].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    st_rows[2].header.descriptor_cleanup = true;
+    st_rows[2].header.no_code_affine_cleanup = true;
+    st_rows[2].target_access = |tags|::ACCESS_MUTABLE_BORROW;
+    st_rows[2].target_type = 21;
     |fixtures|::require_ok(|st|::register_field_map(@mutable right.vm, 15, 65, 3, 0, |st|::plain_layout()));
     |fixtures|::require_ok(|st|::register_field_map(@mutable right.vm, 21, 67, 4, 0, |st|::plain_layout()));
     |fixtures|::require_ok(|st|::register_field_map(@mutable right.vm, 21, 68, 7, 15, |st|::plain_layout()));
@@ -80,7 +81,7 @@ machine prepare(
     release_and_return(@mutable writer, @mutable right.semantic[..], place);
     |fixtures|::register_entry_machine(right, 0, start, writer.offset);
     mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(0, 0);
-    |fixtures|::require_ok(|eng|::init(@right.semantic[..], @summary, @right.tables, budget, @mutable right.vm) == |eng|::INIT_OK);
+    |fixtures|::require_ok(|eng|::init(@right.semantic[..], @summary, @right.tables, @right.catalog_bufs, budget, @mutable right.vm) == |eng|::INIT_OK);
     records(right);
     summary.counts.structural_type_count = 3;
     right.vm.next_root_id = 41;
@@ -116,7 +117,7 @@ machine supply(
     summary: @|mi|::ModuleSummary,
     serial: u64
 ) -> |eng|::OpOutcome {
-    |resident|::supply(@right.semantic[..], summary, @right.tables, @mutable right.vm, serial, 22)
+    |resident|::supply(@right.semantic[..], summary, @right.tables, @right.catalog_bufs, @mutable right.vm, serial, 22)
 }
 
 machine revoked(
@@ -158,13 +159,16 @@ public machine test_stale_or_mismatched_loans_never_advance(
     |fixtures|::require_ok(supply(b, @wrong, 17).event in |eng|::RunEvent::SynchronizationRefused);
     let summary: |mi|::ModuleSummary = prepare(b, 9, 100);
     |fixtures|::require_ok(supply(b, @summary, 16).event in |eng|::RunEvent::SynchronizationRefused);
-    b.tables.structural_types[2].target_access = |tags|::ACCESS_SHARED_BORROW;
+    let st_rows_1: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable b.catalog_bufs);
+    st_rows_1[2].target_access = |tags|::ACCESS_SHARED_BORROW;
     |fixtures|::require_ok(supply(b, @summary, 17).event in |eng|::RunEvent::SynchronizationRefused);
-    b.tables.structural_types[2].target_access = |tags|::ACCESS_MUTABLE_BORROW;
-    b.tables.structural_types[1].header.multiplicity = |tags|::MULTIPLICITY_LINEAR;
+    let st_rows_2: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable b.catalog_bufs);
+    st_rows_2[2].target_access = |tags|::ACCESS_MUTABLE_BORROW;
+    st_rows_2[1].header.multiplicity = |tags|::MULTIPLICITY_LINEAR;
     |fixtures|::require_ok(supply(b, @summary, 17).event in |eng|::RunEvent::SynchronizationRefused);
-    b.tables.structural_types[1].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
-    b.tables.structural_types[1].header.owns_linear_claim = true;
+    let st_rows_3: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable b.catalog_bufs);
+    st_rows_3[1].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    st_rows_3[1].header.owns_linear_claim = true;
     |fixtures|::require_ok(supply(b, @summary, 17).event in |eng|::RunEvent::SynchronizationRefused);
     |fixtures|::require_ok(revoked(@b.vm) && b.vm.next_root_id == 41 && b.vm.cell_count == 0 && |fixtures|::vm_frame(@b.vm, 0).ops_remaining == 1
         && b.vm.work.usage.total_units == 0);
@@ -203,7 +207,8 @@ machine begin_request(
     _ = |wire|::write_u8(@mutable writer, @mutable right.semantic[..], |tags|::MULTIPLICITY_AFFINE);
     _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 0);
     _ = |wire|::write_u32(@mutable writer, @mutable right.semantic[..], 0);
-    right.tables.boundary_machines[0] = |calling|::BoundaryMachineRow {
+    let bm_rows_0: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable right.catalog_bufs);
+    bm_rows_0[0] = |calling|::BoundaryMachineRow {
         start: result,
         result_start: result,
         end: writer.offset,
@@ -222,7 +227,7 @@ machine begin_request(
     match consume {
         false -> {},
         true -> {
-            mutable unit: |calling|::BoundaryMachineRow = right.tables.boundary_machines[0];
+            mutable unit: |calling|::BoundaryMachineRow = |fixtures|::test_boundary_machines(@right.catalog_bufs)[0];
             unit.start = writer.offset;
             unit.result_start = writer.offset;
             _ = |wire|::write_u8(@mutable writer, @mutable right.semantic[..], |tags|::CALL_RESULT_UNIT);
@@ -231,7 +236,8 @@ machine begin_request(
             unit.structural_parameter_count = 1;
             unit.scalar_parameter_count = 0;
             unit.result_tag = |tags|::CALL_RESULT_UNIT;
-            right.tables.boundary_machines[1] = unit;
+            let bm_rows_1: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable right.catalog_bufs);
+            bm_rows_1[1] = unit;
         }
     };
     let start: u64 = writer.offset;
@@ -275,16 +281,26 @@ machine begin_request(
     };
     release_and_return(@mutable writer, @mutable right.semantic[..], release);
     |fixtures|::register_entry_machine(right, 0, blocks, writer.offset);
-    right.tables.machines[0].body.start = start;
+    let m_rows: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable right.catalog_bufs);
+    m_rows[0].body.start = start;
     |fixtures|::require_ok(|tests|::launch_with(right, calls, calls.length));
     records(right);
-    right.tables.structural_types[1].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
+    let st_rows_aff: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable right.catalog_bufs);
+    st_rows_aff[1].header.multiplicity = |tags|::MULTIPLICITY_AFFINE;
     mutable summary: |mi|::ModuleSummary = |fixtures|::make_single_machine_summary(calls.length, 12);
     summary.counts.structural_type_count = 3;
     summary.sections.semantic_len = writer.offset;
     right.vm.next_root_id = 41;
     mutable pending: |requests|::Pending;
-    let event: |eng|::RunEvent = |eng|::step_until_event(@right.semantic[..], @summary, @right.tables, @mutable right.vm, calls, @mutable pending);
+    let event: |eng|::RunEvent = |eng|::step_until_event(
+        @right.semantic[..],
+        @summary,
+        @right.tables,
+        @right.catalog_bufs,
+        @mutable right.vm,
+        calls,
+        @mutable pending
+    );
     right.vm.waiting.summary = summary;
     |eng|::finish_record(@right.semantic[..], calls, 41, pending, event, @mutable right.vm)
 }
@@ -329,7 +345,8 @@ public machine test_scoped_reply_rejects_wrong_release_identity_or_declaration(
     let wrong: |requests|::Response = |requests|::Response::ScopedReference { serial: changed.serial, result_type: 21 };
     |fixtures|::require_ok(|tests|::refused(|tests|::respond(b, @calls[..], wrong)));
     let last: |requests|::Pending = |tests|::require_request(begin_request(b, @calls[..], 9));
-    b.tables.structural_types[2].target_access = |tags|::ACCESS_SHARED_BORROW;
+    let st_rows_4: @mutable [|st|::CatalogStructuralRow] = |fixtures|::test_structural_types_mut(@mutable b.catalog_bufs);
+    st_rows_4[2].target_access = |tags|::ACCESS_SHARED_BORROW;
     let reply: |requests|::Response = |requests|::Response::ScopedReference { serial: last.serial, result_type: 22 };
     |fixtures|::require_ok(|tests|::refused(|tests|::respond(b, @calls[..], reply)));
     |fixtures|::require_ok(b.vm.next_root_id == 41 && !|st|::frame_get_place(@b.vm, 9).found);

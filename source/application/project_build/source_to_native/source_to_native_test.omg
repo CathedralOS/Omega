@@ -85,6 +85,7 @@ machine compile_target(
 ) -> |native|::Emission
     crashes? Trap {
     require_ok(artifact.ok && artifact.written > 0 && artifact.written <= buffers.artifact_buf.length);
+    mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
     let emitted: |native|::Emission = |native|::compile_saved_psi_to_native(
         @buffers.artifact_buf[..artifact.written],
         |closed|::default_load_limits(),
@@ -92,8 +93,8 @@ machine compile_target(
         |native|::no_imports(),
         @mutable buffers.application_workspace.backend_workspace,
         @mutable buffers.image_output[..],
-        @mutable buffers.application_workspace.verification.ids[..],
-        @mutable buffers.application_workspace.verification.state.inspection
+        @mutable ids[..],
+        @mutable buffers.application_workspace.verification.inspection
     );
     require_ok(!emitted.admitted || (emitted.failed_stage == |native|::STAGE_NONE && emitted.entry_machine_id == artifact.entry_machine_id && emitted.machine_count == artifact.machine_count
         && emitted.target_profile == target));

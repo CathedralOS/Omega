@@ -4,6 +4,7 @@ use inspection/scalar_inspection.omg as inspect;
 use inspection/selected_providers.omg as install;
 use {wire}/cursor.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as rec_inputs;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
 use {psi_declaration_encoding}/wire.omg as encoding;
@@ -116,7 +117,8 @@ machine verify(
     let bytes: @[u8] = @artifact[start..start + length];
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(bytes, @mutable ids[..], @mutable tables);
+    mutable slices: |fixture|::TestCatalogSlices;
+    let module: |catalog|::SemanticModuleResult = |fixture|::decode_test_semantic(bytes, @mutable ids[..], @mutable tables, @mutable slices);
     check(module.status == 0 && module.counts.provider_candidate_count == 1);
     let row: |selected|::ProviderCandidateRow = tables.provider_candidates[0];
     check(row.boundary == 1 && row.candidate == 1 && row.has_source_candidate_package);
@@ -239,14 +241,17 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
     let bytes: @[u8] = @artifact[start..start + length];
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(bytes, @mutable ids[..], @mutable tables);
+    mutable slices: |fixture|::TestCatalogSlices;
+    let module: |catalog|::SemanticModuleResult = |fixture|::decode_test_semantic(bytes, @mutable ids[..], @mutable tables, @mutable slices);
     check(module.status == 0 && module.counts.boundary_machine_count == 1 && module.counts.boundary_envelope_count == 2);
-    check(tables.boundary_machines[0].has_declaration && !tables.boundary_envelopes[0].present && tables.boundary_envelopes[1].present);
-    check(tables.boundary_envelopes[1].owner_id == 2 && tables.boundary_envelopes[1].envelope.terminates);
+    check(slices.boundary_machines[0].has_declaration && !slices.boundary_envelopes[0].present && slices.boundary_envelopes[1].present);
+    check(slices.boundary_envelopes[1].owner_id == 2 && slices.boundary_envelopes[1].envelope.terminates);
     let total_count: u64 = module.identity_count;
     let end: u64 = tables.proof_scope_end;
     check(total_count <= ids.length && end <= bytes.length);
     mutable graph: |scope|::ScalarGraph;
+    mutable graph_sites: [|scalar|::CallSite; 16];
+    mutable graph_progress: [bool8; 16];
     mutable cursor: |cursor|::Cursor = |cursor|::Cursor { offset: tables.proof_scope_start };
     mutable parameters: [u32; 32];
     check(|scope|::decode_declaration_graph(
@@ -254,21 +259,23 @@ public machine test_checked_boundary_owns_declaration_and_envelope(
         @mutable cursor,
         @ids[..total_count],
         @mutable parameters[..],
-        @tables.boundary_machines[..1],
-        @mutable graph
+        @slices.boundary_machines[..1],
+        @mutable graph,
+        @mutable graph_sites[..],
+        @mutable graph_progress[..]
     ));
     check(cursor.offset == end && graph.count == 1 && graph.call_count == 2 && graph.rows[0].call_count == 2);
-    check(graph.sites[0].boundary == 2 && graph.sites[0].callee == 0);
-    check(graph.sites[1].boundary == 2 && graph.sites[1].callee == 0);
-    check(tables.machines[0].body.operation_count == 2 && bufs.scratch.direct_call_count[0] == 0);
-    check(|scope|::boundary_declarations(@tables.boundary_machines[..1], @tables.boundary_envelopes[..2], total_count));
-    check(|calling|::closed_boundary_envelopes(bytes, @tables.boundary_machines[..1], @tables.boundary_envelopes[..2]));
-    check(!|calling|::closed_boundary_envelopes(bytes, @tables.boundary_machines[..1], @tables.boundary_envelopes[..1]));
-    tables.boundary_envelopes[1].envelope.blocks = true;
-    check(!|calling|::closed_boundary_envelopes(bytes, @tables.boundary_machines[..1], @tables.boundary_envelopes[..2]));
-    tables.boundary_envelopes[1].envelope.blocks = false;
-    tables.boundary_envelopes[1].owner_id = 1;
-    check(!|calling|::closed_boundary_envelopes(bytes, @tables.boundary_machines[..1], @tables.boundary_envelopes[..2]));
+    check(graph_sites[0].boundary == 2 && graph_sites[0].callee == 0);
+    check(graph_sites[1].boundary == 2 && graph_sites[1].callee == 0);
+    check(slices.machines[0].body.operation_count == 2 && bufs.scratch.direct_call_count[0] == 0);
+    check(|scope|::boundary_declarations(@slices.boundary_machines[..1], @slices.boundary_envelopes[..2], total_count));
+    check(|calling|::closed_boundary_envelopes(bytes, @slices.boundary_machines[..1], @slices.boundary_envelopes[..2]));
+    check(!|calling|::closed_boundary_envelopes(bytes, @slices.boundary_machines[..1], @slices.boundary_envelopes[..1]));
+    slices.boundary_envelopes[1].envelope.blocks = true;
+    check(!|calling|::closed_boundary_envelopes(bytes, @slices.boundary_machines[..1], @slices.boundary_envelopes[..2]));
+    slices.boundary_envelopes[1].envelope.blocks = false;
+    slices.boundary_envelopes[1].owner_id = 1;
+    check(!|calling|::closed_boundary_envelopes(bytes, @slices.boundary_machines[..1], @slices.boundary_envelopes[..2]));
     bufs.input.boundary_machines[0].source.path.len = 0;
     check(!publish(bufs));
     bufs.input.boundary_machines[0].source.present = false;
@@ -395,31 +402,90 @@ public machine test_checked_stream_calls_reopen_with_their_execution(
     check(decoded.status == |env|::ENV_OK && start <= artifact.length && length <= artifact.length - start);
     mutable ids: [|prefix|::IdentitySlot; 8192];
     mutable tables: |catalog|::ModuleCatalogTables;
-    let module: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(@artifact[start..start + length], @mutable ids[..], @mutable tables);
+    mutable slices: |fixture|::TestCatalogSlices;
+    let module: |catalog|::SemanticModuleResult = |fixture|::decode_test_semantic(
+        @artifact[start..start + length],
+        @mutable ids[..],
+        @mutable tables,
+        @mutable slices
+    );
     check(module.status == 0 && module.counts.boundary_machine_count == 2);
-    check(tables.boundary_machines[0].execution.tag == 19 && tables.boundary_machines[1].execution.tag == 20);
+    check(slices.boundary_machines[0].execution.tag == 19 && slices.boundary_machines[1].execution.tag == 20);
     mutable bodies: [|scope|::ProviderBody; 2];
     let semantic: @[u8] = @artifact[start..start + length];
-    check(!|install|::install(semantic, "linux_x86_64", @ids[..], @module.counts, @tables, @mutable bodies[..]));
-    check(|install|::install(semantic, "alpha_bootstrap", @ids[..], @module.counts, @tables, @mutable bodies[..]));
+    check(!|install|::install(
+        semantic,
+        "linux_x86_64",
+        @ids[..],
+        @module.counts,
+        @tables,
+        @slices.boundary_machines[..],
+        @slices.machines[..],
+        @mutable bodies[..]
+    ));
+    check(|install|::install(
+        semantic,
+        "alpha_bootstrap",
+        @ids[..],
+        @module.counts,
+        @tables,
+        @slices.boundary_machines[..],
+        @slices.machines[..],
+        @mutable bodies[..]
+    ));
     check(bodies[0].external in |scalar|::ExternalCall::AlphaReadByte && bodies[1].external in |scalar|::ExternalCall::AlphaWriteByte);
     let imports: [u64; 1] = [2];
-    check(!|install|::install_with_externals(semantic, "alpha_bootstrap", @ids[..], @module.counts, @tables, @imports[..], @mutable bodies[..]));
-    tables.boundary_machines[0].execution.tag = |execution|::ALPHA_CONSOLE_WRITE_BYTE;
-    check(!|install|::install(semantic, "alpha_bootstrap", @ids[..], @module.counts, @tables, @mutable bodies[..]));
+    check(!|install|::install_with_externals(
+        semantic,
+        "alpha_bootstrap",
+        @ids[..],
+        @module.counts,
+        @tables,
+        @slices.boundary_machines[..],
+        @slices.machines[..],
+        @imports[..],
+        @mutable bodies[..]
+    ));
+    slices.boundary_machines[0].execution.tag = |execution|::ALPHA_CONSOLE_WRITE_BYTE;
+    check(!|install|::install(
+        semantic,
+        "alpha_bootstrap",
+        @ids[..],
+        @module.counts,
+        @tables,
+        @slices.boundary_machines[..],
+        @slices.machines[..],
+        @mutable bodies[..]
+    ));
     mutable scratch: |inspect|::InspectionWorkspace;
+    mutable machines: [|inspect|::MachineSummary; 4];
     mutable params: [|scalar|::ScalarValue; 1];
     mutable operations: [|scalar|::ScalarOperation; 3];
     mutable arguments: [u64; 1];
+    mutable block_rows: [|scalar|::ScalarBlock; 16];
+    mutable block_params: [|scalar|::ScalarValue; 16];
+    mutable block_literals: [u8; 64];
+    mutable record_rows: [|rec_inputs|::Input; 16];
+    mutable proof_rows: [[u64; 4]; 16];
+    mutable rt_rows: [|scalar|::RuntimeIndex; 16];
+    mutable rr_rows: [|rec_inputs|::RecordResult; 16];
     let empty: [u64; 0] = [];
     check(|inspect|::inspect_program_with_externals(
         artifact,
         |cm|::default_load_limits(),
         "alpha_bootstrap",
         @empty[..],
+        @mutable machines[..],
         @mutable params[..],
         @mutable operations[..],
         @mutable arguments[..],
+        @mutable block_rows[..],
+        @mutable block_params[..],
+        @mutable block_literals[..],
+        @mutable record_rows[..],
+        @mutable proof_rows[..],
+        @mutable rt_rows[..],
+        @mutable rr_rows[..],
         true,
         @mutable ids[..],
         @mutable scratch

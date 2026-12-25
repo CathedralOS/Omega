@@ -946,6 +946,7 @@ machine evaluate_policy(
         @mutable buffers.declarations[..],
         @mutable buffers.metadata,
         @mutable buffers.tables,
+        @mutable buffers.session_buffers.catalog_bufs,
         @mutable buffers.vm,
         plan
     )
@@ -1024,6 +1025,7 @@ public machine test_published_schema_keeps_bounds_and_owned_case_payloads(
                 @mutable buffers.declarations[..],
                 @mutable buffers.metadata,
                 @mutable buffers.tables,
+                @mutable buffers.session_buffers.catalog_bufs,
                 @mutable buffers.vm
             );
             match prepared {
@@ -1032,22 +1034,28 @@ public machine test_published_schema_keeps_bounds_and_owned_case_payloads(
                     let length: u64 = summary.sections.semantic_len;
                     let names: u64 = summary.identity_count;
                     let count: u64 = summary.counts.structural_type_count;
+                    let st_rows: @[|catalog|::StructuralRow] = |storage|::catalog_structural_types(@buffers.session_buffers.catalog_bufs);
                     transition {
-                        start > size || length > size - start || names > buffers.identities.length || count != owner + 1 || count > buffers.tables.structural_types.length -> {
+                        start > size || length > size - start || names > buffers.identities.length || count != owner + 1 || count > st_rows.length -> {
                             crash Trap;
                         },
                         _ -> {
-                            check(buffers.tables.structural_types[4].clause_count == 2 && buffers.tables.structural_types[7].clause_count == 2
-                                && buffers.tables.structural_types[11].clause_count == 4);
+                            check(st_rows.length > 11 && st_rows[4].clause_count == 2 && st_rows[7].clause_count == 2 && st_rows[11].clause_count == 4);
                             let input: |layout|::Schema = schema_value();
                             let semantic: @[u8] = @buffers.artifact[start..start + length];
                             let identities: @[|prefix|::IdentitySlot] = @buffers.identities[..names];
-                            let records: @[|catalog|::StructuralRow] = @buffers.tables.structural_types[..count];
+                            let records: @[|catalog|::StructuralRow] = @st_rows[..count];
                             let binding: |storage|::PreparedRecord = buffers.vm.prepared_record;
                             check(binding.record_type == owner && binding.context_type == owner + 1);
                             let root: u64 = |schema_input|::stage(semantic, identities, records, @mutable buffers.vm, binding.record_type, @input);
                             check(root != 0 && buffers.vm.cell_count == 4552 && buffers.vm.case_count == 3296);
-                            check(|engine|::run_record_value(@buffers.artifact[..size], root, @buffers.tables, @mutable buffers.vm) in |engine|::RunEvent::CompleteNonUnit);
+                            check(|engine|::run_record_value(
+                                @buffers.artifact[..size],
+                                root,
+                                @buffers.tables,
+                                @buffers.session_buffers.catalog_bufs,
+                                @mutable buffers.vm
+                            ) in |engine|::RunEvent::CompleteNonUnit);
                             check_returned_schema(semantic, identities, records, @buffers.vm, owner);
                         }
                     }
@@ -1142,6 +1150,7 @@ public machine test_bound_record_runs_typed_writer_and_rejects_wrong_schema(
                 @mutable buffers.declarations[..],
                 @mutable buffers.metadata,
                 @mutable buffers.tables,
+                @mutable buffers.session_buffers.catalog_bufs,
                 @mutable buffers.vm
             );
             match prepared {
@@ -1150,21 +1159,34 @@ public machine test_bound_record_runs_typed_writer_and_rejects_wrong_schema(
                     let length: u64 = summary.sections.semantic_len;
                     let names: u64 = summary.identity_count;
                     let types: u64 = summary.counts.structural_type_count;
+                    let st_rows: @[|catalog|::StructuralRow] = |storage|::catalog_structural_types(@buffers.session_buffers.catalog_bufs);
                     match {
-                        start > size || length > size - start || names > buffers.identities.length || types > buffers.tables.structural_types.length -> {
+                        start > size || length > size - start || names > buffers.identities.length || types > st_rows.length -> {
                             crash Trap;
                         },
                         _ -> {
                             let root: u64 = word_input(
                                 @buffers.artifact[start..start + length],
                                 @buffers.identities[..names],
-                                @buffers.tables.structural_types[..types],
+                                @st_rows[..types],
                                 @mutable buffers.vm,
                                 1,
                                 @bits
                             );
-                            check(|engine|::run_record_value(@buffers.artifact[..size], root, @buffers.tables, @mutable buffers.vm) in |engine|::RunEvent::CompleteNonUnit);
-                            check(|engine|::run_record_value(@buffers.artifact[..size], root, @buffers.tables, @mutable buffers.vm) in |engine|::RunEvent::NoTargetEntry);
+                            check(|engine|::run_record_value(
+                                @buffers.artifact[..size],
+                                root,
+                                @buffers.tables,
+                                @buffers.session_buffers.catalog_bufs,
+                                @mutable buffers.vm
+                            ) in |engine|::RunEvent::CompleteNonUnit);
+                            check(|engine|::run_record_value(
+                                @buffers.artifact[..size],
+                                root,
+                                @buffers.tables,
+                                @buffers.session_buffers.catalog_bufs,
+                                @mutable buffers.vm
+                            ) in |engine|::RunEvent::NoTargetEntry);
                         }
                     }
                 },

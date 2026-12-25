@@ -102,22 +102,25 @@ machine resolve(
     count: u64,
     scalar: bool8,
     counts: @|catalog|::ModuleSectionCounts,
-    tables: @|catalog|::ModuleCatalogTables
+    catalog_bufs: @|st|::CatalogBuffers
 ) -> u64 {
     let descriptors: u64 = counts.callable_descriptor_count;
     let contracts: u64 = counts.callable_contract_count;
     let machines: u64 = counts.machine_count;
+    let cd_rows: @[|callable|::MachineDescriptorRow] = |st|::catalog_callable_descriptors(catalog_bufs);
+    let cc_rows: @[|callable|::CallableContractRow] = |st|::catalog_callable_contracts(catalog_bufs);
+    let m_rows: @[|catalog|::MachineEntryRow] = |st|::catalog_machines(catalog_bufs);
     transition {
         value.tag != |vals|::VAL_CALLABLE || value.lo == 0 || contract == 0 || value.hi != contract -> 0,
-        descriptors > tables.callable_descriptors.length || contracts > tables.callable_contracts.length || machines > tables.machines.length -> 0,
-        !accepts(@tables.callable_contracts[..contracts], contract, count, scalar, 0, false) -> 0,
+        descriptors > cd_rows.length || contracts > cc_rows.length || machines > m_rows.length -> 0,
+        !accepts(@cc_rows[..contracts], contract, count, scalar, 0, false) -> 0,
         _ -> {
-            let id: u64 = selected(@tables.callable_descriptors[..descriptors], value, 0, 0);
-            let target: |st|::IndexLookupResult = |st|::find_machine_index(@tables.machines[..machines], id);
+            let id: u64 = selected(@cd_rows[..descriptors], value, 0, 0);
+            let target: |st|::IndexLookupResult = |st|::find_machine_index(@m_rows[..machines], id);
             transition {
-                id == 0 || !target.found || target.index >= machines || target.index >= tables.machines.length -> 0,
+                id == 0 || !target.found || target.index >= machines || target.index >= m_rows.length -> 0,
                 _ -> {
-                    let signature: |callable|::MachineContractSummary = tables.machines[target.index].contract;
+                    let signature: |callable|::MachineContractSummary = m_rows[target.index].contract;
                     transition {
                         signature.scalar_parameter_count != count || signature.structural_parameter_count != 0 || signature.parameter_order_count != count -> 0,
                         signature.entry_claim_count != 0 || signature.content_entry_claim_count != 0 -> 0,
@@ -136,7 +139,7 @@ machine target(
     reader: @mutable |wire|::WireReader,
     bytes: @[u8],
     counts: @|catalog|::ModuleSectionCounts,
-    tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @|st|::InterpreterState,
     scalar: bool8
 ) -> |wire|::ReadU64Result {
@@ -149,7 +152,7 @@ machine target(
         operand.status != |codec|::CODEC_OK || contract.status != |codec|::CODEC_OK || count.status != |codec|::CODEC_OK -> invalid,
         _ -> {
             let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, operand.value);
-            let id: u64 = resolve(got.val, contract.value, count.value as u64, scalar, counts, tables);
+            let id: u64 = resolve(got.val, contract.value, count.value as u64, scalar, counts, catalog_bufs);
             transition {
                 !got.found || id == 0 -> invalid,
                 _ -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: id }

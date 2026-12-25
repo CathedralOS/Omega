@@ -94,24 +94,25 @@ public data Term [copy] {
 
 public const MAX_COLD_EXPRESSIONS: u64 = 4096u64;
 
-public data ExpressionPool {
+public data ExpressionPool [copy] {
     count: u64;
-    rows: [Term; MAX_COLD_EXPRESSIONS];
 }
 
 public machine get_expression(
     pool: @ExpressionPool,
+    rows: @[Term],
     slot: u16
 ) -> Term {
     let index: u64 = slot as u64;
-    match index != 0u64 && index <= pool.count && index <= pool.rows.length {
-        true -> pool.rows[index - 1u64],
+    match index != 0u64 && index <= pool.count && index <= rows.length {
+        true -> rows[index - 1u64],
         false -> Term::Invalid
     }
 }
 
 public machine set_expression(
     pool: @mutable ExpressionPool,
+    rows: @mutable [Term],
     slot: @mutable u16,
     value: Term
 ) -> bool8 {
@@ -121,14 +122,14 @@ public machine set_expression(
             $slot = 0u16;
             true
         },
-        existing != 0u64 && existing <= pool.count && existing <= pool.rows.length -> {
-            pool.rows[existing - 1u64] = value;
+        existing != 0u64 && existing <= pool.count && existing <= rows.length -> {
+            rows[existing - 1u64] = value;
             true
         },
-        existing != 0u64 || pool.count >= pool.rows.length || pool.count >= 65535u64 -> false,
+        existing != 0u64 || pool.count >= rows.length || pool.count >= 65535u64 -> false,
         _ -> {
             let at: u64 = pool.count;
-            pool.rows[at] = value;
+            rows[at] = value;
             pool.count = at + 1u64;
             $slot = (at + 1u64) as u16;
             true

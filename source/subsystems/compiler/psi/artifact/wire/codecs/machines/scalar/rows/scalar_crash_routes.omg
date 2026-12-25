@@ -23,37 +23,38 @@ public data RoutePredicates [copy] {
 
 public const MAX_COLD_ROUTES: u64 = 4096u64;
 
-public data RoutePool {
+public data RoutePool [copy] {
     count: u64;
-    rows: [RoutePredicates; MAX_COLD_ROUTES];
 }
 
 public machine get_route(
     pool: @RoutePool,
+    rows: @[RoutePredicates],
     slot: u16
 ) -> RoutePredicates {
     let index: u64 = slot as u64;
-    match index != 0u64 && index <= pool.count && index <= pool.rows.length {
-        true -> pool.rows[index - 1u64],
+    match index != 0u64 && index <= pool.count && index <= rows.length {
+        true -> rows[index - 1u64],
         false -> RoutePredicates { .. }
     }
 }
 
 public machine alloc_route(
     pool: @mutable RoutePool,
+    rows: @mutable [RoutePredicates],
     slot: @mutable u16,
     value: RoutePredicates
 ) -> bool8 {
     let existing: u64 = ($slot) as u64;
     transition {
-        existing != 0u64 && existing <= pool.count && existing <= pool.rows.length -> {
-            pool.rows[existing - 1u64] = value;
+        existing != 0u64 && existing <= pool.count && existing <= rows.length -> {
+            rows[existing - 1u64] = value;
             true
         },
-        existing != 0u64 || pool.count >= pool.rows.length || pool.count >= 65535u64 -> false,
+        existing != 0u64 || pool.count >= rows.length || pool.count >= 65535u64 -> false,
         _ -> {
             let at: u64 = pool.count;
-            pool.rows[at] = value;
+            rows[at] = value;
             pool.count = at + 1u64;
             $slot = (at + 1u64) as u16;
             true

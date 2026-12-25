@@ -34,9 +34,15 @@ public machine test_projected_loan_checks_the_owner_frame_and_restoration()
     ).ok);
     let word: |body|::ScalarType = |body|::signed_type(32);
     mutable table: |body|::ScalarBlocks;
+    mutable table_rows: [|body|::ScalarBlock; 128];
+    mutable table_params: [|body|::ScalarValue; 128];
+    mutable table_literals: [u8; 256];
+    mutable table_records_rows: [|inputs|::Input; 128];
+    mutable table_rt_rows: [|body|::RuntimeIndex; 128];
+    mutable table_rr_rows: [|inputs|::RecordResult; 128];
     |body|::reset_blocks(@mutable table);
     table.count = 1;
-    table.rows[0] = |body|::ScalarBlock { id: 1, op_count: 1, .. };
+    table_rows[0] = |body|::ScalarBlock { id: 1, op_count: 1, .. };
     mutable caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
         ok: true,
         block_count: 1,
@@ -56,7 +62,7 @@ public machine test_projected_loan_checks_the_owner_frame_and_restoration()
         access: |tags|::ACCESS_MUTABLE_BORROW,
         ..
     };
-    |fixtures|::require_true(|inputs|::append(@mutable table.records, @mutable caller.layout.parameters.span, owner));
+    |fixtures|::require_true(|inputs|::append(@mutable table.records, @mutable table_records_rows[..], @mutable caller.layout.parameters.span, owner));
     mutable callee: |body|::ScalarBodyResult = |body|::ScalarBodyResult { ok: true, .. };
     callee.layout.fields[0] = word;
     callee.result.scalar_type = |body|::unit_result_type();
@@ -69,7 +75,7 @@ public machine test_projected_loan_checks_the_owner_frame_and_restoration()
         primitive: |body|::scalar_type_to_wire(word),
         ..
     };
-    |fixtures|::require_true(|inputs|::append(@mutable table.records, @mutable callee.layout.parameters.span, formal));
+    |fixtures|::require_true(|inputs|::append(@mutable table.records, @mutable table_records_rows[..], @mutable callee.layout.parameters.span, formal));
     mutable actual: |inputs|::Input = owner;
     actual.projection = |inputs|::Projection {
         position: 2,
@@ -81,8 +87,19 @@ public machine test_projected_loan_checks_the_owner_frame_and_restoration()
     mutable ops: [|body|::ScalarOperation; 1];
     ops[0].kind = |body|::UNIT_CALL;
     ops[0].result.scalar_type = |body|::unit_result_type();
-    |fixtures|::require_true(|inputs|::append(@mutable table.records, @mutable ops[0].record_arguments, actual));
-    |fixtures|::require_true(!accepts(@bound[..], @table, caller, callee, @ops[..]));
+    |fixtures|::require_true(|inputs|::append(@mutable table.records, @mutable table_records_rows[..], @mutable ops[0].record_arguments, actual));
+    |fixtures|::require_true(!accepts(
+        @bound[..],
+        @table,
+        @table_rows[..],
+        @table_params[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        caller,
+        callee,
+        @ops[..]
+    ));
     callee.result_bound.exit_conditions.count = 1;
     callee.result_bound.exit_conditions.rows[0] = |conditions|::Comparison {
         ty: word,
@@ -90,28 +107,104 @@ public machine test_projected_loan_checks_the_owner_frame_and_restoration()
         left: |conditions|::Term::Field { place: 1, slot: 0 },
         right: |conditions|::Term::Constant { bits: 61 }
     };
-    |fixtures|::require_true(!accepts(@bound[..], @table, caller, callee, @ops[..]));
+    |fixtures|::require_true(!accepts(
+        @bound[..],
+        @table,
+        @table_rows[..],
+        @table_params[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        caller,
+        callee,
+        @ops[..]
+    ));
     callee.result_bound.exit_conditions.rows[0].right = |conditions|::Term::Constant { bits: 60 };
-    |fixtures|::require_true(accepts(@bound[..], @table, caller, callee, @ops[..]));
+    |fixtures|::require_true(accepts(
+        @bound[..],
+        @table,
+        @table_rows[..],
+        @table_params[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        caller,
+        callee,
+        @ops[..]
+    ));
     caller.frame.fields = 1;
-    |fixtures|::require_true(!accepts(@bound[..], @table, caller, callee, @ops[..]));
+    |fixtures|::require_true(!accepts(
+        @bound[..],
+        @table,
+        @table_rows[..],
+        @table_params[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        caller,
+        callee,
+        @ops[..]
+    ));
     caller.frame.fields = 2;
-    table.records.rows[1].primitive.width_bits = 16;
-    |fixtures|::require_true(!accepts(@bound[..], @table, caller, callee, @ops[..]));
-    table.records.rows[1].primitive = formal.primitive;
-    table.records.rows[2].projection.position = 3;
-    |fixtures|::require_true(!accepts(@bound[..], @table, caller, callee, @ops[..]));
+    table_records_rows[1].primitive.width_bits = 16;
+    |fixtures|::require_true(!accepts(
+        @bound[..],
+        @table,
+        @table_rows[..],
+        @table_params[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        caller,
+        callee,
+        @ops[..]
+    ));
+    table_records_rows[1].primitive = formal.primitive;
+    table_records_rows[2].projection.position = 3;
+    |fixtures|::require_true(!accepts(
+        @bound[..],
+        @table,
+        @table_rows[..],
+        @table_params[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        caller,
+        callee,
+        @ops[..]
+    ));
 
     machine accepts(
         bytes: @[u8],
         table: @|body|::ScalarBlocks,
+        table_rows: @[|body|::ScalarBlock],
+        table_params: @[|body|::ScalarValue],
+        table_records_rows: @[|inputs|::Input],
+        table_rt_rows: @[|body|::RuntimeIndex],
+        table_rr_rows: @[|inputs|::RecordResult],
         caller: |body|::ScalarBodyResult,
         callee: |body|::ScalarBodyResult,
         ops: @[|body|::ScalarOperation]
     ) -> bool8 {
         mutable params: [|body|::ScalarValue; 0];
         mutable args: [u64; 0];
-        |body|::call_at(bytes, caller, callee, table, @params[..], ops, @params[..], @args[..], 0, false)
+        |body|::call_at(
+            bytes,
+            caller,
+            callee,
+            table,
+            table_rows,
+            table_params,
+            table_records_rows,
+            table_rt_rows,
+            table_rr_rows,
+            @params[..],
+            ops,
+            @params[..],
+            @args[..],
+            0,
+            false
+        )
     }
 }
 
@@ -194,18 +287,24 @@ public machine test_write_only_entry_is_proved_before_lending_and_consumed_by_th
     crashes? Trap {
     let word: |body|::ScalarType = |body|::unsigned_type(32);
     mutable table: |body|::ScalarBlocks;
+    mutable table_rows: [|body|::ScalarBlock; 128];
+    mutable table_params: [|body|::ScalarValue; 128];
+    mutable table_literals: [u8; 256];
+    mutable table_records_rows: [|inputs|::Input; 128];
+    mutable table_rt_rows: [|body|::RuntimeIndex; 128];
+    mutable table_rr_rows: [|inputs|::RecordResult; 128];
     |body|::reset_blocks(@mutable table);
     table.count = 1;
-    table.rows[0] = |body|::ScalarBlock { id: 1, op_count: 3, .. };
+    table_rows[0] = |body|::ScalarBlock { id: 1, op_count: 3, .. };
     table.records.count = 2;
-    table.records.rows[0] = |inputs|::Input {
+    table_records_rows[0] = |inputs|::Input {
         place: 1,
         storage: 7,
         count: 1,
         access: |tags|::ACCESS_WRITE_ONLY_BORROW,
         ..
     };
-    table.records.rows[1] = table.records.rows[0];
+    table_records_rows[1] = table_records_rows[0];
     let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
         ok: true,
         entry_block: 1,
@@ -247,18 +346,64 @@ public machine test_write_only_entry_is_proved_before_lending_and_consumed_by_th
     mutable bytes: [u8; 0];
     mutable args: [u64; 0];
     mutable params: [|body|::ScalarValue; 0];
-    |fixtures|::require_true(|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..], @args[..], 2, false));
-    |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 0, 0) in |conditions|::Term::Invalid);
+    |fixtures|::require_true(|body|::call_at(
+        @bytes[..],
+        caller,
+        callee,
+        @table,
+        @table_rows[..],
+        @table_params[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        @params[..],
+        @ops[..],
+        @params[..],
+        @args[..],
+        2,
+        false
+    ));
+    |fixtures|::require_true(|sources|::source(
+        @table,
+        @table_rows[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        @caller,
+        @args[..],
+        @ops[..],
+        1,
+        0,
+        0
+    ) in |conditions|::Term::Invalid);
     ops[0].constant = 73;
     table.intervals.rows[0] = |body|::literal_range(73, word);
-    |fixtures|::require_true(!|body|::call_at(@bytes[..], caller, callee, @table, @params[..], @ops[..], @params[..], @args[..], 2, false));
+    |fixtures|::require_true(!|body|::call_at(
+        @bytes[..],
+        caller,
+        callee,
+        @table,
+        @table_rows[..],
+        @table_params[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        @params[..],
+        @ops[..],
+        @params[..],
+        @args[..],
+        2,
+        false
+    ));
 }
 
 public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
     satisfies ScalarLoansTests::run
     crashes? Trap {
     mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     mutable rr_pool: |body|::RecordResultPool;
+    mutable rr_pool_rows: [|inputs|::RecordResult; 64];
     mutable routes: |crash_routes|::RoutePool;
     // Places:
     //   1: owned [u8; 4] backing array (storage 10)
@@ -368,6 +513,7 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
         ..
     };
     mutable records: |inputs|::Table;
+    mutable records_rows: [|inputs|::Input; 128];
     mutable scalar_args: [u64; 4];
 
     // Negative twin 1: aliasing backing place 1 (via chained origin 3 -> 2 -> 1) fails closed.
@@ -379,10 +525,13 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
         @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
+        @mutable rt_pool_rows[..],
         @mutable rr_pool,
+        @mutable rr_pool_rows[..],
         @mutable bad_alias_op,
         site,
         @mutable records,
+        @mutable records_rows[..],
         @mutable scalar_args[..],
         @mutable locals,
         @produced_record,
@@ -414,10 +563,13 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
         @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
+        @mutable rt_pool_rows[..],
         @mutable rr_pool,
+        @mutable rr_pool_rows[..],
         @mutable bad_ref_op,
         ref_site,
         @mutable records,
+        @mutable records_rows[..],
         @mutable scalar_args[..],
         @mutable locals,
         @produced_ref,
@@ -435,10 +587,13 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
         @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
+        @mutable rt_pool_rows[..],
         @mutable rr_pool,
+        @mutable rr_pool_rows[..],
         @mutable ok_call_op,
         site,
         @mutable records,
+        @mutable records_rows[..],
         @mutable scalar_args[..],
         @mutable locals,
         @produced_record,
@@ -446,8 +601,9 @@ public machine test_open_view_record_call_disjoint_args_and_affine_array_field()
         true
     ));
     |fixtures|::require_true(cursor_position.offset == call_wire.length && |homes|::is_open_view(@locals, 3u64) && locals.slots[4].live);
-    |fixtures|::require_true(|body|::get_record_result(@rr_pool, ok_call_op.record_result_slot).place == 5u64 && |body|::get_record_result(
+    |fixtures|::require_true(|body|::get_record_result(@rr_pool, @rr_pool_rows[..], ok_call_op.record_result_slot).place == 5u64 && |body|::get_record_result(
         @rr_pool,
+        @rr_pool_rows[..],
         ok_call_op.record_result_slot
     ).storage == 30u64);
     |fixtures|::require_true(ok_call_op.record_arguments.count == 2u16);
@@ -491,7 +647,9 @@ public machine test_concurrent_open_element_views_and_aliasing()
     satisfies ScalarLoansTests::run
     crashes? Trap {
     mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     mutable rr_pool: |body|::RecordResultPool;
+    mutable rr_pool_rows: [|inputs|::RecordResult; 64];
     mutable routes: |crash_routes|::RoutePool;
     // Place 1: src [u8; 4], Place 2: dst [u8; 4],
     // Place 3: shared @[u8] from place 1, Place 4: mutable @mutable [u8] from place 2,
@@ -582,6 +740,7 @@ public machine test_concurrent_open_element_views_and_aliasing()
 
     mutable layout: |body|::FieldLayout;
     mutable records: |inputs|::Table;
+    mutable records_rows: [|inputs|::Input; 128];
     mutable scalar_args: [u64; 4];
     let empty_site: |body|::CallSite = |body|::CallSite { .. };
 
@@ -608,10 +767,13 @@ public machine test_concurrent_open_element_views_and_aliasing()
         @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
+        @mutable rt_pool_rows[..],
         @mutable rr_pool,
+        @mutable rr_pool_rows[..],
         @mutable op1,
         empty_site,
         @mutable records,
+        @mutable records_rows[..],
         @mutable scalar_args[..],
         @mutable locals,
         @p3,
@@ -647,10 +809,13 @@ public machine test_concurrent_open_element_views_and_aliasing()
         @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
+        @mutable rt_pool_rows[..],
         @mutable rr_pool,
+        @mutable rr_pool_rows[..],
         @mutable bad_mut_op,
         empty_site,
         @mutable records,
+        @mutable records_rows[..],
         @mutable scalar_args[..],
         @mutable locals,
         @p6,
@@ -682,10 +847,13 @@ public machine test_concurrent_open_element_views_and_aliasing()
         @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
+        @mutable rt_pool_rows[..],
         @mutable rr_pool,
+        @mutable rr_pool_rows[..],
         @mutable op7,
         empty_site,
         @mutable records,
+        @mutable records_rows[..],
         @mutable scalar_args[..],
         @mutable locals,
         @p7,
@@ -721,10 +889,13 @@ public machine test_concurrent_open_element_views_and_aliasing()
         @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
+        @mutable rt_pool_rows[..],
         @mutable rr_pool,
+        @mutable rr_pool_rows[..],
         @mutable op2,
         empty_site,
         @mutable records,
+        @mutable records_rows[..],
         @mutable scalar_args[..],
         @mutable locals,
         @p4,
@@ -757,10 +928,13 @@ public machine test_concurrent_open_element_views_and_aliasing()
         @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
+        @mutable rt_pool_rows[..],
         @mutable rr_pool,
+        @mutable rr_pool_rows[..],
         @mutable sub_op,
         empty_site,
         @mutable records,
+        @mutable records_rows[..],
         @mutable scalar_args[..],
         @mutable locals,
         @p5,
@@ -797,10 +971,13 @@ public machine test_concurrent_open_element_views_and_aliasing()
         @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
+        @mutable rt_pool_rows[..],
         @mutable rr_pool,
+        @mutable rr_pool_rows[..],
         @mutable bad_parent_call,
         call_site,
         @mutable records,
+        @mutable records_rows[..],
         @mutable scalar_args[..],
         @mutable locals,
         @empty_prod,
@@ -817,10 +994,13 @@ public machine test_concurrent_open_element_views_and_aliasing()
         @mutable cursor_position,
         @mutable routes,
         @mutable rt_pool,
+        @mutable rt_pool_rows[..],
         @mutable rr_pool,
+        @mutable rr_pool_rows[..],
         @mutable ok_call,
         call_site,
         @mutable records,
+        @mutable records_rows[..],
         @mutable scalar_args[..],
         @mutable locals,
         @empty_prod,
@@ -897,6 +1077,7 @@ public machine test_establish_record_with_open_mutable_view_refuses_aliased_sour
     wire[17] = |tags|::ACCESS_OWNED;
 
     mutable records: |inputs|::Table;
+    mutable records_rows: [|inputs|::Input; 128];
     mutable values: [u64; 4];
     mutable cursor_position: |cursor|::Cursor;
 
@@ -908,6 +1089,7 @@ public machine test_establish_record_with_open_mutable_view_refuses_aliased_sour
         @mutable cursor_position,
         @mutable locals,
         @mutable records,
+        @mutable records_rows[..],
         @mutable bad_op,
         0,
         @mutable values[..],
@@ -924,10 +1106,11 @@ public machine test_establish_record_with_open_mutable_view_refuses_aliased_sour
         @mutable cursor_position,
         @mutable locals,
         @mutable records,
+        @mutable records_rows[..],
         @mutable ok_op,
         0,
         @mutable values[..],
         1
     ));
-    |fixtures|::require_true(cursor_position.offset == wire.length && ok_op.record_arguments.count == 1 && records.rows[0].place == 2);
+    |fixtures|::require_true(cursor_position.offset == wire.length && ok_op.record_arguments.count == 1 && records_rows[0].place == 2);
 }

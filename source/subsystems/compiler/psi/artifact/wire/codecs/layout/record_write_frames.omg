@@ -125,16 +125,28 @@ machine read_field(
 // Writes to owned arguments and local records stay inside the caller.
 public machine covers_call(
     table: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     actual: |inputs|::Span,
     parameters: |inputs|::Span,
     caller: Frame,
     callee: Frame,
     starts: @[u16]
 ) -> bool8 {
-    !caller.precise || !caller.writable || !callee.writable || walk(table, actual.first as u64, parameters, caller, callee, starts, 0, actual.count as u64)
+    !caller.precise || !caller.writable || !callee.writable || walk(
+        table,
+        record_rows,
+        actual.first as u64,
+        parameters,
+        caller,
+        callee,
+        starts,
+        0,
+        actual.count as u64
+    )
 
     machine walk(
         table: @|inputs|::Table,
+        record_rows: @[|inputs|::Input],
         index: u64,
         parameters: |inputs|::Span,
         caller: Frame,
@@ -146,13 +158,13 @@ public machine covers_call(
         terminates by remaining {
         transition {
             remaining == 0 -> true,
-            index >= table.count || index >= table.rows.length -> false,
+            index >= table.count || index >= record_rows.length -> false,
             _ -> {
-                let row: |inputs|::Input = table.rows[index];
+                let row: |inputs|::Input = record_rows[index];
                 transition {
                     row.count == 0 || first >= 64 || row.count > 64 -| first -> false,
-                    !covers_argument(table, parameters, row, caller, callee, first, starts) -> false,
-                    _ -> walk(table, index + 1, parameters, caller, callee, starts, first +| row.count, remaining - 1)
+                    !covers_argument(table, record_rows, parameters, row, caller, callee, first, starts) -> false,
+                    _ -> walk(table, record_rows, index + 1, parameters, caller, callee, starts, first +| row.count, remaining - 1)
                 }
             }
         }
@@ -160,6 +172,7 @@ public machine covers_call(
 
     machine covers_argument(
         table: @|inputs|::Table,
+        record_rows: @[|inputs|::Input],
         parameters: |inputs|::Span,
         row: |inputs|::Input,
         caller: Frame,
@@ -171,8 +184,8 @@ public machine covers_call(
         let slot: u64 = (parameters.first as u64) +| (place -| 1);
         transition {
             !|inputs|::writable(row.access) || place >(parameters.count as u64) -> true,
-            place == 0 || place > starts.length || slot >= table.count || slot >= table.rows.length -> false,
-            !|inputs|::writable(table.rows[slot].access) -> true,
+            place == 0 || place > starts.length || slot >= table.count || slot >= record_rows.length -> false,
+            !|inputs|::writable(record_rows[slot].access) -> true,
             _ -> covered(caller, callee, first, (starts[place - 1] as u64) +| (row.projection.position -| 1), row.count)
         }
     }

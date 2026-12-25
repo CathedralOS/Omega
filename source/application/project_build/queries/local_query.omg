@@ -312,6 +312,7 @@ machine resume_local_query(
         encoded,
         payload,
         execution,
+        @session_buffers.catalog_bufs,
         vm
     );
     $page_loaded = outcome.reason == 0u8;
@@ -451,8 +452,7 @@ machine drive_step_with_additional<'a>(
                     refuse(execution, vm, session_buffers),
                 written == 0 || written > artifact.length || entry == 0 || length == 0 || length > execution.product_text.length ->
                     refuse(execution, vm, session_buffers),
-                file >= build.files.length || build.prepared.byte_count > build_pool.length ->
-                    refuse(execution, vm, session_buffers),
+                file >= build.files.length || build.prepared.byte_count > build_pool.length -> refuse(execution, vm, session_buffers),
                 _ -> {
                     match subject.path_len == 0 {
                         true -> blocks? |subject|::retain(inventory, prefix, subject, subject_bytes),
@@ -502,11 +502,7 @@ machine drive_step_with_additional<'a>(
                                         session_buffers
                                     ),
                                 false -> {
-                                    transition !|packed|::read(
-                                            build_additional,
-                                            file - 1,
-                                            @mutable scratch_slabs.scratch.parsed
-                                        ) {
+                                    transition !|packed|::read(build_additional, file - 1, @mutable scratch_slabs.scratch.parsed) {
                                         true -> refuse(execution, vm, session_buffers),
                                         false ->
                                             answer_with_typed_pages(

@@ -7,6 +7,7 @@ use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as rec_inputs;
 use {psi_artifact_wire}/codecs/machines/structural_cases.omg;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as structural;
@@ -39,7 +40,7 @@ public data VerifyTestBuffers {
     publish_scratch: |canonical_publish|::CanonicalPublishScratch;
     artifact_bytes: [u8; 16384];
     tampered_bytes: [u8; 16384];
-    workspace: |verify|::PsiVerifyWorkspace;
+    workspace: |verify|::VerificationState;
     publication_metadata: |published_entry|::PublishedEntryMetadata;
     publication_receipt: |checked_program_entry|::CheckedProgramEntryTerminalReceipt;
 }
@@ -49,12 +50,10 @@ public data VerifyTestFn = machine(buffers: @mutable VerifyTestBuffers) crashes?
 public machine with_verify_test_buffers<const Test: VerifyTestFn>()
     crashes? Trap {
     mutable buffers: VerifyTestBuffers;
-    require_true(buffers.workspace.state.inspection.summary.machines.length >= |canonical_publish|::CANONICAL_MAX_MACHINES);
-    require_true(buffers.workspace.state.inspection.graph.rows.length >= |canonical_publish|::CANONICAL_MAX_MACHINES);
-    require_true(buffers.workspace.ids.length >= |canonical_publish|::CANONICAL_MAX_IDENTITIES);
-    require_true(buffers.workspace.state.scalar_operations.length >= buffers.publish_input.ops.length);
-    require_true(buffers.workspace.state.scalar_parameters.length >= |canonical_publish|::CANONICAL_MAX_PARAMS);
-    require_true(buffers.workspace.state.scalar_arguments.length >= buffers.publish_input.args.length);
+    require_true(buffers.workspace.inspection.graph.rows.length >= |canonical_publish|::CANONICAL_MAX_MACHINES);
+    require_true(buffers.workspace.scalar_operations.length >= buffers.publish_input.ops.length);
+    require_true(buffers.workspace.scalar_parameters.length >= |canonical_publish|::CANONICAL_MAX_PARAMS);
+    require_true(buffers.workspace.scalar_arguments.length >= buffers.publish_input.args.length);
     Test(@mutable buffers);
 }
 
@@ -179,7 +178,8 @@ machine publish_arithmetic_module(
         param_count: 0u64,
         first_op: 0u64,
         op_count: 3u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 }
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 },
+        ..
     };
     buffers.publish_input.blocks.count = 1u64;
     buffers.publish_input.machines[0u64] = |canonical_publish|::PublishedMachineSpec {
@@ -254,7 +254,8 @@ machine publish_diamond_cfg_module(
                 argument_start: 0u64,
                 argument_count: 0u64
             }
-        }
+        },
+        ..
     };
     buffers.publish_input.blocks.rows[1u64] = |scalar_body|::ScalarBlock {
         id: 2u64,
@@ -269,7 +270,8 @@ machine publish_diamond_cfg_module(
                 argument_start: 0u64,
                 argument_count: 1u64
             }
-        }
+        },
+        ..
     };
     buffers.publish_input.blocks.rows[2u64] = |scalar_body|::ScalarBlock {
         id: 3u64,
@@ -284,7 +286,8 @@ machine publish_diamond_cfg_module(
                 argument_start: 1u64,
                 argument_count: 1u64
             }
-        }
+        },
+        ..
     };
     buffers.publish_input.blocks.rows[3u64] = |scalar_body|::ScalarBlock {
         id: 4u64,
@@ -292,7 +295,8 @@ machine publish_diamond_cfg_module(
         param_count: 1u64,
         first_op: 2u64,
         op_count: 0u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 5u64, value: 4u64 }
+        exit: |scalar_body|::ScalarExit::Return { edge: 5u64, value: 4u64 },
+        ..
     };
     buffers.publish_input.blocks.count = 4u64;
 
@@ -362,7 +366,8 @@ machine publish_direct_call_module(
         param_count: 0u64,
         first_op: 0u64,
         op_count: 2u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 2u64 }
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 2u64 },
+        ..
     };
     buffers.publish_input.blocks.rows[1u64] = |scalar_body|::ScalarBlock {
         id: 1u64,
@@ -370,7 +375,8 @@ machine publish_direct_call_module(
         param_count: 0u64,
         first_op: 2u64,
         op_count: 2u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 }
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 },
+        ..
     };
     buffers.publish_input.blocks.count = 2u64;
 
@@ -465,6 +471,7 @@ public machine test_audit_machine_cfg_validates_structural_case_targets(
     satisfies PsiVerifyTests::run
     crashes? Trap {
     mutable blocks: |scalar_body|::ScalarBlocks;
+    mutable block_rows: [|scalar_body|::ScalarBlock; 8];
     blocks.count = 2u64;
     blocks.cases.count = 1u64;
     blocks.cases.arms[0u64] = |structural_cases|::Arm {
@@ -474,7 +481,7 @@ public machine test_audit_machine_cfg_validates_structural_case_targets(
         first: 0u64,
         count: 0u64
     };
-    blocks.rows[0u64] = |scalar_body|::ScalarBlock {
+    block_rows[0u64] = |scalar_body|::ScalarBlock {
         id: 1u64,
         first_param: 0u64,
         param_count: 0u64,
@@ -482,15 +489,17 @@ public machine test_audit_machine_cfg_validates_structural_case_targets(
         op_count: 0u64,
         exit: |scalar_body|::ScalarExit::StructuralCase {
             dispatch: |structural_cases|::Dispatch { source: 1u64, first: 0u64, count: 1u64 }
-        }
+        },
+        ..
     };
-    blocks.rows[1u64] = |scalar_body|::ScalarBlock {
+    block_rows[1u64] = |scalar_body|::ScalarBlock {
         id: 2u64,
         first_param: 0u64,
         param_count: 0u64,
         first_op: 0u64,
         op_count: 0u64,
-        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 2u64 }
+        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 2u64 },
+        ..
     };
     mutable body: |scalar_body|::ScalarBodyResult;
     body.first_block = 0u64;
@@ -498,34 +507,35 @@ public machine test_audit_machine_cfg_validates_structural_case_targets(
     body.entry_block = 1u64;
 
     // Positive twin: valid StructuralCase target block passes CFG audit.
-    require_true(|verify|::audit_machine_cfg(@blocks, @body) == |control_graph|::ERR_OK);
+    require_true(|verify|::audit_machine_cfg(@blocks, @block_rows[..], @body) == |control_graph|::ERR_OK);
 
     // Negative twin 1: dangling StructuralCase arm target reports ERR_UNKNOWN_TARGET (not ERR_UNREACHABLE_BLOCK).
     blocks.cases.arms[0u64].target = 99u64;
-    require_true(|verify|::audit_machine_cfg(@blocks, @body) == |control_graph|::ERR_UNKNOWN_TARGET);
+    require_true(|verify|::audit_machine_cfg(@blocks, @block_rows[..], @body) == |control_graph|::ERR_UNKNOWN_TARGET);
 
     // Negative twin 2: out-of-range StructuralCase dispatch arm span reports ERR_UNKNOWN_TARGET.
     blocks.cases.arms[0u64].target = 2u64;
-    blocks.rows[0u64].exit = |scalar_body|::ScalarExit::StructuralCase {
+    block_rows[0u64].exit = |scalar_body|::ScalarExit::StructuralCase {
         dispatch: |structural_cases|::Dispatch { source: 1u64, first: 0u64, count: 2u64 }
     };
-    require_true(|verify|::audit_machine_cfg(@blocks, @body) == |control_graph|::ERR_UNKNOWN_TARGET);
+    require_true(|verify|::audit_machine_cfg(@blocks, @block_rows[..], @body) == |control_graph|::ERR_UNKNOWN_TARGET);
 
     // Negative twin 3: valid targets with an extra disconnected block still reports ERR_UNREACHABLE_BLOCK.
-    blocks.rows[0u64].exit = |scalar_body|::ScalarExit::StructuralCase {
+    block_rows[0u64].exit = |scalar_body|::ScalarExit::StructuralCase {
         dispatch: |structural_cases|::Dispatch { source: 1u64, first: 0u64, count: 1u64 }
     };
-    blocks.rows[2u64] = |scalar_body|::ScalarBlock {
+    block_rows[2u64] = |scalar_body|::ScalarBlock {
         id: 3u64,
         first_param: 0u64,
         param_count: 0u64,
         first_op: 0u64,
         op_count: 0u64,
-        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 3u64 }
+        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 3u64 },
+        ..
     };
     blocks.count = 3u64;
     body.block_count = 3u64;
-    require_true(|verify|::audit_machine_cfg(@blocks, @body) == |control_graph|::ERR_UNREACHABLE_BLOCK);
+    require_true(|verify|::audit_machine_cfg(@blocks, @block_rows[..], @body) == |control_graph|::ERR_UNREACHABLE_BLOCK);
 }
 
 // Positive twin tests: real published PSIART v4 modules (arithmetic, diamond CFG
@@ -555,9 +565,27 @@ public machine test_positive_psiart_v4_modules(
     require_true(host_policy.bodies in |verify|::BodyInspection::ScalarClosure);
     host_policy.manifest = |verify|::ManifestRequirement::Exact { expected: arith_manifest };
 
-    let host_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
+    mutable host_ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
+    mutable host_machines: [|scalar_inspection|::MachineSummary; 8];
+    mutable host_blocks: [|scalar_body|::ScalarBlock; 16];
+    mutable host_bparams: [|scalar_body|::ScalarValue; 16];
+    mutable host_lits: [u8; 64];
+    mutable host_recs: [|rec_inputs|::Input; 16];
+    mutable host_proofs: [[u64; 4]; 16];
+    mutable host_rts: [|scalar_body|::RuntimeIndex; 16];
+    mutable host_rrs: [|rec_inputs|::RecordResult; 16];
+    let host_outcome: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_machines(
         @buffers.artifact_bytes[0u64..arith_len],
         @host_policy,
+        @mutable host_ids[..],
+        @mutable host_machines[..],
+        @mutable host_blocks[..],
+        @mutable host_bparams[..],
+        @mutable host_lits[..],
+        @mutable host_recs[..],
+        @mutable host_proofs[..],
+        @mutable host_rts[..],
+        @mutable host_rrs[..],
         @mutable buffers.workspace
     );
     require_true(
@@ -574,18 +602,18 @@ public machine test_positive_psiart_v4_modules(
     );
 
     // The successful audit leaves the same closed body available to execution.
-    require_true(buffers.workspace.state.inspection.summary.count == 1 && buffers.workspace.state.inspection.summary.machines[0].body.operation_count == 3
-        && buffers.workspace.state.scalar_operations[2].kind == |scalar_body|::WRAPPING_INTEGER_ADD);
+    require_true(buffers.workspace.inspection.summary.count == 1 && host_machines[0].body.operation_count == 3 && buffers.workspace.scalar_operations[2].kind == |scalar_body|::WRAPPING_INTEGER_ADD);
 
     // The interpreter verifies the same catalogue and manifest with its own
     // identity storage. It does not ask the native backend to lower bodies.
     mutable catalog_policy: |verify|::PsiVerifyPolicy = host_policy;
     catalog_policy.bodies = |verify|::BodyInspection::Catalog;
+    mutable catalog_ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
     let catalog: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_slots(
         @buffers.artifact_bytes[..arith_len],
         @catalog_policy,
-        @mutable buffers.workspace.ids[..],
-        @mutable buffers.workspace.state
+        @mutable catalog_ids[..],
+        @mutable buffers.workspace
     );
     require_true(
         match catalog {
@@ -1666,9 +1694,27 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
     let byte_length: u64 = published.written;
     require_true(published.ok && byte_length > 0 && byte_length <= buffers.artifact_bytes.length);
     let policy: |verify|::PsiVerifyPolicy = |verify|::default_host_verify_policy();
-    let verified: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module(
+    mutable cfg_ids: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
+    mutable cfg_machines: [|scalar_inspection|::MachineSummary; 8];
+    mutable cfg_blocks: [|scalar_body|::ScalarBlock; 128];
+    mutable cfg_bparams: [|scalar_body|::ScalarValue; 16];
+    mutable cfg_lits: [u8; 64];
+    mutable cfg_recs: [|rec_inputs|::Input; 16];
+    mutable cfg_proofs: [[u64; 4]; 16];
+    mutable cfg_rts: [|scalar_body|::RuntimeIndex; 16];
+    mutable cfg_rrs: [|rec_inputs|::RecordResult; 16];
+    let verified: |refusals|::ArtifactVerifyOutcome = |verify|::verify_psiart_v4_module_with_machines(
         @buffers.artifact_bytes[..byte_length],
         @policy,
+        @mutable cfg_ids[..],
+        @mutable cfg_machines[..],
+        @mutable cfg_blocks[..],
+        @mutable cfg_bparams[..],
+        @mutable cfg_lits[..],
+        @mutable cfg_recs[..],
+        @mutable cfg_proofs[..],
+        @mutable cfg_rts[..],
+        @mutable cfg_rrs[..],
         @mutable buffers.workspace
     );
     require_true(
@@ -1679,18 +1725,20 @@ public machine test_wide_machine_graph_uses_the_complete_block_table(
         }
     );
 
-    let loaded: |scalar_inspection|::LoadedMachine = |scalar_inspection|::load_machine(@buffers.workspace.state.inspection.summary, 0);
+    let loaded: |scalar_inspection|::LoadedMachine = |scalar_inspection|::load_machine(@buffers.workspace.inspection.summary, @cfg_machines[..], 0);
     mutable body: |scalar_body|::ScalarBodyResult = loaded.body;
+    mutable audit_blocks: |scalar_body|::ScalarBlocks;
+    audit_blocks.count = buffers.publish_input.blocks.count;
     body.entry_block = 66;
-    require_true(|verify|::audit_machine_cfg(@buffers.publish_input.blocks, @body) == |control_graph|::ERR_MISSING_ENTRY);
+    require_true(|verify|::audit_machine_cfg(@audit_blocks, @buffers.publish_input.blocks.rows[..], @body) == |control_graph|::ERR_MISSING_ENTRY);
     body.entry_block = 1;
     buffers.publish_input.blocks.rows[64].id = 64;
-    require_true(|verify|::audit_machine_cfg(@buffers.publish_input.blocks, @body) == |control_graph|::ERR_DUPLICATE_BLOCK);
+    require_true(|verify|::audit_machine_cfg(@audit_blocks, @buffers.publish_input.blocks.rows[..], @body) == |control_graph|::ERR_DUPLICATE_BLOCK);
     buffers.publish_input.blocks.rows[64].id = 65;
     buffers.publish_input.blocks.rows[63].exit = jump(64, 66);
-    require_true(|verify|::audit_machine_cfg(@buffers.publish_input.blocks, @body) == |control_graph|::ERR_UNKNOWN_TARGET);
+    require_true(|verify|::audit_machine_cfg(@audit_blocks, @buffers.publish_input.blocks.rows[..], @body) == |control_graph|::ERR_UNKNOWN_TARGET);
     buffers.publish_input.blocks.rows[63].exit = jump(64, 1);
-    require_true(|verify|::audit_machine_cfg(@buffers.publish_input.blocks, @body) == |control_graph|::ERR_UNREACHABLE_BLOCK);
+    require_true(|verify|::audit_machine_cfg(@audit_blocks, @buffers.publish_input.blocks.rows[..], @body) == |control_graph|::ERR_UNREACHABLE_BLOCK);
 
     machine jump(
         edge: u64,

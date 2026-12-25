@@ -29,9 +29,11 @@ public machine call_operands(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
     routes: @mutable |crash_routes|::RoutePool,
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
     operation: @mutable |scalar|::ScalarOperation,
     site: |scalar|::CallSite,
     records: @mutable |inputs|::Table,
+    record_rows: @mutable [|inputs|::Input],
     arguments: @mutable [u64],
     locals: @mutable |local_records|::Locals,
     entry: bool8
@@ -48,7 +50,7 @@ public machine call_operands(
         false -> |block_rows|::read_target(bytes, cursor_position, arguments, operation.argument_start)
     };
     transition site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == operation.id {
-        true -> call_payload(bytes, cursor_position, routes, operation, site, target, records, locals, entry),
+        true -> call_payload(bytes, cursor_position, routes, route_rows, operation, site, target, records, record_rows, locals, entry),
         false -> false
     }
 }
@@ -57,10 +59,12 @@ public machine call_payload(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
     routes: @mutable |crash_routes|::RoutePool,
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
     operation: @mutable |scalar|::ScalarOperation,
     site: |scalar|::CallSite,
     target: |block_rows|::DecodedTarget,
     records: @mutable |inputs|::Table,
+    record_rows: @mutable [|inputs|::Input],
     locals: @mutable |local_records|::Locals,
     entry: bool8
 ) -> bool8 {
@@ -77,9 +81,9 @@ public machine call_payload(
     transition {
         (site.callee == 0 && site.external in |scalar|::ExternalCall::None) || target.id == 0 || target.id != expected -> false,
         !boundary && !compact && !|row_fields|::empty_lists(bytes, cursor_position, 2) -> false,
-        (boundary || operation.kind != |scalar|::SCALAR_CALL) && (!record_arguments(bytes, cursor_position, operation, records, locals, entry) || !|row_fields|::count_is(bytes, cursor_position, 0)) ->
+        (boundary || operation.kind != |scalar|::SCALAR_CALL) && (!record_arguments(bytes, cursor_position, operation, records, record_rows, locals, entry) || !|row_fields|::count_is(bytes, cursor_position, 0)) ->
             false,
-        _ -> call_evidence(bytes, cursor_position, routes, operation, locals, boundary, record, site.boundary_crash_mask)
+        _ -> call_evidence(bytes, cursor_position, routes, route_rows, operation, locals, boundary, record, site.boundary_crash_mask)
     }
 }
 
@@ -87,6 +91,7 @@ public machine call_evidence(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
     routes: @mutable |crash_routes|::RoutePool,
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
     operation: @mutable |scalar|::ScalarOperation,
     locals: @mutable |local_records|::Locals,
     boundary: bool8,
@@ -108,6 +113,7 @@ public machine call_evidence(
             operation.constant = mask as u64;
             let stored: bool8 = mask != 255u8 && (|crash_routes|::unconditional(decoded_routes) || |crash_routes|::alloc_route(
                 routes,
+                route_rows,
                 @mutable operation.route_slot,
                 decoded_routes
             ));
@@ -121,6 +127,7 @@ machine record_arguments(
     cursor_position: @mutable |cursor|::Cursor,
     operation: @mutable |scalar|::ScalarOperation,
     records: @mutable |inputs|::Table,
+    record_rows: @mutable [|inputs|::Input],
     locals: @mutable |local_records|::Locals,
     entry: bool8
 ) -> bool8 {
@@ -129,7 +136,8 @@ machine record_arguments(
         !count.ok -> false,
         count.value == 0 -> |scalar|::direct_call(operation.kind) || returns_record(operation.kind),
         count.value > 64 -> false,
-        !read_record_arguments(bytes, cursor_position, records, @mutable operation.record_arguments, locals, count.value as u64, |inputs|::Uses { .. }) -> false,
+        !read_record_arguments(bytes, cursor_position, records, record_rows, @mutable operation.record_arguments, locals, count.value as u64, |inputs|::Uses { .. }) ->
+            false,
         _ -> {
             locals.ordered = locals.ordered || !entry;
             operation.kind = match operation.kind == |scalar|::UNIT_CALL {
@@ -299,6 +307,7 @@ public machine read_record_arguments(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
     records: @mutable |inputs|::Table,
+    record_rows: @mutable [|inputs|::Input],
     span: @mutable |inputs|::Span,
     locals: @mutable |local_records|::Locals,
     remaining: u64,
@@ -341,8 +350,8 @@ public machine read_record_arguments(
                                 },
                                 false -> {}
                             };
-                            transition |inputs|::append(records, span, value) {
-                                true -> read_record_arguments(bytes, cursor_position, records, span, locals, remaining - 1, uses),
+                            transition |inputs|::append(records, record_rows, span, value) {
+                                true -> read_record_arguments(bytes, cursor_position, records, record_rows, span, locals, remaining - 1, uses),
                                 false -> false
                             }
                         }

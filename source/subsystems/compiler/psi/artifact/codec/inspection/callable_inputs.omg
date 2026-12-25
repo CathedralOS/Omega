@@ -41,14 +41,10 @@ public machine selected_target(
 
 // Use dense graph indices for reachability, retaining the original
 // machine IDs on the wire and on resolved calls.
-data Sites {
-    count: u64;
-    rows: [|reach|::CallSiteDesc; |scalar|::MAX_CALL_SITES];
-}
-
 public machine resolve(
     graph: @|scope|::ScalarGraph,
     summary: @|program|::ScalarProgram,
+    machines: @[|program|::MachineSummary],
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
     arguments: @[u64],
@@ -56,16 +52,17 @@ public machine resolve(
     formals: @mutable [Formal]
 ) -> bool8 {
     transition {
-        graph.count != summary.count || graph.count > graph.rows.length || graph.count > summary.machines.length || graph.count > formals.length -> false,
+        graph.count != summary.count || graph.count > graph.rows.length || graph.count > machines.length || graph.count > formals.length -> false,
         !has_inputs(graph, graph.count) -> true,
         graph.count > |reach|::MAX_MASK_MACHINES -> false,
-        _ -> resolve_active(graph, summary, params, ops, arguments, descriptors, formals)
+        _ -> resolve_active(graph, summary, machines, params, ops, arguments, descriptors, formals)
     }
 }
 
 machine resolve_active(
     graph: @|scope|::ScalarGraph,
     summary: @|program|::ScalarProgram,
+    machines: @[|program|::MachineSummary],
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
     arguments: @[u64],
@@ -73,11 +70,12 @@ machine resolve_active(
     formals: @mutable [Formal]
 ) -> bool8 {
     let root: u64 = |scope|::machine_index(graph, summary.contract.entry);
-    mutable sites: Sites;
+    mutable site_rows: [|reach|::CallSiteDesc; |scalar|::MAX_CALL_SITES];
+    mutable site_count: u64 = 0u64;
     transition {
-        root >= graph.count || !gather(graph, summary, params, ops, arguments, descriptors, formals, @mutable sites, 0) -> false,
-        sites.count > sites.rows.length -> false,
-        _ -> solve(graph, @sites.rows[..sites.count], root, formals)
+        root >= graph.count || !gather(graph, machines, params, ops, arguments, descriptors, formals, @mutable site_rows[..], @mutable site_count, 0) -> false,
+        site_count > site_rows.length -> false,
+        _ -> solve(graph, @site_rows[..site_count], root, formals)
     }
 }
 
@@ -95,22 +93,23 @@ machine has_inputs(
 
 machine gather(
     graph: @|scope|::ScalarGraph,
-    summary: @|program|::ScalarProgram,
+    machines: @[|program|::MachineSummary],
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
     arguments: @[u64],
     descriptors: @[|callables|::MachineDescriptorRow],
     formals: @mutable [Formal],
-    sites: @mutable Sites,
+    site_rows: @mutable [|reach|::CallSiteDesc],
+    site_count: @mutable u64,
     index: u64
 ) -> bool8
     requires index <= graph.count
     terminates by graph.count - index {
     transition {
         index == graph.count -> true,
-        index >= graph.rows.length || index >= summary.machines.length || index >= formals.length -> false,
+        index >= graph.rows.length || index >= machines.length || index >= formals.length -> false,
         _ -> {
-            let row: |program|::MachineSummary = summary.machines[index];
+            let row: |program|::MachineSummary = machines[index];
             let position: u64 = graph.rows[index].decl.invoked_parameter;
             let slot: u64 = row.first_parameter +| (position -| 1);
             let start: u64 = row.first_operation;
@@ -129,9 +128,9 @@ machine gather(
                         false -> Formal { .. }
                     };
                     formals[index] = input;
-                    transition collect(graph, @ops[start..end], arguments, descriptors, index, input, sites, 0) {
+                    transition collect(graph, @ops[start..end], arguments, descriptors, index, input, site_rows, site_count, 0) {
                         false -> false,
-                        true -> gather(graph, summary, params, ops, arguments, descriptors, formals, sites, index + 1)
+                        true -> gather(graph, machines, params, ops, arguments, descriptors, formals, site_rows, site_count, index + 1)
                     }
                 }
             }
@@ -146,7 +145,8 @@ machine collect(
     descriptors: @[|callables|::MachineDescriptorRow],
     caller: u64,
     input: Formal,
-    sites: @mutable Sites,
+    site_rows: @mutable [|reach|::CallSiteDesc],
+    site_count: @mutable u64,
     index: u64
 ) -> bool8
     requires index <= ops.length
@@ -154,8 +154,8 @@ machine collect(
     transition {
         index == ops.length -> true,
         !|scalar|::direct_call(ops[index].kind) && ops[index].kind != |scalar|::CALL_MACHINE ->
-            collect(graph, ops, arguments, descriptors, caller, input, sites, index + 1),
-        sites.count >= sites.rows.length -> false,
+            collect(graph, ops, arguments, descriptors, caller, input, site_rows, site_count, index + 1),
+        ($site_count) >= site_rows.length -> false,
         _ -> {
             let operation: |scalar|::ScalarOperation = ops[index];
             mutable site: |reach|::CallSiteDesc = |reach|::CallSiteDesc { caller: caller, .. };
@@ -175,9 +175,9 @@ machine collect(
             transition ok {
                 false -> false,
                 true -> {
-                    sites.rows[sites.count] = site;
-                    sites.count = sites.count + 1;
-                    collect(graph, ops, arguments, descriptors, caller, input, sites, index + 1)
+                    site_rows[$site_count] = site;
+                    $site_count = ($site_count) + 1;
+                    collect(graph, ops, arguments, descriptors, caller, input, site_rows, site_count, index + 1)
                 }
             }
         }

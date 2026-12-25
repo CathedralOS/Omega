@@ -514,7 +514,8 @@ public machine emit_logical(
                         argument_start: arg + 1,
                         argument_count: 1
                     }
-                }
+                },
+                ..
             };
             workspace.input.blocks.count = block + 1;
             workspace.input.blocks.params[param] = |scalar_body|::ScalarValue { id: next.next_value_id, scalar_type: carrier };

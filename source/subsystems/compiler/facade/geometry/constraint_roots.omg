@@ -2,6 +2,7 @@
 // external roots in source-rust/subsystems/source/analysis/layout/constraints.rs.
 // Each active type owns one slot, regardless of how many
 // contracts mention it. Compact in place before starting the graph walk.
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
 use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
@@ -12,17 +13,21 @@ use {psi_declaration_encoding}/wire.omg;
 public machine collect(
     semantic: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
+    structural_types: @[|structural|::StructuralRow],
+    boundary_machines: @[|calling|::BoundaryMachineRow],
+    calling_abi_signatures: @[|calling|::CallingAbiSignatureRow],
+    native_layout_rows: @[|layouts|::NativeLayoutRecordRow],
     counts: @|catalog|::ModuleSectionCounts,
     roots: @mutable [u64]
 ) -> u64
-    requires roots.length <= tables.structural_types.length
+    requires roots.length <= structural_types.length
     ensures result <= roots.length {
-    let types: @[|structural|::StructuralRow] = @tables.structural_types[..roots.length];
+    let types: @[|structural|::StructuralRow] = @structural_types[..roots.length];
     clear(roots, 0);
-    boundaries(semantic, tables, types, roots, 0, counts.boundary_machine_count);
-    signatures(semantic, tables, types, roots, 0, counts.calling_abi_signature_count);
+    boundaries(semantic, boundary_machines, types, roots, 0, counts.boundary_machine_count);
+    signatures(semantic, calling_abi_signatures, types, roots, 0, counts.calling_abi_signature_count);
     applications(tables, types, roots, 0, counts.target_layout_application_count);
-    native_layouts(tables, types, roots, 0, counts.native_layout_record_count);
+    native_layouts(native_layout_rows, types, roots, 0, counts.native_layout_record_count);
     views(tables, types, roots, 0, counts.access_view_plan_count);
     lifecycles(tables, types, roots, 0, counts.access_lifecycle_plan_count);
     representations(tables, types, roots, 0, counts.opaque_representation_count);
@@ -78,7 +83,7 @@ machine compact(
 
 machine boundaries(
     semantic: @[u8],
-    tables: @|catalog|::ModuleCatalogTables,
+    boundary_machines: @[|calling|::BoundaryMachineRow],
     types: @[|structural|::StructuralRow],
     roots: @mutable [u64],
     index: u64,
@@ -86,10 +91,10 @@ machine boundaries(
 )
     requires index <= count
     terminates by count - index {
-    transition index == count || index >= tables.boundary_machines.length {
+    transition index == count || index >= boundary_machines.length {
         true -> {},
         false -> {
-            let boundary: @|calling|::BoundaryMachineRow = @tables.boundary_machines[index];
+            let boundary: @|calling|::BoundaryMachineRow = @boundary_machines[index];
             match boundary.has_attachment {
                 true -> mark(types, roots, boundary.attachment),
                 false -> {}
@@ -101,14 +106,14 @@ machine boundaries(
                 true -> boundary_parameters(semantic, @mutable reader, types, roots, 0, parameter_count.value),
                 false -> {}
             };
-            boundaries(semantic, tables, types, roots, index + 1, count)
+            boundaries(semantic, boundary_machines, types, roots, index + 1, count)
         }
     }
 }
 
 machine signatures(
     semantic: @[u8],
-    tables: @|catalog|::ModuleCatalogTables,
+    calling_abi_signatures: @[|calling|::CallingAbiSignatureRow],
     types: @[|structural|::StructuralRow],
     roots: @mutable [u64],
     index: u64,
@@ -116,10 +121,10 @@ machine signatures(
 )
     requires index <= count
     terminates by count - index {
-    transition index == count || index >= tables.calling_abi_signatures.length {
+    transition index == count || index >= calling_abi_signatures.length {
         true -> {},
         false -> {
-            let signature: @|calling|::CallingAbiSignatureRow = @tables.calling_abi_signatures[index];
+            let signature: @|calling|::CallingAbiSignatureRow = @calling_abi_signatures[index];
             match signature.storage_ok {
                 true -> {
                     mark(types, roots, signature.storage_result_id);
@@ -128,7 +133,7 @@ machine signatures(
                 },
                 false -> {}
             };
-            signatures(semantic, tables, types, roots, index + 1, count)
+            signatures(semantic, calling_abi_signatures, types, roots, index + 1, count)
         }
     }
 }
@@ -153,7 +158,7 @@ machine applications(
 }
 
 machine native_layouts(
-    tables: @|catalog|::ModuleCatalogTables,
+    native_layout_rows: @[|layouts|::NativeLayoutRecordRow],
     types: @[|structural|::StructuralRow],
     roots: @mutable [u64],
     index: u64,
@@ -161,14 +166,14 @@ machine native_layouts(
 )
     requires index <= count
     terminates by count - index {
-    transition index == count || index >= tables.native_layouts.length {
+    transition index == count || index >= native_layout_rows.length {
         true -> {},
         false -> {
-            match tables.native_layouts[index].policy_identity != 0 {
-                true -> mark(types, roots, tables.native_layouts[index].record_id),
+            match native_layout_rows[index].policy_identity != 0 {
+                true -> mark(types, roots, native_layout_rows[index].record_id),
                 false -> {}
             };
-            native_layouts(tables, types, roots, index + 1, count)
+            native_layouts(native_layout_rows, types, roots, index + 1, count)
         }
     }
 }

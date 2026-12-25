@@ -480,6 +480,7 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
         first,
         @buffers.vm.waiting.summary,
         @buffers.tables,
+        @buffers.session_buffers.catalog_bufs,
         @field_value.semantic[..],
         @field_value.identities[..]
     ));
