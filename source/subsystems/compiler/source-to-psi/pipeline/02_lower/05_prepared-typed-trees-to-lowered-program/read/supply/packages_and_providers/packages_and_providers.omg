@@ -72,6 +72,44 @@ public machine has_native_provider_owner(
     |providers|::has_native_provider_owner(machine_info)
 }
 
+public machine err_provider_capacity(
+) -> u64 {
+    |providers|::err_capacity()
+}
+
+public machine prepare_external_providers_indexed(
+    already_prepared: @mutable bool8,
+    machines: @[|providers|::NativeProviderMachine],
+    machine_count: u64,
+    selected: @[|packages|::SymbolKey],
+    selected_count: u64,
+    boundaries: @[|providers|::BoundaryEntry],
+    boundary_count: u64,
+    out_rows: @mutable [|providers|::ExternalProviderRow],
+    selected_slots: @mutable [u64],
+    boundary_req_slots: @mutable [u64],
+    boundary_machine_slots: @mutable [u64],
+    row_pair_slots: @mutable [u64],
+    row_source_slots: @mutable [u64]
+) -> |providers|::PrepareProvidersSliceResult
+    ensures result.row_count <= out_rows.length {
+    |providers|::prepare_external_providers_indexed(
+        already_prepared,
+        machines,
+        machine_count,
+        selected,
+        selected_count,
+        boundaries,
+        boundary_count,
+        out_rows,
+        selected_slots,
+        boundary_req_slots,
+        boundary_machine_slots,
+        row_pair_slots,
+        row_source_slots
+    )
+}
+
 public machine requirement_table_slice_empty(
 ) -> |packages|::RequirementTableSliceState {
     |packages|::requirement_table_slice_empty()

@@ -65,6 +65,18 @@ public data PrepareProvidersResult [copy] {
     rows: [ExternalProviderRow; 8];
 }
 
+public data PrepareProvidersSliceResult [copy] {
+    status: u64;
+    row_count: u64;
+}
+
+data BoundaryLookup [copy] {
+    found: bool8;
+    id: u64;
+}
+
+public const PROVIDER_INDEX_EMPTY_SLOT: u64 = 18446744073709551615u64;
+
 public machine supply_external_realization(
 ) -> u64 {
     1u64
@@ -173,6 +185,11 @@ public machine err_no_callable_identity(
 public machine err_selected_no_conformance(
 ) -> u64 {
     13u64
+}
+
+public machine err_capacity(
+) -> u64 {
+    14u64
 }
 
 public machine empty_provider_row(
@@ -306,28 +323,21 @@ public machine select_native_provider(
     selected: @mutable [|pkg|::SymbolKey],
     selected_count: @mutable u64
 ) -> u64 {
-    match !has_native_provider_owner(machine_info) || machine_info.conformance_count == 0u64 {
-        true -> prov_ok(),
-        false ->
-            match machine_info.symbol_valid {
-                false -> err_stale_selection(),
-                true -> {
-                    let current: u64 = $selected_count;
-                    match sym_present_loop(@selected[..], current, 0u64, machine_info.symbol) {
-                        true -> prov_ok(),
-                        false -> {
-                            match current < selected.length {
-                                true -> {
-                                    selected[current] = machine_info.symbol;
-                                    $selected_count = current + 1u64;
-                                },
-                                false -> {}
-                            };
-                            prov_ok()
-                        }
-                    }
+    transition {
+        !has_native_provider_owner(machine_info) || machine_info.conformance_count == 0u64 -> prov_ok(),
+        !machine_info.symbol_valid -> err_stale_selection(),
+        _ -> {
+            let current: u64 = $selected_count;
+            transition {
+                sym_present_loop(@selected[..], current, 0u64, machine_info.symbol) -> prov_ok(),
+                current >= selected.length -> err_capacity(),
+                _ -> {
+                    selected[current] = machine_info.symbol;
+                    $selected_count = current + 1u64;
+                    prov_ok()
                 }
             }
+        }
     }
 }
 
@@ -427,22 +437,18 @@ machine find_machine_boundary_loop(
     boundary_count: u64,
     index: u64,
     source: |pkg|::SymbolKey
-) -> u64
+) -> BoundaryLookup
     requires index <= boundaries.length
     terminates by boundaries.length - index {
     match index < boundary_count && index < boundaries.length {
         true -> {
             let right: BoundaryEntry = boundaries[index];
             match right.is_machine_kind && |pkg|::sym_key_eq(right.source, source) {
-                true ->
-                    match right.id < 1000000u64 {
-                        true -> right.id + 1u64,
-                        false -> 0u64
-                    },
+                true -> BoundaryLookup { found: true, id: right.id },
                 false -> find_machine_boundary_loop(boundaries, boundary_count, index + 1u64, source)
             }
         },
-        false -> 0u64
+        false -> BoundaryLookup { found: false, id: 0u64 }
     }
 }
 
@@ -488,70 +494,59 @@ public machine build_provider_source(
     conf_idx: u64,
     out_row: @mutable ExternalProviderRow
 ) -> u64 {
-    match conf_idx >= machine_info.conformance_count || conf_idx >= 4u64 {
+    transition conf_idx >= machine_info.conformance_count || conf_idx >= 4u64 {
         true -> err_missing_req_or_via(),
         false -> {
             let req: |pkg|::SymbolKey = machine_info.conformance_req_symbols[conf_idx];
-            match (req.arena_index == 0u32 && req.generation == 0u32) || machine_info.conformance_has_via[conf_idx] {
-                true -> err_missing_req_or_via(),
-                false ->
-                    match !machine_info.conformance_owner_is_boundary[conf_idx] || machine_info.conformance_unresolved_app[conf_idx] {
-                        true -> err_unresolved_trait_app(),
-                        false -> {
-                            let right: NativeBindingResult = native_binding(machine_info, conf_idx);
-                            match right.status != prov_ok() {
-                                true -> right.status,
-                                false ->
-                                    match !machine_info.header_closed {
-                                        true -> err_incomplete_header(),
-                                        false ->
-                                            match !machine_info.single_empty_state {
-                                                true -> err_bad_entry_state(),
-                                                false ->
-                                                    match machine_info.service_reach_is_null && !right.is_compiler_intrinsic {
-                                                        true -> err_unresolved_service_contract(),
-                                                        false -> {
-                                                            mutable reach: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-                                                            mutable reach_count: u64 = 0u64;
-                                                            let svc_st: u64 = collect_conformance_services_loop(
-                                                                machine_info,
-                                                                0u64,
-                                                                @mutable reach[..],
-                                                                @mutable reach_count
-                                                            );
-                                                            match svc_st != prov_ok() {
-                                                                true -> svc_st,
-                                                                false ->
-                                                                    match !machine_info.callable_identity_non_empty {
-                                                                        true -> err_no_callable_identity(),
-                                                                        false -> {
-                                                                            let owner: |pkg|::SymbolKey = match machine_info.has_provider_owner {
-                                                                                true -> machine_info.provider_owner,
-                                                                                false -> machine_info.symbol
-                                                                            };
-                                                                            $out_row = ExternalProviderRow {
-                                                                                source: machine_info.symbol,
-                                                                                satisfaction: machine_info.conformance_ids[conf_idx],
-                                                                                requirement_symbol: req,
-                                                                                has_boundary: false,
-                                                                                boundary_id: 0u64,
-                                                                                owner: owner,
-                                                                                is_fixed_image_target: right.sealed_kind == sealed_fixed_image(),
-                                                                                service_reach_count: reach_count,
-                                                                                service_reach: reach
-                                                                            };
-                                                                            prov_ok()
-                                                                        }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
-                            }
-                        }
+            transition {
+                (req.arena_index == 0u32 && req.generation == 0u32) || machine_info.conformance_has_via[conf_idx] -> err_missing_req_or_via(),
+                !machine_info.conformance_owner_is_boundary[conf_idx] || machine_info.conformance_unresolved_app[conf_idx] -> err_unresolved_trait_app(),
+                _ -> {
+                    let right: NativeBindingResult = native_binding(machine_info, conf_idx);
+                    transition {
+                        right.status != prov_ok() -> right.status,
+                        !machine_info.header_closed -> err_incomplete_header(),
+                        !machine_info.single_empty_state -> err_bad_entry_state(),
+                        machine_info.service_reach_is_null && !right.is_compiler_intrinsic -> err_unresolved_service_contract(),
+                        !machine_info.callable_identity_non_empty -> err_no_callable_identity(),
+                        _ -> finalize_provider_row(machine_info, conf_idx, req, right, out_row)
                     }
+                }
             }
+        }
+    }
+}
+
+machine finalize_provider_row(
+    machine_info: @NativeProviderMachine,
+    conf_idx: u64,
+    req: |pkg|::SymbolKey,
+    right: NativeBindingResult,
+    out_row: @mutable ExternalProviderRow
+) -> u64
+    requires conf_idx < 4u64 {
+    mutable reach: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable reach_count: u64 = 0u64;
+    let svc_st: u64 = collect_conformance_services_loop(machine_info, 0u64, @mutable reach[..], @mutable reach_count);
+    transition svc_st != prov_ok() {
+        true -> svc_st,
+        false -> {
+            let owner: |pkg|::SymbolKey = match machine_info.has_provider_owner {
+                true -> machine_info.provider_owner,
+                false -> machine_info.symbol
+            };
+            $out_row = ExternalProviderRow {
+                source: machine_info.symbol,
+                satisfaction: machine_info.conformance_ids[conf_idx],
+                requirement_symbol: req,
+                has_boundary: false,
+                boundary_id: 0u64,
+                owner: owner,
+                is_fixed_image_target: right.sealed_kind == sealed_fixed_image(),
+                service_reach_count: reach_count,
+                service_reach: reach
+            };
+            prov_ok()
         }
     }
 }
@@ -585,43 +580,34 @@ machine prepare_machine_conformances_loop(
 ) -> u64
     requires conf_idx <= 4u64
     terminates by 4u64 - conf_idx {
-    match conf_idx < machine_entry.conformance_count && conf_idx < 4u64 {
+    transition conf_idx < machine_entry.conformance_count && conf_idx < 4u64 {
+        false -> prov_ok(),
         true -> {
             let req: |pkg|::SymbolKey = machine_entry.conformance_req_symbols[conf_idx];
             let sat: u64 = machine_entry.conformance_ids[conf_idx];
             let needed: bool8 = chosen || boundary_demands_req_loop(boundaries, boundary_count, 0u64, req);
             let cur_rows: u64 = $row_count;
             let already: bool8 = row_exists_loop(@rows[..], cur_rows, 0u64, machine_entry.symbol, sat);
-            match needed && !already {
+            transition needed && !already {
                 false -> prepare_machine_conformances_loop(machine_entry, chosen, conf_idx + 1u64, boundaries, boundary_count, rows, row_count),
                 true -> {
                     mutable row: ExternalProviderRow = empty_provider_row();
                     let st: u64 = build_provider_source(machine_entry, conf_idx, @mutable row);
-                    match st != prov_ok() {
-                        true -> st,
-                        false -> {
-                            let bid_plus1: u64 = find_machine_boundary_loop(boundaries, boundary_count, 0u64, machine_entry.symbol);
-                            match bid_plus1 != 0u64 {
-                                true -> {
-                                    row.has_boundary = true;
-                                    row.boundary_id = bid_plus1 - 1u64;
-                                },
-                                false -> {}
-                            };
-                            match cur_rows < rows.length {
-                                true -> {
-                                    rows[cur_rows] = row;
-                                    $row_count = cur_rows + 1u64;
-                                },
-                                false -> {}
-                            };
+                    transition {
+                        st != prov_ok() -> st,
+                        cur_rows >= rows.length -> err_capacity(),
+                        _ -> {
+                            let found_boundary: BoundaryLookup = find_machine_boundary_loop(boundaries, boundary_count, 0u64, machine_entry.symbol);
+                            row.has_boundary = found_boundary.found;
+                            row.boundary_id = found_boundary.id;
+                            rows[cur_rows] = row;
+                            $row_count = cur_rows + 1u64;
                             prepare_machine_conformances_loop(machine_entry, chosen, conf_idx + 1u64, boundaries, boundary_count, rows, row_count)
                         }
                     }
                 }
             }
-        },
-        false -> prov_ok()
+        }
     }
 }
 
@@ -718,6 +704,712 @@ public machine prepare_external_providers(
                 false -> {
                     let vst: u64 = verify_selected_loop(selected, selected_count, 0u64, @rows[..], row_count);
                     PrepareProvidersResult { status: vst, row_count: row_count, rows: rows }
+                }
+            }
+        }
+    }
+}
+
+// --- Indexed O(M + B + S) unbounded slice-backed provider preparation ---
+
+machine hash_u64_mix(
+    key: u64
+) -> u64 {
+    let low_half: u64 = key & 4294967295u64;
+    let high_half: u64 = (key >> 32u64) & 4294967295u64;
+    let mixed: u64 = (low_half * 2654435761u64) ^ (high_half * 2246822519u64);
+    mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
+}
+
+machine hash_sym_key(
+    key: |pkg|::SymbolKey
+) -> u64 {
+    let packed: u64 = ((key.generation as u64) << 32u64) | (key.arena_index as u64);
+    hash_u64_mix(packed)
+}
+
+machine hash_sym_and_sat(
+    key: |pkg|::SymbolKey,
+    satisfaction: u64
+) -> u64 {
+    hash_u64_mix(hash_sym_key(key) ^ (satisfaction *% 11400714819323198485u64))
+}
+
+machine clear_index_slots(
+    slots: @mutable [u64],
+    index: u64
+)
+    requires index <= slots.length
+    terminates by slots.length - index {
+    transition index < slots.length {
+        false -> {},
+        true -> {
+            slots[index] = PROVIDER_INDEX_EMPTY_SLOT;
+            clear_index_slots(slots, index + 1u64)
+        }
+    }
+}
+
+machine next_probe_slot(
+    slot: u64,
+    len: u64
+) -> u64
+    requires len > 0u64 && slot < len
+    ensures result < len {
+    match slot + 1u64 == len {
+        true -> 0u64,
+        false -> slot + 1u64
+    }
+}
+
+machine insert_selected_slot(
+    selected: @[|pkg|::SymbolKey],
+    slots: @mutable [u64],
+    selected_idx: u64
+) -> bool8
+    requires selected_idx < selected.length {
+    transition slots.length == 0u64 {
+        true -> false,
+        false -> {
+            let key: |pkg|::SymbolKey = selected[selected_idx];
+            probe(selected, slots, selected_idx, key, hash_sym_key(key) % slots.length, slots.length)
+        }
+    }
+
+    machine probe(
+        selected: @[|pkg|::SymbolKey],
+        slots: @mutable [u64],
+        selected_idx: u64,
+        key: |pkg|::SymbolKey,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        requires selected_idx < selected.length && slot < slots.length && remaining <= slots.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let entry: u64 = slots[slot];
+                transition {
+                    entry == PROVIDER_INDEX_EMPTY_SLOT -> {
+                        slots[slot] = selected_idx;
+                        true
+                    },
+                    entry < selected.length && |pkg|::sym_key_eq(selected[entry], key) -> true,
+                    _ -> probe(selected, slots, selected_idx, key, next_probe_slot(slot, slots.length), remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine build_selected_index(
+    selected: @[|pkg|::SymbolKey],
+    selected_count: u64,
+    slots: @mutable [u64],
+    index: u64
+) -> bool8
+    requires selected_count <= selected.length && index <= selected_count
+    terminates by selected_count - index {
+    transition index == selected_count {
+        true -> true,
+        false -> {
+            transition insert_selected_slot(selected, slots, index) {
+                false -> false,
+                true -> build_selected_index(selected, selected_count, slots, index + 1u64)
+            }
+        }
+    }
+}
+
+machine lookup_selected_indexed(
+    selected: @[|pkg|::SymbolKey],
+    selected_count: u64,
+    slots: @[u64],
+    target: |pkg|::SymbolKey
+) -> bool8
+    requires selected_count <= selected.length {
+    transition selected_count == 0u64 || slots.length == 0u64 {
+        true -> false,
+        false -> probe(selected, selected_count, slots, target, hash_sym_key(target) % slots.length, slots.length)
+    }
+
+    machine probe(
+        selected: @[|pkg|::SymbolKey],
+        selected_count: u64,
+        slots: @[u64],
+        target: |pkg|::SymbolKey,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        requires selected_count <= selected.length && slot < slots.length && remaining <= slots.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let entry: u64 = slots[slot];
+                transition {
+                    entry == PROVIDER_INDEX_EMPTY_SLOT -> false,
+                    entry < selected_count && |pkg|::sym_key_eq(selected[entry], target) -> true,
+                    _ -> probe(selected, selected_count, slots, target, next_probe_slot(slot, slots.length), remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine insert_boundary_slot(
+    boundaries: @[BoundaryEntry],
+    slots: @mutable [u64],
+    boundary_idx: u64
+) -> bool8
+    requires boundary_idx < boundaries.length {
+    transition slots.length == 0u64 {
+        true -> false,
+        false -> {
+            let key: |pkg|::SymbolKey = boundaries[boundary_idx].source;
+            probe(boundaries, slots, boundary_idx, key, hash_sym_key(key) % slots.length, slots.length)
+        }
+    }
+
+    machine probe(
+        boundaries: @[BoundaryEntry],
+        slots: @mutable [u64],
+        boundary_idx: u64,
+        key: |pkg|::SymbolKey,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        requires boundary_idx < boundaries.length && slot < slots.length && remaining <= slots.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let entry: u64 = slots[slot];
+                transition {
+                    entry == PROVIDER_INDEX_EMPTY_SLOT -> {
+                        slots[slot] = boundary_idx;
+                        true
+                    },
+                    entry < boundaries.length && |pkg|::sym_key_eq(boundaries[entry].source, key) -> true,
+                    _ -> probe(boundaries, slots, boundary_idx, key, next_probe_slot(slot, slots.length), remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine build_boundary_indices(
+    boundaries: @[BoundaryEntry],
+    boundary_count: u64,
+    req_slots: @mutable [u64],
+    machine_slots: @mutable [u64],
+    index: u64
+) -> bool8
+    requires boundary_count <= boundaries.length && index <= boundary_count
+    terminates by boundary_count - index {
+    transition index == boundary_count {
+        true -> true,
+        false -> {
+            let req_ok: bool8 = insert_boundary_slot(boundaries, req_slots, index);
+            let mach_ok: bool8 = match boundaries[index].is_machine_kind {
+                true -> insert_boundary_slot(boundaries, machine_slots, index),
+                false -> true
+            };
+            transition req_ok && mach_ok {
+                false -> false,
+                true -> build_boundary_indices(boundaries, boundary_count, req_slots, machine_slots, index + 1u64)
+            }
+        }
+    }
+}
+
+machine lookup_boundary_req_indexed(
+    boundaries: @[BoundaryEntry],
+    boundary_count: u64,
+    req_slots: @[u64],
+    req: |pkg|::SymbolKey
+) -> bool8
+    requires boundary_count <= boundaries.length {
+    transition boundary_count == 0u64 || req_slots.length == 0u64 {
+        true -> false,
+        false -> probe(boundaries, boundary_count, req_slots, req, hash_sym_key(req) % req_slots.length, req_slots.length)
+    }
+
+    machine probe(
+        boundaries: @[BoundaryEntry],
+        boundary_count: u64,
+        req_slots: @[u64],
+        req: |pkg|::SymbolKey,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        requires boundary_count <= boundaries.length && slot < req_slots.length && remaining <= req_slots.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let entry: u64 = req_slots[slot];
+                transition {
+                    entry == PROVIDER_INDEX_EMPTY_SLOT -> false,
+                    entry < boundary_count && |pkg|::sym_key_eq(boundaries[entry].source, req) -> true,
+                    _ -> probe(boundaries, boundary_count, req_slots, req, next_probe_slot(slot, req_slots.length), remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine lookup_machine_boundary_indexed(
+    boundaries: @[BoundaryEntry],
+    boundary_count: u64,
+    machine_slots: @[u64],
+    source: |pkg|::SymbolKey
+) -> BoundaryLookup
+    requires boundary_count <= boundaries.length {
+    transition boundary_count == 0u64 || machine_slots.length == 0u64 {
+        true -> BoundaryLookup { found: false, id: 0u64 },
+        false -> probe(boundaries, boundary_count, machine_slots, source, hash_sym_key(source) % machine_slots.length, machine_slots.length)
+    }
+
+    machine probe(
+        boundaries: @[BoundaryEntry],
+        boundary_count: u64,
+        machine_slots: @[u64],
+        source: |pkg|::SymbolKey,
+        slot: u64,
+        remaining: u64
+    ) -> BoundaryLookup
+        requires boundary_count <= boundaries.length && slot < machine_slots.length && remaining <= machine_slots.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> BoundaryLookup { found: false, id: 0u64 },
+            false -> {
+                let entry: u64 = machine_slots[slot];
+                transition {
+                    entry == PROVIDER_INDEX_EMPTY_SLOT -> BoundaryLookup { found: false, id: 0u64 },
+                    entry < boundary_count && boundaries[entry].is_machine_kind && |pkg|::sym_key_eq(boundaries[entry].source, source) ->
+                        BoundaryLookup { found: true, id: boundaries[entry].id },
+                    _ -> probe(boundaries, boundary_count, machine_slots, source, next_probe_slot(slot, machine_slots.length), remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine lookup_row_pair_indexed(
+    rows: @[ExternalProviderRow],
+    row_count: u64,
+    pair_slots: @[u64],
+    source: |pkg|::SymbolKey,
+    satisfaction: u64
+) -> bool8
+    requires row_count <= rows.length {
+    transition row_count == 0u64 || pair_slots.length == 0u64 {
+        true -> false,
+        false -> probe(rows, row_count, pair_slots, source, satisfaction, hash_sym_and_sat(source, satisfaction) % pair_slots.length, pair_slots.length)
+    }
+
+    machine probe(
+        rows: @[ExternalProviderRow],
+        row_count: u64,
+        pair_slots: @[u64],
+        source: |pkg|::SymbolKey,
+        satisfaction: u64,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        requires row_count <= rows.length && slot < pair_slots.length && remaining <= pair_slots.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let entry: u64 = pair_slots[slot];
+                transition {
+                    entry == PROVIDER_INDEX_EMPTY_SLOT -> false,
+                    entry < row_count && |pkg|::sym_key_eq(rows[entry].source, source) && rows[entry].satisfaction == satisfaction -> true,
+                    _ -> probe(rows, row_count, pair_slots, source, satisfaction, next_probe_slot(slot, pair_slots.length), remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine insert_row_pair_slot(
+    rows: @[ExternalProviderRow],
+    row_idx: u64,
+    pair_slots: @mutable [u64]
+) -> bool8
+    requires row_idx < rows.length {
+    transition pair_slots.length == 0u64 {
+        true -> false,
+        false -> {
+            let source: |pkg|::SymbolKey = rows[row_idx].source;
+            let satisfaction: u64 = rows[row_idx].satisfaction;
+            probe(rows, row_idx, pair_slots, source, satisfaction, hash_sym_and_sat(source, satisfaction) % pair_slots.length, pair_slots.length)
+        }
+    }
+
+    machine probe(
+        rows: @[ExternalProviderRow],
+        row_idx: u64,
+        pair_slots: @mutable [u64],
+        source: |pkg|::SymbolKey,
+        satisfaction: u64,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        requires row_idx < rows.length && slot < pair_slots.length && remaining <= pair_slots.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let entry: u64 = pair_slots[slot];
+                transition {
+                    entry == PROVIDER_INDEX_EMPTY_SLOT -> {
+                        pair_slots[slot] = row_idx;
+                        true
+                    },
+                    entry < rows.length && |pkg|::sym_key_eq(rows[entry].source, source) && rows[entry].satisfaction == satisfaction -> true,
+                    _ -> probe(rows, row_idx, pair_slots, source, satisfaction, next_probe_slot(slot, pair_slots.length), remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine insert_row_source_slot(
+    rows: @[ExternalProviderRow],
+    row_idx: u64,
+    source_slots: @mutable [u64]
+) -> bool8
+    requires row_idx < rows.length {
+    transition source_slots.length == 0u64 {
+        true -> false,
+        false -> {
+            let source: |pkg|::SymbolKey = rows[row_idx].source;
+            probe(rows, row_idx, source_slots, source, hash_sym_key(source) % source_slots.length, source_slots.length)
+        }
+    }
+
+    machine probe(
+        rows: @[ExternalProviderRow],
+        row_idx: u64,
+        source_slots: @mutable [u64],
+        source: |pkg|::SymbolKey,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        requires row_idx < rows.length && slot < source_slots.length && remaining <= source_slots.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let entry: u64 = source_slots[slot];
+                transition {
+                    entry == PROVIDER_INDEX_EMPTY_SLOT -> {
+                        source_slots[slot] = row_idx;
+                        true
+                    },
+                    entry < rows.length && |pkg|::sym_key_eq(rows[entry].source, source) -> true,
+                    _ -> probe(rows, row_idx, source_slots, source, next_probe_slot(slot, source_slots.length), remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine lookup_row_source_indexed(
+    rows: @[ExternalProviderRow],
+    row_count: u64,
+    source_slots: @[u64],
+    source: |pkg|::SymbolKey
+) -> bool8
+    requires row_count <= rows.length {
+    transition row_count == 0u64 || source_slots.length == 0u64 {
+        true -> false,
+        false -> probe(rows, row_count, source_slots, source, hash_sym_key(source) % source_slots.length, source_slots.length)
+    }
+
+    machine probe(
+        rows: @[ExternalProviderRow],
+        row_count: u64,
+        source_slots: @[u64],
+        source: |pkg|::SymbolKey,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        requires row_count <= rows.length && slot < source_slots.length && remaining <= source_slots.length
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let entry: u64 = source_slots[slot];
+                transition {
+                    entry == PROVIDER_INDEX_EMPTY_SLOT -> false,
+                    entry < row_count && |pkg|::sym_key_eq(rows[entry].source, source) -> true,
+                    _ -> probe(rows, row_count, source_slots, source, next_probe_slot(slot, source_slots.length), remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine prepare_machine_conformances_indexed(
+    machine_entry: @NativeProviderMachine,
+    chosen: bool8,
+    conf_idx: u64,
+    boundaries: @[BoundaryEntry],
+    boundary_count: u64,
+    boundary_req_slots: @[u64],
+    boundary_machine_slots: @[u64],
+    rows: @mutable [ExternalProviderRow],
+    row_pair_slots: @mutable [u64],
+    row_source_slots: @mutable [u64],
+    row_count: u64
+) -> PrepareProvidersSliceResult
+    requires boundary_count <= boundaries.length && conf_idx <= 4u64 && row_count <= rows.length
+    ensures result.row_count <= rows.length
+    terminates by 4u64 - conf_idx {
+    transition conf_idx < machine_entry.conformance_count && conf_idx < 4u64 {
+        false -> PrepareProvidersSliceResult { status: prov_ok(), row_count: row_count },
+        true -> {
+            let req: |pkg|::SymbolKey = machine_entry.conformance_req_symbols[conf_idx];
+            let sat: u64 = machine_entry.conformance_ids[conf_idx];
+            let needed: bool8 = chosen || lookup_boundary_req_indexed(boundaries, boundary_count, boundary_req_slots, req);
+            let already: bool8 = lookup_row_pair_indexed(@rows[..], row_count, @row_pair_slots[..], machine_entry.symbol, sat);
+            transition needed && !already {
+                false ->
+                    prepare_machine_conformances_indexed(
+                        machine_entry,
+                        chosen,
+                        conf_idx + 1u64,
+                        boundaries,
+                        boundary_count,
+                        boundary_req_slots,
+                        boundary_machine_slots,
+                        rows,
+                        row_pair_slots,
+                        row_source_slots,
+                        row_count
+                    ),
+                true -> {
+                    mutable row: ExternalProviderRow = empty_provider_row();
+                    let st: u64 = build_provider_source(machine_entry, conf_idx, @mutable row);
+                    transition {
+                        st != prov_ok() -> PrepareProvidersSliceResult { status: st, row_count: 0u64 },
+                        row_count >= rows.length -> PrepareProvidersSliceResult { status: err_capacity(), row_count: 0u64 },
+                        _ -> {
+                            let found_boundary: BoundaryLookup = lookup_machine_boundary_indexed(
+                                boundaries,
+                                boundary_count,
+                                boundary_machine_slots,
+                                machine_entry.symbol
+                            );
+                            row.has_boundary = found_boundary.found;
+                            row.boundary_id = found_boundary.id;
+                            rows[row_count] = row;
+                            let pair_ok: bool8 = insert_row_pair_slot(@rows[..], row_count, row_pair_slots);
+                            let src_ok: bool8 = insert_row_source_slot(@rows[..], row_count, row_source_slots);
+                            transition pair_ok && src_ok {
+                                false -> PrepareProvidersSliceResult { status: err_capacity(), row_count: 0u64 },
+                                true ->
+                                    prepare_machine_conformances_indexed(
+                                        machine_entry,
+                                        chosen,
+                                        conf_idx + 1u64,
+                                        boundaries,
+                                        boundary_count,
+                                        boundary_req_slots,
+                                        boundary_machine_slots,
+                                        rows,
+                                        row_pair_slots,
+                                        row_source_slots,
+                                        row_count + 1u64
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine prepare_machines_indexed(
+    machines: @[NativeProviderMachine],
+    machine_count: u64,
+    index: u64,
+    selected: @[|pkg|::SymbolKey],
+    selected_count: u64,
+    selected_slots: @[u64],
+    boundaries: @[BoundaryEntry],
+    boundary_count: u64,
+    boundary_req_slots: @[u64],
+    boundary_machine_slots: @[u64],
+    rows: @mutable [ExternalProviderRow],
+    row_pair_slots: @mutable [u64],
+    row_source_slots: @mutable [u64],
+    row_count: u64
+) -> PrepareProvidersSliceResult
+    requires machine_count <= machines.length
+        && index <= machine_count
+        && selected_count <= selected.length
+        && boundary_count <= boundaries.length
+        && row_count <= rows.length
+    ensures result.row_count <= rows.length
+    terminates by machine_count - index {
+    transition index == machine_count {
+        true -> PrepareProvidersSliceResult { status: prov_ok(), row_count: row_count },
+        false -> {
+            let machine_entry: NativeProviderMachine = machines[index];
+            transition has_native_provider_owner(@machine_entry) {
+                false ->
+                    prepare_machines_indexed(
+                        machines,
+                        machine_count,
+                        index + 1u64,
+                        selected,
+                        selected_count,
+                        selected_slots,
+                        boundaries,
+                        boundary_count,
+                        boundary_req_slots,
+                        boundary_machine_slots,
+                        rows,
+                        row_pair_slots,
+                        row_source_slots,
+                        row_count
+                    ),
+                true -> {
+                    let chosen: bool8 = lookup_selected_indexed(selected, selected_count, selected_slots, machine_entry.symbol);
+                    let step: PrepareProvidersSliceResult = prepare_machine_conformances_indexed(
+                        @machine_entry,
+                        chosen,
+                        0u64,
+                        boundaries,
+                        boundary_count,
+                        boundary_req_slots,
+                        boundary_machine_slots,
+                        rows,
+                        row_pair_slots,
+                        row_source_slots,
+                        row_count
+                    );
+                    transition step.status != prov_ok() {
+                        true -> step,
+                        false ->
+                            prepare_machines_indexed(
+                                machines,
+                                machine_count,
+                                index + 1u64,
+                                selected,
+                                selected_count,
+                                selected_slots,
+                                boundaries,
+                                boundary_count,
+                                boundary_req_slots,
+                                boundary_machine_slots,
+                                rows,
+                                row_pair_slots,
+                                row_source_slots,
+                                step.row_count
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_selected_indexed(
+    selected: @[|pkg|::SymbolKey],
+    selected_count: u64,
+    index: u64,
+    rows: @[ExternalProviderRow],
+    row_count: u64,
+    row_source_slots: @[u64]
+) -> u64
+    requires selected_count <= selected.length && index <= selected_count && row_count <= rows.length
+    terminates by selected_count - index {
+    transition index == selected_count {
+        true -> prov_ok(),
+        false -> {
+            transition lookup_row_source_indexed(rows, row_count, row_source_slots, selected[index]) {
+                true -> verify_selected_indexed(selected, selected_count, index + 1u64, rows, row_count, row_source_slots),
+                false -> err_selected_no_conformance()
+            }
+        }
+    }
+}
+
+// Unbounded O(M + B + S) slice-backed provider preparation with O(1) open-addressed
+// indices over caller-owned buffers. Lifts the legacy 8-row cap and fails closed
+// with `err_capacity()` when output or index slices are undersized.
+public machine prepare_external_providers_indexed(
+    already_prepared: @mutable bool8,
+    machines: @[NativeProviderMachine],
+    machine_count: u64,
+    selected: @[|pkg|::SymbolKey],
+    selected_count: u64,
+    boundaries: @[BoundaryEntry],
+    boundary_count: u64,
+    out_rows: @mutable [ExternalProviderRow],
+    selected_slots: @mutable [u64],
+    boundary_req_slots: @mutable [u64],
+    boundary_machine_slots: @mutable [u64],
+    row_pair_slots: @mutable [u64],
+    row_source_slots: @mutable [u64]
+) -> PrepareProvidersSliceResult
+    ensures result.row_count <= out_rows.length {
+    transition {
+        $already_prepared -> PrepareProvidersSliceResult { status: err_already_prepared(), row_count: 0u64 },
+        machine_count > machines.length || selected_count > selected.length || boundary_count > boundaries.length ->
+            PrepareProvidersSliceResult { status: err_capacity(), row_count: 0u64 },
+        selected_count > selected_slots.length || boundary_count > boundary_req_slots.length || boundary_count > boundary_machine_slots.length || out_rows.length > row_pair_slots.length || out_rows.length > row_source_slots.length ->
+            PrepareProvidersSliceResult { status: err_capacity(), row_count: 0u64 },
+        _ -> {
+            $already_prepared = true;
+            clear_index_slots(selected_slots, 0u64);
+            clear_index_slots(boundary_req_slots, 0u64);
+            clear_index_slots(boundary_machine_slots, 0u64);
+            clear_index_slots(row_pair_slots, 0u64);
+            clear_index_slots(row_source_slots, 0u64);
+            let sel_ok: bool8 = build_selected_index(selected, selected_count, selected_slots, 0u64);
+            let bnd_ok: bool8 = build_boundary_indices(boundaries, boundary_count, boundary_req_slots, boundary_machine_slots, 0u64);
+            transition sel_ok && bnd_ok {
+                false -> PrepareProvidersSliceResult { status: err_capacity(), row_count: 0u64 },
+                true -> {
+                    let prepared: PrepareProvidersSliceResult = prepare_machines_indexed(
+                        machines,
+                        machine_count,
+                        0u64,
+                        selected,
+                        selected_count,
+                        @selected_slots[..],
+                        boundaries,
+                        boundary_count,
+                        @boundary_req_slots[..],
+                        @boundary_machine_slots[..],
+                        out_rows,
+                        row_pair_slots,
+                        row_source_slots,
+                        0u64
+                    );
+                    transition prepared.status != prov_ok() {
+                        true -> PrepareProvidersSliceResult { status: prepared.status, row_count: 0u64 },
+                        false -> {
+                            let verify_status: u64 = verify_selected_indexed(
+                                selected,
+                                selected_count,
+                                0u64,
+                                @out_rows[..],
+                                prepared.row_count,
+                                @row_source_slots[..]
+                            );
+                            PrepareProvidersSliceResult { status: verify_status, row_count: prepared.row_count }
+                        }
+                    }
                 }
             }
         }
