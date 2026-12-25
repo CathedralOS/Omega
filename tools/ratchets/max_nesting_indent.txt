@@ -45,7 +45,6 @@
 76 source/subsystems/compiler/build/build-time/demand.omg
 68 source/subsystems/compiler/build/build-time/projection.omg
 56 source/subsystems/compiler/build/evaluation/activation/lifecycle_and_coordinator.omg
-104 source/subsystems/compiler/build/evaluation/activation/source_join.omg
 56 source/subsystems/compiler/build/evaluation/admission/checking_and_admission.omg
 56 source/subsystems/compiler/build/evaluation/admission/provider_execution.omg
 84 source/subsystems/compiler/build/evaluation/authority/consent/requests.omg
@@ -55,7 +54,6 @@
 64 source/subsystems/compiler/build/evaluation/authority/filesystem/staging.omg
 72 source/subsystems/compiler/build/evaluation/authority/program/host_binding_and_case_index.omg
 56 source/subsystems/compiler/build/evaluation/authority/program/image_and_path_guards.omg
-104 source/subsystems/compiler/build/evaluation/authority/program/ipc_codec.omg
 80 source/subsystems/compiler/build/evaluation/host/bindings/native-bindings/locator_decoder.omg
 56 source/subsystems/compiler/build/evaluation/host/bindings/native-bindings/snapshot_reader.omg
 56 source/subsystems/compiler/build/evaluation/host/bindings/product-queries/group_providers.omg
