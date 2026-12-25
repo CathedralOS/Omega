@@ -492,9 +492,6 @@ impl Selector<'_> {
                 let is_inf = self.label();
                 let quiet_nan = self.label();
                 let build_nan = self.label();
-                let sub_loop = self.label();
-                let sub_step = self.label();
-                let sub_done = self.label();
                 let apply_sign = self.label();
                 let done = self.label();
                 self.code.extend([
@@ -536,15 +533,9 @@ impl Selector<'_> {
                     Instruction::Imm(TEMP3, 897),
                     Instruction::Mov(TEMP4, TEMP2),
                     Instruction::Imm(AUXILIARY, 0x0080_0000u64),
-                    Instruction::Imm(RIGHT_SCRATCH, 1),
-                    Instruction::Label(sub_loop),
-                    Instruction::JumpLess(TEMP4, AUXILIARY, sub_step),
-                    Instruction::Jump(sub_done),
-                    Instruction::Label(sub_step),
-                    Instruction::Add(TEMP4, TEMP4),
-                    Instruction::Sub(TEMP3, RIGHT_SCRATCH),
-                    Instruction::Jump(sub_loop),
-                    Instruction::Label(sub_done),
+                ]);
+                self.emit_normalize_up(TEMP4, TEMP3, 0x0080_0000u64, None, RIGHT_SCRATCH);
+                self.code.extend([
                     Instruction::Sub(TEMP4, AUXILIARY),
                     Instruction::Imm(SCRATCH, 1u64 << 29),
                     Instruction::Mul(TEMP4, SCRATCH),
@@ -575,8 +566,6 @@ impl Selector<'_> {
                 let quiet_nan = self.label();
                 let build_nan = self.label();
                 let is_subnormal = self.label();
-                let sub_loop = self.label();
-                let sub_done = self.label();
                 let apply_sign = self.label();
                 let done = self.label();
                 self.code.extend([
@@ -617,13 +606,9 @@ impl Selector<'_> {
                     Instruction::Imm(TEMP6, 1u64 << 30),
                     Instruction::Imm(TEMP7, 896),
                     Instruction::Sub(TEMP7, TEMP3),
-                    Instruction::Imm(RIGHT_SCRATCH, 1),
-                    Instruction::Label(sub_loop),
-                    Instruction::JumpZero(TEMP7, sub_done),
-                    Instruction::Add(TEMP6, TEMP6),
-                    Instruction::Sub(TEMP7, RIGHT_SCRATCH),
-                    Instruction::Jump(sub_loop),
-                    Instruction::Label(sub_done),
+                ]);
+                self.emit_pow2_scale(TEMP6, TEMP7, RIGHT_SCRATCH, 23);
+                self.code.extend([
                     Instruction::Mov(TEMP5, TEMP4),
                     Instruction::Div(TEMP5, TEMP6),
                     Instruction::Mod(TEMP4, TEMP6),
@@ -681,11 +666,6 @@ impl Selector<'_> {
         let is_zero = self.label();
         let have_mag = self.label();
         let exact_path = self.label();
-        let exact_loop = self.label();
-        let exact_step = self.label();
-        let exact_done = self.label();
-        let round_loop = self.label();
-        let round_done = self.label();
         let apply_sign = self.label();
         let done = self.label();
 
@@ -744,19 +724,13 @@ impl Selector<'_> {
             Instruction::Label(have_mag),
             Instruction::Imm(AUXILIARY, two_implicit),
             Instruction::JumpLess(TEMP2, AUXILIARY, exact_path),
-            // `TEMP2 >= 2 * implicit`: shift right and round to nearest even.
+            // `TEMP2 >= 2 * implicit`: shift right and round to nearest even via O(log n) steps.
             Instruction::Mov(TEMP4, TEMP2),
             Instruction::Imm(TEMP3, bias + u64::from(prec)),
             Instruction::Imm(TEMP6, 1),
-            Instruction::Imm(RIGHT_SCRATCH, 2),
-            Instruction::Imm(TEMP7, 1),
-            Instruction::Label(round_loop),
-            Instruction::JumpLess(TEMP4, AUXILIARY, round_done),
-            Instruction::Div(TEMP4, RIGHT_SCRATCH),
-            Instruction::Add(TEMP6, TEMP6),
-            Instruction::Add(TEMP3, TEMP7),
-            Instruction::Jump(round_loop),
-            Instruction::Label(round_done),
+        ]);
+        self.emit_normalize_down_with_div(TEMP4, TEMP3, TEMP6, prec, RIGHT_SCRATCH);
+        self.code.extend([
             Instruction::Imm(SCRATCH, implicit),
             Instruction::Sub(TEMP4, SCRATCH),
             Instruction::Mul(TEMP3, SCRATCH),
@@ -771,19 +745,13 @@ impl Selector<'_> {
         self.emit_round_nearest_even(TEMP5, TEMP4, TEMP7);
         self.code.extend([
             Instruction::Jump(apply_sign),
-            // `1 <= TEMP2 < 2 * implicit`: exact left normalization.
+            // `1 <= TEMP2 < 2 * implicit`: exact left normalization via O(log n) binary search.
             Instruction::Label(exact_path),
             Instruction::Imm(TEMP3, bias + u64::from(prec)),
             Instruction::Imm(AUXILIARY, implicit),
-            Instruction::Imm(RIGHT_SCRATCH, 1),
-            Instruction::Label(exact_loop),
-            Instruction::JumpLess(TEMP2, AUXILIARY, exact_step),
-            Instruction::Jump(exact_done),
-            Instruction::Label(exact_step),
-            Instruction::Add(TEMP2, TEMP2),
-            Instruction::Sub(TEMP3, RIGHT_SCRATCH),
-            Instruction::Jump(exact_loop),
-            Instruction::Label(exact_done),
+        ]);
+        self.emit_normalize_up(TEMP2, TEMP3, implicit, None, RIGHT_SCRATCH);
+        self.code.extend([
             Instruction::Sub(TEMP2, AUXILIARY),
             Instruction::Mul(TEMP3, AUXILIARY),
             Instruction::Mov(TEMP5, TEMP3),
@@ -860,6 +828,37 @@ impl Selector<'_> {
                 Instruction::Mul(sig_reg, tmp_reg),
                 Instruction::Imm(tmp_reg, u64::from(shift)),
                 Instruction::Sub(exp_reg, tmp_reg),
+                Instruction::Label(skip),
+            ]);
+        }
+    }
+
+    // Normalizes `val_reg >= 2^(prec + 1)` downward into `[2^prec, 2^(prec + 1))`
+    // in O(log n) binary steps, accumulating the divisor `2^s` in `div_reg`
+    // (initialized to `1`) and adding `s` to `exp_reg`. Clobbers `tmp_reg`.
+    fn emit_normalize_down_with_div(
+        &mut self,
+        val_reg: Register,
+        exp_reg: Register,
+        div_reg: Register,
+        prec: u32,
+        tmp_reg: Register,
+    ) {
+        for shift in [32u32, 16, 8, 4, 2, 1] {
+            if prec + shift > 62 {
+                continue;
+            }
+            let threshold = 1u64 << (prec + shift);
+            let factor = 1u64 << shift;
+            let skip = self.label();
+            self.code.extend([
+                Instruction::Imm(tmp_reg, threshold),
+                Instruction::JumpLess(val_reg, tmp_reg, skip),
+                Instruction::Imm(tmp_reg, factor),
+                Instruction::Div(val_reg, tmp_reg),
+                Instruction::Mul(div_reg, tmp_reg),
+                Instruction::Imm(tmp_reg, u64::from(shift)),
+                Instruction::Add(exp_reg, tmp_reg),
                 Instruction::Label(skip),
             ]);
         }
