@@ -856,3 +856,186 @@ public machine licm_load_hoist_safe(
 ) -> bool8 {
     |lsa_licm|::load_hoist_is_safe(query)
 }
+
+// Mirrors `cleanup.rs::is_provenance_transfer_host` (`#28422`): classifies
+// instruction kinds eligible to host dead-instruction provenance transferred
+// out of conditional-branch blocks. `FrameAddress` anchors are explicitly
+// excluded so `AddressLocal` descriptor custody retains its original
+// provenance (matching Stage 03 `established_views.rs`).
+public data ProvenanceHostKind [copy] {
+    case OrdinaryNonCall;
+    case CallLike;
+    case NormalizedForeignCall;
+    case FrameAddress;
+    case Unknown;
+}
+
+machine sorted_u64_contains(
+    values: @[u64],
+    count: u64,
+    needle: u64
+) -> bool8
+    requires count <= values.length
+    reaches none {
+    step(values, 0u64, count, needle)
+
+    machine step(
+        values: @[u64],
+        low: u64,
+        high: u64,
+        needle: u64
+    ) -> bool8
+        requires high <= values.length && low <= high
+        reaches none
+        terminates by high - low {
+        transition low < high {
+            false -> false,
+            true -> {
+                let mid: u64 = low + ((high - low) / 2u64);
+                let probe: u64 = values[mid];
+                match probe == needle {
+                    true -> true,
+                    false ->
+                        match probe < needle {
+                            true -> step(values, mid + 1u64, high, needle),
+                            false -> step(values, low, mid, needle)
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine sorted_u32_contains(
+    values: @[u32],
+    count: u64,
+    needle: u32
+) -> bool8
+    requires count <= values.length
+    reaches none {
+    step(values, 0u64, count, needle)
+
+    machine step(
+        values: @[u32],
+        low: u64,
+        high: u64,
+        needle: u32
+    ) -> bool8
+        requires high <= values.length && low <= high
+        reaches none
+        terminates by high - low {
+        transition low < high {
+            false -> false,
+            true -> {
+                let mid: u64 = low + ((high - low) / 2u64);
+                let probe: u32 = values[mid];
+                match probe == needle {
+                    true -> true,
+                    false ->
+                        match probe < needle {
+                            true -> step(values, mid + 1u64, high, needle),
+                            false -> step(values, low, mid, needle)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `cleanup.rs::has_protected_foreign_op`: `protected_foreign_ops` must be sorted ascending.
+public machine has_protected_foreign_op(
+    inst_operations: @[u64],
+    op_count: u64,
+    protected_foreign_ops: @[u64],
+    protected_count: u64
+) -> bool8
+    requires op_count <= inst_operations.length && protected_count <= protected_foreign_ops.length
+    reaches none {
+    match protected_count == 0u64 {
+        true -> false,
+        false -> scan_ops(inst_operations, op_count, protected_foreign_ops, protected_count, 0u64)
+    }
+
+    machine scan_ops(
+        inst_operations: @[u64],
+        op_count: u64,
+        protected_foreign_ops: @[u64],
+        protected_count: u64,
+        index: u64
+    ) -> bool8
+        requires op_count <= inst_operations.length && protected_count <= protected_foreign_ops.length && index <= op_count
+        reaches none
+        terminates by op_count - index {
+        transition index < op_count {
+            false -> false,
+            true ->
+                match sorted_u64_contains(protected_foreign_ops, protected_count, inst_operations[index]) {
+                    true -> true,
+                    false -> scan_ops(inst_operations, op_count, protected_foreign_ops, protected_count, index + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `cleanup.rs::is_protected_foreign_instruction`.
+public machine is_protected_foreign_instruction(
+    inst_id: u32,
+    inst_operations: @[u64],
+    op_count: u64,
+    protected_foreign_ops: @[u64],
+    protected_ops_count: u64,
+    protected_foreign_return_insts: @[u32],
+    protected_returns_count: u64
+) -> bool8
+    requires op_count <= inst_operations.length
+        && protected_ops_count <= protected_foreign_ops.length
+        && protected_returns_count <= protected_foreign_return_insts.length
+    reaches none {
+    match has_protected_foreign_op(inst_operations, op_count, protected_foreign_ops, protected_ops_count) {
+        true -> true,
+        false ->
+            match protected_returns_count == 0u64 {
+                true -> false,
+                false -> sorted_u32_contains(protected_foreign_return_insts, protected_returns_count, inst_id)
+            }
+    }
+}
+
+// Mirrors `cleanup.rs::is_provenance_transfer_host` (`#28422`): fails closed on
+// `CallLike`, `NormalizedForeignCall`, `FrameAddress`, `Unknown`, and protected
+// foreign-call operations or return-transport instructions.
+public machine is_provenance_transfer_host(
+    kind: ProvenanceHostKind,
+    inst_id: u32,
+    inst_operations: @[u64],
+    op_count: u64,
+    protected_foreign_ops: @[u64],
+    protected_ops_count: u64,
+    protected_foreign_return_insts: @[u32],
+    protected_returns_count: u64
+) -> bool8
+    requires op_count <= inst_operations.length
+        && protected_ops_count <= protected_foreign_ops.length
+        && protected_returns_count <= protected_foreign_return_insts.length
+    reaches none {
+    let kind_allowed: bool8 = match kind {
+        ProvenanceHostKind::OrdinaryNonCall -> true,
+        ProvenanceHostKind::CallLike -> false,
+        ProvenanceHostKind::NormalizedForeignCall -> false,
+        ProvenanceHostKind::FrameAddress -> false,
+        ProvenanceHostKind::Unknown -> false
+    };
+    match kind_allowed {
+        false -> false,
+        true ->
+            !is_protected_foreign_instruction(
+                inst_id,
+                inst_operations,
+                op_count,
+                protected_foreign_ops,
+                protected_ops_count,
+                protected_foreign_return_insts,
+                protected_returns_count
+            )
+    }
+}

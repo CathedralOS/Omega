@@ -1,0 +1,456 @@
+// Fail-closed Stage 01 post-condition verifier for stack-slot justification
+// and register-bank residency.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/src/instruction_selection/selection/residency_verifier.rs` 1:1.
+
+use admission.omg as adm;
+use vector_ssa.omg as vssa;
+
+public data LocalStorageSlotId [copy] {
+    case Structural(operation: u64, place: u64);
+    case StructuralParameter(place: u64);
+    case StructuralBlockParameter(block: u64, place: u64);
+    case StructuralCallArgument(operation: u64);
+    case InvocationResult(edge: u64);
+    case InvocationArgument(edge: u64);
+    case EdgeSnapshot(edge: u64);
+    case Boundary(operation: u64);
+    case BoundaryResult(operation: u64);
+    case WideScalar;
+    case WideScratch;
+    case Spill(register_id: u32);
+    case Inlined;
+}
+
+public data StackSlotReason [copy] {
+    case EscapedAddress(place: u64);
+    case NonRegisterAggregate(place: u64);
+    case NonInlinedAbiCall(operation: u64);
+    case BoundaryStaging(operation: u64);
+    case StructuralParameterHome(place: u64);
+    case StructuralBlockParameterHome(place: u64);
+    case EdgeTransferScratch(edge: u64);
+    case WideIntegerHome;
+    case RegisterSpill(register_id: u32);
+}
+
+public data StorageSlotRow [copy] {
+    id: LocalStorageSlotId;
+    reason: StackSlotReason;
+}
+
+public data VregClassRow [copy] {
+    register_id: u32;
+    reg_class: u16;
+}
+
+public data OperandCheckRow [copy] {
+    vreg_id: u32;
+    operand_class: u16;
+    constraint_found: bool8;
+    expected_class: u16;
+}
+
+public data ResidencyError [copy] {
+    case Ok;
+    case UnclassifiedVectorPlace;
+    case SlotReasonMismatch;
+    case RegisterSsaVectorStackSlot;
+    case NonEscapingFloatStackSlot;
+    case VectorStackSlotWithoutMemoryRequired;
+    case RegisterSsaBlockParamStackHome;
+    case MissingVirtualRegister;
+    case VirtualRegisterClassMismatch;
+    case ConstraintOperandClassMismatch;
+    case MissingInstructionConstraint;
+}
+
+public machine slot_reason_matches_id(
+    slot: StorageSlotRow
+) -> bool8
+    reaches none {
+    match slot.id {
+        LocalStorageSlotId::Structural { operation as id_op, place as id_place } ->
+            match slot.reason {
+                StackSlotReason::EscapedAddress { place } -> id_place == place,
+                StackSlotReason::NonRegisterAggregate { place } -> id_place == place,
+                StackSlotReason::NonInlinedAbiCall { operation } -> id_op == operation,
+                StackSlotReason::BoundaryStaging { operation } -> id_op == operation,
+                StackSlotReason::StructuralParameterHome { place as _ } -> false,
+                StackSlotReason::StructuralBlockParameterHome { place as _ } -> false,
+                StackSlotReason::EdgeTransferScratch { edge as _ } -> false,
+                StackSlotReason::WideIntegerHome -> false,
+                StackSlotReason::RegisterSpill { register_id as _ } -> false
+            },
+        LocalStorageSlotId::StructuralParameter { place as id_place } ->
+            match slot.reason {
+                StackSlotReason::StructuralParameterHome { place } -> id_place == place,
+                StackSlotReason::EscapedAddress { place } -> id_place == place,
+                StackSlotReason::NonRegisterAggregate { place as _ } -> false,
+                StackSlotReason::NonInlinedAbiCall { operation as _ } -> false,
+                StackSlotReason::BoundaryStaging { operation as _ } -> false,
+                StackSlotReason::StructuralBlockParameterHome { place as _ } -> false,
+                StackSlotReason::EdgeTransferScratch { edge as _ } -> false,
+                StackSlotReason::WideIntegerHome -> false,
+                StackSlotReason::RegisterSpill { register_id as _ } -> false
+            },
+        LocalStorageSlotId::StructuralBlockParameter { block as _, place as id_place } ->
+            match slot.reason {
+                StackSlotReason::StructuralBlockParameterHome { place } -> id_place == place,
+                StackSlotReason::EscapedAddress { place } -> id_place == place,
+                StackSlotReason::NonRegisterAggregate { place as _ } -> false,
+                StackSlotReason::NonInlinedAbiCall { operation as _ } -> false,
+                StackSlotReason::BoundaryStaging { operation as _ } -> false,
+                StackSlotReason::StructuralParameterHome { place as _ } -> false,
+                StackSlotReason::EdgeTransferScratch { edge as _ } -> false,
+                StackSlotReason::WideIntegerHome -> false,
+                StackSlotReason::RegisterSpill { register_id as _ } -> false
+            },
+        LocalStorageSlotId::StructuralCallArgument { operation as id_op } ->
+            match slot.reason {
+                StackSlotReason::NonInlinedAbiCall { operation } -> id_op == operation,
+                StackSlotReason::EscapedAddress { place as _ } -> false,
+                StackSlotReason::NonRegisterAggregate { place as _ } -> false,
+                StackSlotReason::BoundaryStaging { operation as _ } -> false,
+                StackSlotReason::StructuralParameterHome { place as _ } -> false,
+                StackSlotReason::StructuralBlockParameterHome { place as _ } -> false,
+                StackSlotReason::EdgeTransferScratch { edge as _ } -> false,
+                StackSlotReason::WideIntegerHome -> false,
+                StackSlotReason::RegisterSpill { register_id as _ } -> false
+            },
+        LocalStorageSlotId::InvocationResult { edge as id_edge } -> edge_reason_matches(id_edge, slot.reason),
+        LocalStorageSlotId::InvocationArgument { edge as id_edge } -> edge_reason_matches(id_edge, slot.reason),
+        LocalStorageSlotId::EdgeSnapshot { edge as id_edge } -> edge_reason_matches(id_edge, slot.reason),
+        LocalStorageSlotId::Boundary { operation as id_op } -> boundary_reason_matches(id_op, slot.reason),
+        LocalStorageSlotId::BoundaryResult { operation as id_op } -> boundary_reason_matches(id_op, slot.reason),
+        LocalStorageSlotId::WideScalar -> wide_reason_matches(slot.reason),
+        LocalStorageSlotId::WideScratch -> wide_reason_matches(slot.reason),
+        LocalStorageSlotId::Spill { register_id as id_reg } ->
+            match slot.reason {
+                StackSlotReason::RegisterSpill { register_id } -> id_reg == register_id,
+                StackSlotReason::EscapedAddress { place as _ } -> false,
+                StackSlotReason::NonRegisterAggregate { place as _ } -> false,
+                StackSlotReason::NonInlinedAbiCall { operation as _ } -> false,
+                StackSlotReason::BoundaryStaging { operation as _ } -> false,
+                StackSlotReason::StructuralParameterHome { place as _ } -> false,
+                StackSlotReason::StructuralBlockParameterHome { place as _ } -> false,
+                StackSlotReason::EdgeTransferScratch { edge as _ } -> false,
+                StackSlotReason::WideIntegerHome -> false
+            },
+        LocalStorageSlotId::Inlined -> false
+    }
+
+    machine edge_reason_matches(
+        id_edge: u64,
+        reason: StackSlotReason
+    ) -> bool8
+        reaches none {
+        match reason {
+            StackSlotReason::EdgeTransferScratch { edge } -> id_edge == edge,
+            StackSlotReason::EscapedAddress { place as _ } -> false,
+            StackSlotReason::NonRegisterAggregate { place as _ } -> false,
+            StackSlotReason::NonInlinedAbiCall { operation as _ } -> false,
+            StackSlotReason::BoundaryStaging { operation as _ } -> false,
+            StackSlotReason::StructuralParameterHome { place as _ } -> false,
+            StackSlotReason::StructuralBlockParameterHome { place as _ } -> false,
+            StackSlotReason::WideIntegerHome -> false,
+            StackSlotReason::RegisterSpill { register_id as _ } -> false
+        }
+    }
+
+    machine boundary_reason_matches(
+        id_op: u64,
+        reason: StackSlotReason
+    ) -> bool8
+        reaches none {
+        match reason {
+            StackSlotReason::BoundaryStaging { operation } -> id_op == operation,
+            StackSlotReason::NonInlinedAbiCall { operation } -> id_op == operation,
+            StackSlotReason::EscapedAddress { place as _ } -> false,
+            StackSlotReason::NonRegisterAggregate { place as _ } -> false,
+            StackSlotReason::StructuralParameterHome { place as _ } -> false,
+            StackSlotReason::StructuralBlockParameterHome { place as _ } -> false,
+            StackSlotReason::EdgeTransferScratch { edge as _ } -> false,
+            StackSlotReason::WideIntegerHome -> false,
+            StackSlotReason::RegisterSpill { register_id as _ } -> false
+        }
+    }
+
+    machine wide_reason_matches(
+        reason: StackSlotReason
+    ) -> bool8
+        reaches none {
+        match reason {
+            StackSlotReason::WideIntegerHome -> true,
+            StackSlotReason::EscapedAddress { place as _ } -> false,
+            StackSlotReason::NonRegisterAggregate { place as _ } -> false,
+            StackSlotReason::NonInlinedAbiCall { operation as _ } -> false,
+            StackSlotReason::BoundaryStaging { operation as _ } -> false,
+            StackSlotReason::StructuralParameterHome { place as _ } -> false,
+            StackSlotReason::StructuralBlockParameterHome { place as _ } -> false,
+            StackSlotReason::EdgeTransferScratch { edge as _ } -> false,
+            StackSlotReason::RegisterSpill { register_id as _ } -> false
+        }
+    }
+}
+
+public machine verify_stage01_register_residency(
+    place_facts: @[|vssa|::PlaceFactRow],
+    fact_count: u64,
+    decisions: @[|vssa|::VectorPlaceDecisionRow],
+    decision_count: u64,
+    slots: @[StorageSlotRow],
+    slot_count: u64,
+    vregs: @[VregClassRow],
+    vreg_count: u64,
+    operands: @[OperandCheckRow],
+    operand_count: u64,
+    all_constraints_resolved: bool8
+) -> ResidencyError
+    requires fact_count <= place_facts.length
+        && decision_count <= decisions.length
+        && slot_count <= slots.length
+        && vreg_count <= vregs.length
+        && operand_count <= operands.length
+    reaches none {
+    match !all_constraints_resolved {
+        true -> ResidencyError::MissingInstructionConstraint,
+        false -> {
+            let fact_err: ResidencyError = check_facts(place_facts, fact_count, decisions, decision_count, 0u64);
+            match err_is_ok(fact_err) {
+                false -> fact_err,
+                true -> {
+                    let slot_err: ResidencyError = check_slots(slots, slot_count, place_facts, fact_count, decisions, decision_count, 0u64);
+                    match err_is_ok(slot_err) {
+                        false -> slot_err,
+                        true -> check_operands(operands, operand_count, vregs, vreg_count, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine err_is_ok(
+        err: ResidencyError
+    ) -> bool8
+        reaches none {
+        match err {
+            ResidencyError::Ok -> true,
+            ResidencyError::UnclassifiedVectorPlace -> false,
+            ResidencyError::SlotReasonMismatch -> false,
+            ResidencyError::RegisterSsaVectorStackSlot -> false,
+            ResidencyError::NonEscapingFloatStackSlot -> false,
+            ResidencyError::VectorStackSlotWithoutMemoryRequired -> false,
+            ResidencyError::RegisterSsaBlockParamStackHome -> false,
+            ResidencyError::MissingVirtualRegister -> false,
+            ResidencyError::VirtualRegisterClassMismatch -> false,
+            ResidencyError::ConstraintOperandClassMismatch -> false,
+            ResidencyError::MissingInstructionConstraint -> false
+        }
+    }
+
+    machine is_register_ssa(
+        decisions: @[|vssa|::VectorPlaceDecisionRow],
+        decision_count: u64,
+        place: u64
+    ) -> bool8
+        requires decision_count <= decisions.length
+        reaches none {
+        let idx: u64 = |vssa|::lookup_decision(decisions, decision_count, place);
+        match idx < decision_count {
+            false -> false,
+            true ->
+                match decisions[idx].decision {
+                    |adm|::VectorResidencyDecision::RegisterSsa { spec as _ } -> true,
+                    |adm|::VectorResidencyDecision::MemoryRequired { reason as _ } -> false
+                }
+        }
+    }
+
+    machine is_memory_required(
+        decisions: @[|vssa|::VectorPlaceDecisionRow],
+        decision_count: u64,
+        place: u64
+    ) -> bool8
+        requires decision_count <= decisions.length
+        reaches none {
+        let idx: u64 = |vssa|::lookup_decision(decisions, decision_count, place);
+        match idx < decision_count {
+            false -> false,
+            true ->
+                match decisions[idx].decision {
+                    |adm|::VectorResidencyDecision::MemoryRequired { reason as _ } -> true,
+                    |adm|::VectorResidencyDecision::RegisterSsa { spec as _ } -> false
+                }
+        }
+    }
+
+    machine find_fact(
+        place_facts: @[|vssa|::PlaceFactRow],
+        fact_count: u64,
+        place: u64,
+        index: u64
+    ) -> u64
+        requires fact_count <= place_facts.length && index <= fact_count
+        ensures result <= fact_count
+        reaches none
+        terminates by fact_count - index {
+        transition index < fact_count {
+            false -> fact_count,
+            true ->
+                match place_facts[index].place == place {
+                    true -> index,
+                    false -> find_fact(place_facts, fact_count, place, index + 1u64)
+                }
+        }
+    }
+
+    machine find_vreg(
+        vregs: @[VregClassRow],
+        vreg_count: u64,
+        register_id: u32,
+        index: u64
+    ) -> u64
+        requires vreg_count <= vregs.length && index <= vreg_count
+        ensures result <= vreg_count
+        reaches none
+        terminates by vreg_count - index {
+        transition index < vreg_count {
+            false -> vreg_count,
+            true ->
+                match vregs[index].register_id == register_id {
+                    true -> index,
+                    false -> find_vreg(vregs, vreg_count, register_id, index + 1u64)
+                }
+        }
+    }
+
+    machine check_facts(
+        place_facts: @[|vssa|::PlaceFactRow],
+        fact_count: u64,
+        decisions: @[|vssa|::VectorPlaceDecisionRow],
+        decision_count: u64,
+        index: u64
+    ) -> ResidencyError
+        requires fact_count <= place_facts.length && decision_count <= decisions.length && index <= fact_count
+        reaches none
+        terminates by fact_count - index {
+        transition index < fact_count {
+            false -> ResidencyError::Ok,
+            true -> {
+                let fact: |vssa|::PlaceFactRow = place_facts[index];
+                let unclassified: bool8 = !fact.escapes_address && fact.is_vector && |vssa|::lookup_decision(decisions, decision_count, fact.place) == decision_count;
+                match unclassified {
+                    true -> ResidencyError::UnclassifiedVectorPlace,
+                    false -> check_facts(place_facts, fact_count, decisions, decision_count, index + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_slots(
+        slots: @[StorageSlotRow],
+        slot_count: u64,
+        place_facts: @[|vssa|::PlaceFactRow],
+        fact_count: u64,
+        decisions: @[|vssa|::VectorPlaceDecisionRow],
+        decision_count: u64,
+        index: u64
+    ) -> ResidencyError
+        requires slot_count <= slots.length && fact_count <= place_facts.length && decision_count <= decisions.length && index <= slot_count
+        reaches none
+        terminates by slot_count - index {
+        transition index < slot_count {
+            false -> ResidencyError::Ok,
+            true -> {
+                let slot: StorageSlotRow = slots[index];
+                match slot_reason_matches_id(slot) {
+                    false -> ResidencyError::SlotReasonMismatch,
+                    true -> {
+                        let slot_err: ResidencyError = check_slot_reason(slot.reason, place_facts, fact_count, decisions, decision_count);
+                        match err_is_ok(slot_err) {
+                            false -> slot_err,
+                            true -> check_slots(slots, slot_count, place_facts, fact_count, decisions, decision_count, index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_slot_reason(
+        reason: StackSlotReason,
+        place_facts: @[|vssa|::PlaceFactRow],
+        fact_count: u64,
+        decisions: @[|vssa|::VectorPlaceDecisionRow],
+        decision_count: u64
+    ) -> ResidencyError
+        requires fact_count <= place_facts.length && decision_count <= decisions.length
+        reaches none {
+        match reason {
+            StackSlotReason::NonRegisterAggregate { place } ->
+                match is_register_ssa(decisions, decision_count, place) {
+                    true -> ResidencyError::RegisterSsaVectorStackSlot,
+                    false -> {
+                        let fact_idx: u64 = find_fact(place_facts, fact_count, place, 0u64);
+                        match fact_idx < fact_count {
+                            false -> ResidencyError::Ok,
+                            true -> {
+                                let fact: |vssa|::PlaceFactRow = place_facts[fact_idx];
+                                match !fact.escapes_address && fact.is_float {
+                                    true -> ResidencyError::NonEscapingFloatStackSlot,
+                                    false ->
+                                        match !fact.escapes_address && fact.is_vector && !is_memory_required(decisions, decision_count, place) {
+                                            true -> ResidencyError::VectorStackSlotWithoutMemoryRequired,
+                                            false -> ResidencyError::Ok
+                                        }
+                                }
+                            }
+                        }
+                    }
+                },
+            StackSlotReason::StructuralBlockParameterHome { place } ->
+                match is_register_ssa(decisions, decision_count, place) {
+                    true -> ResidencyError::RegisterSsaBlockParamStackHome,
+                    false -> ResidencyError::Ok
+                },
+            StackSlotReason::EscapedAddress { place as _ } -> ResidencyError::Ok,
+            StackSlotReason::NonInlinedAbiCall { operation as _ } -> ResidencyError::Ok,
+            StackSlotReason::StructuralParameterHome { place as _ } -> ResidencyError::Ok,
+            StackSlotReason::EdgeTransferScratch { edge as _ } -> ResidencyError::Ok,
+            StackSlotReason::BoundaryStaging { operation as _ } -> ResidencyError::Ok,
+            StackSlotReason::WideIntegerHome -> ResidencyError::Ok,
+            StackSlotReason::RegisterSpill { register_id as _ } -> ResidencyError::Ok
+        }
+    }
+
+    machine check_operands(
+        operands: @[OperandCheckRow],
+        operand_count: u64,
+        vregs: @[VregClassRow],
+        vreg_count: u64,
+        index: u64
+    ) -> ResidencyError
+        requires operand_count <= operands.length && vreg_count <= vregs.length && index <= operand_count
+        reaches none
+        terminates by operand_count - index {
+        transition index < operand_count {
+            false -> ResidencyError::Ok,
+            true -> {
+                let op: OperandCheckRow = operands[index];
+                let vreg_idx: u64 = find_vreg(vregs, vreg_count, op.vreg_id, 0u64);
+                match vreg_idx < vreg_count {
+                    false -> ResidencyError::MissingVirtualRegister,
+                    true ->
+                        match vregs[vreg_idx].reg_class == op.operand_class {
+                            false -> ResidencyError::VirtualRegisterClassMismatch,
+                            true ->
+                                match op.constraint_found && op.expected_class != op.operand_class {
+                                    true -> ResidencyError::ConstraintOperandClassMismatch,
+                                    false -> check_operands(operands, operand_count, vregs, vreg_count, index + 1u64)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
