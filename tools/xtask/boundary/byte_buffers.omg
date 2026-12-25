@@ -349,15 +349,9 @@ public machine buffer_write_bytes(
         false -> false,
         true -> {
             let destination: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buffer.run);
-            let destination_length: u64 = destination.length;
-            match bytes.length <= destination_length && bounded_length <= destination_length - bytes.length {
-                false -> false,
-                true -> {
-                    _ = copy_bytes_at(destination, bounded_length, bytes);
-                    buffer_set_length(buffer, bounded_length + bytes.length);
-                    true
-                }
-            }
+            _ = copy_bytes_at(destination, bounded_length, bytes);
+            buffer_set_length(buffer, bounded_length + bytes.length);
+            true
         }
     }
 }
@@ -386,15 +380,9 @@ public machine buffer_write_os_normalized_bytes(
                 false -> false,
                 true -> {
                     let destination: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buffer.run);
-                    let destination_length: u64 = destination.length;
-                    match source_bytes.length <= destination_length && bounded_length <= destination_length - source_bytes.length {
-                        false -> false,
-                        true -> {
-                            copy_normalized(destination, bounded_length, source_bytes, 0u64, source_bytes.length);
-                            buffer_set_length(buffer, bounded_length + source_bytes.length);
-                            true
-                        }
-                    }
+                    copy_normalized(destination, bounded_length, source_bytes, 0u64, source_bytes.length);
+                    buffer_set_length(buffer, bounded_length + source_bytes.length);
+                    true
                 }
             }
         }

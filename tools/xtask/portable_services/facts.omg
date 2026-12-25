@@ -313,11 +313,7 @@ public machine call_arguments_start(
     let after_leading: u64 = skip_whitespace(text, 0);
     let trimmed: @[u8] = @text[after_leading..text.length];
     let after_generics: u64 = match |byte_helpers|::starts_with(trimmed, "::<") {
-        true ->
-            match text.length >= 3 && after_leading <= text.length - 3 {
-                true -> scan_generic_close(text, after_leading + 3),
-                false -> 18446744073709551615u64
-            },
+        true -> scan_generic_close(text, after_leading + 3),
         false ->
             match trimmed.length > 0 && trimmed[0] == 60 && text.length >= 1 && after_leading <= text.length - 1 {
                 true -> scan_generic_close(text, after_leading + 1),

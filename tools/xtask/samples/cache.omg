@@ -102,15 +102,8 @@ machine sha256_compress_staged_block(
             true -> {},
             false -> {
                 let byte_offset: u64 = word_index * 4u64;
-                match byte_offset <= 60u64 {
-                    false -> {
-                        stream.failed = true;
-                    },
-                    true -> {
-                        stream.schedule_words[word_index] = ((stream.block[byte_offset] as u32 + |numeric_policy|::Wrapping) << 24) | ((stream.block[byte_offset + 1u64] as u32 + |numeric_policy|::Wrapping) << 16) | ((stream.block[byte_offset + 2u64] as u32 + |numeric_policy|::Wrapping) << 8) | (stream.block[byte_offset + 3u64] as u32 + |numeric_policy|::Wrapping);
-                        load_initial_words(stream, word_index + 1u64)
-                    }
-                }
+                stream.schedule_words[word_index] = ((stream.block[byte_offset] as u32 + |numeric_policy|::Wrapping) << 24) | ((stream.block[byte_offset + 1u64] as u32 + |numeric_policy|::Wrapping) << 16) | ((stream.block[byte_offset + 2u64] as u32 + |numeric_policy|::Wrapping) << 8) | (stream.block[byte_offset + 3u64] as u32 + |numeric_policy|::Wrapping);
+                load_initial_words(stream, word_index + 1u64)
             }
         }
     }
@@ -291,16 +284,11 @@ machine sha256_stream_update_slice(
         reaches none {
         transition byte_index >= 64u64 {
             true -> {},
-            false ->
-                match base_offset <= 18446744073709551615u64 - byte_index && base_offset + byte_index < payload.length {
-                    false -> {
-                        stream.failed = true;
-                    },
-                    true -> {
-                        stream.block[byte_index] = payload[base_offset + byte_index];
-                        stage_full_block(stream, payload, base_offset, byte_index + 1u64)
-                    }
-                }
+            false -> {
+                let remaining: @[u8] = @payload[base_offset..payload.length];
+                stream.block[byte_index] = remaining[byte_index];
+                stage_full_block(stream, payload, base_offset, byte_index + 1u64)
+            }
         }
     }
 
@@ -349,13 +337,8 @@ machine sha256_stream_finalize_bytes(
             let bit_length: u64 = stream.total_bytes * 8u64;
             write_bit_length_be(stream, bit_length, 0u64);
             sha256_compress_staged_block(stream);
-            match stream.failed {
-                true -> false,
-                false -> {
-                    write_digest_words(stream, destination_digest, 0u64);
-                    true
-                }
-            }
+            write_digest_words(stream, destination_digest, 0u64);
+            true
         }
     }
 

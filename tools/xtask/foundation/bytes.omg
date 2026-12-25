@@ -786,14 +786,9 @@ public machine buffer_append_bytes(
                         true -> {
                             let dest: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable write_buffer.run);
                             let dest_len: u64 = dest.length;
-                            match bytes.length <= dest_len && safe_len <= dest_len - bytes.length {
-                                true -> {
-                                    _ = copy_bytes(@mutable dest[safe_len..dest_len], bytes);
-                                    buffer_set_length(@mutable write_buffer, safe_len + bytes.length);
-                                    BufferAppendOutcome::Ok { buffer: move write_buffer }
-                                },
-                                false -> BufferAppendOutcome::Failed { buffer: move write_buffer }
-                            }
+                            _ = copy_bytes(@mutable dest[safe_len..dest_len], bytes);
+                            buffer_set_length(@mutable write_buffer, safe_len + bytes.length);
+                            BufferAppendOutcome::Ok { buffer: move write_buffer }
                         },
                         false -> BufferAppendOutcome::Failed { buffer: move write_buffer }
                     }
