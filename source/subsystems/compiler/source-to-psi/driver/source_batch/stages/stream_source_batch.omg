@@ -97,15 +97,26 @@ public machine streaming_scratch_arena_create(
                             |rside|::resolved_syntax_side_table_release(move resolved);
                             StreamingScratchArenaCreateOutcome::Failed
                         },
-                        |pside|::PreparedCreateOutcome::Ok { prepared } ->
-                            StreamingScratchArenaCreateOutcome::Ok {
-                                arena: StreamingScratchArena {
-                                    resolved: move resolved,
-                                    typed: move typed,
-                                    prepared: move prepared,
-                                    ..
-                                }
+                        |pside|::PreparedCreateOutcome::Ok { prepared } -> {
+                            transition |stage05|::expr_value_map_create() {
+                                |stage05|::ExprValueMapCreateOutcome::Failed -> {
+                                    |pside|::prepared_syntax_side_table_release(move prepared);
+                                    |tside|::typed_syntax_side_table_release(move typed);
+                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                                    StreamingScratchArenaCreateOutcome::Failed
+                                },
+                                |stage05|::ExprValueMapCreateOutcome::Ok { values as lowering } ->
+                                    StreamingScratchArenaCreateOutcome::Ok {
+                                        arena: StreamingScratchArena {
+                                            resolved: move resolved,
+                                            typed: move typed,
+                                            prepared: move prepared,
+                                            lowering: move lowering,
+                                            ..
+                                        }
+                                    }
                             }
+                        }
                     }
                 }
             }
@@ -125,8 +136,9 @@ public machine streaming_scratch_arena_release(
         resolved,
         typed,
         prepared,
-        lowering as _
+        lowering
     } = move arena;
+    |stage05|::expr_value_map_release(move lowering);
     |pside|::prepared_syntax_side_table_release(move prepared);
     |tside|::typed_syntax_side_table_release(move typed);
     |rside|::resolved_syntax_side_table_release(move resolved);
