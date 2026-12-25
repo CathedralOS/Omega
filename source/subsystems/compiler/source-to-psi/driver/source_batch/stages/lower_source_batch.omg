@@ -1182,6 +1182,7 @@ machine visit(
             };
             |pside|::clear_expressions(ec_slice, call_slice, 0, clear_count);
             |tside|::clear_expression_rows(typed, count);
+            typed.expr_dirty = 0u32;
             |typing|::clear_fixed_rows(typed, types.syntax_extent);
             transition |lpir|::is_ok(program) {
                 true -> ModuleResult::Complete,
@@ -1380,6 +1381,25 @@ machine run_pass(
         true -> walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, restored, scratch_types, scratch_facts, 0, 0)
     }
 
+    // The record pass has checked every page. The machine pass then needs only
+    // files that can own a body.
+    machine idle(
+        pass: Pass,
+        summary: |packed|::FileSummary,
+        binding: @|resolve|::ResolvedPage,
+        file_selection: bool8,
+        candidates: u64,
+        offset: u64
+    ) -> bool8 {
+        let bodies: u32 = |packed|::KIND_MACHINE | |packed|::KIND_TRAIT | |packed|::KIND_CONFORMANCE;
+        match pass {
+            Pass::Records -> false,
+            Pass::Machines ->
+                summary.known && candidates == 0 && offset <= 18446744073709551615u64 - summary.expressions && ((file_selection && binding.module_scope == |rside|::SYMBOL_NONE)
+                    || |packed|::lacks_kinds(summary, bodies))
+        }
+    }
+
     machine walk(
         pass: Pass,
         bytes: @[u8],
@@ -1400,9 +1420,13 @@ machine run_pass(
     ) -> ModuleResult
         requires index <= bindings.length && pages.length > 0 && facts.length > 0
         terminates by bindings.length - index {
-        transition index == bindings.length {
-            true -> ModuleResult::Complete,
-            false -> {
+        transition {
+            index == bindings.length -> ModuleResult::Complete,
+            idle(pass, |packed|::file_summary(additional, index), @bindings[index], resolved.has_file_selection, program.record_candidate_count, offset) -> {
+                let next: u64 = offset +| |packed|::file_summary(additional, index).expressions;
+                walk(pass, bytes, additional, bindings, pages, facts, resolved, typed, prepared, values, program, restored, types, page, index + 1, next)
+            },
+            _ -> {
                 let id: u64 = |packed|::source_file(additional, index).source_id.index;
                 let start: u64 = |packed|::source_file(additional, index).source.start;
                 let byte_length: u64 = |packed|::source_file(additional, index).source.len;

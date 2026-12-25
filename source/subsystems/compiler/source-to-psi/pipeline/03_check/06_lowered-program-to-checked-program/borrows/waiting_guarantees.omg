@@ -1,5 +1,7 @@
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/lowered_types.omg as types;
+use {compiler_foundation}/dense/kind_buckets.omg as buckets;
+use {compiler_foundation}/graphs/proof_dag_waves.omg as waves;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {stage06_effects_check}/operational.omg;
@@ -66,11 +68,13 @@ public machine check(
     requires count <= |ir|::MAX_LOWERED_MACHINES {
     let blocks: u64 = program.block_count as u64;
     // Each changing pass loses at least one of the two bits on one
-    // machine. One final pass observes convergence.
-    transition blocks <= SMALL_WAIT_BLOCKS {
+    // machine. Schedule SCC waves via `ProofDagWaves` so acyclic callers run
+    // once after their callees and cyclic components iterate locally.
+    transition blocks <= SMALL_WAIT_BLOCKS && count <= SMALL_WAIT_MACHINES {
         true -> {
             mutable small: SmallScratch;
-            transition converge_slices(
+            mutable small_waves: SmallWaveScratch;
+            transition converge_in_waves(
                     program,
                     graph,
                     count,
@@ -81,7 +85,14 @@ public machine check(
                     @mutable small.incoming[..],
                     @mutable small.queued[..],
                     @mutable small.worklist[..],
-                    2 * count + 1
+                    @mutable small_waves.sources[..],
+                    @mutable small_waves.targets[..],
+                    @mutable small_waves.dep_offsets[..],
+                    @mutable small_waves.dep_items[..],
+                    @mutable small_waves.nodes[..],
+                    @mutable small_waves.comp_offsets[..],
+                    @mutable small_waves.wave_offsets[..],
+                    @mutable small_waves.schedule[..]
                 ) {
                 false -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0),
                 true -> verify(waits, 0, count, verdict)
@@ -121,6 +132,609 @@ public machine check(
                     ) {
                     false -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0),
                     true -> verify(waits, 0, count, verdict)
+                }
+            }
+        }
+    }
+}
+
+data WaveEdges [copy] {
+    ok: bool8;
+    count: u64;
+}
+
+machine collect_wave_edges(
+    program: @|ir|::LoweredProgram,
+    graph: @|calls|::CallGraph,
+    machine_count: u64,
+    block_count: u64,
+    sources: @mutable [u32],
+    targets: @mutable [u32]
+) -> WaveEdges
+    requires machine_count <= |ir|::MAX_LOWERED_MACHINES && block_count <= |ir|::MAX_LOWERED_BLOCKS {
+    walk_machines(program, graph, 0u64, machine_count, block_count, sources, targets, 0u64)
+
+    machine walk_machines(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        slot: u64,
+        limit: u64,
+        blocks: u64,
+        sources: @mutable [u32],
+        targets: @mutable [u32],
+        edge_count: u64
+    ) -> WaveEdges
+        requires slot <= limit && limit <= |ir|::MAX_LOWERED_MACHINES &&
+        blocks <= |ir|::MAX_LOWERED_BLOCKS
+        terminates by limit - slot {
+        transition slot < limit {
+            false -> WaveEdges { ok: true, count: edge_count },
+            true -> {
+                let block_start: u64 = program.machines[slot].block_start as u64;
+                let block_len: u64 = program.machines[slot].block_count as u64;
+                transition block_start <= blocks && block_len <= blocks - block_start {
+                    false -> WaveEdges { ok: false, count: 0u64 },
+                    true -> {
+                        let block_end: u64 = block_start + block_len;
+                        transition block_start <= block_end && block_end <= blocks {
+                            false -> WaveEdges { ok: false, count: 0u64 },
+                            true -> {
+                                let next: WaveEdges = walk_blocks(graph, slot as u32, limit, block_start, block_end, sources, targets, edge_count);
+                                transition next.ok {
+                                    false -> WaveEdges { ok: false, count: 0u64 },
+                                    true -> walk_machines(program, graph, slot + 1u64, limit, blocks, sources, targets, next.count)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine walk_blocks(
+        graph: @|calls|::CallGraph,
+        caller: u32,
+        machine_count: u64,
+        index: u64,
+        end: u64,
+        sources: @mutable [u32],
+        targets: @mutable [u32],
+        edge_count: u64
+    ) -> WaveEdges
+        requires index <= end && end <= |ir|::MAX_LOWERED_BLOCKS
+        terminates by end - index {
+        transition index < end {
+            false -> WaveEdges { ok: true, count: edge_count },
+            true -> {
+                let next: WaveEdges = walk_calls(
+                    graph,
+                    caller,
+                    machine_count,
+                    |calls|::block_call_head_at(graph, index),
+                    sources,
+                    targets,
+                    edge_count,
+                    |calls|::MAX_CALL_EDGES
+                );
+                transition next.ok {
+                    false -> WaveEdges { ok: false, count: 0u64 },
+                    true -> walk_blocks(graph, caller, machine_count, index + 1u64, end, sources, targets, next.count)
+                }
+            }
+        }
+    }
+
+    machine walk_calls(
+        graph: @|calls|::CallGraph,
+        caller: u32,
+        machine_count: u64,
+        head: u32,
+        sources: @mutable [u32],
+        targets: @mutable [u32],
+        edge_count: u64,
+        remaining: u64
+    ) -> WaveEdges
+        terminates by remaining {
+        transition {
+            head == 0u32 -> WaveEdges { ok: true, count: edge_count },
+            remaining == 0u64 -> WaveEdges { ok: false, count: 0u64 },
+            (head as u64) > graph.block_call_count || (head as u64) > graph.block_call_callee.length || (head as u64) > graph.block_call_next.length ->
+                WaveEdges { ok: false, count: 0u64 },
+            edge_count >= sources.length || edge_count >= targets.length -> WaveEdges { ok: false, count: 0u64 },
+            _ -> {
+                let node: u64 = (head as u64) - 1u64;
+                let callee_id: u64 = graph.block_call_callee[node] as u64;
+                transition callee_id == 0u64 || callee_id > machine_count {
+                    true -> WaveEdges { ok: false, count: 0u64 },
+                    false -> {
+                        sources[edge_count] = caller;
+                        targets[edge_count] = (callee_id - 1u64) as u32;
+                        walk_calls(graph, caller, machine_count, graph.block_call_next[node], sources, targets, edge_count + 1u64, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine refresh_component_masks(
+    program: @|ir|::LoweredProgram,
+    graph: @|calls|::CallGraph,
+    waits: @Waiting,
+    blocks: u64,
+    schedule: @[u32],
+    cursor: u64,
+    end: u64,
+    s_blocks: @mutable [|operational|::OpEffectBlock]
+) -> bool8
+    requires cursor <= end && end <= schedule.length &&
+    blocks <= |ir|::MAX_LOWERED_BLOCKS &&
+    blocks <= s_blocks.length
+    terminates by end - cursor {
+    transition cursor < end {
+        false -> true,
+        true -> {
+            let slot: u64 = schedule[cursor] as u64;
+            transition slot < (program.machine_count as u64) && slot < |ir|::MAX_LOWERED_MACHINES {
+                false -> false,
+                true -> {
+                    let block_start: u64 = program.machines[slot].block_start as u64;
+                    let block_len: u64 = program.machines[slot].block_count as u64;
+                    transition block_start <= blocks && block_len <= blocks - block_start {
+                        false -> false,
+                        true -> {
+                            let block_end: u64 = block_start + block_len;
+                            transition block_start <= block_end && block_end <= |ir|::MAX_LOWERED_BLOCKS && block_end <= s_blocks.length {
+                                false -> false,
+                                true ->
+                                    match refresh_blocks(program, graph, waits, block_start, block_end, s_blocks) {
+                                        false -> false,
+                                        true -> refresh_component_masks(program, graph, waits, blocks, schedule, cursor + 1u64, end, s_blocks)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine refresh_blocks(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        waits: @Waiting,
+        index: u64,
+        limit: u64,
+        s_blocks: @mutable [|operational|::OpEffectBlock]
+    ) -> bool8
+        requires index <= limit && limit <= |ir|::MAX_LOWERED_BLOCKS && limit <= s_blocks.length
+        terminates by limit - index {
+        transition index < limit {
+            false -> true,
+            true -> {
+                let mask: u8 = body_mask(program, graph, waits, |calls|::block_call_head_at(graph, index), |calls|::MAX_CALL_EDGES, 0u8);
+                transition mask > |operational|::MUST_BOTH {
+                    true -> false,
+                    false -> {
+                        s_blocks[index].body_must_mask = mask;
+                        refresh_blocks(program, graph, waits, index + 1u64, limit, s_blocks)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine converge_in_waves(
+    program: @|ir|::LoweredProgram,
+    graph: @|calls|::CallGraph,
+    count: u64,
+    waits: @mutable Waiting,
+    s_blocks: @mutable [|operational|::OpEffectBlock],
+    s_successors: @mutable [u32],
+    s_reachable: @mutable [bool8],
+    s_incoming: @mutable [u8],
+    s_queued: @mutable [bool8],
+    s_worklist: @mutable [u32],
+    sources: @mutable [u32],
+    targets: @mutable [u32],
+    dep_offsets: @mutable [u32],
+    dep_items: @mutable [u32],
+    nodes: @mutable [|waves|::ProofDagNode],
+    comp_offsets: @mutable [u32],
+    wave_offsets: @mutable [u32],
+    schedule: @mutable [u32]
+) -> bool8
+    requires count <= |ir|::MAX_LOWERED_MACHINES {
+    let blocks: u64 = program.block_count as u64;
+    transition {
+        count == 0u64 -> true,
+        blocks > |ir|::MAX_LOWERED_BLOCKS || blocks > s_blocks.length || blocks > s_reachable.length || blocks > s_incoming.length || blocks > s_queued.length || blocks > s_worklist.length ->
+            false,
+        count >= dep_offsets.length || count >= comp_offsets.length || count >= wave_offsets.length || count > nodes.length || count > schedule.length ->
+            converge_slices(program, graph, count, waits, s_blocks, s_successors, s_reachable, s_incoming, s_queued, s_worklist, 2u64 * count + 1u64),
+        _ -> {
+            let edges: WaveEdges = collect_wave_edges(program, graph, count, blocks, sources, targets);
+            transition !edges.ok || edges.count > sources.length || edges.count > targets.length || edges.count > dep_items.length {
+                true ->
+                    converge_slices(program, graph, count, waits, s_blocks, s_successors, s_reachable, s_incoming, s_queued, s_worklist, 2u64 * count + 1u64),
+                false -> {
+                    let bucketed: |buckets|::BucketOutcome = |buckets|::bucket_edges_by_source(
+                        @sources[0u64..edges.count],
+                        @targets[0u64..edges.count],
+                        @mutable dep_offsets[0u64..count + 1u64],
+                        @mutable dep_items[0u64..edges.count]
+                    );
+                    transition bucketed.status != |buckets|::BUCKETS_OK {
+                        true ->
+                            converge_slices(
+                                program,
+                                graph,
+                                count,
+                                waits,
+                                s_blocks,
+                                s_successors,
+                                s_reachable,
+                                s_incoming,
+                                s_queued,
+                                s_worklist,
+                                2u64 * count + 1u64
+                            ),
+                        false -> {
+                            let plan: |waves|::ProofDagSchedule = |waves|::schedule_proof_dag(
+                                @dep_offsets[0u64..count + 1u64],
+                                @dep_items[0u64..edges.count],
+                                @mutable nodes[0u64..count],
+                                @mutable comp_offsets[0u64..count + 1u64],
+                                @mutable wave_offsets[0u64..count + 1u64],
+                                @mutable schedule[0u64..count]
+                            );
+                            transition plan.status != |waves|::WAVES_OK {
+                                true ->
+                                    converge_slices(
+                                        program,
+                                        graph,
+                                        count,
+                                        waits,
+                                        s_blocks,
+                                        s_successors,
+                                        s_reachable,
+                                        s_incoming,
+                                        s_queued,
+                                        s_worklist,
+                                        2u64 * count + 1u64
+                                    ),
+                                false -> {
+                                    transition !fill(program, graph, waits, 0u64, blocks, s_blocks, s_successors) {
+                                        true -> false,
+                                        false ->
+                                            run_waves(
+                                                program,
+                                                graph,
+                                                count,
+                                                blocks,
+                                                waits,
+                                                s_blocks,
+                                                s_successors,
+                                                s_reachable,
+                                                s_incoming,
+                                                s_queued,
+                                                s_worklist,
+                                                @comp_offsets[0u64..count + 1u64],
+                                                @wave_offsets[0u64..count + 1u64],
+                                                @schedule[0u64..count],
+                                                plan,
+                                                0u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine run_waves(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        blocks: u64,
+        waits: @mutable Waiting,
+        s_blocks: @mutable [|operational|::OpEffectBlock],
+        s_successors: @[u32],
+        s_reachable: @mutable [bool8],
+        s_incoming: @mutable [u8],
+        s_queued: @mutable [bool8],
+        s_worklist: @mutable [u32],
+        comp_offsets: @[u32],
+        wave_offsets: @[u32],
+        schedule: @[u32],
+        plan: |waves|::ProofDagSchedule,
+        wave: u64
+    ) -> bool8
+        requires count <= |ir|::MAX_LOWERED_MACHINES &&
+        blocks <= |ir|::MAX_LOWERED_BLOCKS &&
+        blocks <= s_blocks.length &&
+        blocks <= s_reachable.length &&
+        blocks <= s_incoming.length &&
+        blocks <= s_queued.length &&
+        blocks <= s_worklist.length
+        terminates by plan.wave_count -| wave {
+        transition wave < plan.wave_count && wave <= 4294967295u64 {
+            false -> wave >= plan.wave_count,
+            true -> {
+                let range: |waves|::ComponentRange = |waves|::wave_components(plan, wave_offsets, wave as u32);
+                transition range.start <= plan.component_count && range.length <= plan.component_count - range.start {
+                    false -> false,
+                    true ->
+                        match run_components(
+                                program,
+                                graph,
+                                count,
+                                blocks,
+                                waits,
+                                s_blocks,
+                                s_successors,
+                                s_reachable,
+                                s_incoming,
+                                s_queued,
+                                s_worklist,
+                                comp_offsets,
+                                schedule,
+                                range.start,
+                                range.start + range.length
+                            ) {
+                            false -> false,
+                            true ->
+                                run_waves(
+                                    program,
+                                    graph,
+                                    count,
+                                    blocks,
+                                    waits,
+                                    s_blocks,
+                                    s_successors,
+                                    s_reachable,
+                                    s_incoming,
+                                    s_queued,
+                                    s_worklist,
+                                    comp_offsets,
+                                    wave_offsets,
+                                    schedule,
+                                    plan,
+                                    wave + 1u64
+                                )
+                        }
+                }
+            }
+        }
+    }
+
+    machine run_components(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        blocks: u64,
+        waits: @mutable Waiting,
+        s_blocks: @mutable [|operational|::OpEffectBlock],
+        s_successors: @[u32],
+        s_reachable: @mutable [bool8],
+        s_incoming: @mutable [u8],
+        s_queued: @mutable [bool8],
+        s_worklist: @mutable [u32],
+        comp_offsets: @[u32],
+        schedule: @[u32],
+        comp: u64,
+        comp_end: u64
+    ) -> bool8
+        requires count <= |ir|::MAX_LOWERED_MACHINES &&
+        blocks <= |ir|::MAX_LOWERED_BLOCKS &&
+        blocks <= s_blocks.length &&
+        blocks <= s_reachable.length &&
+        blocks <= s_incoming.length &&
+        blocks <= s_queued.length &&
+        blocks <= s_worklist.length
+        terminates by comp_end -| comp {
+        transition comp < comp_end {
+            false -> true,
+            true -> {
+                transition comp + 1u64 < comp_offsets.length {
+                    false -> false,
+                    true -> {
+                        let start: u64 = comp_offsets[comp] as u64;
+                        let end: u64 = comp_offsets[comp + 1u64] as u64;
+                        transition start <= end && end <= schedule.length {
+                            false -> false,
+                            true -> {
+                                let len: u64 = end - start;
+                                let budget: u64 = 2u64 *| len +| 1u64;
+                                match converge_component(
+                                        program,
+                                        graph,
+                                        count,
+                                        blocks,
+                                        waits,
+                                        s_blocks,
+                                        s_successors,
+                                        s_reachable,
+                                        s_incoming,
+                                        s_queued,
+                                        s_worklist,
+                                        schedule,
+                                        start,
+                                        end,
+                                        budget
+                                    ) {
+                                    false -> false,
+                                    true ->
+                                        run_components(
+                                            program,
+                                            graph,
+                                            count,
+                                            blocks,
+                                            waits,
+                                            s_blocks,
+                                            s_successors,
+                                            s_reachable,
+                                            s_incoming,
+                                            s_queued,
+                                            s_worklist,
+                                            comp_offsets,
+                                            schedule,
+                                            comp + 1u64,
+                                            comp_end
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine converge_component(
+        program: @|ir|::LoweredProgram,
+        graph: @|calls|::CallGraph,
+        count: u64,
+        blocks: u64,
+        waits: @mutable Waiting,
+        s_blocks: @mutable [|operational|::OpEffectBlock],
+        s_successors: @[u32],
+        s_reachable: @mutable [bool8],
+        s_incoming: @mutable [u8],
+        s_queued: @mutable [bool8],
+        s_worklist: @mutable [u32],
+        schedule: @[u32],
+        start: u64,
+        end: u64,
+        budget: u64
+    ) -> bool8
+        requires count <= |ir|::MAX_LOWERED_MACHINES &&
+        blocks <= |ir|::MAX_LOWERED_BLOCKS &&
+        blocks <= s_blocks.length &&
+        blocks <= s_reachable.length &&
+        blocks <= s_incoming.length &&
+        blocks <= s_queued.length &&
+        blocks <= s_worklist.length && start <= end && end <= schedule.length
+        terminates by budget {
+        transition budget == 0u64 {
+            true -> false,
+            false -> {
+                transition !refresh_component_masks(program, graph, waits, blocks, schedule, start, end, s_blocks) {
+                    true -> false,
+                    false -> {
+                        let changed: bool8 = update_component(
+                            program,
+                            count,
+                            blocks,
+                            waits,
+                            s_blocks,
+                            s_successors,
+                            s_reachable,
+                            s_incoming,
+                            s_queued,
+                            s_worklist,
+                            schedule,
+                            start,
+                            end,
+                            false
+                        );
+                        transition !changed {
+                            true -> true,
+                            false ->
+                                converge_component(
+                                    program,
+                                    graph,
+                                    count,
+                                    blocks,
+                                    waits,
+                                    s_blocks,
+                                    s_successors,
+                                    s_reachable,
+                                    s_incoming,
+                                    s_queued,
+                                    s_worklist,
+                                    schedule,
+                                    start,
+                                    end,
+                                    budget - 1u64
+                                )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine update_component(
+        program: @|ir|::LoweredProgram,
+        count: u64,
+        blocks: u64,
+        waits: @mutable Waiting,
+        s_blocks: @[|operational|::OpEffectBlock],
+        s_successors: @[u32],
+        s_reachable: @mutable [bool8],
+        s_incoming: @mutable [u8],
+        s_queued: @mutable [bool8],
+        s_worklist: @mutable [u32],
+        schedule: @[u32],
+        cursor: u64,
+        end: u64,
+        changed: bool8
+    ) -> bool8
+        requires count <= |ir|::MAX_LOWERED_MACHINES &&
+        blocks <= |ir|::MAX_LOWERED_BLOCKS &&
+        blocks <= s_blocks.length &&
+        blocks <= s_reachable.length &&
+        blocks <= s_incoming.length &&
+        blocks <= s_queued.length &&
+        blocks <= s_worklist.length && cursor <= end && end <= schedule.length
+        terminates by end - cursor {
+        transition cursor < end {
+            false -> changed,
+            true -> {
+                let slot: u64 = schedule[cursor] as u64;
+                transition slot < count && slot < |ir|::MAX_LOWERED_MACHINES {
+                    false -> changed,
+                    true -> {
+                        let entry: u64 = program.machines[slot].entry_block as u64;
+                        let before: u8 = waits.summaries[slot];
+                        let after: u8 = match before == 0u8 || entry == 0u64 || entry > blocks {
+                            true -> 0u8,
+                            false ->
+                                before & |operational|::compute_machine_must(
+                                    blocks,
+                                    entry -| 1u64,
+                                    s_blocks,
+                                    s_successors,
+                                    s_reachable,
+                                    s_incoming,
+                                    s_queued,
+                                    s_worklist
+                                )
+                        };
+                        waits.summaries[slot] = after;
+                        update_component(
+                            program,
+                            count,
+                            blocks,
+                            waits,
+                            s_blocks,
+                            s_successors,
+                            s_reachable,
+                            s_incoming,
+                            s_queued,
+                            s_worklist,
+                            schedule,
+                            cursor + 1u64,
+                            end,
+                            changed || before != after
+                        )
+                    }
                 }
             }
         }
@@ -228,6 +842,8 @@ machine verify(
 }
 
 const SMALL_WAIT_BLOCKS: u64 = 256u64;
+const SMALL_WAIT_MACHINES: u64 = 256u64;
+const SMALL_WAIT_EDGES: u64 = 1024u64;
 
 data SmallScratch {
     blocks: [|operational|::OpEffectBlock; SMALL_WAIT_BLOCKS];
@@ -236,6 +852,17 @@ data SmallScratch {
     incoming: [u8; SMALL_WAIT_BLOCKS];
     queued: [bool8; SMALL_WAIT_BLOCKS];
     worklist: [u32; SMALL_WAIT_BLOCKS];
+}
+
+data SmallWaveScratch {
+    sources: [u32; SMALL_WAIT_EDGES];
+    targets: [u32; SMALL_WAIT_EDGES];
+    dep_offsets: [u32; SMALL_WAIT_MACHINES + 1u64];
+    dep_items: [u32; SMALL_WAIT_EDGES];
+    nodes: [|waves|::ProofDagNode; SMALL_WAIT_MACHINES];
+    comp_offsets: [u32; SMALL_WAIT_MACHINES + 1u64];
+    wave_offsets: [u32; SMALL_WAIT_MACHINES + 1u64];
+    schedule: [u32; SMALL_WAIT_MACHINES];
 }
 
 data Scratch {
