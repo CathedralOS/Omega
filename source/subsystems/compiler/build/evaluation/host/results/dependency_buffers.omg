@@ -357,13 +357,26 @@ public machine validate_and_remap_programs_in(
     let remapped_mut_slice: @mutable [|sets|::RemappedProgramGrant] = |dyn|::as_mut_slice::<|sets|::RemappedProgramGrant>(@mutable buffers.remapped_grants);
     transition {
         prog_start > programs_view.length || remap_start > remaps_view.length || prog_start > remapped_mut_slice.length ->
-            |sets|::DelegatedProgramValidationResult { status: |sets|::DELEG_ERR_CAPACITY, count: 0u64 },
-        parent_grant_count > parent_grants_view.length -> |sets|::DelegatedProgramValidationResult { status: |sets|::DELEG_ERR_CAPACITY, count: 0u64 },
+            |sets|::DelegatedProgramValidationResult {
+                status: |sets|::DELEG_ERR_CAPACITY,
+                count: 0u64,
+                failing_index: 0u64
+            },
+        parent_grant_count > parent_grants_view.length ->
+            |sets|::DelegatedProgramValidationResult {
+                status: |sets|::DELEG_ERR_CAPACITY,
+                count: 0u64,
+                failing_index: 0u64
+            },
         _ -> {
             let prog_tail: @[|paths|::PathSpan] = @programs_view[prog_start..];
             let remap_tail: @[|sets|::DirectoryRemapSpan] = @remaps_view[remap_start..];
             transition prog_count <= prog_tail.length && remap_count <= remap_tail.length && prog_count <= timeouts.length {
-                false -> |sets|::DelegatedProgramValidationResult { status: |sets|::DELEG_ERR_CAPACITY, count: 0u64 },
+                false -> |sets|::DelegatedProgramValidationResult {
+                        status: |sets|::DELEG_ERR_CAPACITY,
+                        count: 0u64,
+                        failing_index: 0u64
+                    },
                 true ->
                     |sets|::validate_and_remap_delegated_programs(
                         service_paths,
