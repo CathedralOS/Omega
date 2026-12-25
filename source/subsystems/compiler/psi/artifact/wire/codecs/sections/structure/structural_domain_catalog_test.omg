@@ -583,10 +583,7 @@ public machine test_domain_access_policy_and_observations()
     write_domain_caller(@mutable writer, @mutable buffer[..], true, "", "", "c3", |domain_catalog|::ROUTE_BOUNDARY_REQUIREMENT, 12u32, 13u32);
     let after_c3: u64 = writer.offset;
     require_true(after_c3 >= 9u64);
-    let consumer_route_tag_offset: u64 = match after_c3 >= 9u64 {
-        true -> after_c3 - 9u64,
-        false -> 0u64
-    };
+    let consumer_route_tag_offset: u64 = after_c3 - 9u64;
 
     // Marker 328 auto_cleanup: Some(DomainCaller)
     let auto_cleanup_flag_offset: u64 = writer.offset;
@@ -594,10 +591,7 @@ public machine test_domain_access_policy_and_observations()
     write_domain_caller(@mutable writer, @mutable buffer[..], false, "drop", "", "", |domain_catalog|::ROUTE_EXACT_MACHINE, 14u32, 15u32);
     let after_cleanup: u64 = writer.offset;
     require_true(after_cleanup >= 9u64);
-    let auto_cleanup_route_tag_offset: u64 = match after_cleanup >= 9u64 {
-        true -> after_cleanup - 9u64,
-        false -> 0u64
-    };
+    let auto_cleanup_route_tag_offset: u64 = after_cleanup - 9u64;
 
     // observations: 5 entries covering None, Stable with and without swap, External, Atomic
     require_ok(|wire|::write_u32(@mutable writer, @mutable buffer[..], 5u32));
