@@ -4,7 +4,7 @@ use wire::fnv1a::Fnv1a;
 
 use super::{SchemaNode, SchemaNodeHandle, SchemaQueryAuthority, SchemaShape};
 
-fn optional_text(hash: &mut Fnv1a, value: &Option<String>) {
+fn optional_text(hash: &mut Fnv1a, value: Option<&str>) {
     hash.flag(value.is_some());
     if let Some(value) = value {
         hash.string_framed(value);
@@ -77,16 +77,16 @@ pub(super) fn graph_revision(
                 hash.byte(0); // Reserved absent property in existing schema revisions.
                 hash.u64(declaration.type_parameters.len() as u64);
                 for parameter in &declaration.type_parameters {
-                    hash.string_framed(parameter.name.as_str());
+                    hash.string_framed(&parameter.name);
                     hash.string_framed(parameter.kind);
-                    optional_text(&mut hash, &parameter.type_identity);
+                    optional_text(&mut hash, parameter.type_identity.as_deref());
                     hash.string_framed(&parameter.bounds);
                 }
                 hash.u64(declaration.lifetime_parameters.len() as u64);
                 for name in &declaration.lifetime_parameters {
                     hash.string_framed(name);
                 }
-                optional_text(&mut hash, &declaration.application_identity);
+                optional_text(&mut hash, declaration.application_identity.as_deref());
                 handles(&mut hash, &declaration.members);
                 identities(&mut hash, &declaration.retired_identities);
                 // Only hash the parameter-references section when non-empty so non-dependent

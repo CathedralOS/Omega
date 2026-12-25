@@ -151,11 +151,12 @@ impl<'a> SideTableContext<'a> {
         };
         let caller_source_id = self.reflection_caller_source_id(caller_source);
         let data_source_id = data_def.name.source_span().source_id;
-        let data_name = data_def.name.as_str(self.syntax).to_owned();
-        let owner_identity = format!("source:{data_source_id:?}::data::{data_name}");
-        let requester_identity = caller_source_id
-            .map(|sid| format!("source:{sid:?}"))
-            .unwrap_or_else(|| "source:0".to_owned());
+        let data_name: std::sync::Arc<str> = data_def.name.as_str(self.syntax).into();
+        let owner_identity: std::sync::Arc<str> =
+            format!("source:{data_source_id:?}::data::{data_name}").into();
+        let requester_identity: std::sync::Arc<str> = caller_source_id
+            .map(|sid| format!("source:{sid:?}").into())
+            .unwrap_or_else(|| "source:0".into());
         let authority = if caller_source_id == Some(data_source_id) {
             SchemaQueryAuthority::OwningScope { requester_identity }
         } else {
@@ -179,13 +180,14 @@ impl<'a> SideTableContext<'a> {
             match member {
                 syntax_trees::item::DataMember::Field(field) => {
                     has_fields = true;
-                    let field_name = field.name.as_str(self.syntax).to_owned();
+                    let field_name: std::sync::Arc<str> = field.name.as_str(self.syntax).into();
                     let handle = SchemaNodeHandle::from_index(nodes.len() as u32);
-                    let qualified_type = qualify(field.type_reference);
+                    let qualified_type = qualify(field.type_reference).into();
                     nodes.push(SchemaNode::Field(FieldDescription {
                         member_identity: format!(
                             "{owner_identity}::field::{field_name}#{field_position}"
-                        ),
+                        )
+                        .into(),
                         name: field_name,
                         declaration_position: field_position,
                         stable_number: field.identity,
@@ -199,10 +201,10 @@ impl<'a> SideTableContext<'a> {
                 }
                 syntax_trees::item::DataMember::Variant(variant) => {
                     has_cases = true;
-                    let case_name = variant.name.as_str(self.syntax).to_owned();
+                    let case_name: std::sync::Arc<str> = variant.name.as_str(self.syntax).into();
                     let case_handle = SchemaNodeHandle::from_index(nodes.len() as u32);
-                    let case_identity =
-                        format!("{owner_identity}::case::{case_name}#{case_position}");
+                    let case_identity: std::sync::Arc<str> =
+                        format!("{owner_identity}::case::{case_name}#{case_position}").into();
                     nodes.push(SchemaNode::Invalid); // Placeholder for Case node.
                     let mut payload_handles: Vec<SchemaNodeHandle> = Vec::new();
                     for (payload_index, payload_field) in self
@@ -212,13 +214,15 @@ impl<'a> SideTableContext<'a> {
                         .iter()
                         .enumerate()
                     {
-                        let payload_name = payload_field.name.as_str(self.syntax).to_owned();
+                        let payload_name: std::sync::Arc<str> =
+                            payload_field.name.as_str(self.syntax).into();
                         let payload_handle = SchemaNodeHandle::from_index(nodes.len() as u32);
-                        let qualified_type = qualify(payload_field.type_reference);
+                        let qualified_type = qualify(payload_field.type_reference).into();
                         nodes.push(SchemaNode::Field(FieldDescription {
                             member_identity: format!(
                                 "{case_identity}::payload::{payload_name}#{payload_index}"
-                            ),
+                            )
+                            .into(),
                             name: payload_name,
                             declaration_position: payload_index as u32,
                             stable_number: payload_field.identity,
@@ -253,24 +257,24 @@ impl<'a> SideTableContext<'a> {
             (false, true) => SchemaShape::Sum,
             (false, false) => SchemaShape::Empty,
         };
-        let supply = match data_def.supply_mode {
+        let supply: std::sync::Arc<str> = match data_def.supply_mode {
             language_core::DataSupplyMode::CheckedShape => "checked_shape",
             language_core::DataSupplyMode::BoundaryOpaque => "boundary_opaque",
         }
-        .to_owned();
-        let multiplicity = match data_def.properties.multiplicity {
+        .into();
+        let multiplicity: std::sync::Arc<str> = match data_def.properties.multiplicity {
             language_core::Multiplicity::Unrestricted => "copy",
             language_core::Multiplicity::Affine => "affine",
             language_core::Multiplicity::Linear => "linear",
         }
-        .to_owned();
+        .into();
         let type_parameters: Vec<TypeParameterDescription> = self
             .syntax
             .items
             .type_parameters(data_def.type_parameters)
             .iter()
             .map(|param| TypeParameterDescription {
-                name: param.name.as_str(self.syntax).to_owned(),
+                name: param.name.as_str(self.syntax).into(),
                 kind: match param.kind {
                     syntax_trees::item::TypeParameterKind::Type => "type",
                     syntax_trees::item::TypeParameterKind::Implementation => "implementation",
@@ -279,17 +283,17 @@ impl<'a> SideTableContext<'a> {
                     _ => "other",
                 },
                 type_identity: None,
-                bounds: String::new(),
+                bounds: "".into(),
             })
             .collect();
-        let lifetime_parameters: Vec<String> = data_def
+        let lifetime_parameters: Vec<std::sync::Arc<str>> = data_def
             .lifetime_parameters
             .iter()
-            .map(|ident| ident.as_str(self.syntax).to_owned())
+            .map(|ident| ident.as_str(self.syntax).into())
             .collect();
 
         nodes[root_handle.index()] = SchemaNode::Declaration(DeclarationDescription {
-            owner_identity: owner_identity.clone(),
+            owner_identity: std::sync::Arc::clone(&owner_identity),
             identity_is_hermetic: true,
             name: data_name,
             shape,
@@ -300,7 +304,7 @@ impl<'a> SideTableContext<'a> {
             application_identity: Some(if arguments.is_empty() {
                 owner_identity
             } else {
-                format!("{owner_identity}<{}>", arguments.join(","))
+                format!("{owner_identity}<{}>", arguments.join(",")).into()
             }),
             parameter_references: Vec::new(),
             members: member_handles,
@@ -323,16 +327,17 @@ impl<'a> SideTableContext<'a> {
             SchemaShape, SemanticSchemaGraph,
         };
         let identity = atom.identity();
+        let owner_identity: std::sync::Arc<str> = compiler_type_name(&identity).into();
         let declaration = DeclarationDescription {
-            owner_identity: compiler_type_name(&identity),
+            owner_identity: std::sync::Arc::clone(&owner_identity),
             identity_is_hermetic: true,
-            name: atom.symbol_name().into_owned(),
+            name: atom.symbol_name().as_ref().into(),
             shape: SchemaShape::Primitive(atom),
-            supply: String::new(),
+            supply: "".into(),
             multiplicity: "Copy".into(),
             type_parameters: Vec::new(),
             lifetime_parameters: Vec::new(),
-            application_identity: Some(compiler_type_identity(&identity)),
+            application_identity: Some(compiler_type_identity(&identity).into()),
             parameter_references: Vec::new(),
             members: Vec::new(),
             retired_identities: Vec::new(),
@@ -341,7 +346,7 @@ impl<'a> SideTableContext<'a> {
             vec![SchemaNode::Invalid, SchemaNode::Declaration(declaration)],
             SchemaNodeHandle::from_index(1),
             SchemaQueryAuthority::ForeignScope {
-                requester_identity: compiler_type_name(&identity),
+                requester_identity: owner_identity,
             },
             Vec::new(),
         )

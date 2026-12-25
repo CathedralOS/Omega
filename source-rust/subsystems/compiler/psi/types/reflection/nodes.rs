@@ -35,17 +35,19 @@ pub enum SchemaNode {
     ParameterReference(ParameterReferenceDescription),
 }
 
+use std::sync::Arc;
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct DeclarationDescription {
-    pub owner_identity: String,
+    pub owner_identity: Arc<str>,
     pub identity_is_hermetic: bool,
-    pub name: String,
+    pub name: Arc<str>,
     pub shape: SchemaShape,
-    pub supply: String,
-    pub multiplicity: String,
+    pub supply: Arc<str>,
+    pub multiplicity: Arc<str>,
     pub type_parameters: Vec<TypeParameterDescription>,
-    pub lifetime_parameters: Vec<String>,
-    pub application_identity: Option<String>,
+    pub lifetime_parameters: Vec<Arc<str>>,
+    pub application_identity: Option<Arc<str>>,
     /// Free type parameters of the selected application, in source occurrence order.
     pub parameter_references: Vec<SchemaNodeHandle>,
     pub members: Vec<SchemaNodeHandle>,
@@ -54,28 +56,28 @@ pub struct DeclarationDescription {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TypeParameterDescription {
-    pub name: String,
+    pub name: Arc<str>,
     pub kind: &'static str,
-    pub type_identity: Option<String>,
-    pub bounds: String,
+    pub type_identity: Option<Arc<str>>,
+    pub bounds: Arc<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FieldDescription {
-    pub member_identity: String,
-    pub name: String,
+    pub member_identity: Arc<str>,
+    pub name: Arc<str>,
     pub declaration_position: u32,
     pub stable_number: Option<u64>,
     pub erased: bool,
-    pub qualified_type: String,
+    pub qualified_type: Arc<str>,
     pub nominal_references: Vec<SchemaNodeHandle>,
     pub owner_case: SchemaNodeHandle, // `INVALID` for direct fields; points to the owning `Case` for payload fields.
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CaseDescription {
-    pub member_identity: String,
-    pub name: String,
+    pub member_identity: Arc<str>,
+    pub name: Arc<str>,
     pub declaration_position: u32,
     pub stable_number: Option<u64>,
     pub payload_fields: Vec<SchemaNodeHandle>,
@@ -84,20 +86,20 @@ pub struct CaseDescription {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NominalReferenceDescription {
-    pub owner_identity: String,
-    pub owner_kind: String,
-    pub name: String,
-    pub application_identity: String,
+    pub owner_identity: Arc<str>,
+    pub owner_kind: Arc<str>,
+    pub name: Arc<str>,
+    pub application_identity: Arc<str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ParameterReferenceDescription {
-    pub declaring_owner: String,
+    pub declaring_owner: Arc<str>,
     pub declaring_source_revision: Vec<u8>,
     pub declaration_position: u32,
-    pub parameter_identity: String,
-    pub name: String,
-    pub application_identity: String,
+    pub parameter_identity: Arc<str>,
+    pub name: Arc<str>,
+    pub application_identity: Arc<str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -111,6 +113,6 @@ pub enum SchemaShape {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SchemaQueryAuthority {
-    OwningScope { requester_identity: String },
-    ForeignScope { requester_identity: String },
+    OwningScope { requester_identity: Arc<str> },
+    ForeignScope { requester_identity: Arc<str> },
 }

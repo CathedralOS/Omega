@@ -31,17 +31,19 @@ pub(super) fn scalar_policy() -> StructuralDomainAccessPlan {
             schema_reflection::SchemaNode::Declaration(schema_reflection::DeclarationDescription {
                 owner_identity: application_identity::type_identity::compiler_type_name(
                     &atom.identity(),
-                ),
+                )
+                .into(),
                 identity_is_hermetic: true,
-                name: atom.symbol_name().into_owned(),
+                name: atom.symbol_name().as_ref().into(),
                 shape: schema_reflection::SchemaShape::Primitive(atom),
-                supply: String::new(),
+                supply: "".into(),
                 multiplicity: "Copy".into(),
                 type_parameters: Vec::new(),
                 lifetime_parameters: Vec::new(),
                 parameter_references: Vec::new(),
                 application_identity: Some(
-                    application_identity::type_identity::compiler_type_identity(&atom.identity()),
+                    application_identity::type_identity::compiler_type_identity(&atom.identity())
+                        .into(),
                 ),
                 members: Vec::new(),
                 retired_identities: Vec::new(),
