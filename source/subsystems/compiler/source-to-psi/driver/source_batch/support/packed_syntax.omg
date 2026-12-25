@@ -2315,7 +2315,7 @@ public machine file_summary(
     transition index >= view.len || view.start > entries.length || index >= entries.length - view.start {
         true -> FileSummary { .. },
         false -> {
-            let entry: @DirectoryEntry = @entries[view.start + index];
+            let entry: DirectoryEntry = entries[view.start + index];
             FileSummary {
                 known: entry.source.generation != 0,
                 kinds: entry.root_kinds,
