@@ -19,6 +19,8 @@ use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as spans;
 use {syntax_trees_text}/syntax_trees.omg as trees;
 use {syntax_trees_text}/declarations.omg as decl;
+use {syntax_trees_text}/types/types.omg as type_ir;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {stage01_data_and_domain_declarations}/data_identity_and_members.omg as members;
 use {stage01_types_and_cast_entries}/references.omg as refs;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/callable_aliases.omg as aliases;
@@ -505,6 +507,258 @@ machine parse_data_members(
 ) -> DataResult
     terminates by remaining
     crashes? Trap {
+    let stream_len: u64 = stream.token_len;
+    let clamped_len: u64 = match stream_len <= |tokens|::COMPACT_MAX_TOKENS {
+        true -> stream_len,
+        false -> |tokens|::COMPACT_MAX_TOKENS
+    };
+    let cur_end: u64 = cursor.end as u64;
+    let limit: u64 = match cur_end < clamped_len {
+        true -> cur_end,
+        false -> clamped_len
+    };
+    parse_data_members_fast(source, stream, limit, cursor, generation, owner, scope, clauses, storage, stack, remaining)
+}
+
+// Fast path for the dominant `name: SimpleType;` data field without entering
+// `take_head`, `parse_member`, `parse_field`, or `try_parse_simple_type_compact`.
+machine parse_data_members_fast(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    limit: u64,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    owner: |decl|::DataDefinition,
+    scope: |members|::Scope,
+    clauses: @mutable |declarations|::ClausePage,
+    storage: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    remaining: u64
+) -> DataResult
+    requires limit <= |tokens|::COMPACT_MAX_TOKENS
+    terminates by remaining
+    crashes? Trap {
+    let kinds: @[u8] = |tokens|::stream_kinds(stream);
+    let starts: @[u32] = |tokens|::stream_starts(stream);
+    let slot: u64 = storage.data_member_count;
+    let cur_pos: u64 = cursor.pos as u64;
+    let in_slices: bool8 = limit <= kinds.length && limit < starts.length;
+    transition remaining > 0u64 && in_slices && cur_pos < limit && slot < storage.data_members.length {
+        true -> {
+            let name_code: u8 = kinds[cur_pos];
+            transition name_code == |tokens|::KIND_IDENTIFIER {
+                false -> parse_data_members_slow(source, stream, cursor, generation, owner, scope, clauses, storage, stack, remaining),
+                true -> {
+                    let n_start: u32 = starts[cur_pos];
+                    let n_end: u32 = starts[cur_pos + 1u64];
+                    let n_len: u32 = n_end -% n_start;
+                    let b0: u8 = match n_start < n_end && (n_start as u64) < source.length {
+                        true -> source[n_start as u64],
+                        false -> 0u8
+                    };
+                    let maybe_special_name: bool8 = (n_len == 4u32 && b0 == 99u8) || (n_len == 7u32 && (b0 == 114u8 || b0 == 118u8)) || (n_len == 8u32
+                        && b0 == 114u8);
+                    let c1: u64 = cur_pos + 1u64;
+                    let colon_pos: u64 = match c1 < limit && (kinds[c1] -% 2u8) >= 3u8 {
+                        true -> c1,
+                        false ->
+                            match c1 + 1u64 < limit && (kinds[c1 + 1u64] -% 2u8) >= 3u8 {
+                                true -> c1 + 1u64,
+                                false -> limit
+                            }
+                    };
+                    let colon_code: u8 = match colon_pos < limit {
+                        true -> kinds[colon_pos],
+                        false -> |tokens|::TAG_INVALID
+                    };
+                    let t1: u64 = match colon_pos < limit {
+                        true -> colon_pos + 1u64,
+                        false -> limit
+                    };
+                    let type_pos: u64 = match t1 < limit && (kinds[t1] -% 2u8) >= 3u8 {
+                        true -> t1,
+                        false ->
+                            match t1 + 1u64 < limit && (kinds[t1 + 1u64] -% 2u8) >= 3u8 {
+                                true -> t1 + 1u64,
+                                false -> limit
+                            }
+                    };
+                    let type_code: u8 = match type_pos < limit {
+                        true -> kinds[type_pos],
+                        false -> |tokens|::TAG_INVALID
+                    };
+                    let s1: u64 = match type_pos < limit {
+                        true -> type_pos + 1u64,
+                        false -> limit
+                    };
+                    let semi_pos: u64 = match s1 < limit && (kinds[s1] -% 2u8) >= 3u8 {
+                        true -> s1,
+                        false ->
+                            match s1 + 1u64 < limit && (kinds[s1 + 1u64] -% 2u8) >= 3u8 {
+                                true -> s1 + 1u64,
+                                false -> limit
+                            }
+                    };
+                    let semi_code: u8 = match semi_pos < limit {
+                        true -> kinds[semi_pos],
+                        false -> |tokens|::TAG_INVALID
+                    };
+                    let name_slot: u64 = storage.type_references.used;
+                    let node_slot: u64 = storage.type_references.count;
+                    let retired: u64 = storage.retired_members.count;
+                    let can_fast_field: bool8 = !maybe_special_name && colon_code == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON && type_code == |tokens|::KIND_IDENTIFIER
+                        && semi_code == |input|::PUNCT_SEMICOLON && scope.retired <= retired && retired <= storage.retired_members.values.length
+                        && scope.first <= slot && name_slot < storage.type_references.names.length && name_slot < 4294967295u64 && node_slot < storage.type_references.nodes.length
+                        && node_slot < 4294967295u64 && semi_pos < limit;
+                    transition can_fast_field {
+                        false -> parse_data_members_slow(source, stream, cursor, generation, owner, scope, clauses, storage, stack, remaining),
+                        true -> {
+                            let t_start: u32 = starts[type_pos];
+                            let t_end: u32 = starts[type_pos + 1u64];
+                            let t_len: u32 = t_end -% t_start;
+                            let tb0: u8 = match t_start < t_end && (t_start as u64) < source.length {
+                                true -> source[t_start as u64],
+                                false -> 0u8
+                            };
+                            let maybe_retired_type: bool8 = (t_len == 4u32 && tb0 == 98u8) || (t_len == 3u32 && tb0 == 100u8);
+                            transition maybe_retired_type {
+                                true -> parse_data_members_slow(source, stream, cursor, generation, owner, scope, clauses, storage, stack, remaining),
+                                false -> {
+                                    let wrote_field: bool8 = write_fast_data_field(
+                                        storage,
+                                        cursor.source_id,
+                                        generation,
+                                        name_slot,
+                                        node_slot,
+                                        slot,
+                                        n_start,
+                                        n_end,
+                                        t_start,
+                                        t_end
+                                    );
+                                    transition wrote_field {
+                                        false -> DataResult::Incomplete,
+                                        true -> {
+                                            mutable next_scope: |members|::Scope = scope;
+                                            next_scope.fields = true;
+                                            next_scope.plain = true;
+                                            let a1: u64 = semi_pos + 1u64;
+                                            let after_pos: u64 = match a1 < limit && (kinds[a1] -% 2u8) >= 3u8 {
+                                                true -> a1,
+                                                false ->
+                                                    match a1 + 1u64 < limit && (kinds[a1 + 1u64] -% 2u8) >= 3u8 {
+                                                        true -> a1 + 1u64,
+                                                        false -> |input|::skip_trivia_within(stream, a1, limit)
+                                                    }
+                                            };
+                                            let next_cursor: |input|::ParserCursor = |input|::ParserCursor {
+                                                source_id: cursor.source_id,
+                                                pos: after_pos as u32,
+                                                end: limit as u32,
+                                                depth: cursor.depth,
+                                                constant_position: cursor.constant_position
+                                            };
+                                            parse_data_members_fast(
+                                                source,
+                                                stream,
+                                                limit,
+                                                next_cursor,
+                                                generation,
+                                                owner,
+                                                next_scope,
+                                                clauses,
+                                                storage,
+                                                stack,
+                                                remaining - 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> parse_data_members_slow(source, stream, cursor, generation, owner, scope, clauses, storage, stack, remaining)
+    }
+}
+
+machine write_fast_data_field(
+    storage: @mutable |trees|::SyntaxTreeTables,
+    source_id: u32,
+    generation: u32,
+    name_slot: u64,
+    node_slot: u64,
+    slot: u64,
+    n_start: u32,
+    n_end: u32,
+    t_start: u32,
+    t_end: u32
+) -> bool8
+    requires name_slot < 4294967295u64 && node_slot < 4294967295u64 {
+    let tref_names: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable storage.type_references.names);
+    let tref_nodes: @mutable [|type_ir|::TypeReferenceNode] = |dyn|::as_mut_slice::<|type_ir|::TypeReferenceNode>(@mutable storage.type_references.nodes);
+    let dm_rows: @mutable [|decl|::DataMember] = |dyn|::as_mut_slice::<|decl|::DataMember>(@mutable storage.data_members);
+    transition name_slot < tref_names.length && node_slot < tref_nodes.length && slot < dm_rows.length {
+        false -> false,
+        true -> {
+            let t_loc: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                source_id: source_id,
+                span: |spans|::SyntaxSpan { start: t_start, end: t_end }
+            };
+            let n_loc: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                source_id: source_id,
+                span: |spans|::SyntaxSpan { start: n_start, end: n_end }
+            };
+            tref_names[name_slot] = |ids|::ident_source_backed(generation, t_loc);
+            storage.type_references.used = name_slot + 1u64;
+            tref_nodes[node_slot] = |type_ir|::TypeReferenceNode::Named {
+                name: |type_ir|::StaticName {
+                    qualifier: |ids|::ident_missing(),
+                    qualifier_offset: 0u64,
+                    path: |spans|::PageHandleSpan {
+                        start: |spans|::PageHandle {
+                            arena_index: (name_slot + 1u64) as u32,
+                            generation: generation
+                        },
+                        count: 1u32
+                    }
+                }
+            };
+            storage.type_references.count = node_slot + 1u64;
+            dm_rows[slot] = |decl|::DataMember::Field {
+                value: |decl|::DataField {
+                    name: |ids|::ident_source_backed(generation, n_loc),
+                    type_reference: |spans|::PageHandle {
+                        arena_index: (node_slot + 1u64) as u32,
+                        generation: generation
+                    },
+                    is_erased: false,
+                    identity: |numbers|::OptU64 { .. },
+                    inline_data: 0u32
+                }
+            };
+            storage.data_member_count = slot + 1u64;
+            true
+        }
+    }
+}
+
+machine parse_data_members_slow(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    owner: |decl|::DataDefinition,
+    scope: |members|::Scope,
+    clauses: @mutable |declarations|::ClausePage,
+    storage: @mutable |trees|::SyntaxTreeTables,
+    stack: @mutable |refs|::Stack,
+    remaining: u64
+) -> DataResult
+    terminates by remaining
+    crashes? Trap {
     let slot: u64 = storage.data_member_count;
     let retired: u64 = storage.retired_members.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
@@ -801,7 +1055,10 @@ machine check_retired_payload(
     transition slot < end && slot < table.retired_payload_fields.values.length {
         false -> scope,
         true -> {
-            let identity: |numbers|::OptU64 = |numbers|::OptU64 { some: true, value: |trees|::retired_values_get(@table.retired_payload_fields, slot) };
+            let identity: |numbers|::OptU64 = |numbers|::OptU64 {
+                some: true,
+                value: |trees|::retired_values_get(@table.retired_payload_fields, slot)
+            };
             let updated: |members|::Scope = |members|::record(table, scope, identity, true, slot);
             check_retired_payload(table, updated, slot + 1, end)
         }
@@ -1050,8 +1307,8 @@ machine copy_inline_members(
         true -> {
             let member: |decl|::DataMember = |trees|::tables_data_members_get(table, source_start + offset);
             |trees|::tables_inline_data_members_set(table, dest_start + offset, member);
-            match source_start <= table.data_members.length && count <= table.data_members.length - source_start
-                    && dest_start <= table.inline_data_members.length && count <= table.inline_data_members.length - dest_start {
+            match source_start <= table.data_members.length && count <= table.data_members.length - source_start && dest_start <= table.inline_data_members.length
+                    && count <= table.inline_data_members.length - dest_start {
                 true -> copy_inline_members(table, source_start, dest_start, offset + 1u64, count),
                 false -> {}
             }

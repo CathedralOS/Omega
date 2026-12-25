@@ -62,7 +62,11 @@ public machine pending_create(
                 },
                 RowCreateOutcome::Ok { row as arm_row } ->
                     PendingCreateOutcome::Ok {
-                        pending: Pending { subjects: move subjects, subject_count: 0u64, arm_row: move arm_row }
+                        pending: Pending {
+                            subjects: move subjects,
+                            subject_count: 0u64,
+                            arm_row: move arm_row
+                        }
                     }
             }
         }
@@ -378,8 +382,10 @@ machine subjects_step(
         },
         |subjects|::SubjectStep::Expression { frame,.. } -> {
             let base: u64 = pending.subject_count;
-            transition frame.count <= 18446744073709551615u64 - base
-                    && |dyn|::ensure_len_zeroed_in_place::<|spans|::PageHandle>(@mutable pending.subjects, base + frame.count) {
+            transition frame.count <= 18446744073709551615u64 - base && |dyn|::ensure_len_zeroed_in_place::<|spans|::PageHandle>(
+                    @mutable pending.subjects,
+                    base + frame.count
+                ) {
                 false -> Result::Incomplete,
                 true -> {
                     pending.subject_count = base + frame.count;
@@ -443,7 +449,18 @@ public machine resume_target(
             mutable row_w_442: |flow|::DispatchArm = |flow|::disp_arms_get(@tables.statements.dispatches, capacity - count);
             row_w_442.target = |spans|::PageHandle { arena_index: slot + 1u32, generation: generation };
             |flow|::disp_arms_set(@mutable tables.statements.dispatches, capacity - count, row_w_442);
-            transition |input|::cursor_code(stream, rest) {
+            let kinds: @[u8] = |tokens|::stream_kinds(stream);
+            let cur_pos: u64 = rest.pos as u64;
+            let cur_end: u64 = rest.end as u64;
+            let limit: u64 = match cur_end <= stream.token_len {
+                true -> cur_end,
+                false -> stream.token_len
+            };
+            let rest_code: u8 = match cur_pos < limit && limit <= kinds.length {
+                true -> kinds[cur_pos],
+                false -> |input|::cursor_code(stream, rest)
+            };
+            transition rest_code {
                 |input|::PUNCT_RIGHT_BRACE -> close_dispatch(stream, rest, generation, @mutable tables.statements, frame),
                 |input|::PUNCT_COMMA -> next_arm(source, stream, |input|::cursor_advance(stream, rest), generation, tables, pending, parser, frame),
                 _ -> Result::Expression { error: |expr_state|::ExpressionError::ArmComma, site: rest }
@@ -467,7 +484,13 @@ machine close_dispatch(
         end < frame.first || start == 4294967295u32 -> Result::Incomplete,
         _ -> {
             let count: u32 = end - frame.first;
-            transition count <= 4294967295u32 - start && publish_rows(|flow|::disp_arms_mut_slice(@mutable table.dispatches), start as u64, end as u64, frame.first as u64, 0) {
+            transition count <= 4294967295u32 - start && publish_rows(
+                    |flow|::disp_arms_mut_slice(@mutable table.dispatches),
+                    start as u64,
+                    end as u64,
+                    frame.first as u64,
+                    0
+                ) {
                 false -> Result::Incomplete,
                 true -> {
                     table.dispatches.used.pending_arms = frame.first;
@@ -489,7 +512,142 @@ machine close_dispatch(
     }
 }
 
+machine try_fast_bool_transition_arm(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    frame: Dispatch
+) -> Result {
+    let kinds: @[u8] = |tokens|::stream_kinds(stream);
+    let starts: @[u32] = |tokens|::stream_starts(stream);
+    let cur_pos: u64 = cursor.pos as u64;
+    let cur_end: u64 = cursor.end as u64;
+    let stream_len: u64 = stream.token_len;
+    let clamped_len: u64 = match stream_len <= |tokens|::COMPACT_MAX_TOKENS {
+        true -> stream_len,
+        false -> |tokens|::COMPACT_MAX_TOKENS
+    };
+    let limit: u64 = match cur_end < clamped_len {
+        true -> cur_end,
+        false -> clamped_len
+    };
+    transition frame.subjects.count == 1u32 && cur_pos < limit && limit <= kinds.length && limit < starts.length {
+        false -> Result::Incomplete,
+        true -> {
+            let code: u8 = kinds[cur_pos];
+            let is_true: bool8 = code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE;
+            let is_false: bool8 = code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE;
+            transition is_true || is_false {
+                false -> Result::Incomplete,
+                true -> {
+                    let a1: u64 = cur_pos + 1u64;
+                    let arrow_pos: u64 = match a1 < limit && (kinds[a1] -% 2u8) >= 3u8 {
+                        true -> a1,
+                        false ->
+                            match a1 + 1u64 < limit && (kinds[a1 + 1u64] -% 2u8) >= 3u8 {
+                                true -> a1 + 1u64,
+                                false -> limit
+                            }
+                    };
+                    let arrow_code: u8 = match arrow_pos < limit {
+                        true -> kinds[arrow_pos],
+                        false -> |tokens|::TAG_INVALID
+                    };
+                    transition arrow_pos < limit && arrow_code == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW {
+                        false -> Result::Incomplete,
+                        true -> {
+                            let t1: u64 = arrow_pos + 1u64;
+                            let target_pos: u64 = match t1 < limit && (kinds[t1] -% 2u8) >= 3u8 {
+                                true -> t1,
+                                false ->
+                                    match t1 + 1u64 < limit && (kinds[t1 + 1u64] -% 2u8) >= 3u8 {
+                                        true -> t1 + 1u64,
+                                        false -> |input|::skip_trivia_within(stream, t1, limit)
+                                    }
+                            };
+                            let expr_slot: u64 = tables.expressions.count;
+                            let pat_used: u32 = tables.statements.dispatches.used.patterns;
+                            let arm_index: u32 = tables.statements.dispatches.used.pending_arms;
+                            let arm_cap: u64 = tables.statements.dispatches.arms.length;
+                            transition expr_slot < tables.expressions.nodes.length && expr_slot < tables.expressions.spans.length && expr_slot < 4294967295u64
+                                    && (pat_used as u64) < tables.statements.dispatches.patterns.length && pat_used < 4294967295u32 && (arm_index as u64) < arm_cap
+                                    && (tables.statements.dispatches.used.arms as u64) < arm_cap - (arm_index as u64) && arm_index < 4294967295u32 {
+                                false -> Result::Incomplete,
+                                true -> {
+                                    let pat_loc: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                                        source_id: cursor.source_id,
+                                        span: |spans|::SyntaxSpan { start: starts[cur_pos], end: starts[cur_pos + 1u64] }
+                                    };
+                                    |values|::expr_nodes_set(@mutable tables.expressions, expr_slot, |values|::ExpressionNode::Boolean { value: is_true });
+                                    |values|::expr_spans_set(@mutable tables.expressions, expr_slot, pat_loc);
+                                    tables.expressions.count = expr_slot + 1u64;
+                                    let pat_handle: |spans|::PageHandle = |spans|::PageHandle {
+                                        arena_index: (expr_slot + 1u64) as u32,
+                                        generation: generation
+                                    };
+                                    |flow|::disp_patterns_set(@mutable tables.statements.dispatches, pat_used as u64, |rows|::value_pattern(pat_handle));
+                                    tables.statements.dispatches.used.patterns = pat_used + 1u32;
+                                    let arrow_span: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                                        source_id: cursor.source_id,
+                                        span: |spans|::SyntaxSpan { start: starts[arrow_pos], end: starts[arrow_pos + 1u64] }
+                                    };
+                                    let arm: |flow|::DispatchArm = |flow|::DispatchArm {
+                                        patterns: |spans|::PageHandleSpan {
+                                            start: |spans|::PageHandle { arena_index: pat_used + 1u32, generation: generation },
+                                            count: 1u32
+                                        },
+                                        guard: |flow|::TransitionGuardNode::Always,
+                                        target: |spans|::PageHandle { .. },
+                                        source_span: arrow_span
+                                    };
+                                    |flow|::disp_arms_set(@mutable tables.statements.dispatches, arm_cap - (arm_index as u64) - 1u64, arm);
+                                    tables.statements.dispatches.used.pending_arms = arm_index + 1u32;
+                                    mutable target_cursor: |input|::ParserCursor = cursor;
+                                    target_cursor.pos = target_pos as u32;
+                                    target_cursor.end = limit as u32;
+                                    Result::Target { dispatch: frame, site: target_cursor }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine next_arm(
+    source: @[u8],
+    stream: @|tokens|::CompactTokenStream,
+    cursor: |input|::ParserCursor,
+    generation: u32,
+    tables: @mutable |trees|::SyntaxTreeTables,
+    pending: @mutable Pending,
+    parser: @mutable |refs|::Stack,
+    frame: Dispatch
+) -> Result
+    crashes? Trap {
+    let fast_bool: Result = try_fast_bool_transition_arm(source, stream, cursor, generation, tables, frame);
+    transition fast_bool {
+        Result::Target { .. } -> fast_bool,
+        _ -> {
+            let code: u8 = |input|::cursor_code(stream, cursor);
+            transition {
+                code == |input|::PUNCT_RIGHT_BRACE -> close_dispatch(stream, cursor, generation, @mutable tables.statements, frame),
+                tables.statements.dispatches.used.pending_arms > frame.first && code == |input|::PUNCT_COMMA ->
+                    Result::Expression {
+                        error: |expr_state|::ExpressionError::ExtraArmComma,
+                        site: cursor
+                    },
+                _ -> next_arm_general(source, stream, cursor, generation, tables, pending, parser, frame)
+            }
+        }
+    }
+}
+
+machine next_arm_general(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -1002,7 +1160,8 @@ machine components(
         !ensure_field_slot(row, offset) -> Result::Incomplete,
         _ -> {
             let first: u64 = captures.start.arena_index as u64;
-            let capture: |spans|::PageHandle = match ((count == 1 && !list) || (count > 1 && list)) && first > 0u64 && first <= 4294967295u64 && offset <= 4294967295u64 && offset <= 4294967295u64 - first {
+            let capture: |spans|::PageHandle = match ((count == 1 && !list) || (count > 1 && list)) && first > 0u64 && first <= 4294967295u64
+                    && offset <= 4294967295u64 && offset <= 4294967295u64 - first {
                 false -> |spans|::PageHandle { .. },
                 true -> |spans|::PageHandle { arena_index: (first + offset) as u32, generation: generation }
             };

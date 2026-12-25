@@ -31,8 +31,7 @@ public machine pending_create(
     reaches |vm|::OsPageMemory {
     transition |dyn|::allocate::<|values|::TableMatchField>(0u64) {
         |dyn|::CreateOutcome::Failed -> PendingCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as items } ->
-            PendingCreateOutcome::Ok { pending: Pending { items: move items, used: 0u64 } }
+        |dyn|::CreateOutcome::Ok { buffer as items } -> PendingCreateOutcome::Ok { pending: Pending { items: move items, used: 0u64 } }
     }
 }
 
@@ -91,7 +90,17 @@ machine fields(
 ) -> Result
     reaches |vm|::OsPageMemory
     terminates by remaining {
-    let code: u8 = |input|::cursor_code(stream, cursor);
+    let kinds: @[u8] = |tokens|::stream_kinds(stream);
+    let cur_pos: u64 = cursor.pos as u64;
+    let cur_end: u64 = cursor.end as u64;
+    let limit: u64 = match cur_end <= stream.token_len {
+        true -> cur_end,
+        false -> stream.token_len
+    };
+    let code: u8 = match cur_pos < limit && limit <= kinds.length {
+        true -> kinds[cur_pos],
+        false -> |input|::cursor_code(stream, cursor)
+    };
     transition {
         code == |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },
         code == |input|::PUNCT_SEMICOLON -> Result::ProofSelectors { start: |input|::cursor_advance(stream, cursor) },
@@ -167,8 +176,11 @@ machine finish_binding(
     rest: |input|::ParserCursor
 ) -> Result
     reaches |vm|::OsPageMemory {
+    let site_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (site.pos as u64));
+    let is_case: bool8 = site_span.end >= site_span.start && site_span.end - site_span.start == 4u32 && (site_span.start as u64) < source.length
+        && source[site_span.start as u64] == 99u8 && |keywords|::lexeme_equals(|text|::spelling(source, site_span), "case");
     transition {
-        |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (site.pos as u64))), "case") -> Result::RetiredCase { site: site },
+        is_case -> Result::RetiredCase { site: site },
         append(pending, member, action) -> Result::Parsed { rest: rest },
         _ -> Result::Incomplete
     }
@@ -214,8 +226,7 @@ public machine publish(
     let base: u32 = table.match_field_count;
     let used: u64 = base as u64;
     let items: @[|values|::TableMatchField] = |dyn|::as_slice::<|values|::TableMatchField>(@pending.items);
-    transition first <= end && end <= items.length && used <= table.match_fields.length && end - first <= table.match_fields.length - used
-            && end - first <= 4294967295u64 - used {
+    transition first <= end && end <= items.length && used <= table.match_fields.length && end - first <= table.match_fields.length - used && end - first <= 4294967295u64 - used {
         false -> false,
         true -> {
             let expression_count: u64 = table.count;
@@ -466,8 +477,10 @@ machine first_binding(
         true -> |tokens|::TokenSpan { .. },
         false -> {
             let last: u64 = prior.length - 1;
-            transition |tokens|::same_spelling(source, name, prior[last].binding) {
-                true -> prior[last].binding,
+            let last_span: |tokens|::TokenSpan = prior[last].binding;
+            transition name.end >= name.start && last_span.end >= last_span.start && name.end - name.start == last_span.end - last_span.start
+                    && |tokens|::same_spelling(source, name, last_span) {
+                true -> last_span,
                 false -> first_binding(source, name, @prior[..last])
             }
         }

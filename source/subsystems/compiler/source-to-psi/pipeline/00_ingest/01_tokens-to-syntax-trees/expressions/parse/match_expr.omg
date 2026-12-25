@@ -93,7 +93,18 @@ public machine match_arms(
     cursor: |input|::ParserCursor
 ) -> |st|::Step
     reaches |vm|::OsPageMemory {
-    let code: u8 = |input|::cursor_code(stream, cursor);
+    let kinds: @[u8] = |tokens|::stream_kinds(stream);
+    let starts: @[u32] = |tokens|::stream_starts(stream);
+    let cur_pos: u64 = cursor.pos as u64;
+    let cur_end: u64 = cursor.end as u64;
+    let limit: u64 = match cur_end <= stream.token_len {
+        true -> cur_end,
+        false -> stream.token_len
+    };
+    let code: u8 = match cur_pos < limit && limit <= kinds.length {
+        true -> kinds[cur_pos],
+        false -> |input|::cursor_code(stream, cursor)
+    };
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     transition {
         code == |input|::PUNCT_RIGHT_BRACE && frame.arm_base == table.pending_arms -> |st|::refuse(|st|::ExpressionError::EmptyMatch, after),
@@ -104,9 +115,20 @@ public machine match_arms(
                 false -> {
                     let value: |values|::TableMatchExpression = |values|::TableMatchExpression { subjects: frame.subjects, arms: rows };
                     let node: |values|::ExpressionNode = |values|::ExpressionNode::Match { value: value };
-                    let opening: |tokens|::TokenSpan = |tokens|::stream_span(stream, frame.match_start_token);
+                    let opening_start: u32 = match frame.match_start_token < starts.length {
+                        true -> starts[frame.match_start_token],
+                        false -> |tokens|::stream_span(stream, frame.match_start_token).start as u32
+                    };
+                    let closing_end: u32 = match cur_pos < limit && cur_pos + 1u64 < starts.length {
+                        true -> starts[cur_pos + 1u64],
+                        false -> |tokens|::stream_span(stream, cur_pos).end as u32
+                    };
+                    let full_loc: |rel|::SyntaxSourceSpan = |rel|::SyntaxSourceSpan {
+                        source_id: cursor.source_id,
+                        span: |rel|::SyntaxSpan { start: opening_start, end: closing_end }
+                    };
                     |st|::Step::Value {
-                        result: |st|::insert(table, generation, |st|::list_span(stream, opening.start as u32, cursor), node, after),
+                        result: |st|::insert(table, generation, full_loc, node, after),
                         depth: depth
                     }
                 }
@@ -119,27 +141,32 @@ public machine match_arms(
                 },
                 false -> {}
             };
-            let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
+            let span: |tokens|::TokenSpan = match cur_pos < limit && cur_pos + 1u64 < starts.length {
+                true -> |tokens|::TokenSpan { start: starts[cur_pos], end: starts[cur_pos + 1u64] },
+                false -> |tokens|::stream_span(stream, cur_pos)
+            };
             mutable next: |arms|::Frame = |arms|::Frame {
                 phase: |arms|::Phase::Condition,
                 match_start_token: frame.match_start_token,
                 subjects: frame.subjects,
                 arm_base: frame.arm_base,
-                arm_start_token: (cursor.pos as u64),
+                arm_start_token: cur_pos,
                 binding_base: stack.matches.bound,
-                input_end: (cursor.end as u64),
+                input_end: cur_end,
                 ..
             };
             // patterns/rows.rs splits a subject row at its top-level arrow.
             // Subjectless conditions parse directly on the enclosing cursor.
             mutable row: |input|::ParserCursor = cursor;
+            let after_pos: u64 = after.pos as u64;
+            let after_code: u8 = match after_pos < limit && limit <= kinds.length {
+                true -> kinds[after_pos],
+                false -> |input|::cursor_code(stream, after)
+            };
             let split: |input|::OptionalTokenOffset = match frame.subjects.count > 0u32 {
                 true ->
-                    match |input|::cursor_code(stream, after) == |st|::ARROW && after.pos >= cursor.pos {
-                        true -> |input|::OptionalTokenOffset {
-                                found: true,
-                                offset: (after.pos as u64) - (cursor.pos as u64)
-                            },
+                    match after_code == |st|::ARROW && after.pos >= cursor.pos {
+                        true -> |input|::OptionalTokenOffset { found: true, offset: after_pos - cur_pos },
                         false -> |input|::find_top_level_punctuation(stream, cursor, |st|::ARROW)
                     },
                 false -> |input|::OptionalTokenOffset { .. }
@@ -156,7 +183,7 @@ public machine match_arms(
                     let word: @[u8] = |text|::spelling(source, span);
                     let after_name: |input|::ParserCursor = |input|::cursor_advance(stream, row);
                     transition {
-                        |keywords|::lexeme_equals(word, "_") -> match_after_pattern(stream, stack, depth, next, after_name),
+                        word.length == 1u64 && word[0u64] == 95u8 -> match_after_pattern(stream, stack, depth, next, after_name),
                         code == |input|::PUNCT_LEFT_PAREN && (frame.subjects.count > 1 || (frame.subjects.count == 1 && starts_positional_arm(stream, row))) -> {
                             let base: u64 = table.pattern_count as u64;
                             let count: u64 = frame.subjects.count as u64;
@@ -179,7 +206,11 @@ public machine match_arms(
                                 true -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                 false -> {
                                     let binding: |rel|::PageHandle = |arms|::bind_subject(stream, row, table, @mutable stack.matches, next.subjects.start);
-                                    transition |st|::set_decomp(@mutable stack.match_decompositions, depth, |values|::TableDestructurePattern { subject_binding: binding, has_rest: true, .. }) {
+                                    transition |st|::set_decomp(
+                                            @mutable stack.match_decompositions,
+                                            depth,
+                                            |values|::TableDestructurePattern { subject_binding: binding, has_rest: true, .. }
+                                        ) {
                                         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                         true -> {
                                             transition binding.arena_index == 0 {
@@ -203,7 +234,11 @@ public machine starts_positional_arm(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> bool8 {
-    cursor.pos < cursor.end && cursor.end <= |tokens|::stream_kinds_len(stream) && |positional|::starts_positional_arm(|tokens|::stream_kinds_range(stream, (cursor.pos as u64), (cursor.end as u64)))
+    cursor.pos < cursor.end && cursor.end <= |tokens|::stream_kinds_len(stream) && |positional|::starts_positional_arm(|tokens|::stream_kinds_range(
+        stream,
+        (cursor.pos as u64),
+        (cursor.end as u64)
+    ))
 }
 
 // Match and transition rows use the same headless record decomposition.
@@ -336,9 +371,13 @@ machine tuple_components(
                     transition binding.arena_index == 0 {
                         true -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                         false -> {
-                            |values|::expr_patterns_set(table, slot - 1, |values|::MatchPattern::Destructure {
-                                pattern: |values|::TableDestructurePattern { subject_binding: binding, has_rest: true, .. }
-                            });
+                            |values|::expr_patterns_set(
+                                table,
+                                slot - 1,
+                                |values|::MatchPattern::Destructure {
+                                    pattern: |values|::TableDestructurePattern { subject_binding: binding, has_rest: true, .. }
+                                }
+                            );
                             tuple_components(source, stream, table, stack, depth, frame, after, offset + 1u32)
                         }
                     }
@@ -400,15 +439,19 @@ public machine named_pattern(
                                 false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete }
                             }
                         },
-                        |named_fields|::Result::Expected { code, site } -> |st|::Step::Stop {
+                        |named_fields|::Result::Expected { code, site } ->
+                            |st|::Step::Stop {
                                 result: |st|::ExpressionResult::Expected { code: code, site: site }
                             },
                         |named_fields|::Result::RetiredCase { site } -> |st|::refuse(|st|::ExpressionError::RetiredCaseSelector, site),
                         |named_fields|::Result::ProofSelectors { start } -> {
                             // The enclosing driver owns the statement page. Keep the arm
                             // in its current slot while it reads the selector suffix.
-                            transition |st|::set_match_frame(@mutable stack.match_frames, depth, next)
-                                    && |st|::set_frame(@mutable stack.frames, depth, |st|::Frame::Match) {
+                            transition |st|::set_match_frame(@mutable stack.match_frames, depth, next) && |st|::set_frame(
+                                    @mutable stack.frames,
+                                    depth,
+                                    |st|::Frame::Match
+                                ) {
                                 true -> |st|::Step::ProofSelectors { start: start, depth: depth, first: first },
                                 false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete }
                             }
@@ -480,18 +523,19 @@ public machine resume_proof_selectors(
         true -> {
             mutable frame: |arms|::Frame = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth];
             mutable decomp: |values|::TableDestructurePattern = |dyn|::as_slice::<|values|::TableDestructurePattern>(@stack.match_decompositions)[depth];
-            let result: |st|::ExpressionResult = |selectors|::parse(
-                source,
-                stream,
-                start,
-                generation,
-                @mutable tables.statements.dispatches,
-                @mutable decomp
-            );
+            let result: |st|::ExpressionResult = |selectors|::parse(source, stream, start, generation, @mutable tables.statements.dispatches, @mutable decomp);
             _ = |st|::set_decomp(@mutable stack.match_decompositions, depth, decomp);
             transition result {
                 |st|::ExpressionResult::Parsed { rest,.. } -> {
-                    let pub_ok: bool8 = |named_fields|::publish(source, @mutable tables.expressions, @mutable stack.matches, @mutable frame, @mutable decomp, @mutable stack.match_fields, first);
+                    let pub_ok: bool8 = |named_fields|::publish(
+                        source,
+                        @mutable tables.expressions,
+                        @mutable stack.matches,
+                        @mutable frame,
+                        @mutable decomp,
+                        @mutable stack.match_fields,
+                        first
+                    );
                     _ = |st|::set_decomp(@mutable stack.match_decompositions, depth, decomp);
                     transition {
                         !pub_ok -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
@@ -530,8 +574,11 @@ machine match_after_pattern(
                 true -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                 false -> {
                     next.phase = |arms|::Phase::Value;
-                    transition |st|::set_match_frame(@mutable stack.match_frames, depth, next)
-                            && |st|::set_frame(@mutable stack.frames, depth, |st|::Frame::Match) {
+                    transition |st|::set_match_frame(@mutable stack.match_frames, depth, next) && |st|::set_frame(
+                            @mutable stack.frames,
+                            depth,
+                            |st|::Frame::Match
+                        ) {
                         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                         true -> |st|::Step::Block { opening: after, depth: depth + 1 }
                     }

@@ -2042,98 +2042,192 @@ public machine try_parse_simple_type_compact(
 ) -> SimpleTypeResult {
     let allows_domain: bool8 = (position in TypePosition::Ordinary) || (position in TypePosition::BindingAnnotation);
     let allows_borrow: bool8 = allows_domain || (position in TypePosition::WithoutDomainSuffix);
-    let code: u8 = |input|::cursor_code(stream, cursor);
-    transition {
-        code == |tokens|::KIND_IDENTIFIER -> {
-            let after: |input|::ParserCursor = fast_type_cursor_advance(stream, cursor);
-            let next_code: u8 = |input|::cursor_code(stream, after);
-            let name_slot: u64 = table.used;
-            let node_slot: u64 = table.count;
+    let kinds: @[u8] = |tokens|::stream_kinds(stream);
+    let starts: @[u32] = |tokens|::stream_starts(stream);
+    let stream_len: u64 = stream.token_len;
+    let clamped_len: u64 = match stream_len <= |tokens|::COMPACT_MAX_TOKENS {
+        true -> stream_len,
+        false -> |tokens|::COMPACT_MAX_TOKENS
+    };
+    let cur_end: u64 = cursor.end as u64;
+    let limit: u64 = match cur_end < clamped_len {
+        true -> cur_end,
+        false -> clamped_len
+    };
+    let cur_pos: u64 = cursor.pos as u64;
+    transition cur_pos < limit && limit <= kinds.length && limit < starts.length {
+        false -> simple_type_miss(),
+        true -> {
+            let code: u8 = kinds[cur_pos];
             transition {
-                next_code == |input|::PUNCT_COLON_COLON || next_code == LESS || next_code == |input|::PUNCT_LEFT_BRACKET -> simple_type_miss(),
-                name_slot >= table.names.length || name_slot >= 4294967295u64 || node_slot >= table.nodes.length || node_slot >= 4294967295u64 ->
-                    simple_type_miss(),
-                is_in_domain_suffix(source, stream, after, next_code, allows_domain) -> simple_type_miss(),
-                _ -> {
-                    let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
-                    transition is_retired_plain_type_word(source, token_span) {
-                        true -> simple_type_miss(),
-                        false -> {
-                            let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
-                                source_id: cursor.source_id as u32,
-                                span: |spans|::SyntaxSpan { start: token_span.start as u32, end: token_span.end as u32 }
-                            };
-                            |types|::tref_names_set(table, name_slot, |ids|::ident_source_backed(generation, location));
-                            table.used = name_slot + 1u64;
-                            let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan {
-                                start: |spans|::PageHandle {
-                                    arena_index: (name_slot + 1u64) as u32,
-                                    generation: generation
-                                },
-                                count: 1u32
-                            };
-                            |types|::tref_nodes_set(
-                                table,
-                                node_slot,
-                                |types|::TypeReferenceNode::Named {
-                                    name: |types|::StaticName {
-                                        qualifier: |ids|::ident_missing(),
-                                        qualifier_offset: 0u64,
-                                        path: path
+                code == |tokens|::KIND_IDENTIFIER -> {
+                    let next_pos: u64 = next_pos_slices(kinds, cur_pos, limit);
+                    let next_code: u8 = match next_pos < limit {
+                        true -> kinds[next_pos],
+                        false -> |tokens|::TAG_INVALID
+                    };
+                    let name_slot: u64 = table.used;
+                    let node_slot: u64 = table.count;
+                    transition {
+                        next_code == |input|::PUNCT_COLON_COLON || next_code == LESS || next_code == |input|::PUNCT_LEFT_BRACKET -> simple_type_miss(),
+                        name_slot >= table.names.length || name_slot >= 4294967295u64 || node_slot >= table.nodes.length || node_slot >= 4294967295u64 ->
+                            simple_type_miss(),
+                        allows_domain && next_code == |tokens|::KIND_IDENTIFIER && next_pos < limit && is_in_word(source, starts[next_pos], starts[next_pos + 1u64]) ->
+                            simple_type_miss(),
+                        _ -> {
+                            let tok_start: u32 = starts[cur_pos];
+                            let tok_end: u32 = starts[cur_pos + 1u64];
+                            transition is_retired_plain_type_word(source, |tokens|::TokenSpan { start: tok_start, end: tok_end }) {
+                                true -> simple_type_miss(),
+                                false -> {
+                                    let location: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
+                                        source_id: cursor.source_id,
+                                        span: |spans|::SyntaxSpan { start: tok_start, end: tok_end }
+                                    };
+                                    let tn_view: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable table.names);
+                                    let td_view: @mutable [|types|::TypeReferenceNode] = |dyn|::as_mut_slice::<|types|::TypeReferenceNode>(@mutable table.nodes);
+                                    transition name_slot < tn_view.length && node_slot < td_view.length {
+                                        false -> simple_type_miss(),
+                                        true -> {
+                                            tn_view[name_slot] = |ids|::ident_source_backed(generation, location);
+                                            table.used = name_slot + 1u64;
+                                            let path: |spans|::PageHandleSpan = |spans|::PageHandleSpan {
+                                                start: |spans|::PageHandle {
+                                                    arena_index: (name_slot + 1u64) as u32,
+                                                    generation: generation
+                                                },
+                                                count: 1u32
+                                            };
+                                            td_view[node_slot] = |types|::TypeReferenceNode::Named {
+                                                name: |types|::StaticName {
+                                                    qualifier: |ids|::ident_missing(),
+                                                    qualifier_offset: 0u64,
+                                                    path: path
+                                                }
+                                            };
+                                            table.count = node_slot + 1u64;
+                                            simple_type_ok(
+                                                |spans|::PageHandle {
+                                                    arena_index: (node_slot + 1u64) as u32,
+                                                    generation: generation
+                                                },
+                                                |input|::ParserCursor {
+                                                    source_id: cursor.source_id,
+                                                    pos: next_pos as u32,
+                                                    end: limit as u32,
+                                                    depth: cursor.depth,
+                                                    constant_position: cursor.constant_position
+                                                }
+                                            )
+                                        }
                                     }
                                 }
-                            );
-                            table.count = node_slot + 1u64;
-                            simple_type_ok(|spans|::PageHandle { arena_index: (node_slot + 1u64) as u32, generation: generation }, after)
+                            }
+                        }
+                    }
+                },
+                code == |input|::PUNCT_PIPE -> {
+                    let fast_qualified: SimpleTypeResult = try_parse_contiguous_qualified_type(source, stream, cursor, generation, allows_domain, table);
+                    transition fast_qualified.ok {
+                        true -> fast_qualified,
+                        false -> try_parse_simple_named_type_general(source, stream, cursor, generation, allows_domain, true, table)
+                    }
+                },
+                allows_borrow && code == |input|::PUNCT_LEFT_BRACKET -> simple_referee_fast(source, stream, cursor, generation, allows_domain, table),
+                allows_borrow && code == AT_CODE -> {
+                    let after_at: |input|::ParserCursor = fast_type_cursor_advance(stream, cursor);
+                    transition |input|::cursor_code(stream, after_at) == APOSTROPHE {
+                        true -> simple_type_miss(),
+                        false -> {
+                            let parsed_access: |input|::ReferenceAccess = |input|::take_reference_access(source, stream, after_at);
+                            let target_cursor: |input|::ParserCursor = parsed_access.rest;
+                            let saved_used: u64 = table.used;
+                            let saved_count: u64 = table.count;
+                            let referee: SimpleTypeResult = simple_referee_fast(source, stream, target_cursor, generation, allows_domain, table);
+                            transition referee.ok {
+                                true -> {
+                                    let ref_handle: |spans|::PageHandle = |types|::insert(
+                                        table,
+                                        generation,
+                                        |types|::TypeReferenceNode::Reference {
+                                            referee: referee.handle,
+                                            access: parsed_access.mode,
+                                            lifetime: |ids|::ident_missing()
+                                        }
+                                    );
+                                    transition ref_handle.arena_index == 0u32 {
+                                        true -> {
+                                            table.used = saved_used;
+                                            table.count = saved_count;
+                                            simple_type_miss()
+                                        },
+                                        false -> simple_type_ok(ref_handle, referee.rest)
+                                    }
+                                },
+                                false -> simple_type_miss()
+                            }
+                        }
+                    }
+                },
+                _ -> simple_type_miss()
+            }
+        }
+    }
+
+    machine is_in_word(
+        source: @[u8],
+        start: u32,
+        end: u32
+    ) -> bool8 {
+        let s: u64 = start as u64;
+        let e: u64 = end as u64;
+        e >= 2u64 && e <= source.length && s == e - 2u64 && source[s] == 105u8 && source[s + 1u64] == 110u8
+    }
+
+    machine next_pos_slices(
+        kinds: @[u8],
+        position: u64,
+        limit: u64
+    ) -> u64
+        requires position < limit && limit <= kinds.length
+        ensures result <= limit {
+        let step_one: u64 = position + 1u64;
+        match step_one < limit {
+            false -> limit,
+            true -> {
+                let kind_one: u8 = kinds[step_one];
+                match (kind_one -% 2u8) >= 3u8 {
+                    true -> step_one,
+                    false -> {
+                        let step_two: u64 = step_one + 1u64;
+                        match step_two < limit {
+                            false -> limit,
+                            true -> {
+                                let kind_two: u8 = kinds[step_two];
+                                match (kind_two -% 2u8) >= 3u8 {
+                                    true -> step_two,
+                                    false -> skip_trivia_local(kinds, step_two + 1u64, limit)
+                                }
+                            }
                         }
                     }
                 }
             }
-        },
-        code == |input|::PUNCT_PIPE -> {
-            let fast_qualified: SimpleTypeResult = try_parse_contiguous_qualified_type(source, stream, cursor, generation, allows_domain, table);
-            transition fast_qualified.ok {
-                true -> fast_qualified,
-                false -> try_parse_simple_named_type_general(source, stream, cursor, generation, allows_domain, true, table)
-            }
-        },
-        allows_borrow && code == |input|::PUNCT_LEFT_BRACKET -> simple_referee_fast(source, stream, cursor, generation, allows_domain, table),
-        allows_borrow && code == AT_CODE -> {
-            let after_at: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |input|::cursor_code(stream, after_at) == APOSTROPHE {
-                true -> simple_type_miss(),
-                false -> {
-                    let parsed_access: |input|::ReferenceAccess = |input|::take_reference_access(source, stream, after_at);
-                    let target_cursor: |input|::ParserCursor = parsed_access.rest;
-                    let saved_used: u64 = table.used;
-                    let saved_count: u64 = table.count;
-                    let referee: SimpleTypeResult = simple_referee_fast(source, stream, target_cursor, generation, allows_domain, table);
-                    transition referee.ok {
-                        true -> {
-                            let ref_handle: |spans|::PageHandle = |types|::insert(
-                                table,
-                                generation,
-                                |types|::TypeReferenceNode::Reference {
-                                    referee: referee.handle,
-                                    access: parsed_access.mode,
-                                    lifetime: |ids|::ident_missing()
-                                }
-                            );
-                            transition ref_handle.arena_index == 0u32 {
-                                true -> {
-                                    table.used = saved_used;
-                                    table.count = saved_count;
-                                    simple_type_miss()
-                                },
-                                false -> simple_type_ok(ref_handle, referee.rest)
-                            }
-                        },
-                        false -> simple_type_miss()
-                    }
-                }
-            }
-        },
-        _ -> simple_type_miss()
+        }
+    }
+
+    machine skip_trivia_local(
+        kinds: @[u8],
+        index: u64,
+        limit: u64
+    ) -> u64
+        requires index <= limit && limit <= kinds.length
+        ensures result <= limit
+        terminates by limit - index {
+        transition index < limit && (kinds[index] -% 2u8) < 3u8 {
+            true -> skip_trivia_local(kinds, index + 1u64, limit),
+            false -> index
+        }
     }
 }
 
