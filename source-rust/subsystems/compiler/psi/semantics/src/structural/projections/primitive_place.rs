@@ -611,6 +611,7 @@ pub fn borrowed_storage_field_type(field: &StructuralFieldType) -> Option<Struct
         Some(carrier @ ByteSequenceCarrier::BoundedOwned { .. }) => {
             Some(StructuralFieldType::ByteSequence(carrier))
         }
+        _ if field.atomic_cell_type().is_some() => Some(field.clone()),
         _ => field.canonical_leaf_type(),
     }
 }

@@ -262,9 +262,10 @@ impl StructuralFieldType {
             Self::ByteSequence(carrier) => {
                 Some((StructuralTypeShape::ByteSequence(*carrier), None))
             }
+            Self::Atomic(_) | Self::AtomicBoundedInteger(_) => self
+                .atomic_cell_type()
+                .map(|cell| (StructuralTypeShape::AtomicCell(cell), None)),
             Self::Scalar(_)
-            | Self::Atomic(_)
-            | Self::AtomicBoundedInteger(_)
             | Self::IeeeFloat(_)
             | Self::PredicateByteSequence { .. }
             | Self::Structural(_)
