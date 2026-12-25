@@ -1,0 +1,285 @@
+use peephole_fusion.omg as pf;
+
+public trait PeepholeFusionTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data PeepholeFusionTestFn = machine() crashes? Trap;
+
+public machine run_peephole_fusion_test<const Test: PeepholeFusionTestFn>()
+    crashes? Trap {
+    Test();
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine op_use(
+    vreg: u32
+) -> |pf|::FusionOperand {
+    |pf|::FusionOperand {
+        vreg: vreg,
+        access: |pf|::ACCESS_USE,
+        reg_class: 1u16,
+        is_plain: true
+    }
+}
+
+machine op_def(
+    vreg: u32
+) -> |pf|::FusionOperand {
+    |pf|::FusionOperand {
+        vreg: vreg,
+        access: |pf|::ACCESS_DEF,
+        reg_class: 1u16,
+        is_plain: true
+    }
+}
+
+machine empty_inst(
+    inst_id: u32,
+    kind: u8
+) -> |pf|::FusionInstruction {
+    |pf|::FusionInstruction {
+        inst_id: inst_id,
+        kind: kind,
+        imm_or_mask: 0u64,
+        shift_or_width: 0u8,
+        operand_count: 0u8,
+        op0: op_use(|pf|::NO_VREG),
+        op1: op_use(|pf|::NO_VREG),
+        op2: op_use(|pf|::NO_VREG),
+        op3: op_use(|pf|::NO_VREG),
+        implicit_uses_mask: 0u64,
+        implicit_defs_mask: 0u64,
+        clobbers_mask: 0u64,
+        has_edges: false,
+        has_work: false,
+        has_obligations: false,
+        work_settles_only_claimed: true,
+        is_memory_access: false,
+        is_call_or_barrier: false,
+        may_trap: false,
+        has_any_origin: false,
+        has_other_origin_on_dst: false,
+        deleted: false
+    }
+}
+
+machine fact(
+    defs: u32,
+    uses: u32
+) -> |pf|::FusionVregFacts {
+    |pf|::FusionVregFacts {
+        def_count: defs,
+        use_count: uses,
+        pinned_or_tied: false,
+        expected_class_ok: true
+    }
+}
+
+public machine test_compare_zero_branch_fusion_pos_and_neg()
+    satisfies PeepholeFusionTests::run
+    crashes? Trap {
+    let branch_constraint: |pf|::FusionConstraintRow = |pf|::FusionConstraintRow {
+        present: true,
+        operand_count: 1u8,
+        expected_class: 1u16,
+        implicit_uses_mask: 0u64,
+        implicit_defs_mask: 0u64,
+        clobbers_mask: 0u64,
+        all_plain_same_class: true
+    };
+    let facts: [|pf|::FusionVregFacts; 2] = [fact(1u32, 1u32), fact(1u32, 1u32)];
+    let settled: [bool8; 1] = [false];
+    mutable cmp: |pf|::FusionInstruction = empty_inst(10u32, |pf|::FUSION_KIND_CMP_I64_IMM);
+    cmp.operand_count = 1u8;
+    cmp.op0 = op_use(0u32);
+    mutable insts: [|pf|::FusionInstruction; 1] = [cmp];
+    let term_nz: |pf|::FusionInstruction = empty_inst(11u32, |pf|::FUSION_KIND_COND_BRANCH_NZ);
+    let ok_res: |pf|::CompareBranchFuseResult = |pf|::fuse_compare_zero_branch_block(
+        @mutable insts[..],
+        @term_nz,
+        |pf|::TERM_COND_BRANCH_NZ,
+        branch_constraint,
+        @facts[..],
+        @settled[..]
+    );
+    require_true(ok_res.fused && ok_res.new_terminator_kind == |pf|::FUSION_KIND_BRANCH_IF_NZ && ok_res.src_operand.vreg == 0u32 && insts[0u64].deleted);
+
+    // Negative: settled instruction refuses compare-zero fusion.
+    insts[0u64].deleted = false;
+    let settled_hit: [bool8; 1] = [true];
+    let bad_res: |pf|::CompareBranchFuseResult = |pf|::fuse_compare_zero_branch_block(
+        @mutable insts[..],
+        @term_nz,
+        |pf|::TERM_COND_BRANCH_NZ,
+        branch_constraint,
+        @facts[..],
+        @settled_hit[..]
+    );
+    require_true(!bad_res.fused && !insts[0u64].deleted);
+}
+
+public machine test_multiply_add_fusion_and_barriers()
+    satisfies PeepholeFusionTests::run
+    crashes? Trap {
+    let madd_constraint: |pf|::FusionConstraintRow = |pf|::FusionConstraintRow {
+        present: true,
+        operand_count: 4u8,
+        expected_class: 1u16,
+        implicit_uses_mask: 0u64,
+        implicit_defs_mask: 0u64,
+        clobbers_mask: 0u64,
+        all_plain_same_class: true
+    };
+    let facts: [|pf|::FusionVregFacts; 5] = [
+        fact(1u32, 1u32),
+        fact(1u32, 1u32),
+        fact(1u32, 1u32),
+        fact(1u32, 1u32),
+        fact(1u32, 1u32)
+    ];
+    let settled: [bool8; 3] = [false, false, false];
+    mutable mul: |pf|::FusionInstruction = empty_inst(1u32, |pf|::FUSION_KIND_WRAP_MUL_I64);
+    mul.operand_count = 3u8;
+    mul.op0 = op_use(0u32);
+    mul.op1 = op_use(1u32);
+    mul.op2 = op_def(3u32);
+    mutable add: |pf|::FusionInstruction = empty_inst(2u32, |pf|::FUSION_KIND_WRAP_ADD_I64);
+    add.operand_count = 3u8;
+    add.op0 = op_use(3u32);
+    add.op1 = op_use(2u32);
+    add.op2 = op_def(4u32);
+    mutable insts: [|pf|::FusionInstruction; 2] = [mul, add];
+    mutable rehomes: [|pf|::RehomeRecord; 2];
+    let summary: |pf|::BlockFusionSummary = |pf|::fuse_multiply_add_block(@mutable insts[..], madd_constraint, @facts[..], @settled[..], @mutable rehomes[..]);
+    require_true(summary.fused_count == 1u64 && summary.kept_count == 1u64 && summary.rehome_count == 1u64);
+    require_true(insts[0u64].deleted && insts[1u64].kind == |pf|::FUSION_KIND_MULTIPLY_ADD_I64 && insts[1u64].op2.vreg == 2u32 && rehomes[0u64].new_operand_index == 3u8);
+    mutable prefix: [u32; 3];
+    require_true(|pf|::build_settlement_prefix_remap(@insts[..], @mutable prefix[..]) == 1u64 && prefix[0u64] == 0u32 && prefix[1u64] == 0u32
+        && prefix[2u64] == 1u32);
+
+    // Negative: intervening redefinition of `lhs` blocks fusion.
+    mutable clob: |pf|::FusionInstruction = empty_inst(99u32, |pf|::FUSION_KIND_MAT_I64);
+    clob.operand_count = 1u8;
+    clob.op0 = op_def(0u32);
+    mutable blocked_insts: [|pf|::FusionInstruction; 3] = [mul, clob, add];
+    let blocked_summary: |pf|::BlockFusionSummary = |pf|::fuse_multiply_add_block(
+        @mutable blocked_insts[..],
+        madd_constraint,
+        @facts[..],
+        @settled[..],
+        @mutable rehomes[..]
+    );
+    require_true(blocked_summary.fused_count == 0u64 && blocked_summary.kept_count == 3u64);
+}
+
+public machine test_rotate_right_64_32_and_clobber_guard()
+    satisfies PeepholeFusionTests::run
+    crashes? Trap {
+    let ror_constraint: |pf|::FusionConstraintRow = |pf|::FusionConstraintRow {
+        present: true,
+        operand_count: 2u8,
+        expected_class: 1u16,
+        implicit_uses_mask: 0u64,
+        implicit_defs_mask: 0u64,
+        clobbers_mask: 1u64,
+        all_plain_same_class: true
+    };
+    mutable shl: |pf|::FusionInstruction = empty_inst(1u32, |pf|::FUSION_KIND_SHL_I64_IMM);
+    shl.shift_or_width = 51u8;
+    shl.operand_count = 2u8;
+    shl.op0 = op_use(0u32);
+    shl.op1 = op_def(1u32);
+    mutable shr: |pf|::FusionInstruction = empty_inst(2u32, |pf|::FUSION_KIND_SHR_U64_IMM);
+    shr.shift_or_width = 13u8;
+    shr.operand_count = 2u8;
+    shr.op0 = op_use(0u32);
+    shr.op1 = op_def(2u32);
+    mutable comb: |pf|::FusionInstruction = empty_inst(3u32, |pf|::FUSION_KIND_BIT_OR_I64);
+    comb.operand_count = 3u8;
+    comb.op0 = op_use(1u32);
+    comb.op1 = op_use(2u32);
+    comb.op2 = op_def(3u32);
+    let facts: [|pf|::FusionVregFacts; 6] = [
+        fact(1u32, 2u32),
+        fact(1u32, 1u32),
+        fact(1u32, 1u32),
+        fact(1u32, 1u32),
+        fact(1u32, 1u32),
+        fact(1u32, 1u32)
+    ];
+    let settled: [bool8; 6] = [false, false, false, false, false, false];
+    mutable rehomes: [|pf|::RehomeRecord; 2];
+
+    // Positive 64-bit rotate returning (clobber bit 0 dead at Return).
+    mutable insts64: [|pf|::FusionInstruction; 3] = [shl, shr, comb];
+    mutable uses64: [u32; 6] = [2u32, 1u32, 1u32, 1u32, 0u32, 0u32];
+    mutable single64: [u64; 6];
+    let res64: |pf|::BlockFusionSummary = |pf|::fuse_rotate_right_block(
+        @mutable insts64[..],
+        |pf|::TERM_RETURN,
+        0u64,
+        ror_constraint,
+        @facts[..],
+        @mutable uses64[..],
+        @mutable single64[..],
+        @settled[..],
+        @mutable rehomes[..]
+    );
+    require_true(res64.fused_count == 1u64 && res64.kept_count == 1u64 && insts64[2u64].kind == |pf|::FUSION_KIND_ROR_I64_IMM && insts64[2u64].shift_or_width == 13u8);
+
+    // Negative: live condition flags consumed at Return blocks fusion introducing clobber bit 0.
+    mutable insts_live: [|pf|::FusionInstruction; 3] = [shl, shr, comb];
+    mutable uses_live: [u32; 6] = [2u32, 1u32, 1u32, 1u32, 0u32, 0u32];
+    let res_live: |pf|::BlockFusionSummary = |pf|::fuse_rotate_right_block(
+        @mutable insts_live[..],
+        |pf|::TERM_RETURN,
+        1u64,
+        ror_constraint,
+        @facts[..],
+        @mutable uses_live[..],
+        @mutable single64[..],
+        @settled[..],
+        @mutable rehomes[..]
+    );
+    require_true(res_live.fused_count == 0u64 && res_live.kept_count == 3u64);
+
+    // Positive 32-bit rotate with unmask forwarding (`zext.u32 r4 -> r0`, `shl 25`, `shr 7`, `or`, `zext.u32 r3 -> r5`).
+    mutable zsrc: |pf|::FusionInstruction = empty_inst(0u32, |pf|::FUSION_KIND_ZEXT_U32);
+    zsrc.operand_count = 2u8;
+    zsrc.op0 = op_use(4u32);
+    zsrc.op1 = op_def(0u32);
+    shl.shift_or_width = 25u8;
+    shr.shift_or_width = 7u8;
+    mutable zend: |pf|::FusionInstruction = empty_inst(4u32, |pf|::FUSION_KIND_ZEXT_U32);
+    zend.operand_count = 2u8;
+    zend.op0 = op_use(3u32);
+    zend.op1 = op_def(5u32);
+    mutable insts32: [|pf|::FusionInstruction; 5] = [zsrc, shl, shr, comb, zend];
+    mutable uses32: [u32; 6] = [2u32, 1u32, 1u32, 1u32, 1u32, 1u32];
+    let res32: |pf|::BlockFusionSummary = |pf|::fuse_rotate_right_block(
+        @mutable insts32[..],
+        |pf|::TERM_RETURN,
+        0u64,
+        ror_constraint,
+        @facts[..],
+        @mutable uses32[..],
+        @mutable single64[..],
+        @settled[..],
+        @mutable rehomes[..]
+    );
+    require_true(res32.fused_count == 1u64 && res32.kept_count == 1u64 && insts32[4u64].kind == |pf|::FUSION_KIND_ROR_I32_IMM && insts32[4u64].shift_or_width == 7u8
+        && insts32[4u64].op0.vreg == 4u32);
+}

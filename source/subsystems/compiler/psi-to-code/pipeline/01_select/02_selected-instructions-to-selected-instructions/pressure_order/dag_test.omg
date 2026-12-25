@@ -1,0 +1,342 @@
+use dag.omg;
+
+public trait DagTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data DagTestFn = machine() crashes? Trap;
+
+public machine run_dag_test<const Test: DagTestFn>()
+    crashes? Trap {
+    Test();
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_alu_row(
+    kind: u8,
+    output_reg: u32,
+    input0_reg: u32,
+    input1_reg: u32,
+    operand_count: u8
+) -> |dag|::DagInstruction {
+    |dag|::DagInstruction {
+        kind: kind,
+        width_bits: 0u16,
+        evex_vl_supported: false,
+        operand_count: operand_count,
+        output_reg: output_reg,
+        output_is_def: true,
+        input0_reg: input0_reg,
+        input0_is_use: operand_count >= 1u8,
+        input1_reg: input1_reg,
+        input1_is_use: operand_count >= 2u8,
+        has_fixed_or_tied_or_clobber: false,
+        has_implicit_uses: false,
+        has_implicit_defs: false,
+        has_edges: false,
+        has_any_obligations: false,
+        work_settles_only_claimed_sites: true,
+        clobber_mask: 0u64
+    }
+}
+
+public machine test_dag_capacity_and_vl_limits()
+    satisfies DagTests::run
+    crashes? Trap {
+    mutable registers: [|dag|::DagRegisterInfo; 17];
+    mutable vector_bank: [u64; 1];
+    init_scalar_regs(@mutable registers, 0u64);
+    let admitted: |dag|::DagCapacityResult = |dag|::dag_capacity_admit(
+        |dag|::DAG_ARCH_X86_64,
+        4u64,
+        16u16,
+        16u16,
+        @registers[..],
+        @mutable vector_bank[..],
+        1u64
+    );
+    require_true(admitted.admitted && admitted.is_scalar && admitted.vector_count == 0u64);
+
+    // Non-x86 scalar DAG must fail closed.
+    let arm_rejected: |dag|::DagCapacityResult = |dag|::dag_capacity_admit(
+        |dag|::DAG_ARCH_AARCH64,
+        4u64,
+        16u16,
+        16u16,
+        @registers[..],
+        @mutable vector_bank[..],
+        1u64
+    );
+    require_true(!arm_rejected.admitted);
+
+    // Within capacity fails closed (no scheduling needed).
+    let fits_rejected: |dag|::DagCapacityResult = |dag|::dag_capacity_admit(
+        |dag|::DAG_ARCH_X86_64,
+        4u64,
+        17u16,
+        16u16,
+        @registers[..],
+        @mutable vector_bank[..],
+        1u64
+    );
+    require_true(!fits_rejected.admitted);
+
+    // AVX-512 VL limit selection: 512-bit overrides VL; mixed VL/non-VL drops to baseline.
+    let block_info: |dag|::DagBlockInfo = |dag|::DagBlockInfo {
+        inst_start: 0u64,
+        inst_count: 2u64,
+        terminator_index: 2u64,
+        edge_start: 0u64,
+        edge_count: 0u64,
+        vector_limit_256_vl: 32u16,
+        vector_limit_256_no_vl: 16u16,
+        vector_limit_512: 32u16
+    };
+    mutable window: [|dag|::DagInstruction; 2];
+    window[0u64] = make_alu_row(|dag|::DAG_KIND_PACKED_INT_REG, 1u32, 0u32, 0u32, 0u8);
+    window[0u64].width_bits = 256u16;
+    window[0u64].evex_vl_supported = true;
+    window[1u64] = make_alu_row(|dag|::DAG_KIND_PACKED_INT_REG, 2u32, 0u32, 0u32, 0u8);
+    window[1u64].width_bits = 256u16;
+    window[1u64].evex_vl_supported = true;
+    require_true(|dag|::dag_window_vector_limit(block_info, @window[..], 0u64, 2u64) == 32u16);
+    window[1u64].evex_vl_supported = false;
+    require_true(|dag|::dag_window_vector_limit(block_info, @window[..], 0u64, 2u64) == 16u16);
+    window[0u64].width_bits = 512u16;
+    require_true(|dag|::dag_window_vector_limit(block_info, @window[..], 0u64, 2u64) == 32u16);
+
+    machine init_scalar_regs(
+        regs: @mutable [|dag|::DagRegisterInfo; 17],
+        index: u64
+    )
+        requires index <= 17u64
+        terminates by 17u64 - index {
+        transition index < 17u64 {
+            false -> {},
+            true -> {
+                regs[index] = |dag|::DagRegisterInfo { register_id: index as u32, is_gpr: true, is_vector: false };
+                init_scalar_regs(regs, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine test_dag_movability_and_plan_reduces_peak()
+    satisfies DagTests::run
+    crashes? Trap {
+    // Reject floating/memory packed ops and rows with obligations or tied operands.
+    let bad_fp: |dag|::DagInstruction = make_alu_row(|dag|::DAG_KIND_FLOATING_OR_MEM_PACKED, 3u32, 1u32, 2u32, 2u8);
+    require_true(!|dag|::is_dag_movable_instruction(bad_fp));
+    mutable bad_obl: |dag|::DagInstruction = make_alu_row(|dag|::DAG_KIND_REDUCTION, 3u32, 1u32, 2u32, 2u8);
+    bad_obl.has_any_obligations = true;
+    require_true(!|dag|::is_dag_movable_instruction(bad_obl));
+
+    // Schedule 5 instructions where keeping loads interleaved inflates live peak
+    // above computing (r2 = r0 + r1) immediately before loading r3/r4.
+    mutable rows: [|dag|::DagInstruction; 5];
+    rows[0u64] = make_alu_row(|dag|::DAG_KIND_IMMEDIATE_ALU, 0u32, 0u32, 0u32, 0u8);
+    rows[1u64] = make_alu_row(|dag|::DAG_KIND_IMMEDIATE_ALU, 1u32, 0u32, 0u32, 0u8);
+    rows[2u64] = make_alu_row(|dag|::DAG_KIND_IMMEDIATE_ALU, 2u32, 0u32, 0u32, 0u8);
+    rows[3u64] = make_alu_row(|dag|::DAG_KIND_REDUCTION, 3u32, 0u32, 1u32, 2u8);
+    rows[4u64] = make_alu_row(|dag|::DAG_KIND_REDUCTION, 4u32, 3u32, 2u32, 2u8);
+
+    mutable live_out: [u64; 1] = [16u64]; // r4 live out
+    mutable bank: [u64; 1] = [18446744073709551615u64];
+    mutable live_scratch: [u64; 1];
+    mutable producer: [u64; 8];
+    mutable inputs0: [u64; 5];
+    mutable inputs1: [u64; 5];
+    mutable demand: [u8; 5];
+    mutable roots: [bool8; 5];
+    mutable rank: [u64; 5];
+    mutable dfs_stack: [|dag|::DagDfsFrame; 5];
+    mutable readers: [u16; 8];
+    mutable seen: [u64; 1];
+    mutable required: [u64; 5];
+    mutable pending: [u64; 5];
+    mutable issued: [u64; 1];
+    mutable order: [u64; 5];
+    mutable originals: [u64; 5];
+
+    let dummy_order: [u64; 1] = [0u64];
+    let old_cost: |dag|::DagCost = |dag|::dag_measure_cost(
+        @rows[..],
+        0u64,
+        5u64,
+        @dummy_order[..],
+        false,
+        @live_out[..],
+        @bank[..],
+        @mutable live_scratch[..],
+        1u64
+    );
+    require_true(old_cost.peak == 3u32);
+
+    let planned: |dag|::DagPlanResult = |dag|::dag_plan_window(
+        @rows[..],
+        0u64,
+        5u64,
+        @live_out[..],
+        @bank[..],
+        1u64,
+        old_cost,
+        @mutable producer[..],
+        @mutable inputs0[..],
+        @mutable inputs1[..],
+        @mutable demand[..],
+        @mutable roots[..],
+        @mutable rank[..],
+        @mutable dfs_stack[..],
+        @mutable readers[..],
+        @mutable seen[..],
+        @mutable required[..],
+        @mutable pending[..],
+        @mutable issued[..],
+        @mutable live_scratch[..],
+        @mutable order[..]
+    );
+    require_true(planned.improved && planned.new_peak == 2u32 && planned.order_count == 5u64);
+    require_true(|dag|::dag_apply_window_permutation(@mutable rows[..], 0u64, 5u64, @order[..], @mutable originals[..]));
+    require_true(rows[4u64].output_reg == 4u32);
+
+    // Negative: destructive redefinition of an already-seen register is rejected.
+    rows[0u64] = make_alu_row(|dag|::DAG_KIND_IMMEDIATE_ALU, 0u32, 0u32, 0u32, 0u8);
+    rows[1u64] = make_alu_row(|dag|::DAG_KIND_REDUCTION, 0u32, 0u32, 0u32, 1u8);
+    let bad_plan: |dag|::DagPlanResult = |dag|::dag_plan_window(
+        @rows[..],
+        0u64,
+        2u64,
+        @live_out[..],
+        @bank[..],
+        1u64,
+        old_cost,
+        @mutable producer[..],
+        @mutable inputs0[..],
+        @mutable inputs1[..],
+        @mutable demand[..],
+        @mutable roots[..],
+        @mutable rank[..],
+        @mutable dfs_stack[..],
+        @mutable readers[..],
+        @mutable seen[..],
+        @mutable required[..],
+        @mutable pending[..],
+        @mutable issued[..],
+        @mutable live_scratch[..],
+        @mutable order[..]
+    );
+    require_true(!bad_plan.improved && bad_plan.order_count == 0u64);
+}
+
+public machine test_dag_block_exits_excludes_successor_params()
+    satisfies DagTests::run
+    crashes? Trap {
+    // Block 0 defines r0 and passes r0 as edge argument to block 1 parameter r1.
+    // Block 1 returns r1. Outgoing of block 0 must contain r0 (edge arg) and NOT r1 (param).
+    mutable rows: [|dag|::DagInstruction; 4];
+    rows[0u64] = make_alu_row(|dag|::DAG_KIND_IMMEDIATE_ALU, 0u32, 0u32, 0u32, 0u8);
+    rows[1u64] = make_alu_row(|dag|::DAG_KIND_OTHER, |dag|::DAG_NO_REGISTER, 0u32, 0u32, 0u8);
+    rows[1u64].output_is_def = false;
+    rows[2u64] = make_alu_row(|dag|::DAG_KIND_OTHER, |dag|::DAG_NO_REGISTER, 1u32, 0u32, 1u8);
+    rows[2u64].output_is_def = false;
+    rows[3u64] = rows[1u64];
+
+    mutable edges: [|dag|::DagBlockEdge; 1];
+    edges[0u64] = |dag|::DagBlockEdge {
+        target_block: 1u32,
+        arg_start: 0u64,
+        arg_count: 1u64,
+        param_start: 1u64,
+        param_count: 1u64
+    };
+    mutable edge_regs: [u32; 2] = [0u32, 1u32];
+    mutable blocks: [|dag|::DagBlockInfo; 2];
+    blocks[0u64] = |dag|::DagBlockInfo {
+        inst_start: 0u64,
+        inst_count: 1u64,
+        terminator_index: 1u64,
+        edge_start: 0u64,
+        edge_count: 1u64,
+        vector_limit_256_vl: 32u16,
+        vector_limit_256_no_vl: 16u16,
+        vector_limit_512: 32u16
+    };
+    blocks[1u64] = |dag|::DagBlockInfo {
+        inst_start: 2u64,
+        inst_count: 1u64,
+        terminator_index: 3u64,
+        edge_start: 0u64,
+        edge_count: 0u64,
+        vector_limit_256_vl: 32u16,
+        vector_limit_256_no_vl: 16u16,
+        vector_limit_512: 32u16
+    };
+
+    mutable used_slab: [u64; 2];
+    mutable killed_slab: [u64; 2];
+    mutable exit_uses_slab: [u64; 2];
+    mutable incoming_slab: [u64; 2];
+    mutable outgoing_slab: [u64; 2];
+    mutable edge_params_slab: [u64; 1];
+    mutable scratch_live: [u64; 1];
+    mutable scratch_entry: [u64; 1];
+    mutable scratch_zero: [u64; 1];
+    mutable visits: [u64; 1] = [16u64];
+
+    let ok: bool8 = |dag|::dag_compute_block_exits(
+        @blocks[..],
+        @edges[..],
+        @edge_regs[..],
+        @rows[..],
+        1u64,
+        @mutable used_slab[..],
+        @mutable killed_slab[..],
+        @mutable exit_uses_slab[..],
+        @mutable incoming_slab[..],
+        @mutable outgoing_slab[..],
+        @mutable edge_params_slab[..],
+        @mutable scratch_live[..],
+        @mutable scratch_entry[..],
+        @mutable scratch_zero[..],
+        @mutable visits[..],
+        8u64
+    );
+    require_true(ok);
+    require_true(outgoing_slab[0u64] == 1u64);
+    require_true(incoming_slab[0u64] == 0u64);
+    require_true(incoming_slab[1u64] == 2u64);
+
+    // Exhausted visit budget fails closed.
+    visits[0u64] = 0u64;
+    let exhausted: bool8 = |dag|::dag_compute_block_exits(
+        @blocks[..],
+        @edges[..],
+        @edge_regs[..],
+        @rows[..],
+        1u64,
+        @mutable used_slab[..],
+        @mutable killed_slab[..],
+        @mutable exit_uses_slab[..],
+        @mutable incoming_slab[..],
+        @mutable outgoing_slab[..],
+        @mutable edge_params_slab[..],
+        @mutable scratch_live[..],
+        @mutable scratch_entry[..],
+        @mutable scratch_zero[..],
+        @mutable visits[..],
+        8u64
+    );
+    require_true(!exhausted);
+}

@@ -1,0 +1,405 @@
+use condition_state.omg as cs;
+use constant_boolean.omg as cb;
+use constant_branch.omg as cbr;
+use dead_compare.omg as dc;
+
+public trait BranchAndCompareTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data BranchAndCompareTestFn = machine() crashes? Trap;
+
+public machine run_branch_and_compare_test<const Test: BranchAndCompareTestFn>()
+    crashes? Trap {
+    Test();
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_op(
+    idx: u16,
+    vreg: u32,
+    access: u8
+) -> |cs|::CondOperand {
+    |cs|::CondOperand {
+        operand_index: idx,
+        vreg: vreg,
+        access: access,
+        reg_class: 1u16,
+        is_plain: true,
+        early_clobber: false
+    }
+}
+
+machine make_inst(
+    inst_id: u32,
+    kind: u8
+) -> |cs|::CondInstruction {
+    |cs|::CondInstruction {
+        inst_id: inst_id,
+        kind: kind,
+        constraint_key: 1u32,
+        imm_is_signed: false,
+        imm_signed: 0i64,
+        imm_unsigned: 0u64,
+        imm_in_range: true,
+        operand_count: 0u8,
+        op0: make_op(0u16, |cs|::NO_VREG, |cs|::OP_ACCESS_USE),
+        op1: make_op(1u16, |cs|::NO_VREG, |cs|::OP_ACCESS_USE),
+        implicit_uses_mask: 0u64,
+        implicit_defs_mask: 0u64,
+        clobbers_mask: 0u64,
+        is_call: false,
+        is_memory_access: false,
+        has_any_obligations: false,
+        has_edge_provenance: false,
+        has_edge_work: false
+    }
+}
+
+machine make_vreg(
+    id: u32
+) -> |cs|::CondVregInfo {
+    |cs|::CondVregInfo {
+        vreg_id: id,
+        reg_class: 1u16,
+        is_entry_defined: false,
+        has_entry_fixed_view: false,
+        is_block_param: false,
+        origin_instruction: 0u32,
+        has_origin_instruction: false
+    }
+}
+
+public machine test_materialized_bits_refusals_and_reaching_events()
+    satisfies BranchAndCompareTests::run
+    crashes? Trap {
+    mutable vregs: [|cs|::CondVregInfo; 3] = [make_vreg(0u32), make_vreg(1u32), make_vreg(2u32)];
+    mutable mat: |cs|::CondInstruction = make_inst(0u32, |cs|::INST_MAT_I64);
+    mat.imm_unsigned = 42u64;
+    mat.operand_count = 1u8;
+    mat.op0 = make_op(0u16, 1u32, |cs|::OP_ACCESS_DEF);
+    let term: |cs|::CondInstruction = make_inst(1u32, |cs|::INST_JUMP);
+    let insts: [|cs|::CondInstruction; 2] = [mat, term];
+    let blocks: [|cs|::CondBlock; 1] = [|cs|::CondBlock { inst_start: 0u64, inst_count: 1u64, terminator_index: 1u64, succ_start: 0u64, succ_count: 0u64, pred_start: 0u64, pred_count: 0u64, edge_param_start: 0u64, edge_param_count: 0u64 }];
+    let empty_edges: [u32; 0] = [];
+    let work: |cs|::ConditionWork = |cs|::ConditionWork { used: 0u64, limit: 1000u64 };
+
+    // Positive: single pure MaterializeI64 resolves to 42.
+    let ok_res: |cs|::OperandsResult = |cs|::materialized_bits(@vregs[..], @blocks[..], @insts[..], @empty_edges[..], 1u32, work);
+    require_true(ok_res.status == |cs|::CS_OK && ok_res.left == 42u64);
+
+    // Negative 1: Entry parameter origin.
+    vregs[1u64].is_entry_defined = true;
+    require_true(|cs|::materialized_bits(@vregs[..], @blocks[..], @insts[..], @empty_edges[..], 1u32, work).status == |cs|::CS_ERR_PRODUCER);
+    vregs[1u64].is_entry_defined = false;
+
+    // Negative 2: Entry fixed view.
+    vregs[1u64].has_entry_fixed_view = true;
+    require_true(|cs|::materialized_bits(@vregs[..], @blocks[..], @insts[..], @empty_edges[..], 1u32, work).status == |cs|::CS_ERR_PRODUCER);
+    vregs[1u64].has_entry_fixed_view = false;
+
+    // Negative 3: Block parameter origin.
+    vregs[1u64].is_block_param = true;
+    require_true(|cs|::materialized_bits(@vregs[..], @blocks[..], @insts[..], @empty_edges[..], 1u32, work).status == |cs|::CS_ERR_PRODUCER);
+    vregs[1u64].is_block_param = false;
+
+    // Negative 4: Edge binding defines register as successor parameter.
+    let edge_blocks: [|cs|::CondBlock; 1] = [|cs|::CondBlock { inst_start: 0u64, inst_count: 1u64, terminator_index: 1u64, succ_start: 0u64, succ_count: 0u64, pred_start: 0u64, pred_count: 0u64, edge_param_start: 0u64, edge_param_count: 1u64 }];
+    let edge_params: [u32; 1] = [1u32];
+    require_true(|cs|::materialized_bits(@vregs[..], @edge_blocks[..], @insts[..], @edge_params[..], 1u32, work).status == |cs|::CS_ERR_PRODUCER);
+}
+
+public machine test_constant_boolean_and_constant_branch_folding()
+    satisfies BranchAndCompareTests::run
+    crashes? Trap {
+    let vregs: [|cs|::CondVregInfo; 3] = [make_vreg(0u32), make_vreg(1u32), make_vreg(2u32)];
+    mutable mat0: |cs|::CondInstruction = make_inst(0u32, |cs|::INST_MAT_I64);
+    mat0.imm_unsigned = 7u64;
+    mat0.operand_count = 1u8;
+    mat0.op0 = make_op(0u16, 0u32, |cs|::OP_ACCESS_DEF);
+    mutable cmp: |cs|::CondInstruction = make_inst(1u32, |cs|::INST_CMP_I64_IMM);
+    cmp.imm_unsigned = 7u64;
+    cmp.operand_count = 1u8;
+    cmp.op0 = make_op(0u16, 0u32, |cs|::OP_ACCESS_USE);
+    cmp.implicit_defs_mask = 1u64;
+    mutable mat_bool: |cs|::CondInstruction = make_inst(2u32, |cs|::INST_MAT_BOOL_EQ);
+    mat_bool.operand_count = 1u8;
+    mat_bool.op0 = make_op(0u16, 1u32, |cs|::OP_ACCESS_DEF);
+    mat_bool.implicit_uses_mask = 1u64;
+    mutable branch: |cs|::CondInstruction = make_inst(3u32, |cs|::INST_BRANCH_Z);
+    branch.implicit_uses_mask = 1u64;
+
+    mutable insts: [|cs|::CondInstruction; 4] = [mat0, cmp, mat_bool, branch];
+    let blocks: [|cs|::CondBlock; 1] = [|cs|::CondBlock { inst_start: 0u64, inst_count: 3u64, terminator_index: 3u64, succ_start: 0u64, succ_count: 0u64, pred_start: 0u64, pred_count: 0u64, edge_param_start: 0u64, edge_param_count: 0u64 }];
+    let empty_edges: [u32; 0] = [];
+    let work: |cs|::ConditionWork = |cs|::ConditionWork { used: 0u64, limit: 1000u64 };
+    let cmp_site: |cs|::EventSite = |cs|::EventSite { block_index: 0u64, position: 1u64 };
+    let mat_row: |cb|::MaterializeBooleanConstraint = |cb|::MaterializeBooleanConstraint {
+        present: true,
+        operand_count: 1u8,
+        operand_index: 0u16,
+        access: |cs|::OP_ACCESS_DEF,
+        reg_class: 1u16,
+        is_plain: true,
+        early_clobber: false,
+        implicit_uses_mask: 0u64,
+        implicit_defs_mask: 0u64,
+        clobbers_mask: 0u64
+    };
+    let effects: |cb|::EffectSurfaceFlags = |cb|::EffectSurfaceFlags {
+        target_matches: true,
+        constraints_match: true,
+        keys_match: true,
+        consumer_isolated: true,
+        rewritten_isolated: true,
+        consumer_alt_transparent_flags_only: true,
+        rewritten_alt_transparent: true
+    };
+
+    // Constant boolean fold: `cmp 7, 7` + `mat_bool_eq` -> `MaterializeI64(1)`.
+    let cb_res: |cb|::ConstantBooleanResult = |cb|::admit_and_fold_constant_boolean(
+        @vregs[..],
+        @blocks[..],
+        @mutable insts[..],
+        @empty_edges[..],
+        0u64,
+        2u64,
+        1u64,
+        mat_row,
+        mat_row,
+        9u32,
+        effects,
+        cmp_site,
+        true,
+        true,
+        work
+    );
+    require_true(cb_res.status == |cb|::CB_OK && cb_res.folded_value == 1u64 && insts[2u64].kind == |cs|::INST_MAT_I64);
+
+    // Negative: non-unique reaching flag match refuses constant boolean fold.
+    insts[2u64] = mat_bool;
+    let cb_bad: |cb|::ConstantBooleanResult = |cb|::admit_and_fold_constant_boolean(
+        @vregs[..],
+        @blocks[..],
+        @mutable insts[..],
+        @empty_edges[..],
+        0u64,
+        2u64,
+        1u64,
+        mat_row,
+        mat_row,
+        9u32,
+        effects,
+        cmp_site,
+        true,
+        false,
+        work
+    );
+    require_true(cb_bad.status == |cb|::CB_ERR_UNSUPPORTED_USE);
+
+    // Constant branch fold: `cmp 7, 7` + `branch_z(primary=5, secondary=9)` -> `Jump(5)`.
+    let jump_row: |cbr|::JumpConstraintSurface = |cbr|::JumpConstraintSurface {
+        present: true,
+        operand_count: 0u8,
+        implicit_uses_mask: 0u64,
+        implicit_defs_mask: 0u64,
+        clobbers_mask: 0u64
+    };
+    let br_eff: |cbr|::BranchEffectSurface = |cbr|::BranchEffectSurface {
+        target_matches: true,
+        constraints_match: true,
+        keys_match: true,
+        consumer_isolated_branch: true,
+        rewritten_isolated_jump: true
+    };
+    let cbr_res: |cbr|::ConstantBranchResult = |cbr|::admit_and_fold_constant_branch(
+        @vregs[..],
+        @blocks[..],
+        @mutable insts[..],
+        @empty_edges[..],
+        0u64,
+        5u64,
+        9u64,
+        1u64,
+        jump_row,
+        12u32,
+        br_eff,
+        cmp_site,
+        true,
+        true,
+        work
+    );
+    require_true(cbr_res.status == |cbr|::CBR_OK && cbr_res.taken_target_block == 5u64 && insts[3u64].kind == |cs|::INST_JUMP);
+}
+
+public machine test_dead_redundant_and_equivalent_compare_safety()
+    satisfies BranchAndCompareTests::run
+    crashes? Trap {
+    let vregs: [|cs|::CondVregInfo; 3] = [make_vreg(0u32), make_vreg(1u32), make_vreg(2u32)];
+    mutable cmp1: |cs|::CondInstruction = make_inst(10u32, |cs|::INST_CMP_I64_ZERO);
+    cmp1.operand_count = 1u8;
+    cmp1.op0 = make_op(0u16, 0u32, |cs|::OP_ACCESS_USE);
+    cmp1.implicit_defs_mask = 1u64;
+    mutable cmp2: |cs|::CondInstruction = make_inst(11u32, |cs|::INST_CMP_I64_ZERO);
+    cmp2.operand_count = 1u8;
+    cmp2.op0 = make_op(0u16, 0u32, |cs|::OP_ACCESS_USE);
+    cmp2.implicit_defs_mask = 1u64;
+    let ret: |cs|::CondInstruction = make_inst(12u32, |cs|::INST_JUMP);
+    mutable insts: [|cs|::CondInstruction; 3] = [cmp1, cmp2, ret];
+    let blocks: [|cs|::CondBlock; 1] = [|cs|::CondBlock { inst_start: 0u64, inst_count: 2u64, terminator_index: 2u64, succ_start: 0u64, succ_count: 0u64, pred_start: 0u64, pred_count: 0u64, edge_param_start: 0u64, edge_param_count: 0u64 }];
+    let empty_succs: [u64; 0] = [];
+    let empty_edges: [u32; 0] = [];
+    let cmp_row: |dc|::CompareConstraintRow = |dc|::CompareConstraintRow {
+        present: true,
+        operand_count: 1u8,
+        op0_index: 0u16,
+        op0_access: |cs|::OP_ACCESS_USE,
+        op0_class: 1u16,
+        op1_index: 1u16,
+        op1_access: |cs|::OP_ACCESS_USE,
+        op1_class: 1u16,
+        implicit_uses_mask: 0u64,
+        implicit_defs_mask: 1u64,
+        clobbers_mask: 0u64
+    };
+    mutable visited: [bool8; 1];
+    mutable frontier: [u64; 1];
+    let work: |cs|::ConditionWork = |cs|::ConditionWork { used: 0u64, limit: 1000u64 };
+
+    // Positive: dead compare overwritten by cmp2.
+    require_true(|dc|::admit_dead_compare(
+        @vregs[..],
+        @blocks[..],
+        @empty_succs[..],
+        @insts[..],
+        0u64,
+        0u64,
+        cmp_row,
+        @mutable visited[..],
+        @mutable frontier[..],
+        work
+    ).status == |dc|::DC_OK);
+
+    // Negative: edge work / obligation / edge provenance refuse dead compare removal.
+    insts[0u64].has_edge_work = true;
+    require_true(|dc|::admit_dead_compare(
+        @vregs[..],
+        @blocks[..],
+        @empty_succs[..],
+        @insts[..],
+        0u64,
+        0u64,
+        cmp_row,
+        @mutable visited[..],
+        @mutable frontier[..],
+        work
+    ).status == |dc|::DC_ERR_UNSUPPORTED_INSTRUCTION);
+    insts[0u64].has_edge_work = false;
+    insts[0u64].has_any_obligations = true;
+    require_true(|dc|::admit_dead_compare(
+        @vregs[..],
+        @blocks[..],
+        @empty_succs[..],
+        @insts[..],
+        0u64,
+        0u64,
+        cmp_row,
+        @mutable visited[..],
+        @mutable frontier[..],
+        work
+    ).status == |dc|::DC_ERR_UNSUPPORTED_INSTRUCTION);
+    insts[0u64].has_any_obligations = false;
+    insts[0u64].has_edge_provenance = true;
+    require_true(|dc|::admit_dead_compare(
+        @vregs[..],
+        @blocks[..],
+        @empty_succs[..],
+        @insts[..],
+        0u64,
+        0u64,
+        cmp_row,
+        @mutable visited[..],
+        @mutable frontier[..],
+        work
+    ).status == |dc|::DC_ERR_UNSUPPORTED_INSTRUCTION);
+    insts[0u64].has_edge_provenance = false;
+
+    // Redundant compare: cmp2 shadowed by cmp1 succeeds; self-only shadow fails closed.
+    require_true(|dc|::admit_shadowed_same_block_compare(
+        |dc|::SHADOW_MODE_REDUNDANT,
+        @vregs[..],
+        @blocks[..],
+        @insts[..],
+        @empty_edges[..],
+        0u64,
+        1u64,
+        0u64,
+        true,
+        cmp_row,
+        work
+    ).status == |dc|::DC_OK);
+    require_true(|dc|::admit_shadowed_same_block_compare(
+        |dc|::SHADOW_MODE_REDUNDANT,
+        @vregs[..],
+        @blocks[..],
+        @insts[..],
+        @empty_edges[..],
+        0u64,
+        1u64,
+        0u64,
+        false,
+        cmp_row,
+        work
+    ).status == |dc|::DC_ERR_UNSUPPORTED_USE);
+
+    // Equivalent compare: `cmp_imm r0, 0` agrees with `cmp_zero r0`; `cmp_imm r0, 1` is refused.
+    insts[1u64].kind = |cs|::INST_CMP_I64_IMM;
+    insts[1u64].imm_unsigned = 0u64;
+    require_true(|dc|::admit_shadowed_same_block_compare(
+        |dc|::SHADOW_MODE_EQUIVALENT,
+        @vregs[..],
+        @blocks[..],
+        @insts[..],
+        @empty_edges[..],
+        0u64,
+        1u64,
+        0u64,
+        true,
+        cmp_row,
+        work
+    ).status == |dc|::DC_OK);
+    insts[1u64].imm_unsigned = 1u64;
+    require_true(|dc|::admit_shadowed_same_block_compare(
+        |dc|::SHADOW_MODE_EQUIVALENT,
+        @vregs[..],
+        @blocks[..],
+        @insts[..],
+        @empty_edges[..],
+        0u64,
+        1u64,
+        0u64,
+        true,
+        cmp_row,
+        work
+    ).status == |dc|::DC_ERR_UNSUPPORTED_USE);
+
+    // Boundary settlement shifting after removing instruction 0 in block 0.
+    mutable settlements: [|dc|::BoundarySettlementRow; 2] = [
+        |dc|::BoundarySettlementRow { block_index: 0u64, instruction_index: 0u64 },
+        |dc|::BoundarySettlementRow { block_index: 0u64, instruction_index: 2u64 }
+    ];
+    require_true(|dc|::shift_boundary_settlements_after_remove(@mutable settlements[..], 0u64, 0u64));
+    require_true(settlements[0u64].instruction_index == 0u64 && settlements[1u64].instruction_index == 1u64);
+}

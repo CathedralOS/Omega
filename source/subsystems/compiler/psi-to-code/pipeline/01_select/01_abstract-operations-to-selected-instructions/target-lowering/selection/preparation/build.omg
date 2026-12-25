@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use preparation_test.omg as preparation_tests;
+use structural_audit_rewrite_test.omg as sar_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -11,4 +12,5 @@ machine build(
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../representations/operation-operands" }));
     _ = builder.tests.group::<|preparation_tests|::PreparationTests::run, |preparation_tests|::with_preparation_buffers>();
+    _ = builder.tests.group::<|sar_tests|::StructuralAuditRewriteTests::run, |sar_tests|::run_structural_audit_test>();
 }

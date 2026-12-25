@@ -1,0 +1,408 @@
+use structural_audit_rewrite.omg as sar;
+
+public trait StructuralAuditRewriteTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data StructuralAuditTestFn = machine() crashes? Trap;
+
+public machine run_structural_audit_test<const Test: StructuralAuditTestFn>()
+    crashes? Trap {
+    Test();
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_root(
+) -> |sar|::ResolvedStructuralRoot {
+    |sar|::ResolvedStructuralRoot {
+        present: false,
+        root_place: |sar|::NO_PLACE_ID,
+        def_block_index: 0u64,
+        has_def_block: false,
+        is_owned_home: false,
+        has_store_destination: false,
+        new_store_dest_kind: |sar|::STORE_DEST_PARAMETER,
+        new_store_dest_place: |sar|::NO_PLACE_ID,
+        new_store_dest_position: |sar|::NO_POSITION,
+        new_call_source_kind: |sar|::CALL_SOURCE_OTHER,
+        new_call_source_block: 0u32,
+        has_case_source: false,
+        new_case_source_kind: |sar|::CASE_SOURCE_OTHER,
+        new_case_source_place: |sar|::NO_PLACE_ID,
+        new_case_source_position: |sar|::NO_POSITION
+    }
+}
+
+machine empty_candidate(
+) -> |sar|::StructuralCandidate {
+    |sar|::StructuralCandidate {
+        present: false,
+        param_block_index: 0u64,
+        param_block_id: 0u32,
+        structural_type_id: 0u64,
+        access: |sar|::ACCESS_SHARED_BORROW
+    }
+}
+
+public machine test_audit_call_and_instruction_dominance_and_fail_closed()
+    satisfies StructuralAuditRewriteTests::run
+    crashes? Trap {
+    // 2 blocks: block 0 dominates block 1; block 1 does not dominate block 0.
+    let dom_table: |sar|::DominanceTable = |sar|::DominanceTable { block_count: 2u64, entry_block: 0u64 };
+    let dom_matrix: [bool8; 4] = [true, true, false, true];
+    mutable candidates: [|sar|::StructuralCandidate; 4] = [
+        empty_candidate(),
+        empty_candidate(),
+        empty_candidate(),
+        empty_candidate()
+    ];
+    candidates[1u64] = |sar|::StructuralCandidate {
+        present: true,
+        param_block_index: 1u64,
+        param_block_id: 10u32,
+        structural_type_id: 77u64,
+        access: |sar|::ACCESS_SHARED_BORROW
+    };
+    candidates[2u64] = |sar|::StructuralCandidate {
+        present: true,
+        param_block_index: 1u64,
+        param_block_id: 10u32,
+        structural_type_id: 88u64,
+        access: |sar|::ACCESS_OWNED
+    };
+
+    mutable resolved: [|sar|::ResolvedStructuralRoot; 4] = [empty_root(), empty_root(), empty_root(), empty_root()];
+    resolved[1u64] = |sar|::ResolvedStructuralRoot {
+        present: true,
+        root_place: 0u32,
+        def_block_index: 0u64,
+        has_def_block: true,
+        is_owned_home: false,
+        has_store_destination: true,
+        new_store_dest_kind: |sar|::STORE_DEST_PARAMETER,
+        new_store_dest_place: 0u32,
+        new_store_dest_position: 5u32,
+        new_call_source_kind: |sar|::CALL_SOURCE_PARAMETER,
+        new_call_source_block: 0u32,
+        has_case_source: true,
+        new_case_source_kind: |sar|::CASE_SOURCE_BLOCK_PARAM,
+        new_case_source_place: 0u32,
+        new_case_source_position: 5u32
+    };
+    resolved[2u64] = |sar|::ResolvedStructuralRoot {
+        present: true,
+        root_place: 3u32,
+        def_block_index: 1u64,
+        has_def_block: true,
+        is_owned_home: true,
+        has_store_destination: true,
+        new_store_dest_kind: |sar|::STORE_DEST_OWNED_BLOCK_PARAM,
+        new_store_dest_place: 3u32,
+        new_store_dest_position: 2u32,
+        new_call_source_kind: |sar|::CALL_SOURCE_OWNED_HOME,
+        new_call_source_block: 1u32,
+        has_case_source: false,
+        new_case_source_kind: |sar|::CASE_SOURCE_OTHER,
+        new_case_source_place: |sar|::NO_PLACE_ID,
+        new_case_source_position: |sar|::NO_POSITION
+    };
+
+    // Valid call arg on place 1 in block 1 (dominated by block 0).
+    mutable rejected: [bool8; 4] = [false, false, false, false];
+    let origins: [|sar|::DescriptorOriginRow; 1] = [|sar|::DescriptorOriginRow { kind: |sar|::ORIGIN_EMPTY, place: |sar|::NO_PLACE_ID }];
+    let valid_args: [|sar|::CallStructuralArgRow; 1] = [|sar|::CallStructuralArgRow { semantic_place: 1u32, target_place: 1u32, root_structural_type_id: 77u64, target_source_kind: |sar|::CALL_SOURCE_BLOCK_PARAM, target_source_block: 10u32 }];
+    let call_desc: |sar|::CallAuditDesc = |sar|::CallAuditDesc {
+        origin_start: 0u64,
+        origin_count: 1u64,
+        has_access_bindings: false,
+        arg_start: 0u64,
+        arg_count: 1u64
+    };
+    require_true(|sar|::audit_call_places(
+        call_desc,
+        @origins[..],
+        @valid_args[..],
+        1u64,
+        dom_table,
+        @dom_matrix[..],
+        @candidates[..],
+        @resolved[..],
+        @mutable rejected[..]
+    ));
+    require_true(!rejected[1u64]);
+
+    // Mismatched semantic/target places must reject both.
+    let bad_args: [|sar|::CallStructuralArgRow; 1] = [|sar|::CallStructuralArgRow { semantic_place: 1u32, target_place: 2u32, root_structural_type_id: 77u64, target_source_kind: |sar|::CALL_SOURCE_BLOCK_PARAM, target_source_block: 10u32 }];
+    require_true(|sar|::audit_call_places(
+        call_desc,
+        @origins[..],
+        @bad_args[..],
+        1u64,
+        dom_table,
+        @dom_matrix[..],
+        @candidates[..],
+        @resolved[..],
+        @mutable rejected[..]
+    ));
+    require_true(rejected[1u64] && rejected[2u64]);
+
+    // Owned home rejected on INST_CLASS_GENERIC_NO_OWNED_HOME, allowed on ALLOW_OWNED_HOME.
+    rejected[1u64] = false;
+    rejected[2u64] = false;
+    let empty_calls: [|sar|::CallAuditDesc; 0] = [];
+    let empty_refs: [u32; 0] = [];
+    let owned_use_strict: |sar|::InstructionPlaceRow = |sar|::InstructionPlaceRow {
+        instruction_class: |sar|::INST_CLASS_GENERIC_NO_OWNED_HOME,
+        call_index: 0u64,
+        place_a: 2u32,
+        place_b: |sar|::NO_PLACE_ID,
+        place_c: |sar|::NO_PLACE_ID,
+        store_dest_kind: |sar|::STORE_DEST_PARAMETER,
+        store_dest_position: 0u32,
+        store_path_empty: false,
+        ref_start: 0u64,
+        ref_count: 0u64
+    };
+    require_true(|sar|::audit_instruction_places(
+        owned_use_strict,
+        @empty_calls[..],
+        @origins[..],
+        @valid_args[..],
+        @empty_refs[..],
+        1u64,
+        dom_table,
+        @dom_matrix[..],
+        @candidates[..],
+        @resolved[..],
+        @mutable rejected[..]
+    ));
+    require_true(rejected[2u64]);
+
+    rejected[2u64] = false;
+    let owned_use_ok: |sar|::InstructionPlaceRow = |sar|::InstructionPlaceRow {
+        instruction_class: |sar|::INST_CLASS_GENERIC_ALLOW_OWNED_HOME,
+        call_index: 0u64,
+        place_a: 2u32,
+        place_b: |sar|::NO_PLACE_ID,
+        place_c: |sar|::NO_PLACE_ID,
+        store_dest_kind: |sar|::STORE_DEST_PARAMETER,
+        store_dest_position: 0u32,
+        store_path_empty: false,
+        ref_start: 0u64,
+        ref_count: 0u64
+    };
+    require_true(|sar|::audit_instruction_places(
+        owned_use_ok,
+        @empty_calls[..],
+        @origins[..],
+        @valid_args[..],
+        @empty_refs[..],
+        1u64,
+        dom_table,
+        @dom_matrix[..],
+        @candidates[..],
+        @resolved[..],
+        @mutable rejected[..]
+    ));
+    require_true(!rejected[2u64]);
+
+    // Owned view descriptor store with empty path is rejected; non-empty path passes.
+    let bad_store: |sar|::InstructionPlaceRow = |sar|::InstructionPlaceRow {
+        instruction_class: |sar|::INST_CLASS_SCALAR_OR_WRITE_ONLY_STORE,
+        call_index: 0u64,
+        place_a: 2u32,
+        place_b: |sar|::NO_PLACE_ID,
+        place_c: |sar|::NO_PLACE_ID,
+        store_dest_kind: |sar|::STORE_DEST_OWNED_BLOCK_PARAM,
+        store_dest_position: 0u32,
+        store_path_empty: true,
+        ref_start: 0u64,
+        ref_count: 0u64
+    };
+    require_true(|sar|::audit_instruction_places(
+        bad_store,
+        @empty_calls[..],
+        @origins[..],
+        @valid_args[..],
+        @empty_refs[..],
+        1u64,
+        dom_table,
+        @dom_matrix[..],
+        @candidates[..],
+        @resolved[..],
+        @mutable rejected[..]
+    ));
+    require_true(rejected[2u64]);
+
+    // Unknown instruction class returns false and rejects mentioned places.
+    rejected[1u64] = false;
+    let unknown_inst: |sar|::InstructionPlaceRow = |sar|::InstructionPlaceRow {
+        instruction_class: 250u8,
+        call_index: 0u64,
+        place_a: 1u32,
+        place_b: |sar|::NO_PLACE_ID,
+        place_c: |sar|::NO_PLACE_ID,
+        store_dest_kind: |sar|::STORE_DEST_PARAMETER,
+        store_dest_position: 0u32,
+        store_path_empty: false,
+        ref_start: 0u64,
+        ref_count: 0u64
+    };
+    require_true(!|sar|::audit_instruction_places(
+        unknown_inst,
+        @empty_calls[..],
+        @origins[..],
+        @valid_args[..],
+        @empty_refs[..],
+        1u64,
+        dom_table,
+        @dom_matrix[..],
+        @candidates[..],
+        @resolved[..],
+        @mutable rejected[..]
+    ));
+    require_true(rejected[1u64]);
+}
+
+public machine test_rewrite_instructions_calls_and_terminators()
+    satisfies StructuralAuditRewriteTests::run
+    crashes? Trap {
+    mutable resolved: [|sar|::ResolvedStructuralRoot; 4] = [empty_root(), empty_root(), empty_root(), empty_root()];
+    resolved[1u64] = |sar|::ResolvedStructuralRoot {
+        present: true,
+        root_place: 0u32,
+        def_block_index: 0u64,
+        has_def_block: true,
+        is_owned_home: false,
+        has_store_destination: true,
+        new_store_dest_kind: |sar|::STORE_DEST_PARAMETER,
+        new_store_dest_place: 0u32,
+        new_store_dest_position: 9u32,
+        new_call_source_kind: |sar|::CALL_SOURCE_PARAMETER,
+        new_call_source_block: 0u32,
+        has_case_source: true,
+        new_case_source_kind: |sar|::CASE_SOURCE_BLOCK_PARAM,
+        new_case_source_place: 0u32,
+        new_case_source_position: 9u32
+    };
+    let renumbered: [u32; 4] = [
+        3u32,
+        |sar|::NO_POSITION,
+        |sar|::NO_POSITION,
+        |sar|::NO_POSITION
+    ];
+
+    // Rewrite store destination and apply renumbered position for root place 0.
+    let store_inst: |sar|::InstructionPlaceRow = |sar|::InstructionPlaceRow {
+        instruction_class: |sar|::INST_CLASS_SCALAR_OR_WRITE_ONLY_STORE,
+        call_index: 0u64,
+        place_a: 1u32,
+        place_b: |sar|::NO_PLACE_ID,
+        place_c: |sar|::NO_PLACE_ID,
+        store_dest_kind: |sar|::STORE_DEST_OWNED_BLOCK_PARAM,
+        store_dest_position: 0u32,
+        store_path_empty: false,
+        ref_start: 0u64,
+        ref_count: 0u64
+    };
+    let calls: [|sar|::CallAuditDesc; 1] = [|sar|::CallAuditDesc { origin_start: 0u64, origin_count: 0u64, has_access_bindings: false, arg_start: 0u64, arg_count: 1u64 }];
+    mutable call_args: [|sar|::CallStructuralArgRow; 1] = [|sar|::CallStructuralArgRow { semantic_place: 1u32, target_place: 1u32, root_structural_type_id: 77u64, target_source_kind: |sar|::CALL_SOURCE_BLOCK_PARAM, target_source_block: 10u32 }];
+    mutable ref_places: [u32; 1] = [1u32];
+    let rewritten_store: |sar|::InstructionPlaceRow = |sar|::rewrite_instruction_places(
+        store_inst,
+        @calls[..],
+        @mutable call_args[..],
+        @mutable ref_places[..],
+        @resolved[..],
+        @renumbered[..]
+    );
+    require_true(rewritten_store.place_a == 0u32 && rewritten_store.store_dest_kind == |sar|::STORE_DEST_PARAMETER && rewritten_store.store_dest_position == 3u32);
+
+    // Rewrite jump successor bindings (drops resolved param 1, rewrites arg 1 -> 0) and cleanup calls.
+    mutable bindings: [|sar|::StructuralBindingRow; 2] = [
+        |sar|::StructuralBindingRow { parameter_place: 1u32, argument_place: 2u32, removed: false },
+        |sar|::StructuralBindingRow { parameter_place: 2u32, argument_place: 1u32, removed: false }
+    ];
+    let successors: [|sar|::SuccessorAuditDesc; 1] = [|sar|::SuccessorAuditDesc { cleanup_call_start: 0u64, cleanup_call_count: 1u64, binding_start: 0u64, binding_count: 2u64 }];
+    let case_arms: [|sar|::CaseArmAuditDesc; 0] = [];
+    let jump_term: |sar|::TerminatorAuditDesc = |sar|::TerminatorAuditDesc {
+        kind: |sar|::TERM_JUMP,
+        succ_a_index: 0u64,
+        succ_b_index: 0u64,
+        case_source_kind: |sar|::CASE_SOURCE_OTHER,
+        case_source_place: |sar|::NO_PLACE_ID,
+        case_source_position: |sar|::NO_POSITION,
+        case_start: 0u64,
+        case_count: 0u64,
+        invoke_call_index: 0u64,
+        single_place: |sar|::NO_PLACE_ID,
+        has_restored_registers: false,
+        ext_arg_start: 0u64,
+        ext_arg_count: 0u64,
+        return_val_kind: |sar|::RET_VAL_UNIT_OR_SCALAR,
+        return_place: |sar|::NO_PLACE_ID,
+        return_case_source_kind: |sar|::CASE_SOURCE_OTHER,
+        return_case_source_position: |sar|::NO_POSITION,
+        return_call_start: 0u64,
+        return_call_count: 0u64
+    };
+    _ = |sar|::rewrite_terminator_places(
+        jump_term,
+        @successors[..],
+        @case_arms[..],
+        @calls[..],
+        @mutable call_args[..],
+        @mutable bindings[..],
+        @resolved[..],
+        @renumbered[..]
+    );
+    require_true(bindings[0u64].removed);
+    require_true(!bindings[1u64].removed && bindings[1u64].argument_place == 0u32);
+    require_true(call_args[0u64].semantic_place == 0u32 && call_args[0u64].target_place == 0u32 && call_args[0u64].target_source_kind == |sar|::CALL_SOURCE_PARAMETER);
+
+    // Rewrite structural case terminator source + renumbered position.
+    let case_term: |sar|::TerminatorAuditDesc = |sar|::TerminatorAuditDesc {
+        kind: |sar|::TERM_STRUCTURAL_CASE,
+        succ_a_index: 0u64,
+        succ_b_index: 0u64,
+        case_source_kind: |sar|::CASE_SOURCE_BLOCK_PARAM,
+        case_source_place: 1u32,
+        case_source_position: 0u32,
+        case_start: 0u64,
+        case_count: 0u64,
+        invoke_call_index: 0u64,
+        single_place: |sar|::NO_PLACE_ID,
+        has_restored_registers: false,
+        ext_arg_start: 0u64,
+        ext_arg_count: 0u64,
+        return_val_kind: |sar|::RET_VAL_UNIT_OR_SCALAR,
+        return_place: |sar|::NO_PLACE_ID,
+        return_case_source_kind: |sar|::CASE_SOURCE_OTHER,
+        return_case_source_position: |sar|::NO_POSITION,
+        return_call_start: 0u64,
+        return_call_count: 0u64
+    };
+    let rewritten_case: |sar|::TerminatorAuditDesc = |sar|::rewrite_terminator_places(
+        case_term,
+        @successors[..],
+        @case_arms[..],
+        @calls[..],
+        @mutable call_args[..],
+        @mutable bindings[..],
+        @resolved[..],
+        @renumbered[..]
+    );
+    require_true(rewritten_case.case_source_place == 0u32 && rewritten_case.case_source_position == 3u32);
+}

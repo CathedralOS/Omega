@@ -1,0 +1,8 @@
+use branch_and_compare_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_branch_and_compare_rewrites" };
+    _ = builder.tests.group::<|test|::BranchAndCompareTests::run, |test|::run_branch_and_compare_test>();
+}

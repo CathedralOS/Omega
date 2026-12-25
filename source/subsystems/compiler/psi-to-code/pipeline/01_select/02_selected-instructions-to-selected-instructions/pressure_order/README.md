@@ -7,5 +7,7 @@ live pressure, plans an order and checks the certificate before applying it.
 
 [Feedback](scheduling/feedback.omg) exchanges inputs of a loop-carried XOR.
 [Latency scheduling](scheduling/latency.omg) reorders independent operations
-within a window. [Rule interactions](reduction/interactions.omg) and
+within a window. [DAG scheduling](dag.omg) performs register-pressure-bounded
+list scheduling for scalar and packed integer DAGs.
+[Rule interactions](reduction/interactions.omg) and
 [predicate traces](reduction/predicates.omg) measure candidate effects.

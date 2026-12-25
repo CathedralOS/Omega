@@ -18,6 +18,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "aegraph/trial" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/block-promotion" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/block-state" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/branch-and-compare-rewrites" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/cfg-cleanup" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/cleanup" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "selected_rewrites/vector_promotion/cleanup/cleanup-passes" }));
