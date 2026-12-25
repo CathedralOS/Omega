@@ -219,7 +219,9 @@ impl CanonicalTerminalArtifact {
             return Err(CanonicalTerminalArtifactEnvelopeError::InvalidPublication.into());
         }
         let metadata_bytes = record_storage::encode(metadata.as_ref(), Default::default())
-            .map_err(|error| CanonicalTerminalArtifactError::Publication(error.to_string()))?;
+            .map_err(|error| {
+                CanonicalTerminalArtifactError::Publication(error.to_string().into())
+            })?;
         let mut bytes = Vec::with_capacity(8 + metadata_bytes.len());
         encode_section_len(&mut bytes, metadata_bytes.len());
         bytes.extend_from_slice(&metadata_bytes);
@@ -308,7 +310,9 @@ impl CanonicalTerminalArtifact {
             return Err(CanonicalTerminalArtifactEnvelopeError::InvalidPublication.into());
         }
         let metadata_bytes = record_storage::encode(metadata.as_ref(), Default::default())
-            .map_err(|error| CanonicalTerminalArtifactError::Publication(error.to_string()))?;
+            .map_err(|error| {
+                CanonicalTerminalArtifactError::Publication(error.to_string().into())
+            })?;
         let mut bytes = Vec::with_capacity(8 + metadata_bytes.len());
         encode_section_len(&mut bytes, metadata_bytes.len());
         bytes.extend_from_slice(&metadata_bytes);
@@ -515,7 +519,7 @@ impl CanonicalTerminalArtifact {
         let closed = ClosedTerminalModule::decode_within(semantic_bytes, &mut account, seals)
             .map_err(|error| {
                 if let CodecError::InvalidOperationEvidence(reason) = error {
-                    CanonicalTerminalArtifactError::Publication(reason)
+                    CanonicalTerminalArtifactError::Publication(reason.into())
                 } else {
                     CanonicalTerminalArtifactError::Semantic(error)
                 }
@@ -530,8 +534,10 @@ impl CanonicalTerminalArtifact {
         Self::require_portable_scope(&closed)?;
         let mut artifact = Self::from_validated_sections(closed, optimization, canonical_debug)?;
         if let Some((section, metadata, evidence)) = decoded_publication? {
-            let metadata = record_storage::decode(metadata, Default::default())
-                .map_err(|error| CanonicalTerminalArtifactError::Publication(error.to_string()))?;
+            let metadata =
+                record_storage::decode(metadata, Default::default()).map_err(|error| {
+                    CanonicalTerminalArtifactError::Publication(error.to_string().into())
+                })?;
             artifact = artifact.with_publication_eager(std::sync::Arc::new(metadata), evidence)?;
             if !artifact
                 .publication
@@ -735,7 +741,7 @@ pub enum CanonicalTerminalArtifactError {
     Optimization(PsiOptimizationExecutionRecordDecodeError),
     Debug(DebugMapError),
     Manifest(ArtifactManifestError),
-    Publication(String),
+    Publication(std::sync::Arc<str>),
     Envelope(CanonicalTerminalArtifactEnvelopeError),
 }
 

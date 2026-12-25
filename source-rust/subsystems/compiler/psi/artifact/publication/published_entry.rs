@@ -7,14 +7,14 @@ use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
 
 type DeclarationOwner = (
     terminal_psi::TerminalIdentityIndex,
-    Result<DeclarationCustody, String>,
+    Result<DeclarationCustody, Box<str>>,
 );
 
 /// Portable source location of a `Calling<Policy>` relationship, independent of
 /// host checkout paths and invocation-local `SourceId` numbering.
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct CallingRelationshipLocation {
-    pub path: String,
+    pub path: Box<str>,
     pub line: u32,
     pub column: u32,
 }
@@ -36,8 +36,8 @@ pub struct ExportedDataRelocation {
 /// immutable `CLayout`/`LayoutStorage` constant declaration.
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct ExportedDataObject {
-    pub target: String,
-    pub declaration_path: String,
+    pub target: Box<str>,
+    pub declaration_path: Box<str>,
     pub bytes: Vec<u8>,
     pub align: u64,
     pub relocations: Vec<ExportedDataRelocation>,
@@ -46,8 +46,8 @@ pub struct ExportedDataObject {
 /// Target-specific Product selection, already resolved to a checked machine.
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct ExportedMachine {
-    pub target: String,
-    pub declaration_path: String,
+    pub target: Box<str>,
+    pub declaration_path: Box<str>,
     pub machine: semantic_vocabulary::MachineId,
 }
 
@@ -59,7 +59,7 @@ pub struct PublishedEntryMetadata {
     provenance: crate::TerminalMachineProvenance,
     has_bound_applications: bool,
     entry_custody: Vec<DeclarationOwner>, // Sorted ascending by `TerminalIdentityIndex`.
-    calling_custody: Result<Vec<DeclarationOwner>, String>, // `Ok` rows sorted ascending by `TerminalIdentityIndex`.
+    calling_custody: Result<Vec<DeclarationOwner>, Box<str>>, // `Ok` rows sorted ascending by `TerminalIdentityIndex`.
     calling_locations: Vec<CallingLocationRow>, // Strictly ascending and deduplicated by `TerminalIdentityIndex`.
     exported_data: Vec<ExportedDataObject>, // Strictly ascending by `(target, declaration_path)`.
     exported_machines: Vec<ExportedMachine>, // Strictly ascending by `(target, declaration_path)`, disjoint from `exported_data`.
@@ -100,7 +100,7 @@ impl record_storage::Record for PublishedEntryMetadata {
             if !entry_custody.windows(2).all(|pair| pair[0].0 < pair[1].0) {
                 return Err(reader.error("entry_custody rows are not strictly ascending"));
             }
-            let calling_custody: Result<Vec<DeclarationOwner>, String> =
+            let calling_custody: Result<Vec<DeclarationOwner>, Box<str>> =
                 record_storage::Record::read(reader)?;
             if let Ok(rows) = &calling_custody
                 && !rows.windows(2).all(|pair| pair[0].0 < pair[1].0)
@@ -191,7 +191,7 @@ impl PublishedEntryMetadata {
         provenance: crate::TerminalMachineProvenance,
         has_bound_applications: bool,
         mut entry_custody: Vec<DeclarationOwner>,
-        mut calling_custody: Result<Vec<DeclarationOwner>, String>,
+        mut calling_custody: Result<Vec<DeclarationOwner>, Box<str>>,
         mut calling_locations: Vec<CallingLocationRow>,
     ) -> Self {
         if entry_custody.len() > 1 && !entry_custody.is_sorted_by_key(|row| row.0) {
@@ -271,7 +271,7 @@ impl PublishedEntryMetadata {
         let index = self
             .exported_machines
             .binary_search_by(|row| {
-                (row.target.as_str(), row.declaration_path.as_str()).cmp(&(target, path))
+                (row.target.as_ref(), row.declaration_path.as_ref()).cmp(&(target, path))
             })
             .ok()?;
         Some(self.exported_machines[index].machine)
@@ -298,7 +298,7 @@ impl PublishedEntryMetadata {
         let index = self
             .exported_data
             .binary_search_by(|row| {
-                (row.target.as_str(), row.declaration_path.as_str()).cmp(&(target, path))
+                (row.target.as_ref(), row.declaration_path.as_ref()).cmp(&(target, path))
             })
             .ok()?;
         self.exported_data.get(index)
@@ -505,7 +505,7 @@ impl PublishedEntryMetadata {
         self.calling_custody
             .as_ref()
             .map(|_| ())
-            .map_err(Clone::clone)
+            .map_err(|reason| reason.to_string())
     }
 
     pub fn calling_schema_custody(
@@ -513,7 +513,9 @@ impl PublishedEntryMetadata {
         declaration: terminal_psi::TerminalIdentityIndex,
     ) -> Result<DeclarationCustody, String> {
         Self::owner(
-            self.calling_custody.as_ref().map_err(Clone::clone)?,
+            self.calling_custody
+                .as_ref()
+                .map_err(|reason| reason.to_string())?,
             declaration,
         )
     }
@@ -537,10 +539,14 @@ impl PublishedEntryMetadata {
         declaration: terminal_psi::TerminalIdentityIndex,
     ) -> Result<DeclarationCustody, String> {
         let missing = || "selected declaration has no authenticated source custody".to_owned();
+        let convert = |entry: &Result<DeclarationCustody, Box<str>>| match entry {
+            Ok(custody) => Ok(*custody),
+            Err(reason) => Err(reason.to_string()),
+        };
         let first = rows.first().ok_or_else(missing)?;
         if declaration <= first.0 {
             return if declaration == first.0 {
-                first.1.clone()
+                convert(&first.1)
             } else {
                 Err(missing())
             };
@@ -549,7 +555,7 @@ impl PublishedEntryMetadata {
         let last = &rows[last_index];
         if declaration >= last.0 {
             return if declaration == last.0 {
-                last.1.clone()
+                convert(&last.1)
             } else {
                 Err(missing())
             };
@@ -561,12 +567,12 @@ impl PublishedEntryMetadata {
             && let Some(candidate) = rows.get(offset)
             && candidate.0 == declaration
         {
-            return candidate.1.clone();
+            return convert(&candidate.1);
         }
         let offset = rows[1..last_index]
             .binary_search_by_key(&declaration, |row| row.0)
             .map_err(|_| missing())?;
-        rows[1 + offset].1.clone()
+        convert(&rows[1 + offset].1)
     }
 }
 
@@ -762,7 +768,7 @@ mod tests {
         };
 
         let encode_raw = |entry_custody: Vec<DeclarationOwner>,
-                          calling_custody: Result<Vec<DeclarationOwner>, String>,
+                          calling_custody: Result<Vec<DeclarationOwner>, Box<str>>,
                           calling_locations: Vec<CallingLocationRow>,
                           exported_data: Vec<ExportedDataObject>,
                           exported_machines: Vec<ExportedMachine>| {

@@ -12,12 +12,12 @@ pub(in super::super) fn validate_foreign_crash_routes(
 ) -> Result<(), Vec<Diagnostic>> {
     let functions = exports
         .iter()
-        .map(|export| (export.machine, &export.declaration_path));
+        .map(|export| (export.machine, export.declaration_path.as_str()));
     let callbacks = data.iter().flat_map(|object| {
         object
             .relocations
             .iter()
-            .map(|relocation| (relocation.target_machine, &object.declaration_path))
+            .map(|relocation| (relocation.target_machine, object.declaration_path.as_ref()))
     });
     for (machine_id, path) in functions.chain(callbacks) {
         let machine = module.machine(machine_id).ok_or_else(|| {

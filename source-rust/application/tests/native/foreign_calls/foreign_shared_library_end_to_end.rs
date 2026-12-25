@@ -1219,11 +1219,11 @@ machine build(builder: @mutable BuildPlan) {
         let linux_exports = metadata
             .exported_data()
             .iter()
-            .filter(|entry| entry.target == "linux_x86_64")
+            .filter(|entry| entry.target.as_ref() == "linux_x86_64")
             .collect::<Vec<_>>();
         assert_eq!(linux_exports.len(), 1, "expected CLAP_ENTRY in saved Psi");
         let clap = linux_exports[0];
-        assert_eq!(clap.declaration_path, "CLAP_ENTRY");
+        assert_eq!(clap.declaration_path.as_ref(), "CLAP_ENTRY");
         assert_eq!(clap.bytes.len(), 32);
         assert_eq!(clap.align, 8);
         assert_eq!(clap.relocations.len(), 2);
