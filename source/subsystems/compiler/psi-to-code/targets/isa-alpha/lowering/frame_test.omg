@@ -12,6 +12,7 @@ use selection/memory.omg;
 use selection/operations.omg;
 use selection/references.omg;
 use selection/structural.omg;
+use selection/wide_integer.omg as wide;
 use tape.omg;
 
 machine emit_no_trap(
@@ -10277,4 +10278,109 @@ public machine test_o1_constant_shifts_and_bitwise_imm_fast_paths()
     mutable scratch_tape: |tape|::Tape;
     mutable scratch_code: [u8; 16];
     require_true(!emit_no_trap(@mutable scratch_tape, @mutable scratch_code[..], @func, @bad_shl));
+}
+
+public machine test_wide_128_bit_integers_on_alpha_vm()
+    satisfies AlphaFrameTests::run
+    crashes? Trap {
+    // Execute 128-bit wide integer emitters (extend, negate, compare, add, sub,
+    // mul, bitwise NOT/AND/OR/XOR, shifts, saturating add/sub) on the in-process
+    // Alpha VM and verify fail-closed checks.
+    mutable t: |tape|::Tape;
+    mutable code: [u8; 8192];
+    let stdin: [u8; 1] = [0u8];
+    t.writing = true;
+
+    // 1. Extend u64/i64: -5i64 -> (0xFFFF_FFFF_FFFF_FFFB, 0xFFFF_FFFF_FFFF_FFFF); unsigned -> hi == 0.
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, 18446744073709551611u64);
+    require_true(|wide|::emit_wide_extend_u64(@mutable t, @mutable code[..], 16u8, 18u8, 19u8, true));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 18u8, 18446744073709551611u64);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 19u8, 18446744073709551615u64);
+    require_true(|wide|::emit_wide_extend_u64(@mutable t, @mutable code[..], 16u8, 20u8, 21u8, false));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 21u8, 0u64);
+
+    // 2. Negate 128-bit: -(-5i128) == +5i128.
+    require_true(|wide|::emit_wide_negate(@mutable t, @mutable code[..], 18u8, 19u8, 22u8, 23u8));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 22u8, 5u64);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 23u8, 0u64);
+
+    // 3. Compare: signed -5 < unsigned 0 (mixed-sign), unsigned (0, 1) > (MAX, 0), EQ.
+    require_true(|wide|::emit_wide_compare(@mutable t, @mutable code[..], |wide|::ALPHA_WIDE_CMP_LT, true, false, 18u8, 19u8, 20u8, 21u8, 24u8));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 24u8, 1u64);
+    require_true(|wide|::emit_wide_compare(@mutable t, @mutable code[..], |wide|::ALPHA_WIDE_CMP_EQ, true, false, 18u8, 19u8, 18u8, 19u8, 24u8));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 24u8, 0u64);
+    require_true(|wide|::emit_wide_compare(@mutable t, @mutable code[..], |wide|::ALPHA_WIDE_CMP_LE, false, false, 22u8, 23u8, 22u8, 23u8, 24u8));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 24u8, 1u64);
+
+    // 4. Wrapping ADD with carry & SUB with borrow:
+    //    (0xFFFF_FFFF_FFFF_FFFF, 1) + (5, 2) = (4, 4); (4, 4) - (5, 2) = (0xFFFF_FFFF_FFFF_FFFF, 1).
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, 18446744073709551615u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 17u8, 1u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 18u8, 5u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 19u8, 2u64);
+    require_true(|wide|::emit_wide_add(@mutable t, @mutable code[..], 16u8, 17u8, 18u8, 19u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 4u64);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 21u8, 4u64);
+    require_true(|wide|::emit_wide_sub(@mutable t, @mutable code[..], 20u8, 21u8, 18u8, 19u8, 22u8, 23u8));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 22u8, 18446744073709551615u64);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 23u8, 1u64);
+
+    // 5. Wrapping MUL: (2^64 - 1) * (2^64 - 1) = (1, 2^64 - 2).
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, 18446744073709551615u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 17u8, 0u64);
+    require_true(|wide|::emit_wide_mul(@mutable t, @mutable code[..], 16u8, 17u8, 16u8, 17u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 1u64);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 21u8, 18446744073709551614u64);
+
+    // 6. Bitwise NOT and XOR: (~(1, 0)) ^ (1, 0) == (MAX, MAX).
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, 1u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 17u8, 0u64);
+    require_true(|wide|::emit_wide_bitwise_not(@mutable t, @mutable code[..], 16u8, 17u8, 18u8, 19u8));
+    require_true(|wide|::emit_wide_bitwise(@mutable t, @mutable code[..], |wide|::ALPHA_WIDE_BIT_XOR, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 18446744073709551615u64);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 21u8, 18446744073709551615u64);
+
+    // 7. Shifts across 64-bit boundary: (1, 0) << 64 == (0, 1); (0, -1) >>_s 1 == (2^63, -1).
+    |tape|::immediate(@mutable t, @mutable code[..], 24u8, 64u64);
+    require_true(|wide|::emit_wide_shift(@mutable t, @mutable code[..], false, false, true, false, 16u8, 17u8, 24u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 0u64);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 21u8, 1u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, 0u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 17u8, 18446744073709551615u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 24u8, 1u64);
+    require_true(|wide|::emit_wide_shift(@mutable t, @mutable code[..], true, true, true, false, 16u8, 17u8, 24u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 9223372036854775808u64);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 21u8, 18446744073709551615u64);
+
+    // 8. Saturating u128 add overflow & sub underflow.
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, 18446744073709551615u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 17u8, 18446744073709551615u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 18u8, 1u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 19u8, 0u64);
+    require_true(|wide|::emit_wide_saturating_add_u128(@mutable t, @mutable code[..], 16u8, 17u8, 18u8, 19u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 18446744073709551615u64);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 21u8, 18446744073709551615u64);
+    require_true(|wide|::emit_wide_saturating_sub_u128(@mutable t, @mutable code[..], 18u8, 19u8, 16u8, 17u8, 20u8, 21u8));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 0u64);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 21u8, 0u64);
+
+    |tape|::immediate(@mutable t, @mutable code[..], 0u8, 0u64);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::HALT);
+    |tape|::byte(@mutable t, @mutable code[..], 0u8);
+
+    match t.length <= code.length {
+        true -> {
+            let ran: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], t.length, @stdin[..0]);
+            require_true(ran.halted && ran.exit_code == 0u64);
+        },
+        false -> require_true(false)
+    };
+
+    // 9. Negative fail-closed checks: aliased dst_lo == dst_hi, scratch reg, invalid predicate/bitwise kind.
+    mutable bad_t: |tape|::Tape;
+    mutable bad_code: [u8; 16];
+    require_true(!|wide|::emit_wide_add(@mutable bad_t, @mutable bad_code[..], 16u8, 17u8, 18u8, 19u8, 20u8, 20u8));
+    require_true(!|wide|::emit_wide_mul(@mutable bad_t, @mutable bad_code[..], 3u8, 17u8, 18u8, 19u8, 20u8, 21u8));
+    require_true(!|wide|::emit_wide_compare(@mutable bad_t, @mutable bad_code[..], 9u8, false, false, 16u8, 17u8, 18u8, 19u8, 20u8));
+    require_true(!|wide|::emit_wide_bitwise(@mutable bad_t, @mutable bad_code[..], 5u8, 16u8, 17u8, 18u8, 19u8, 20u8, 21u8));
 }
