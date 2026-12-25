@@ -2306,12 +2306,12 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
 
     // Positive end-to-end lowering: u32 and u64 clz + ctz + popcnt + swap_bytes.
     mutable program: |ir|::AbstractOperationProgram;
-    mutable ab_functions: [|ir|::AbstractFunctionEntry; |ir|::MAX_ABSTRACT_FUNCTIONS];
-    mutable ab_blocks: [|ir|::AbstractBlockEntry; |ir|::MAX_ABSTRACT_BLOCKS];
-    mutable ab_terminators: [|ir|::AbstractTerminatorEntry; |ir|::MAX_ABSTRACT_BLOCKS];
-    mutable ab_operations: [|ir|::AbstractOperationEntry; |ir|::MAX_ABSTRACT_OPERATIONS];
-    mutable ab_bindings: [|ir|::ScalarBinding; |ir|::MAX_ABSTRACT_OPERATIONS];
-    mutable ab_arguments: [u32; |ir|::MAX_ABSTRACT_OPERATIONS];
+    mutable ab_functions: [|ir|::AbstractFunctionEntry; 4];
+    mutable ab_blocks: [|ir|::AbstractBlockEntry; 4];
+    mutable ab_terminators: [|ir|::AbstractTerminatorEntry; 4];
+    mutable ab_operations: [|ir|::AbstractOperationEntry; 16];
+    mutable ab_bindings: [|ir|::ScalarBinding; 16];
+    mutable ab_arguments: [u32; 16];
     mutable ab_types: [u8; 65536];
     program.admitted = true;
     program.target_arch = |ir|::TARGET_ARCH_WASM;
@@ -2497,12 +2497,12 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
     crashes? Trap {
     // Positive end-to-end lowering: zext (u32 -> u64, width 16) and sext (i32 -> i64, width 16).
     mutable program: |ir|::AbstractOperationProgram;
-    mutable ab_functions: [|ir|::AbstractFunctionEntry; |ir|::MAX_ABSTRACT_FUNCTIONS];
-    mutable ab_blocks: [|ir|::AbstractBlockEntry; |ir|::MAX_ABSTRACT_BLOCKS];
-    mutable ab_terminators: [|ir|::AbstractTerminatorEntry; |ir|::MAX_ABSTRACT_BLOCKS];
-    mutable ab_operations: [|ir|::AbstractOperationEntry; |ir|::MAX_ABSTRACT_OPERATIONS];
-    mutable ab_bindings: [|ir|::ScalarBinding; |ir|::MAX_ABSTRACT_OPERATIONS];
-    mutable ab_arguments: [u32; |ir|::MAX_ABSTRACT_OPERATIONS];
+    mutable ab_functions: [|ir|::AbstractFunctionEntry; 4];
+    mutable ab_blocks: [|ir|::AbstractBlockEntry; 4];
+    mutable ab_terminators: [|ir|::AbstractTerminatorEntry; 4];
+    mutable ab_operations: [|ir|::AbstractOperationEntry; 16];
+    mutable ab_bindings: [|ir|::ScalarBinding; 16];
+    mutable ab_arguments: [u32; 16];
     mutable ab_types: [u8; 65536];
     program.admitted = true;
     program.target_arch = |ir|::TARGET_ARCH_WASM;

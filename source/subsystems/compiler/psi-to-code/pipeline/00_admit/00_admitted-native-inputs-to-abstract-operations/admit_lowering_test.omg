@@ -1,3 +1,5 @@
+use {system}/virtual_memory/pages.omg as vm_pages;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {admit_abstract_lowering}/establishment_and_atomics.omg as s0_al;
@@ -790,18 +792,37 @@ public data Stage00PipelineTestBufs {
     abstract_program: |abstract_ir|::AbstractOperationProgram;
 }
 
-public data Stage00PipelineTestFn = machine(bufs: @mutable Stage00PipelineTestBufs) crashes? Trap;
+public data Stage00PipelineTestFn = machine(bufs: @mutable Stage00PipelineTestBufs) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_stage00_pipeline_bufs<const Test: Stage00PipelineTestFn>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable bufs: Stage00PipelineTestBufs;
-    Test(@mutable bufs);
+    match |vm_pages|::allocate_zeroed::<Stage00PipelineTestBufs>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            crash Trap;
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as raw_bufs } -> {
+            mutable bufs_page: |vm_pages|::PageBuffer<Stage00PipelineTestBufs> = move raw_bufs;
+            let bufs_slice: @mutable [Stage00PipelineTestBufs] = |vm_pages|::as_mut_slice::<Stage00PipelineTestBufs>(@mutable bufs_page);
+            match bufs_slice.length >= 1u64 {
+                true -> {
+                    Test(@mutable bufs_slice[0u64]);
+                    |vm_pages|::release_plain::<Stage00PipelineTestBufs>(move bufs_page);
+                },
+                false -> {
+                    |vm_pages|::release_plain::<Stage00PipelineTestBufs>(move bufs_page);
+                    crash Trap;
+                }
+            }
+        }
+    }
 }
 
 public trait AdmitPipelineBridgeTests {
     machine run(
         bufs: @mutable Stage00PipelineTestBufs
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -927,6 +948,7 @@ public machine test_wired_stage00_admit_pipeline_positive_and_fail_closed(
     bufs: @mutable Stage00PipelineTestBufs
 )
     satisfies AdmitPipelineBridgeTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Positive end-to-end Stage 00 admission through the parent facade.
     seed_stage00_pipeline_input(

@@ -9,7 +9,7 @@ machine build(
     let vm_services: [BoundaryServiceReference; 1] = [Build::service::<|virtual_memory|::OsPageMemory>(builder)];
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/abstract-operations" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../representations/abstract-operations/optimization-unit" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Bundled { name: "system" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Bundled { name: "system" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "abstract_lowering" }));
     _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "admit_pipeline" }), @vm_services[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "calling_policy_plans/callback-storage-and-signatures" }));
