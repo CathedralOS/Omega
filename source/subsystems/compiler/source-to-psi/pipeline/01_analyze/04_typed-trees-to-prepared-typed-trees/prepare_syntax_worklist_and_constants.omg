@@ -190,16 +190,52 @@ public machine prepare_measure(
         symbol: u32,
         index: u64
     ) -> bool8
-        requires index <= |rside|::MAX_SYMBOLS
-        terminates by |rside|::MAX_SYMBOLS - index {
-        transition {
-            index >= (resolved.symbol_count as u64) || index >= |rside|::MAX_SYMBOLS || index >= typed.ranking_expression_custody.length -> false,
-            _ -> {
-                let rank: |tside|::RankingExpressionCustody = |tside|::ranking_expression_custody_get(typed, index);
-                transition rank.subjects.count == 1 && rank.view_arguments.count == 0 && selects(|rside|::ranking_views_get(resolved, index), symbol)
-                        && selects(rank.view, symbol) {
+        requires index <= |rside|::MAX_SYMBOLS {
+        transition (typed.symbol_dirty & |tside|::COLD_RANKING_EXPRESSION_CUSTODY) == 0u32 {
+            true -> false,
+            false -> {
+                let custodies: @[|tside|::RankingExpressionCustody] = |tside|::ranking_expression_custody_slice(typed);
+                let views: @[|rside|::RankingViewSelection] = |rside|::ranking_views_slice(resolved);
+                let raw_limit: u64 = match (resolved.symbol_count as u64) <= |rside|::MAX_SYMBOLS {
+                    true -> resolved.symbol_count as u64,
+                    false -> |rside|::MAX_SYMBOLS
+                };
+                let dirty_limit: u64 = match (typed.symbol_dirty_end as u64) < raw_limit {
+                    true -> typed.symbol_dirty_end as u64,
+                    false -> raw_limit
+                };
+                let c_limit: u64 = match dirty_limit <= custodies.length {
+                    true -> dirty_limit,
+                    false -> custodies.length
+                };
+                let scan_limit: u64 = match c_limit <= views.length {
+                    true -> c_limit,
+                    false -> views.length
+                };
+                transition index >= scan_limit {
+                    true -> false,
+                    false -> scan_selected_measure(custodies, views, symbol, index, scan_limit)
+                }
+            }
+        }
+    }
+
+    machine scan_selected_measure(
+        custodies: @[|tside|::RankingExpressionCustody],
+        views: @[|rside|::RankingViewSelection],
+        symbol: u32,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= custodies.length && limit <= views.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let rank: |tside|::RankingExpressionCustody = custodies[index];
+                transition rank.subjects.count == 1 && rank.view_arguments.count == 0 && selects(views[index], symbol) && selects(rank.view, symbol) {
                     true -> true,
-                    false -> selected_measure(resolved, typed, symbol, index + 1)
+                    false -> scan_selected_measure(custodies, views, symbol, index + 1u64, limit)
                 }
             }
         }
@@ -515,39 +551,41 @@ machine insert_finish_fast_at(
             transition cur_len < |ps_root|::WORKLIST_CAP && |pside|::ensure_prep_work_len(prepared, cur_len + 1u64) {
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
                 true -> {
-                    shift_up(prepared, cur_len, insert_at);
-                    |pside|::prep_work_items_set(
-                        prepared,
-                        insert_at,
-                        |pside|::PreparedWorkItem {
-                            kind: kind,
-                            require_const: false,
-                            explicit_cast: false,
-                            arena_index: work.arena_index,
-                            generation: work.generation,
-                            destination_symbol: first_operand,
-                            aux_arena: second_operand,
-                            remaining: 0u32
+                    let items: @mutable [|pside|::PreparedWorkItem] = |pside|::prep_work_items_mut_slice(prepared);
+                    transition cur_len < items.length {
+                        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0u64, 0u64, 0u32),
+                        true -> {
+                            shift_up(items, cur_len, insert_at);
+                            items[insert_at] = |pside|::PreparedWorkItem {
+                                kind: kind,
+                                require_const: false,
+                                explicit_cast: false,
+                                arena_index: work.arena_index,
+                                generation: work.generation,
+                                destination_symbol: first_operand,
+                                aux_arena: second_operand,
+                                remaining: 0u32
+                            };
+                            prepared.prep_work_length = cur_len + 1u64;
                         }
-                    );
-                    prepared.prep_work_length = cur_len + 1u64;
+                    }
                 }
             }
         }
     }
 
     machine shift_up(
-        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        items: @mutable [|pside|::PreparedWorkItem],
         position: u64,
         stop: u64
     )
-        requires position < |ps_root|::WORKLIST_CAP && stop <= position
+        requires position < items.length && stop <= position
         terminates by position - stop {
         transition position > stop {
             false -> {},
             true -> {
-                |pside|::prep_work_items_set(prepared, position, |pside|::prep_work_items_get(prepared, position - 1u64));
-                shift_up(prepared, position - 1u64, stop)
+                items[position] = items[position - 1u64];
+                shift_up(items, position - 1u64, stop)
             }
         }
     }

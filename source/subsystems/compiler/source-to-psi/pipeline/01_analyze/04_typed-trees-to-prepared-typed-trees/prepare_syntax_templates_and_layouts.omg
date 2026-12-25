@@ -21,32 +21,41 @@ public machine seed_build_prelude_specs(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) {
     let limit: u64 = resolved.symbol_count as u64;
+    let kinds: @[u8] = |rside|::symbol_kind_slice(resolved);
+    let decl_indices: @[u32] = |rside|::symbol_decl_index_slice(resolved);
     transition |rside|::module_in_build_scope_get(resolved, 0) && resolved.build_plan != |rside|::SYMBOL_NONE && limit <= |rside|::MAX_SYMBOLS
-            && |pside|::is_ok(prepared) {
+            && limit <= kinds.length && limit <= decl_indices.length && |pside|::is_ok(prepared) {
         false -> {},
-        true -> walk(resolved, typed, 0u64, limit, prepared)
+        true -> walk(resolved, kinds, decl_indices, typed, 0u64, limit, prepared)
     }
 
     machine walk(
         resolved: @|rside|::ResolvedSyntaxSideTable,
+        kinds: @[u8],
+        decl_indices: @[u32],
         typed: @|tside|::TypedSyntaxSideTable,
         slot: u64,
         limit: u64,
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     )
-        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= kinds.length && limit <= decl_indices.length
         terminates by limit - slot {
         transition slot < limit && |pside|::is_ok(prepared) {
             false -> {},
             true -> {
-                let sym: u32 = (slot + 1u64) as u32;
-                match |ps_root|::is_synthetic_build_prelude_machine(resolved, typed, sym) {
+                match kinds[slot] == |rside|::KIND_MACHINE && decl_indices[slot] == |rside|::NO_ROOT_DECLARATION {
                     true -> {
-                        _ = |ps_root|::ensure_build_prelude_spec(resolved, typed, sym, prepared);
+                        let sym: u32 = (slot + 1u64) as u32;
+                        match |ps_root|::is_synthetic_build_prelude_machine(resolved, typed, sym) {
+                            true -> {
+                                _ = |ps_root|::ensure_build_prelude_spec(resolved, typed, sym, prepared);
+                            },
+                            false -> {}
+                        };
                     },
                     false -> {}
                 };
-                walk(resolved, typed, slot + 1u64, limit, prepared)
+                walk(resolved, kinds, decl_indices, typed, slot + 1u64, limit, prepared)
             }
         }
     }
