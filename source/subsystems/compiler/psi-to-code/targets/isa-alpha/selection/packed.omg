@@ -63,7 +63,7 @@ public const ALPHA_PACKED_FLOAT_UN_CONVERT_F32_TO_F16: u8 = 10u8;
 const ALPHA_ALL_ONES: u64 = 18446744073709551615u64;
 const ALPHA_SIGN_BIT_64: u64 = 9223372036854775808u64;
 
-machine is_alloc_reg(
+public machine is_alloc_reg(
     register: u8
 ) -> bool8 {
     register >= 16u8 && register < 32u8
@@ -334,7 +334,7 @@ public machine emit_packed_binary(
     }
 }
 
-machine emit_load_le_lane(
+public machine emit_load_le_lane(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
     ptr_reg: u8,
@@ -399,7 +399,7 @@ machine emit_load_le_lane(
     }
 }
 
-machine emit_store_le_lane(
+public machine emit_store_le_lane(
     table: @mutable |tape|::Tape,
     out: @mutable [u8],
     ptr_reg: u8,

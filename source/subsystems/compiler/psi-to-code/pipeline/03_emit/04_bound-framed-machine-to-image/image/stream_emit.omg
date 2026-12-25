@@ -1,0 +1,779 @@
+// Single-pass pre-sized streaming output buffer and flat 12-byte POD fixup
+// array for container emission (`image-elf`, `image-pe`, `image-macho`),
+// mirroring `stream_emit.rs` over caller-owned slices with zero heap
+// allocations and fail-closed validation.
+
+use {wire}/codec_bytes.omg as cb;
+use {backend_target}/target_profile.omg as tp;
+use relocations.omg as rel;
+use final_image/symbol_digest_and_builder.omg as sdb;
+use final_image/exports_and_layout.omg as fel;
+
+// Compact 1-byte relocation or deferred-field patch kind for flat `Fixup` arrays.
+public const FIXUP_KIND_ABSOLUTE64: u8 = 0u8;
+public const FIXUP_KIND_X86_64_RELATIVE32: u8 = 1u8;
+public const FIXUP_KIND_AARCH64_PAGE21: u8 = 2u8;
+public const FIXUP_KIND_AARCH64_PAGE_OFFSET12: u8 = 3u8;
+public const FIXUP_KIND_AARCH64_BRANCH26: u8 = 4u8;
+public const FIXUP_KIND_PATCH_U32_LE: u8 = 5u8;
+public const FIXUP_KIND_PATCH_U64_LE: u8 = 6u8;
+
+// Compact 1-byte section selector for flat `Fixup` records.
+public const FIXUP_SEC_CONTAINER: u8 = 0u8;
+public const FIXUP_SEC_TEXT: u8 = 1u8;
+public const FIXUP_SEC_DATA: u8 = 2u8;
+
+// Status codes for streaming buffer emission, recording, and fixup resolution.
+public const STREAM_OK: u8 = 0u8;
+public const STREAM_ERR_CAPACITY: u8 = 1u8;
+public const STREAM_ERR_OOB: u8 = 2u8;
+public const STREAM_ERR_OFFSET_OVERFLOW: u8 = 3u8;
+public const STREAM_ERR_TARGET_OVERFLOW: u8 = 4u8;
+public const STREAM_ERR_IMPORT_SYMBOL: u8 = 5u8;
+public const STREAM_ERR_UNKNOWN_SYMBOL: u8 = 6u8;
+public const STREAM_ERR_ADDEND_OVERFLOW: u8 = 7u8;
+public const STREAM_ERR_ARCH_MISMATCH: u8 = 8u8;
+public const STREAM_ERR_SECTION_MISMATCH: u8 = 9u8;
+public const STREAM_ERR_BAD_KIND: u8 = 10u8;
+public const STREAM_ERR_BAD_SECTION: u8 = 11u8;
+public const STREAM_ERR_PRECEDES_SECTION: u8 = 12u8;
+public const STREAM_ERR_ADDR_OVERFLOW: u8 = 13u8;
+public const STREAM_ERR_REL_FAILED: u8 = 14u8;
+public const STREAM_ERR_INVALID_STRING: u8 = 15u8;
+
+const U32_MAX_U64: u64 = 4294967295u64;
+const U64_MAX: u64 = 18446744073709551615u64;
+const I64_MIN_MAG_U64: u64 = 9223372036854775808u64;
+
+// Flat 12-byte POD fixup record: `patch_offset` (4) + `target_id` (4) +
+// `kind` (1) + `section` (1) + `flags` (2). For `FIXUP_KIND_PATCH_U32_LE`,
+// `target_id` holds the inline 32-bit LE value; for all other kinds it
+// indexes into the caller-owned `targets` array.
+public data Fixup [copy] {
+    patch_offset: u32;
+    target_id: u32;
+    kind: u8;
+    section: u8;
+    flags: u16;
+}
+
+public data OutputBufferState [copy] {
+    byte_len: u64;
+    fixup_count: u64;
+    target_count: u64;
+}
+
+public data FixupKindOpt [copy] {
+    valid: bool8;
+    kind: u8;
+}
+
+public data WriteRangeResult [copy] {
+    ok: bool8;
+    start: u64;
+    end: u64;
+}
+
+public data StreamApplyOutcome [copy] {
+    status: u8;
+    rel_status: u8;
+}
+
+data ResolvedSectionSpan [copy] {
+    status: u8;
+    fixup_section: u8;
+    file_offset: u64;
+    section_len: u64;
+}
+
+public machine output_buffer_init(
+) -> OutputBufferState {
+    OutputBufferState { byte_len: 0u64, fixup_count: 0u64, target_count: 0u64 }
+}
+
+public machine fixup_kind_from_relocation_kind(
+    relocation_kind: u8
+) -> FixupKindOpt {
+    transition {
+        relocation_kind == |rel|::REL_KIND_ABSOLUTE64 -> FixupKindOpt { valid: true, kind: FIXUP_KIND_ABSOLUTE64 },
+        relocation_kind == |rel|::REL_KIND_X86_64_RELATIVE32 -> FixupKindOpt { valid: true, kind: FIXUP_KIND_X86_64_RELATIVE32 },
+        relocation_kind == |rel|::REL_KIND_AARCH64_PAGE21 -> FixupKindOpt { valid: true, kind: FIXUP_KIND_AARCH64_PAGE21 },
+        relocation_kind == |rel|::REL_KIND_AARCH64_PAGE_OFFSET12 -> FixupKindOpt { valid: true, kind: FIXUP_KIND_AARCH64_PAGE_OFFSET12 },
+        relocation_kind == |rel|::REL_KIND_AARCH64_BRANCH26 -> FixupKindOpt { valid: true, kind: FIXUP_KIND_AARCH64_BRANCH26 },
+        _ -> FixupKindOpt { valid: false, kind: FIXUP_KIND_ABSOLUTE64 }
+    }
+}
+
+machine copy_slice_loop(
+    source: @[u8],
+    destination: @mutable [u8],
+    src_index: u64,
+    dst_offset: u64,
+    copy_count: u64
+)
+    requires src_index <= copy_count && copy_count <= source.length
+    requires dst_offset <= destination.length && copy_count <= destination.length - dst_offset
+    terminates by copy_count - src_index {
+    transition src_index < copy_count {
+        true -> {
+            destination[dst_offset + src_index] = source[src_index];
+            copy_slice_loop(source, destination, src_index + 1u64, dst_offset, copy_count)
+        },
+        false -> {}
+    }
+}
+
+machine fill_zeros_loop(
+    destination: @mutable [u8],
+    dst_offset: u64,
+    remaining: u64
+)
+    requires dst_offset <= destination.length && remaining <= destination.length - dst_offset
+    terminates by remaining {
+    transition remaining > 0u64 && dst_offset < destination.length {
+        true -> {
+            destination[dst_offset] = 0u8;
+            fill_zeros_loop(destination, dst_offset + 1u64, remaining - 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine output_write_bytes(
+    state: @mutable OutputBufferState,
+    bytes: @mutable [u8],
+    source: @[u8]
+) -> u8 {
+    let cursor: u64 = state.byte_len;
+    transition cursor <= bytes.length && source.length <= bytes.length - cursor {
+        false -> STREAM_ERR_CAPACITY,
+        true -> {
+            copy_slice_loop(source, bytes, 0u64, cursor, source.length);
+            state.byte_len = cursor + source.length;
+            STREAM_OK
+        }
+    }
+}
+
+public machine output_write_u8(
+    state: @mutable OutputBufferState,
+    bytes: @mutable [u8],
+    value: u8
+) -> u8 {
+    let cursor: u64 = state.byte_len;
+    transition cursor < bytes.length {
+        false -> STREAM_ERR_CAPACITY,
+        true -> {
+            bytes[cursor] = value;
+            state.byte_len = cursor + 1u64;
+            STREAM_OK
+        }
+    }
+}
+
+public machine output_write_u16_le(
+    state: @mutable OutputBufferState,
+    bytes: @mutable [u8],
+    value: u16
+) -> u8 {
+    let encoded: [u8; 2] = |cb|::u16_to_le_bytes(value);
+    output_write_bytes(state, bytes, @encoded[..])
+}
+
+public machine output_write_u32_le(
+    state: @mutable OutputBufferState,
+    bytes: @mutable [u8],
+    value: u32
+) -> u8 {
+    let encoded: [u8; 4] = |cb|::u32_to_le_bytes(value);
+    output_write_bytes(state, bytes, @encoded[..])
+}
+
+public machine output_write_u64_le(
+    state: @mutable OutputBufferState,
+    bytes: @mutable [u8],
+    value: u64
+) -> u8 {
+    let encoded: [u8; 8] = |cb|::u64_to_le_bytes(value);
+    output_write_bytes(state, bytes, @encoded[..])
+}
+
+public machine output_write_zeros(
+    state: @mutable OutputBufferState,
+    bytes: @mutable [u8],
+    count: u64
+) -> u8 {
+    let cursor: u64 = state.byte_len;
+    transition cursor <= bytes.length && count <= bytes.length - cursor {
+        false -> STREAM_ERR_CAPACITY,
+        true -> {
+            fill_zeros_loop(bytes, cursor, count);
+            state.byte_len = cursor + count;
+            STREAM_OK
+        }
+    }
+}
+
+public machine output_pad_to(
+    state: @mutable OutputBufferState,
+    bytes: @mutable [u8],
+    target_offset: u64
+) -> u8 {
+    let cursor: u64 = state.byte_len;
+    transition {
+        target_offset < cursor -> STREAM_ERR_OOB,
+        target_offset > bytes.length -> STREAM_ERR_CAPACITY,
+        _ -> {
+            let pad_count: u64 = target_offset - cursor;
+            fill_zeros_loop(bytes, cursor, pad_count);
+            state.byte_len = target_offset;
+            STREAM_OK
+        }
+    }
+}
+
+public machine output_write_fixed_string_8(
+    state: @mutable OutputBufferState,
+    bytes: @mutable [u8],
+    source: @[u8]
+) -> u8 {
+    let cursor: u64 = state.byte_len;
+    transition cursor <= bytes.length && bytes.length - cursor >= 8u64 {
+        false -> STREAM_ERR_CAPACITY,
+        true -> {
+            let copy_len: u64 = match source.length < 8u64 {
+                true -> source.length,
+                false -> 8u64
+            };
+            fill_zeros_loop(bytes, cursor, 8u64);
+            copy_slice_loop(source, bytes, 0u64, cursor, copy_len);
+            state.byte_len = cursor + 8u64;
+            STREAM_OK
+        }
+    }
+}
+
+public machine output_write_fixed_string_16(
+    state: @mutable OutputBufferState,
+    bytes: @mutable [u8],
+    source: @[u8]
+) -> u8 {
+    let cursor: u64 = state.byte_len;
+    transition {
+        source.length > 16u64 -> STREAM_ERR_INVALID_STRING,
+        cursor > bytes.length || bytes.length - cursor < 16u64 -> STREAM_ERR_CAPACITY,
+        _ -> {
+            fill_zeros_loop(bytes, cursor, 16u64);
+            copy_slice_loop(source, bytes, 0u64, cursor, source.length);
+            state.byte_len = cursor + 16u64;
+            STREAM_OK
+        }
+    }
+}
+
+public machine output_write_at(
+    bytes: @mutable [u8],
+    offset: u64,
+    source: @[u8]
+) -> WriteRangeResult {
+    transition offset <= bytes.length && source.length <= bytes.length - offset {
+        false -> WriteRangeResult { ok: false, start: 0u64, end: 0u64 },
+        true -> {
+            copy_slice_loop(source, bytes, 0u64, offset, source.length);
+            WriteRangeResult { ok: true, start: offset, end: offset + source.length }
+        }
+    }
+}
+
+public machine output_push_fixup(
+    state: @mutable OutputBufferState,
+    fixups: @mutable [Fixup],
+    fixup: Fixup
+) -> u8 {
+    let count: u64 = state.fixup_count;
+    transition count < fixups.length {
+        false -> STREAM_ERR_CAPACITY,
+        true -> {
+            fixups[count] = fixup;
+            state.fixup_count = count + 1u64;
+            STREAM_OK
+        }
+    }
+}
+
+public machine output_record_u32_patch(
+    state: @mutable OutputBufferState,
+    fixups: @mutable [Fixup],
+    patch_offset: u64,
+    value: u32
+) -> u8 {
+    transition patch_offset <= U32_MAX_U64 {
+        false -> STREAM_ERR_OFFSET_OVERFLOW,
+        true ->
+            output_push_fixup(
+                state,
+                fixups,
+                Fixup {
+                    patch_offset: patch_offset as u32,
+                    target_id: value,
+                    kind: FIXUP_KIND_PATCH_U32_LE,
+                    section: FIXUP_SEC_CONTAINER,
+                    flags: 0u16
+                }
+            )
+    }
+}
+
+public machine output_record_u64_patch(
+    state: @mutable OutputBufferState,
+    fixups: @mutable [Fixup],
+    targets: @mutable [u64],
+    patch_offset: u64,
+    value: u64
+) -> u8 {
+    let target_count: u64 = state.target_count;
+    let fixup_count: u64 = state.fixup_count;
+    transition {
+        patch_offset > U32_MAX_U64 -> STREAM_ERR_OFFSET_OVERFLOW,
+        target_count > U32_MAX_U64 -> STREAM_ERR_TARGET_OVERFLOW,
+        target_count >= targets.length || fixup_count >= fixups.length -> STREAM_ERR_CAPACITY,
+        _ -> {
+            targets[target_count] = value;
+            fixups[fixup_count] = Fixup {
+                patch_offset: patch_offset as u32,
+                target_id: target_count as u32,
+                kind: FIXUP_KIND_PATCH_U64_LE,
+                section: FIXUP_SEC_CONTAINER,
+                flags: 0u16
+            };
+            state.target_count = target_count + 1u64;
+            state.fixup_count = fixup_count + 1u64;
+            STREAM_OK
+        }
+    }
+}
+
+data CheckedAddSignedResult [copy] {
+    ok: bool8;
+    value: u64;
+}
+
+machine checked_add_signed_u64(
+    base: u64,
+    addend: i64
+) -> CheckedAddSignedResult {
+    transition addend >= 0i64 {
+        true -> {
+            let delta: u64 = addend as u64;
+            match delta <= U64_MAX - base {
+                true -> CheckedAddSignedResult { ok: true, value: base + delta },
+                false -> CheckedAddSignedResult { ok: false, value: 0u64 }
+            }
+        },
+        false -> {
+            let mag: u64 = match addend == -9223372036854775808i64 {
+                true -> I64_MIN_MAG_U64,
+                false -> (0i64 - addend) as u64
+            };
+            match base >= mag {
+                true -> CheckedAddSignedResult { ok: true, value: base - mag },
+                false -> CheckedAddSignedResult { ok: false, value: 0u64 }
+            }
+        }
+    }
+}
+
+machine symbol_is_import(
+    symbols: @[|sdb|::DigestSymbolRow],
+    slot: u64,
+    generation: u32
+) -> bool8 {
+    slot < symbols.length && symbols[slot].handle.valid && symbols[slot].handle.slot as u64 == slot && symbols[slot].handle.generation == generation
+        && symbols[slot].kind == |sdb|::BUILD_SYM_IMPORT
+}
+
+machine resolve_reloc_section(
+    reloc_kind: u8,
+    reloc_section: u8,
+    layout: |fel|::FinalImageLayoutRecord,
+    text_file_offset: u64,
+    text_len: u64,
+    data_file_offset: u64,
+    data_len: u64
+) -> ResolvedSectionSpan {
+    let err_span: ResolvedSectionSpan = ResolvedSectionSpan {
+        status: STREAM_ERR_SECTION_MISMATCH,
+        fixup_section: FIXUP_SEC_CONTAINER,
+        file_offset: 0u64,
+        section_len: 0u64
+    };
+    let is_arm_insn: bool8 = reloc_kind == |rel|::REL_KIND_AARCH64_PAGE21 || reloc_kind == |rel|::REL_KIND_AARCH64_PAGE_OFFSET12 || reloc_kind == |rel|::REL_KIND_AARCH64_BRANCH26;
+    transition {
+        is_arm_insn ->
+            match reloc_section == |rel|::SEC_TEXT {
+                true -> ResolvedSectionSpan {
+                        status: STREAM_OK,
+                        fixup_section: FIXUP_SEC_TEXT,
+                        file_offset: text_file_offset,
+                        section_len: text_len
+                    },
+                false -> err_span
+            },
+        reloc_kind == |rel|::REL_KIND_ABSOLUTE64 ->
+            match reloc_section {
+                1u8 -> ResolvedSectionSpan {
+                        status: STREAM_OK,
+                        fixup_section: FIXUP_SEC_TEXT,
+                        file_offset: text_file_offset,
+                        section_len: text_len
+                    },
+                2u8 -> ResolvedSectionSpan {
+                        status: STREAM_OK,
+                        fixup_section: FIXUP_SEC_DATA,
+                        file_offset: data_file_offset,
+                        section_len: data_len
+                    },
+                _ -> err_span
+            },
+        reloc_kind == |rel|::REL_KIND_X86_64_RELATIVE32 -> {
+            let addr_opt: |fel|::SectionAddressLookup = |fel|::layout_section_address(layout, reloc_section);
+            match addr_opt.has_address {
+                false -> err_span,
+                true ->
+                    match reloc_section {
+                        1u8 -> ResolvedSectionSpan {
+                                status: STREAM_OK,
+                                fixup_section: FIXUP_SEC_TEXT,
+                                file_offset: text_file_offset,
+                                section_len: text_len
+                            },
+                        2u8 -> ResolvedSectionSpan {
+                                status: STREAM_OK,
+                                fixup_section: FIXUP_SEC_DATA,
+                                file_offset: data_file_offset,
+                                section_len: data_len
+                            },
+                        _ -> err_span
+                    }
+            }
+        },
+        _ -> ResolvedSectionSpan {
+                status: STREAM_ERR_BAD_KIND,
+                fixup_section: FIXUP_SEC_CONTAINER,
+                file_offset: 0u64,
+                section_len: 0u64
+            }
+    }
+}
+
+// Translates all relocations into flat 12-byte `Fixup` records anchored at
+// `text_file_offset` and `data_file_offset`. Validates symbols, addend
+// overflow, architecture, section kind, and section bounds atomically (state
+// counters are committed only when every relocation succeeds).
+public machine output_record_final_image_relocations(
+    state: @mutable OutputBufferState,
+    fixups: @mutable [Fixup],
+    targets: @mutable [u64],
+    architecture: u8,
+    symbols: @[|sdb|::DigestSymbolRow],
+    relocations: @[|sdb|::ObjectRelocInput],
+    layout: |fel|::FinalImageLayoutRecord,
+    text_file_offset: u64,
+    text_len: u64,
+    data_file_offset: u64,
+    data_len: u64
+) -> u8 {
+    let start_fixups: u64 = state.fixup_count;
+    let start_targets: u64 = state.target_count;
+    transition {
+        relocations.length == 0u64 -> STREAM_OK,
+        start_fixups > fixups.length || relocations.length > fixups.length - start_fixups -> STREAM_ERR_CAPACITY,
+        start_targets > targets.length || relocations.length > targets.length - start_targets -> STREAM_ERR_CAPACITY,
+        _ -> {
+            let status: u8 = record_loop(
+                fixups,
+                targets,
+                architecture,
+                symbols,
+                relocations,
+                layout,
+                text_file_offset,
+                text_len,
+                data_file_offset,
+                data_len,
+                0u64,
+                start_fixups,
+                start_targets
+            );
+            match status == STREAM_OK {
+                true -> {
+                    state.fixup_count = start_fixups + relocations.length;
+                    state.target_count = start_targets + relocations.length;
+                    STREAM_OK
+                },
+                false -> status
+            }
+        }
+    }
+
+    machine record_loop(
+        fixups: @mutable [Fixup],
+        targets: @mutable [u64],
+        architecture: u8,
+        symbols: @[|sdb|::DigestSymbolRow],
+        relocations: @[|sdb|::ObjectRelocInput],
+        layout: |fel|::FinalImageLayoutRecord,
+        text_file_offset: u64,
+        text_len: u64,
+        data_file_offset: u64,
+        data_len: u64,
+        index: u64,
+        fixup_cursor: u64,
+        target_cursor: u64
+    ) -> u8
+        requires index <= relocations.length && fixup_cursor <= fixups.length && target_cursor <= targets.length
+        terminates by relocations.length - index {
+        transition index < relocations.length {
+            false -> STREAM_OK,
+            true -> {
+                let row: |sdb|::ObjectRelocInput = relocations[index];
+                let sym_addr: |fel|::SectionAddressLookup = |fel|::final_image_symbol_address(symbols, row.symbol_handle, layout);
+                transition !sym_addr.has_address {
+                    true ->
+                        match row.symbol_handle.valid && symbol_is_import(symbols, row.symbol_handle.slot as u64, row.symbol_handle.generation) {
+                            true -> STREAM_ERR_IMPORT_SYMBOL,
+                            false -> STREAM_ERR_UNKNOWN_SYMBOL
+                        },
+                    false -> {
+                        let target_res: CheckedAddSignedResult = checked_add_signed_u64(sym_addr.address, row.addend);
+                        let kind_opt: FixupKindOpt = fixup_kind_from_relocation_kind(row.kind);
+                        let span: ResolvedSectionSpan = resolve_reloc_section(
+                            row.kind,
+                            row.section,
+                            layout,
+                            text_file_offset,
+                            text_len,
+                            data_file_offset,
+                            data_len
+                        );
+                        let geom: |rel|::RelocationFieldGeometry = |rel|::relocation_field_geometry(row.kind);
+                        transition {
+                            !kind_opt.valid -> STREAM_ERR_BAD_KIND,
+                            !target_res.ok -> STREAM_ERR_ADDEND_OVERFLOW,
+                            !|rel|::relocation_kind_arch_ok(row.kind, architecture) -> STREAM_ERR_ARCH_MISMATCH,
+                            span.status != STREAM_OK -> span.status,
+                            geom.byte_width == 0u64 -> STREAM_ERR_BAD_KIND,
+                            row.offset > span.section_len || geom.byte_width > span.section_len - row.offset -> STREAM_ERR_OOB,
+                            row.offset > U64_MAX - span.file_offset -> STREAM_ERR_OFFSET_OVERFLOW,
+                            span.file_offset + row.offset > U32_MAX_U64 -> STREAM_ERR_OFFSET_OVERFLOW,
+                            target_cursor > U32_MAX_U64 -> STREAM_ERR_TARGET_OVERFLOW,
+                            fixup_cursor >= fixups.length || target_cursor >= targets.length -> STREAM_ERR_CAPACITY,
+                            _ -> {
+                                targets[target_cursor] = target_res.value;
+                                fixups[fixup_cursor] = Fixup {
+                                    patch_offset: (span.file_offset + row.offset) as u32,
+                                    target_id: target_cursor as u32,
+                                    kind: kind_opt.kind,
+                                    section: span.fixup_section,
+                                    flags: 0u16
+                                };
+                                record_loop(
+                                    fixups,
+                                    targets,
+                                    architecture,
+                                    symbols,
+                                    relocations,
+                                    layout,
+                                    text_file_offset,
+                                    text_len,
+                                    data_file_offset,
+                                    data_len,
+                                    index + 1u64,
+                                    fixup_cursor + 1u64,
+                                    target_cursor + 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_arm64_fixup(
+    bytes: @mutable [u8],
+    targets: @[u64],
+    target_count: u64,
+    architecture: u8,
+    section_file_offset: u64,
+    section_address: u64,
+    patch_offset: u64,
+    fixup: Fixup
+) -> StreamApplyOutcome
+    requires target_count <= targets.length {
+    let tid: u64 = fixup.target_id as u64;
+    transition {
+        architecture != |tp|::ARCH_AARCH64 -> StreamApplyOutcome { status: STREAM_ERR_ARCH_MISMATCH, rel_status: |rel|::REL_OK },
+        tid >= target_count -> StreamApplyOutcome { status: STREAM_ERR_OOB, rel_status: |rel|::REL_OK },
+        patch_offset < section_file_offset -> StreamApplyOutcome {
+                status: STREAM_ERR_PRECEDES_SECTION,
+                rel_status: |rel|::REL_OK
+            },
+        _ -> {
+            let sec_offset: u64 = patch_offset - section_file_offset;
+            match sec_offset <= U64_MAX - section_address {
+                false -> StreamApplyOutcome { status: STREAM_ERR_ADDR_OVERFLOW, rel_status: |rel|::REL_OK },
+                true -> {
+                    let inst_addr: u64 = section_address +% sec_offset;
+                    let rc: u8 = match fixup.kind == FIXUP_KIND_AARCH64_PAGE21 {
+                        true -> |rel|::patch_aarch64_adrp_at(bytes, patch_offset, sec_offset, inst_addr, targets[tid]),
+                        false ->
+                            match fixup.kind == FIXUP_KIND_AARCH64_PAGE_OFFSET12 {
+                                true -> |rel|::patch_aarch64_add_page_offset_at(bytes, patch_offset, sec_offset, targets[tid]),
+                                false -> |rel|::patch_aarch64_branch26_at(bytes, patch_offset, sec_offset, inst_addr, targets[tid])
+                            }
+                    };
+                    match rc == |rel|::REL_OK {
+                        true -> StreamApplyOutcome { status: STREAM_OK, rel_status: rc },
+                        false -> StreamApplyOutcome { status: STREAM_ERR_REL_FAILED, rel_status: rc }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine apply_one_fixup(
+    bytes: @mutable [u8],
+    targets: @[u64],
+    target_count: u64,
+    architecture: u8,
+    section_file_offsets: @[u64; 3],
+    section_vaddrs: @[u64; 3],
+    fixup: Fixup
+) -> StreamApplyOutcome
+    requires target_count <= targets.length {
+    let section_idx: u64 = fixup.section as u64;
+    transition section_idx >= 3u64 {
+        true -> StreamApplyOutcome { status: STREAM_ERR_BAD_SECTION, rel_status: |rel|::REL_OK },
+        false -> {
+            let patch_offset: u64 = fixup.patch_offset as u64;
+            let section_file_offset: u64 = section_file_offsets[section_idx];
+            let section_address: u64 = section_vaddrs[section_idx];
+            transition {
+                fixup.kind == FIXUP_KIND_PATCH_U32_LE -> {
+                    let encoded: [u8; 4] = |cb|::u32_to_le_bytes(fixup.target_id);
+                    let wr: |cb|::WriteResult = |cb|::write_bytes(bytes, patch_offset, @encoded[..]);
+                    match wr.ok {
+                        true -> StreamApplyOutcome { status: STREAM_OK, rel_status: |rel|::REL_OK },
+                        false -> StreamApplyOutcome {
+                                status: STREAM_ERR_REL_FAILED,
+                                rel_status: |rel|::REL_ERR_OOB
+                            }
+                    }
+                },
+                fixup.kind == FIXUP_KIND_PATCH_U64_LE || fixup.kind == FIXUP_KIND_ABSOLUTE64 -> {
+                    let tid: u64 = fixup.target_id as u64;
+                    transition tid < target_count {
+                        false -> StreamApplyOutcome { status: STREAM_ERR_OOB, rel_status: |rel|::REL_OK },
+                        true -> {
+                            let rc: u8 = |rel|::patch_absolute64(bytes, patch_offset, targets[tid]);
+                            match rc == |rel|::REL_OK {
+                                true -> StreamApplyOutcome { status: STREAM_OK, rel_status: rc },
+                                false -> StreamApplyOutcome { status: STREAM_ERR_REL_FAILED, rel_status: rc }
+                            }
+                        }
+                    }
+                },
+                fixup.kind == FIXUP_KIND_X86_64_RELATIVE32 -> {
+                    let tid: u64 = fixup.target_id as u64;
+                    let bytes_len: u64 = bytes.length;
+                    transition {
+                        architecture != |tp|::ARCH_X86_64 -> StreamApplyOutcome { status: STREAM_ERR_ARCH_MISMATCH, rel_status: |rel|::REL_OK },
+                        tid >= target_count -> StreamApplyOutcome { status: STREAM_ERR_OOB, rel_status: |rel|::REL_OK },
+                        patch_offset < section_file_offset || section_file_offset > bytes_len ->
+                            StreamApplyOutcome {
+                                status: STREAM_ERR_PRECEDES_SECTION,
+                                rel_status: |rel|::REL_OK
+                            },
+                        _ -> {
+                            let sec_offset: u64 = patch_offset - section_file_offset;
+                            let rc: u8 = |rel|::patch_x86_64_relative32(
+                                @mutable bytes[section_file_offset..bytes_len],
+                                sec_offset,
+                                section_address,
+                                targets[tid]
+                            );
+                            match rc == |rel|::REL_OK {
+                                true -> StreamApplyOutcome { status: STREAM_OK, rel_status: rc },
+                                false -> StreamApplyOutcome { status: STREAM_ERR_REL_FAILED, rel_status: rc }
+                            }
+                        }
+                    }
+                },
+                fixup.kind == FIXUP_KIND_AARCH64_PAGE21 || fixup.kind == FIXUP_KIND_AARCH64_PAGE_OFFSET12 || fixup.kind == FIXUP_KIND_AARCH64_BRANCH26 ->
+                    apply_arm64_fixup(bytes, targets, target_count, architecture, section_file_offset, section_address, patch_offset, fixup),
+                _ -> StreamApplyOutcome { status: STREAM_ERR_BAD_KIND, rel_status: |rel|::REL_OK }
+            }
+        }
+    }
+}
+
+// Applies every recorded 12-byte `Fixup` in one linear in-place pass over
+// `bytes[0..state.byte_len]` using `[container, text, data]` bases.
+public machine output_apply_fixups(
+    state: @OutputBufferState,
+    bytes: @mutable [u8],
+    fixups: @[Fixup],
+    targets: @[u64],
+    architecture: u8,
+    section_file_offsets: @[u64; 3],
+    section_vaddrs: @[u64; 3]
+) -> StreamApplyOutcome {
+    let active_bytes: u64 = state.byte_len;
+    let active_fixups: u64 = state.fixup_count;
+    let active_targets: u64 = state.target_count;
+    transition {
+        active_fixups == 0u64 -> StreamApplyOutcome { status: STREAM_OK, rel_status: |rel|::REL_OK },
+        active_bytes > bytes.length || active_fixups > fixups.length || active_targets > targets.length ->
+            StreamApplyOutcome { status: STREAM_ERR_OOB, rel_status: |rel|::REL_OK },
+        _ ->
+            apply_loop(
+                @mutable bytes[0u64..active_bytes],
+                fixups,
+                targets,
+                active_fixups,
+                active_targets,
+                architecture,
+                section_file_offsets,
+                section_vaddrs,
+                0u64
+            )
+    }
+
+    machine apply_loop(
+        bytes: @mutable [u8],
+        fixups: @[Fixup],
+        targets: @[u64],
+        active_fixups: u64,
+        active_targets: u64,
+        architecture: u8,
+        section_file_offsets: @[u64; 3],
+        section_vaddrs: @[u64; 3],
+        index: u64
+    ) -> StreamApplyOutcome
+        requires active_fixups <= fixups.length && active_targets <= targets.length && index <= active_fixups
+        terminates by active_fixups - index {
+        transition index < active_fixups {
+            false -> StreamApplyOutcome { status: STREAM_OK, rel_status: |rel|::REL_OK },
+            true -> {
+                let res: StreamApplyOutcome = apply_one_fixup(bytes, targets, active_targets, architecture, section_file_offsets, section_vaddrs, fixups[index]);
+                match res.status == STREAM_OK {
+                    true -> apply_loop(bytes, fixups, targets, active_fixups, active_targets, architecture, section_file_offsets, section_vaddrs, index + 1u64),
+                    false -> res
+                }
+            }
+        }
+    }
+}

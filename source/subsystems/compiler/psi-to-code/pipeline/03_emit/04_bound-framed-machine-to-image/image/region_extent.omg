@@ -1,0 +1,819 @@
+// Generic ordered region placement, explicit gap-digest partitioning, and
+// replay verification shared across executable `.text` and initialized `.data`
+// extents, mirroring `region_extent.rs` over caller-owned slices with zero
+// heap allocations and fail-closed validation.
+
+use {wire}/hashes/digest_encoder.omg as de;
+use {wire}/hashes/fnv1a.omg as fnv;
+use final_image/placed_region_inventories.omg as pri;
+
+public const EXTENT_KIND_EXECUTABLE: u8 = 1u8;
+public const EXTENT_KIND_DATA: u8 = 2u8;
+
+const U64_MAX: u64 = 18446744073709551615u64;
+
+public data DomainSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ExtentKind [copy] {
+    kind_id: u8;
+    extent_domain: DomainSpan;
+    region_domain: DomainSpan;
+    gap_domain: DomainSpan;
+    inventory_domain: DomainSpan;
+}
+
+public data ExtentRegionInput [copy] {
+    origin_tag: u8;
+    section_offset: u64;
+    byte_count: u64;
+    symbol_start: u64;
+    symbol_len: u64;
+    extra_start: u64;
+    extra_len: u64;
+}
+
+public data ExtentPlacedRegion [copy] {
+    origin_tag: u8;
+    section_offset: u64;
+    address: u64;
+    byte_count: u64;
+    byte_digest: [u8; 32];
+    byte_report_fingerprint: u64;
+    symbol_start: u64;
+    symbol_len: u64;
+    extra_start: u64;
+    extra_len: u64;
+}
+
+public data ExtentPlaceResult [copy] {
+    status: u8;
+    region_count: u64;
+    gap_count: u64;
+    extent_digest: [u8; 32];
+    extent_fingerprint: u64;
+    inventory_digest: [u8; 32];
+    inventory_fingerprint: u64;
+}
+
+machine zero_digest(
+) -> [u8; 32] {
+    mutable digest: [u8; 32];
+    digest
+}
+
+machine place_err(
+    status: u8
+) -> ExtentPlaceResult
+    ensures result.gap_count == 0u64 {
+    let empty: [u8; 32] = zero_digest();
+    ExtentPlaceResult {
+        status: status,
+        region_count: 0u64,
+        gap_count: 0u64,
+        extent_digest: empty,
+        extent_fingerprint: 0u64,
+        inventory_digest: empty,
+        inventory_fingerprint: 0u64
+    }
+}
+
+machine digest_with_domain(
+    enc: @mutable |de|::DomainDigestEncoder,
+    domain: @[u8],
+    bytes: @[u8]
+) -> [u8; 32] {
+    |de|::dde_init(enc, domain);
+    |de|::dde_u64(enc, bytes.length);
+    |de|::dde_raw(enc, bytes);
+    |de|::dde_finish(enc)
+}
+
+machine fingerprint_slice(
+    bytes: @[u8]
+) -> u64 {
+    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_bytes(@mutable handle, bytes);
+    |fnv|::fnv1a_finish(handle)
+}
+
+machine copy32(
+    source: @[u8; 32],
+    destination: @mutable [u8],
+    index: u64
+)
+    requires destination.length >= 32u64 && index <= 32u64
+    terminates by 32u64 - index {
+    transition index < 32u64 {
+        true -> {
+            destination[index] = source[index];
+            copy32(source, destination, index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+public machine extent_digest(
+    enc: @mutable |de|::DomainDigestEncoder,
+    domain_pool: @[u8],
+    kind: ExtentKind,
+    bytes: @[u8],
+    out_digest: @mutable [u8]
+) -> u8 {
+    let ds: DomainSpan = kind.extent_domain;
+    let id_ok: bool8 = kind.kind_id == EXTENT_KIND_EXECUTABLE || kind.kind_id == EXTENT_KIND_DATA;
+    transition {
+        !id_ok || ds.len > domain_pool.length || ds.start > domain_pool.length - ds.len -> |pri|::INV_ERR_INVALID_ORIGIN,
+        out_digest.length < 32u64 -> |pri|::INV_ERR_CAPACITY,
+        _ -> {
+            let domain: @[u8] = @domain_pool[ds.start..ds.start + ds.len];
+            let digest: [u8; 32] = digest_with_domain(enc, domain, bytes);
+            copy32(@digest, out_digest, 0u64);
+            |pri|::INV_OK
+        }
+    }
+}
+
+machine build_gap_row(
+    enc: @mutable |de|::DomainDigestEncoder,
+    gap_domain: @[u8],
+    base_address: u64,
+    bytes: @[u8],
+    section_offset: u64,
+    byte_count: u64,
+    out_gaps: @mutable [|pri|::PlacedRegionGapRow],
+    gap_index: u64
+) -> u8
+    requires section_offset <= bytes.length && byte_count <= bytes.length - section_offset {
+    transition {
+        gap_index >= out_gaps.length -> |pri|::INV_ERR_CAPACITY,
+        section_offset > U64_MAX - base_address -> |pri|::INV_ERR_ADDRESS_OVERFLOW,
+        _ -> {
+            let gap_bytes: @[u8] = @bytes[section_offset..section_offset + byte_count];
+            out_gaps[gap_index] = |pri|::PlacedRegionGapRow {
+                section_offset: section_offset,
+                address: base_address + section_offset,
+                byte_count: byte_count,
+                byte_digest: digest_with_domain(enc, gap_domain, gap_bytes),
+                byte_report_fingerprint: fingerprint_slice(gap_bytes)
+            };
+            |pri|::INV_OK
+        }
+    }
+}
+
+machine gap_row_matches(
+    enc: @mutable |de|::DomainDigestEncoder,
+    gap_domain: @[u8],
+    base_address: u64,
+    bytes: @[u8],
+    section_offset: u64,
+    byte_count: u64,
+    gaps: @[|pri|::PlacedRegionGapRow],
+    gap_index: u64,
+    gaps_ok: bool8
+) -> u8
+    requires section_offset <= bytes.length && byte_count <= bytes.length - section_offset {
+    transition {
+        section_offset > U64_MAX - base_address -> |pri|::INV_ERR_ADDRESS_OVERFLOW,
+        !gaps_ok || gap_index >= gaps.length -> |pri|::INV_ERR_GAP_PARTITION_MISMATCH,
+        _ -> {
+            let expected_addr: u64 = base_address + section_offset;
+            let actual: |pri|::PlacedRegionGapRow = gaps[gap_index];
+            match actual.section_offset != section_offset || actual.address != expected_addr || actual.byte_count != byte_count {
+                true -> |pri|::INV_ERR_GAP_PARTITION_MISMATCH,
+                false -> {
+                    let gap_bytes: @[u8] = @bytes[section_offset..section_offset + byte_count];
+                    match actual.byte_report_fingerprint != fingerprint_slice(gap_bytes) {
+                        true -> |pri|::INV_ERR_GAP_PARTITION_MISMATCH,
+                        false -> {
+                            let expected_dig: [u8; 32] = digest_with_domain(enc, gap_domain, gap_bytes);
+                            match |pri|::inv_digest32_eq(actual.byte_digest, expected_dig) {
+                                true -> |pri|::INV_OK,
+                                false -> |pri|::INV_ERR_GAP_PARTITION_MISMATCH
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine extent_inventory_report_fingerprint(
+    base_address: u64,
+    byte_count: u64,
+    extent_fingerprint: u64,
+    regions: @[ExtentPlacedRegion],
+    symbol_pool: @[u8],
+    extra_pool: @[u8],
+    gaps: @[|pri|::PlacedRegionGapRow]
+) -> u64 {
+    mutable handle: |fnv|::Fnv1a = |fnv|::fnv1a_new();
+    |fnv|::fnv1a_u64(@mutable handle, base_address);
+    |fnv|::fnv1a_u64(@mutable handle, byte_count);
+    |fnv|::fnv1a_u64(@mutable handle, extent_fingerprint);
+    feed_regions(@mutable handle, regions, symbol_pool, extra_pool, 0u64);
+    feed_gaps(@mutable handle, gaps, 0u64);
+    |fnv|::fnv1a_finish(handle)
+
+    machine feed_regions(
+        fp: @mutable |fnv|::Fnv1a,
+        regions: @[ExtentPlacedRegion],
+        symbol_pool: @[u8],
+        extra_pool: @[u8],
+        index: u64
+    )
+        requires index <= regions.length
+        terminates by regions.length - index {
+        transition index < regions.length {
+            false -> {},
+            true -> {
+                let row: ExtentPlacedRegion = regions[index];
+                |fnv|::fnv1a_byte(fp, row.origin_tag);
+                |fnv|::fnv1a_u64(fp, row.section_offset);
+                |fnv|::fnv1a_u64(fp, row.address);
+                |fnv|::fnv1a_u64(fp, row.byte_count);
+                |fnv|::fnv1a_u64(fp, row.byte_report_fingerprint);
+                match row.symbol_len <= symbol_pool.length && row.symbol_start <= symbol_pool.length - row.symbol_len {
+                    true -> |fnv|::fnv1a_bytes(fp, @symbol_pool[row.symbol_start..row.symbol_start + row.symbol_len]),
+                    false -> {}
+                };
+                |fnv|::fnv1a_byte(fp, 0u8);
+                match row.extra_len <= extra_pool.length && row.extra_start <= extra_pool.length - row.extra_len {
+                    true -> |fnv|::fnv1a_bytes(fp, @extra_pool[row.extra_start..row.extra_start + row.extra_len]),
+                    false -> {}
+                };
+                feed_regions(fp, regions, symbol_pool, extra_pool, index + 1u64)
+            }
+        }
+    }
+
+    machine feed_gaps(
+        fp: @mutable |fnv|::Fnv1a,
+        gaps: @[|pri|::PlacedRegionGapRow],
+        index: u64
+    )
+        requires index <= gaps.length
+        terminates by gaps.length - index {
+        transition index < gaps.length {
+            false -> {},
+            true -> {
+                let gap: |pri|::PlacedRegionGapRow = gaps[index];
+                |fnv|::fnv1a_u64(fp, gap.section_offset);
+                |fnv|::fnv1a_u64(fp, gap.address);
+                |fnv|::fnv1a_u64(fp, gap.byte_count);
+                |fnv|::fnv1a_u64(fp, gap.byte_report_fingerprint);
+                feed_gaps(fp, gaps, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine extent_inventory_digest(
+    enc: @mutable |de|::DomainDigestEncoder,
+    domain_pool: @[u8],
+    kind: ExtentKind,
+    base_address: u64,
+    byte_count: u64,
+    whole_digest: [u8; 32],
+    regions: @[ExtentPlacedRegion],
+    symbol_pool: @[u8],
+    extra_pool: @[u8],
+    gaps: @[|pri|::PlacedRegionGapRow],
+    out_digest: @mutable [u8]
+) -> u8 {
+    let inv_dom: DomainSpan = kind.inventory_domain;
+    let id_ok: bool8 = kind.kind_id == EXTENT_KIND_EXECUTABLE || kind.kind_id == EXTENT_KIND_DATA;
+    transition {
+        !id_ok || inv_dom.len > domain_pool.length || inv_dom.start > domain_pool.length - inv_dom.len -> |pri|::INV_ERR_INVALID_ORIGIN,
+        out_digest.length < 32u64 -> |pri|::INV_ERR_CAPACITY,
+        _ -> {
+            |de|::dde_init(enc, @domain_pool[inv_dom.start..inv_dom.start + inv_dom.len]);
+            |de|::dde_u64(enc, base_address);
+            |de|::dde_u64(enc, byte_count);
+            |de|::dde_raw(enc, @whole_digest[..]);
+            |de|::dde_u64(enc, regions.length);
+            let reg_ok: bool8 = feed_regions(enc, regions, symbol_pool, extra_pool, 0u64);
+            match !reg_ok {
+                true -> |pri|::INV_ERR_INVALID_SYMBOL_SPAN,
+                false -> {
+                    |de|::dde_u64(enc, gaps.length);
+                    feed_gaps(enc, gaps, 0u64);
+                    let finished: [u8; 32] = |de|::dde_finish(enc);
+                    copy32(@finished, out_digest, 0u64);
+                    |pri|::INV_OK
+                }
+            }
+        }
+    }
+
+    machine feed_regions(
+        enc: @mutable |de|::DomainDigestEncoder,
+        regions: @[ExtentPlacedRegion],
+        symbol_pool: @[u8],
+        extra_pool: @[u8],
+        index: u64
+    ) -> bool8
+        requires index <= regions.length
+        terminates by regions.length - index {
+        transition index < regions.length {
+            false -> true,
+            true -> {
+                let row: ExtentPlacedRegion = regions[index];
+                let sym_ok: bool8 = row.symbol_len <= symbol_pool.length && row.symbol_start <= symbol_pool.length - row.symbol_len;
+                let extra_ok: bool8 = row.extra_len <= extra_pool.length && row.extra_start <= extra_pool.length - row.extra_len;
+                match sym_ok && extra_ok {
+                    false -> false,
+                    true -> {
+                        let rd: [u8; 32] = row.byte_digest;
+                        |de|::dde_byte(enc, row.origin_tag);
+                        |de|::dde_u64(enc, row.section_offset);
+                        |de|::dde_u64(enc, row.address);
+                        |de|::dde_u64(enc, row.byte_count);
+                        |de|::dde_raw(enc, @rd[..]);
+                        |de|::dde_u64(enc, row.symbol_len);
+                        |de|::dde_raw(enc, @symbol_pool[row.symbol_start..row.symbol_start + row.symbol_len]);
+                        |de|::dde_raw(enc, @extra_pool[row.extra_start..row.extra_start + row.extra_len]);
+                        feed_regions(enc, regions, symbol_pool, extra_pool, index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine feed_gaps(
+        enc: @mutable |de|::DomainDigestEncoder,
+        gaps: @[|pri|::PlacedRegionGapRow],
+        index: u64
+    )
+        requires index <= gaps.length
+        terminates by gaps.length - index {
+        transition index < gaps.length {
+            false -> {},
+            true -> {
+                let gap: |pri|::PlacedRegionGapRow = gaps[index];
+                let gd: [u8; 32] = gap.byte_digest;
+                |de|::dde_u64(enc, gap.section_offset);
+                |de|::dde_u64(enc, gap.address);
+                |de|::dde_u64(enc, gap.byte_count);
+                |de|::dde_raw(enc, @gd[..]);
+                feed_gaps(enc, gaps, index + 1u64)
+            }
+        }
+    }
+}
+
+data PlaceCursorState [copy] {
+    status: u8;
+    gap_count: u64;
+}
+
+// Places ordered `inputs` over `bytes` at `base_address`, recording explicit
+// gap digests for every unclaimed span and computing whole-extent and
+// inventory digests and FNV-1a fingerprints.
+public machine extent_place(
+    enc: @mutable |de|::DomainDigestEncoder,
+    domain_pool: @[u8],
+    kind: ExtentKind,
+    bytes: @[u8],
+    base_address: u64,
+    inputs: @[ExtentRegionInput],
+    symbol_pool: @[u8],
+    extra_pool: @[u8],
+    out_regions: @mutable [ExtentPlacedRegion],
+    out_gaps: @mutable [|pri|::PlacedRegionGapRow]
+) -> ExtentPlaceResult
+    ensures result.gap_count <= out_gaps.length {
+    let reg_dom: DomainSpan = kind.region_domain;
+    let gap_dom: DomainSpan = kind.gap_domain;
+    let ext_dom: DomainSpan = kind.extent_domain;
+    let inv_dom: DomainSpan = kind.inventory_domain;
+    let id_ok: bool8 = kind.kind_id == EXTENT_KIND_EXECUTABLE || kind.kind_id == EXTENT_KIND_DATA;
+    let dom_ok: bool8 = reg_dom.len <= domain_pool.length && reg_dom.start <= domain_pool.length - reg_dom.len && gap_dom.len <= domain_pool.length
+        && gap_dom.start <= domain_pool.length - gap_dom.len && ext_dom.len <= domain_pool.length && ext_dom.start <= domain_pool.length - ext_dom.len
+        && inv_dom.len <= domain_pool.length && inv_dom.start <= domain_pool.length - inv_dom.len;
+    transition {
+        !id_ok || !dom_ok -> place_err(|pri|::INV_ERR_INVALID_ORIGIN),
+        inputs.length > out_regions.length -> place_err(|pri|::INV_ERR_CAPACITY),
+        _ ->
+            match reg_dom.len <= domain_pool.length && reg_dom.start <= domain_pool.length - reg_dom.len && gap_dom.len <= domain_pool.length
+                    && gap_dom.start <= domain_pool.length - gap_dom.len && ext_dom.len <= domain_pool.length && ext_dom.start <= domain_pool.length - ext_dom.len {
+                false -> place_err(|pri|::INV_ERR_INVALID_ORIGIN),
+                true -> {
+                    let walk: PlaceCursorState = place_loop(
+                        enc,
+                        @domain_pool[reg_dom.start..reg_dom.start + reg_dom.len],
+                        @domain_pool[gap_dom.start..gap_dom.start + gap_dom.len],
+                        bytes,
+                        base_address,
+                        inputs,
+                        symbol_pool,
+                        extra_pool,
+                        out_regions,
+                        out_gaps,
+                        0u64,
+                        0u64,
+                        0u64
+                    );
+                    match walk.status != |pri|::INV_OK || walk.gap_count > out_gaps.length {
+                        true -> place_err(walk.status),
+                        false -> {
+                            let whole_dig: [u8; 32] = digest_with_domain(enc, @domain_pool[ext_dom.start..ext_dom.start + ext_dom.len], bytes);
+                            let whole_fp: u64 = fingerprint_slice(bytes);
+                            mutable inv_dig: [u8; 32];
+                            let id_rc: u8 = extent_inventory_digest(
+                                enc,
+                                domain_pool,
+                                kind,
+                                base_address,
+                                bytes.length,
+                                whole_dig,
+                                @out_regions[0u64..inputs.length],
+                                symbol_pool,
+                                extra_pool,
+                                @out_gaps[0u64..walk.gap_count],
+                                @mutable inv_dig[..]
+                            );
+                            match id_rc != |pri|::INV_OK {
+                                true -> place_err(id_rc),
+                                false -> {
+                                    let inv_fp: u64 = extent_inventory_report_fingerprint(
+                                        base_address,
+                                        bytes.length,
+                                        whole_fp,
+                                        @out_regions[0u64..inputs.length],
+                                        symbol_pool,
+                                        extra_pool,
+                                        @out_gaps[0u64..walk.gap_count]
+                                    );
+                                    ExtentPlaceResult {
+                                        status: |pri|::INV_OK,
+                                        region_count: inputs.length,
+                                        gap_count: walk.gap_count,
+                                        extent_digest: whole_dig,
+                                        extent_fingerprint: whole_fp,
+                                        inventory_digest: inv_dig,
+                                        inventory_fingerprint: inv_fp
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine place_loop(
+        enc: @mutable |de|::DomainDigestEncoder,
+        region_domain: @[u8],
+        gap_domain: @[u8],
+        bytes: @[u8],
+        base_address: u64,
+        inputs: @[ExtentRegionInput],
+        symbol_pool: @[u8],
+        extra_pool: @[u8],
+        out_regions: @mutable [ExtentPlacedRegion],
+        out_gaps: @mutable [|pri|::PlacedRegionGapRow],
+        index: u64,
+        cursor: u64,
+        gap_count: u64
+    ) -> PlaceCursorState
+        requires inputs.length <= out_regions.length && index <= inputs.length && cursor <= bytes.length
+        requires gap_count <= out_gaps.length
+        ensures result.gap_count <= out_gaps.length
+        terminates by inputs.length - index {
+        transition index < inputs.length {
+            false ->
+                match cursor < bytes.length {
+                    false -> PlaceCursorState { status: |pri|::INV_OK, gap_count: gap_count },
+                    true -> {
+                        let tail_rc: u8 = build_gap_row(enc, gap_domain, base_address, bytes, cursor, bytes.length - cursor, out_gaps, gap_count);
+                        match tail_rc == |pri|::INV_OK && gap_count < out_gaps.length {
+                            true -> PlaceCursorState { status: |pri|::INV_OK, gap_count: gap_count + 1u64 },
+                            false -> PlaceCursorState { status: tail_rc, gap_count: gap_count }
+                        }
+                    }
+                },
+            true -> {
+                let row: ExtentRegionInput = inputs[index];
+                let sym_ok: bool8 = row.symbol_len <= symbol_pool.length && row.symbol_start <= symbol_pool.length - row.symbol_len;
+                let extra_ok: bool8 = row.extra_len <= extra_pool.length && row.extra_start <= extra_pool.length - row.extra_len;
+                transition {
+                    !sym_ok || !extra_ok -> PlaceCursorState {
+                            status: |pri|::INV_ERR_INVALID_SYMBOL_SPAN,
+                            gap_count: gap_count
+                        },
+                    row.byte_count == 0u64 -> PlaceCursorState { status: |pri|::INV_ERR_ZERO_WIDTH, gap_count: gap_count },
+                    row.byte_count > U64_MAX - row.section_offset -> PlaceCursorState { status: |pri|::INV_ERR_RANGE_OVERFLOW, gap_count: gap_count },
+                    row.section_offset > bytes.length || row.byte_count > bytes.length - row.section_offset ->
+                        PlaceCursorState { status: |pri|::INV_ERR_EXCEEDS_BYTES, gap_count: gap_count },
+                    row.section_offset < cursor -> PlaceCursorState {
+                            status: |pri|::INV_ERR_OVERLAP_OR_ORDER,
+                            gap_count: gap_count
+                        },
+                    row.section_offset > U64_MAX - base_address -> PlaceCursorState {
+                            status: |pri|::INV_ERR_ADDRESS_OVERFLOW,
+                            gap_count: gap_count
+                        },
+                    _ -> {
+                        let gap_rc: u8 = match row.section_offset > cursor {
+                            false -> |pri|::INV_OK,
+                            true -> build_gap_row(enc, gap_domain, base_address, bytes, cursor, row.section_offset - cursor, out_gaps, gap_count)
+                        };
+                        let next_gap_count: u64 = match row.section_offset > cursor && gap_rc == |pri|::INV_OK && gap_count < out_gaps.length {
+                            true -> gap_count + 1u64,
+                            false -> gap_count
+                        };
+                        transition gap_rc != |pri|::INV_OK {
+                            true -> PlaceCursorState { status: gap_rc, gap_count: gap_count },
+                            false -> {
+                                let end_offset: u64 = row.section_offset + row.byte_count;
+                                let reg_bytes: @[u8] = @bytes[row.section_offset..end_offset];
+                                out_regions[index] = ExtentPlacedRegion {
+                                    origin_tag: row.origin_tag,
+                                    section_offset: row.section_offset,
+                                    address: base_address + row.section_offset,
+                                    byte_count: row.byte_count,
+                                    byte_digest: digest_with_domain(enc, region_domain, reg_bytes),
+                                    byte_report_fingerprint: fingerprint_slice(reg_bytes),
+                                    symbol_start: row.symbol_start,
+                                    symbol_len: row.symbol_len,
+                                    extra_start: row.extra_start,
+                                    extra_len: row.extra_len
+                                };
+                                place_loop(
+                                    enc,
+                                    region_domain,
+                                    gap_domain,
+                                    bytes,
+                                    base_address,
+                                    inputs,
+                                    symbol_pool,
+                                    extra_pool,
+                                    out_regions,
+                                    out_gaps,
+                                    index + 1u64,
+                                    end_offset,
+                                    next_gap_count
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data ReplayCursorState [copy] {
+    status: u8;
+    gap_index: u64;
+    gaps_ok: bool8;
+}
+
+// Replays a retained extent inventory against `bytes`. Defers reporting a
+// gap-partition mismatch until every region row passes so a corrupt region
+// surfaces its own diagnostic first (matching `region_extent.rs`).
+public machine extent_replay(
+    enc: @mutable |de|::DomainDigestEncoder,
+    domain_pool: @[u8],
+    kind: ExtentKind,
+    base_address: u64,
+    byte_count: u64,
+    expected_extent_digest: [u8; 32],
+    expected_extent_fp: u64,
+    regions: @[ExtentPlacedRegion],
+    symbol_pool: @[u8],
+    extra_pool: @[u8],
+    gaps: @[|pri|::PlacedRegionGapRow],
+    expected_inventory_digest: [u8; 32],
+    expected_inventory_fp: u64,
+    bytes: @[u8]
+) -> u8 {
+    let ext_dom: DomainSpan = kind.extent_domain;
+    let reg_dom: DomainSpan = kind.region_domain;
+    let gap_dom: DomainSpan = kind.gap_domain;
+    let inv_dom: DomainSpan = kind.inventory_domain;
+    let id_ok: bool8 = kind.kind_id == EXTENT_KIND_EXECUTABLE || kind.kind_id == EXTENT_KIND_DATA;
+    transition {
+        !id_ok || ext_dom.len > domain_pool.length || ext_dom.start > domain_pool.length - ext_dom.len || reg_dom.len > domain_pool.length || reg_dom.start > domain_pool.length - reg_dom.len || gap_dom.len > domain_pool.length || gap_dom.start > domain_pool.length - gap_dom.len || inv_dom.len > domain_pool.length || inv_dom.start > domain_pool.length - inv_dom.len ->
+            |pri|::INV_ERR_INVALID_ORIGIN,
+        byte_count != bytes.length -> |pri|::INV_ERR_BYTE_COUNT_MISMATCH,
+        _ -> {
+            let actual_ext_dig: [u8; 32] = digest_with_domain(enc, @domain_pool[ext_dom.start..ext_dom.start + ext_dom.len], bytes);
+            let actual_ext_fp: u64 = fingerprint_slice(bytes);
+            transition {
+                !|pri|::inv_digest32_eq(expected_extent_digest, actual_ext_dig) -> |pri|::INV_ERR_EXTENT_DIGEST_MISMATCH,
+                expected_extent_fp != actual_ext_fp -> |pri|::INV_ERR_EXTENT_FP_MISMATCH,
+                _ -> {
+                    let walk: ReplayCursorState = replay_loop(
+                        enc,
+                        @domain_pool[reg_dom.start..reg_dom.start + reg_dom.len],
+                        @domain_pool[gap_dom.start..gap_dom.start + gap_dom.len],
+                        base_address,
+                        bytes,
+                        regions,
+                        symbol_pool,
+                        extra_pool,
+                        gaps,
+                        0u64,
+                        0u64,
+                        0u64,
+                        true
+                    );
+                    transition {
+                        walk.status != |pri|::INV_OK -> walk.status,
+                        !walk.gaps_ok || walk.gap_index != gaps.length -> |pri|::INV_ERR_GAP_PARTITION_MISMATCH,
+                        _ -> {
+                            let actual_inv_fp: u64 = extent_inventory_report_fingerprint(
+                                base_address,
+                                byte_count,
+                                expected_extent_fp,
+                                regions,
+                                symbol_pool,
+                                extra_pool,
+                                gaps
+                            );
+                            transition actual_inv_fp != expected_inventory_fp {
+                                true -> |pri|::INV_ERR_INVENTORY_FP_MISMATCH,
+                                false -> {
+                                    mutable actual_inv_dig: [u8; 32];
+                                    let id_rc: u8 = extent_inventory_digest(
+                                        enc,
+                                        domain_pool,
+                                        kind,
+                                        base_address,
+                                        byte_count,
+                                        expected_extent_digest,
+                                        regions,
+                                        symbol_pool,
+                                        extra_pool,
+                                        gaps,
+                                        @mutable actual_inv_dig[..]
+                                    );
+                                    match id_rc != |pri|::INV_OK {
+                                        true -> id_rc,
+                                        false ->
+                                            match |pri|::inv_digest32_eq(expected_inventory_digest, actual_inv_dig) {
+                                                true -> |pri|::INV_OK,
+                                                false -> |pri|::INV_ERR_INVENTORY_DIGEST_MISMATCH
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine replay_loop(
+        enc: @mutable |de|::DomainDigestEncoder,
+        region_domain: @[u8],
+        gap_domain: @[u8],
+        base_address: u64,
+        bytes: @[u8],
+        regions: @[ExtentPlacedRegion],
+        symbol_pool: @[u8],
+        extra_pool: @[u8],
+        gaps: @[|pri|::PlacedRegionGapRow],
+        index: u64,
+        cursor: u64,
+        gap_index: u64,
+        gaps_ok: bool8
+    ) -> ReplayCursorState
+        requires index <= regions.length && cursor <= bytes.length
+        terminates by regions.length - index {
+        transition index < regions.length {
+            false ->
+                match cursor < bytes.length {
+                    false -> ReplayCursorState {
+                            status: |pri|::INV_OK,
+                            gap_index: gap_index,
+                            gaps_ok: gaps_ok
+                        },
+                    true -> {
+                        let tail_rc: u8 = gap_row_matches(enc, gap_domain, base_address, bytes, cursor, bytes.length - cursor, gaps, gap_index, gaps_ok);
+                        match tail_rc == |pri|::INV_ERR_ADDRESS_OVERFLOW {
+                            true -> ReplayCursorState { status: tail_rc, gap_index: gap_index, gaps_ok: false },
+                            false -> {
+                                let next_tail_gap: u64 = match gap_index < U64_MAX {
+                                    true -> gap_index + 1u64,
+                                    false -> gap_index
+                                };
+                                ReplayCursorState {
+                                    status: |pri|::INV_OK,
+                                    gap_index: next_tail_gap,
+                                    gaps_ok: gaps_ok && tail_rc == |pri|::INV_OK && gap_index < U64_MAX
+                                }
+                            }
+                        }
+                    }
+                },
+            true -> {
+                let row: ExtentPlacedRegion = regions[index];
+                let sym_ok: bool8 = row.symbol_len <= symbol_pool.length && row.symbol_start <= symbol_pool.length - row.symbol_len;
+                let extra_ok: bool8 = row.extra_len <= extra_pool.length && row.extra_start <= extra_pool.length - row.extra_len;
+                transition {
+                    !sym_ok || !extra_ok -> ReplayCursorState {
+                            status: |pri|::INV_ERR_INVALID_SYMBOL_SPAN,
+                            gap_index: gap_index,
+                            gaps_ok: gaps_ok
+                        },
+                    row.byte_count == 0u64 -> ReplayCursorState {
+                            status: |pri|::INV_ERR_ZERO_WIDTH,
+                            gap_index: gap_index,
+                            gaps_ok: gaps_ok
+                        },
+                    row.byte_count > U64_MAX - row.section_offset ->
+                        ReplayCursorState {
+                            status: |pri|::INV_ERR_RANGE_OVERFLOW,
+                            gap_index: gap_index,
+                            gaps_ok: gaps_ok
+                        },
+                    row.section_offset > bytes.length || row.byte_count > bytes.length - row.section_offset ->
+                        ReplayCursorState {
+                            status: |pri|::INV_ERR_EXCEEDS_BYTES,
+                            gap_index: gap_index,
+                            gaps_ok: gaps_ok
+                        },
+                    row.section_offset < cursor -> ReplayCursorState {
+                            status: |pri|::INV_ERR_OVERLAP_OR_ORDER,
+                            gap_index: gap_index,
+                            gaps_ok: gaps_ok
+                        },
+                    row.section_offset > U64_MAX - base_address ->
+                        ReplayCursorState {
+                            status: |pri|::INV_ERR_ADDRESS_OVERFLOW,
+                            gap_index: gap_index,
+                            gaps_ok: gaps_ok
+                        },
+                    _ -> {
+                        let gap_rc: u8 = match row.section_offset > cursor {
+                            false -> |pri|::INV_OK,
+                            true -> gap_row_matches(enc, gap_domain, base_address, bytes, cursor, row.section_offset - cursor, gaps, gap_index, gaps_ok)
+                        };
+                        transition gap_rc == |pri|::INV_ERR_ADDRESS_OVERFLOW {
+                            true -> ReplayCursorState { status: gap_rc, gap_index: gap_index, gaps_ok: false },
+                            false -> {
+                                let next_gaps_ok: bool8 = match row.section_offset > cursor {
+                                    true -> gaps_ok && gap_rc == |pri|::INV_OK && gap_index < U64_MAX,
+                                    false -> gaps_ok
+                                };
+                                let next_gap_index: u64 = match row.section_offset > cursor && gap_index < U64_MAX {
+                                    true -> gap_index + 1u64,
+                                    false -> gap_index
+                                };
+                                let expected_addr: u64 = base_address + row.section_offset;
+                                let end_offset: u64 = row.section_offset + row.byte_count;
+                                let reg_bytes: @[u8] = @bytes[row.section_offset..end_offset];
+                                let expected_dig: [u8; 32] = digest_with_domain(enc, region_domain, reg_bytes);
+                                let expected_fp: u64 = fingerprint_slice(reg_bytes);
+                                transition {
+                                    row.address != expected_addr ->
+                                        ReplayCursorState {
+                                            status: |pri|::INV_ERR_REGION_ADDRESS_MISMATCH,
+                                            gap_index: next_gap_index,
+                                            gaps_ok: next_gaps_ok
+                                        },
+                                    !|pri|::inv_digest32_eq(row.byte_digest, expected_dig) ->
+                                        ReplayCursorState {
+                                            status: |pri|::INV_ERR_REGION_DIGEST_MISMATCH,
+                                            gap_index: next_gap_index,
+                                            gaps_ok: next_gaps_ok
+                                        },
+                                    row.byte_report_fingerprint != expected_fp ->
+                                        ReplayCursorState {
+                                            status: |pri|::INV_ERR_REGION_FP_MISMATCH,
+                                            gap_index: next_gap_index,
+                                            gaps_ok: next_gaps_ok
+                                        },
+                                    _ ->
+                                        replay_loop(
+                                            enc,
+                                            region_domain,
+                                            gap_domain,
+                                            base_address,
+                                            bytes,
+                                            regions,
+                                            symbol_pool,
+                                            extra_pool,
+                                            gaps,
+                                            index + 1u64,
+                                            end_offset,
+                                            next_gap_index,
+                                            next_gaps_ok
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

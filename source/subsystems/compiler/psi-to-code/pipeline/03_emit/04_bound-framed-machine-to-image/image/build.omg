@@ -2,6 +2,8 @@ use {omega}/build/dependency.omg;
 use image_test.omg as itest;
 use verification/obj_verify_test.omg as ovtest;
 use verification/unwind_and_line_tables_test.omg as udltest;
+use stream_emit_test.omg as setest;
+use region_extent_test.omg as retest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -13,4 +15,6 @@ machine build(
     _ = builder.tests.group::<|itest|::ImageTests::run, |itest|::with_image_bufs>();
     _ = builder.tests.group::<|ovtest|::ObjVerifyTests::run, |ovtest|::with_obj_verify_bufs>();
     _ = builder.tests.group::<|udltest|::UnwindLineTests::run, |udltest|::with_unwind_line_bufs>();
+    _ = builder.tests.group::<|setest|::StreamEmitTests::run, |setest|::with_stream_emit_bufs>();
+    _ = builder.tests.group::<|retest|::RegionExtentTests::run, |retest|::with_region_extent_bufs>();
 }

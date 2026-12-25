@@ -1,0 +1,183 @@
+// Extended packed float vector fallbacks for Alpha: `ConcatPairF32x4ToF32x8`,
+// `LowHalfF32x8`/`HighHalfF32x8`, `ShuffleF32x4`, exact tree-order `HsumF32x8`,
+// word-level sign-masking, and 512-bit `f32x16` (`AddF32x16`, `MulF32x16`, `FmaF32x16`).
+// Mirrors `targets/isa-alpha/selection/scalars/packed/float_ops.rs`.
+
+use selection/float.omg as flt;
+use selection/operations.omg as ops;
+use selection/packed.omg as pk;
+use selection/packed/integer_ops.omg as pi;
+use selection/packed/shuffles_and_widen.omg as psw;
+use tape.omg;
+
+public const ALPHA_PACKED_F32X16_ADD: u8 = 0u8;
+public const ALPHA_PACKED_F32X16_MUL: u8 = 1u8;
+public const ALPHA_PACKED_F32X16_FMA_ACC_FIRST: u8 = 2u8;
+
+public machine emit_packed_float_concat_pair_f32x4_to_f32x8(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    left_ptr_reg: u8,
+    right_ptr_reg: u8,
+    dst_ptr_reg: u8
+) -> bool8 {
+    |psw|::emit_packed_concat_pair_128_to_256(table, out, left_ptr_reg, right_ptr_reg, dst_ptr_reg)
+}
+
+public machine emit_packed_float_half_f32x8(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    high: bool8,
+    src_ptr_reg: u8,
+    dst_ptr_reg: u8
+) -> bool8 {
+    let word_offset: u64 = match high {
+        true -> 2u64,
+        false -> 0u64
+    };
+    |pi|::emit_packed_copy_words(table, out, src_ptr_reg, dst_ptr_reg, word_offset, 2u64)
+}
+
+public machine emit_packed_float_shuffle_f32x4(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    control: u8,
+    src_ptr_reg: u8,
+    dst_ptr_reg: u8
+) -> bool8 {
+    |psw|::emit_packed_shuffle_u32x4(table, out, control, src_ptr_reg, dst_ptr_reg)
+}
+
+// Fast word-level `NEG`/`ABS` across 128/256/512-bit packed float vectors.
+public machine emit_packed_float_word_mask(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    word_count: u64,
+    bit_op: u8,
+    mask: u64,
+    src_ptr_reg: u8,
+    dst_ptr_reg: u8
+) -> bool8 {
+    transition {
+        !|pk|::is_alloc_reg(src_ptr_reg) || !|pk|::is_alloc_reg(dst_ptr_reg) -> false,
+        word_count == 0u64 || bit_op > |pi|::ALPHA_PACKED_BIT_XOR -> false,
+        _ -> {
+            |tape|::pair(table, out, |tape|::MOV, 128u8, src_ptr_reg);
+            |tape|::pair(table, out, |tape|::MOV, 129u8, dst_ptr_reg);
+            |tape|::immediate(table, out, 130u8, word_count);
+            |tape|::immediate(table, out, 131u8, mask);
+            let loop_head: u64 = table.length;
+            |tape|::byte(table, out, |tape|::JZ);
+            |tape|::byte(table, out, 130u8);
+            let done_wm: u64 = |tape|::forward(table, out);
+            |tape|::pair(table, out, |tape|::LOAD, 5u8, 128u8);
+            |tape|::pair(table, out, |tape|::MOV, 6u8, 131u8);
+            |ops|::bitwise_64(table, out, bit_op);
+            |tape|::pair(table, out, |tape|::STORE, 129u8, 7u8);
+            |tape|::immediate(table, out, 3u8, 8u64);
+            |tape|::pair(table, out, |tape|::ADD, 128u8, 3u8);
+            |tape|::pair(table, out, |tape|::ADD, 129u8, 3u8);
+            |tape|::immediate(table, out, 4u8, 1u64);
+            |tape|::pair(table, out, |tape|::SUB, 130u8, 4u8);
+            |tape|::byte(table, out, |tape|::JMP);
+            |tape|::word(table, out, loop_head);
+            |tape|::resolve(table, out, done_wm);
+            true
+        }
+    }
+}
+
+// Exact tree-order horizontal sum for `f32x8`:
+// `((L0 + L4) + (L1 + L5)) + ((L2 + L6) + (L3 + L7))`, matching `float_ops.rs`.
+// Clobbers `R3..R15`, `R32..R44`, `R128..R132`.
+public machine emit_packed_float_hsum_f32x8(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    src_ptr_reg: u8,
+    dst_ptr_reg: u8
+) -> bool8 {
+    transition !|pk|::is_alloc_reg(src_ptr_reg) || !|pk|::is_alloc_reg(dst_ptr_reg) {
+        true -> false,
+        false -> {
+            |tape|::pair(table, out, |tape|::MOV, 128u8, src_ptr_reg);
+            let ok_pairs: bool8 = sum_pairs(table, out, 0u64);
+            |tape|::pair(table, out, |tape|::MOV, 6u8, 129u8);
+            |tape|::pair(table, out, |tape|::MOV, 7u8, 130u8);
+            let ok_l: bool8 = |flt|::emit_ieee_float_add_sub(table, out, 6u8, 6u8, 7u8, |flt|::ALPHA_FLOAT_F32, false);
+            |tape|::pair(table, out, |tape|::MOV, 129u8, 6u8);
+            |tape|::pair(table, out, |tape|::MOV, 6u8, 131u8);
+            |tape|::pair(table, out, |tape|::MOV, 7u8, 132u8);
+            let ok_r: bool8 = |flt|::emit_ieee_float_add_sub(table, out, 6u8, 6u8, 7u8, |flt|::ALPHA_FLOAT_F32, false);
+            |tape|::pair(table, out, |tape|::MOV, 7u8, 6u8);
+            |tape|::pair(table, out, |tape|::MOV, 6u8, 129u8);
+            let ok_top: bool8 = |flt|::emit_ieee_float_add_sub(table, out, 6u8, 6u8, 7u8, |flt|::ALPHA_FLOAT_F32, false);
+            |pk|::emit_store_le_lane(table, out, dst_ptr_reg, 6u8, 4u8);
+            ok_pairs && ok_l && ok_r && ok_top
+        }
+    }
+
+    machine sum_pairs(
+        table: @mutable |tape|::Tape,
+        out: @mutable [u8],
+        pair_idx: u64
+    ) -> bool8
+        requires pair_idx <= 4u64
+        terminates by 4u64 - pair_idx {
+        transition pair_idx < 4u64 {
+            false -> true,
+            true -> {
+                |tape|::pair(table, out, |tape|::MOV, 10u8, 128u8);
+                match pair_idx > 0u64 {
+                    true -> {
+                        |tape|::immediate(table, out, 3u8, pair_idx * 4u64);
+                        |tape|::pair(table, out, |tape|::ADD, 10u8, 3u8);
+                    },
+                    false -> {}
+                };
+                |pk|::emit_load_le_lane(table, out, 10u8, 6u8, 4u8, false);
+                |tape|::pair(table, out, |tape|::MOV, 10u8, 128u8);
+                |tape|::immediate(table, out, 3u8, (pair_idx + 4u64) * 4u64);
+                |tape|::pair(table, out, |tape|::ADD, 10u8, 3u8);
+                |pk|::emit_load_le_lane(table, out, 10u8, 7u8, 4u8, false);
+                let ok: bool8 = |flt|::emit_ieee_float_add_sub(table, out, 6u8, 6u8, 7u8, |flt|::ALPHA_FLOAT_F32, false);
+                |tape|::pair(table, out, |tape|::MOV, (129u64 + pair_idx) as u8, 6u8);
+                match ok {
+                    true -> sum_pairs(table, out, pair_idx + 1u64),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
+// 512-bit `f32x16` dispatcher (`AddF32x16`, `MulF32x16`, `FmaF32x16` acc-first).
+// Fails closed on unknown `op_kind`.
+public machine emit_packed_float_f32x16_op(
+    table: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    op_kind: u8,
+    a_ptr_reg: u8,
+    b_ptr_reg: u8,
+    c_ptr_reg: u8,
+    dst_ptr_reg: u8
+) -> bool8 {
+    transition {
+        op_kind == ALPHA_PACKED_F32X16_ADD ->
+            |pk|::emit_packed_float_binary(table, out, |pk|::ALPHA_PACKED_FLOAT_BIN_ADD, |flt|::ALPHA_FLOAT_F32, 16u64, a_ptr_reg, b_ptr_reg, dst_ptr_reg),
+        op_kind == ALPHA_PACKED_F32X16_MUL ->
+            |pk|::emit_packed_float_binary(table, out, |pk|::ALPHA_PACKED_FLOAT_BIN_MUL, |flt|::ALPHA_FLOAT_F32, 16u64, a_ptr_reg, b_ptr_reg, dst_ptr_reg),
+        op_kind == ALPHA_PACKED_F32X16_FMA_ACC_FIRST ->
+            |pk|::emit_packed_float_ternary(
+                table,
+                out,
+                |pk|::ALPHA_PACKED_FLOAT_TERN_FMA_ACC_FIRST,
+                |flt|::ALPHA_FLOAT_F32,
+                16u64,
+                a_ptr_reg,
+                b_ptr_reg,
+                c_ptr_reg,
+                dst_ptr_reg
+            ),
+        _ -> false
+    }
+}

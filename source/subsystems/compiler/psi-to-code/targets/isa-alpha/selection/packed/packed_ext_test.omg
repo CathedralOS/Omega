@@ -1,0 +1,308 @@
+// Unit tests executing Alpha VM programs emitted by `selection/packed/`
+// (`integer_ops.omg`, `shuffles_and_widen.omg`, `float_ext.omg`) plus
+// fail-closed negative checks for unknown ops, invalid widths, and bad counts.
+
+use lowering/frame_test.omg as ft;
+use selection/float.omg as flt;
+use selection/packed.omg as pk;
+use selection/packed/integer_ops.omg as pi;
+use selection/packed/shuffles_and_widen.omg as psw;
+use selection/packed/float_ext.omg as pfe;
+use tape.omg;
+
+public trait AlphaPackedExtTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool8
+)
+    crashes? Trap
+    ensures ok {
+    match ok {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine emit_assert_reg_eq(
+    table: @mutable |tape|::Tape,
+    code: @mutable [u8],
+    actual_reg: u8,
+    expected_value: u64
+) {
+    |tape|::immediate(table, code, 21u8, expected_value);
+    |tape|::pair(table, code, |tape|::JEQ, actual_reg, 21u8);
+    let ok_lbl: u64 = |tape|::forward(table, code);
+    |tape|::immediate(table, code, 0u8, 1u64);
+    |tape|::byte(table, code, |tape|::HALT);
+    |tape|::byte(table, code, 0u8);
+    |tape|::resolve(table, code, ok_lbl);
+}
+
+machine run_and_check(
+    code: @[u8],
+    length: u64
+)
+    crashes? Trap {
+    let stdin: [u8; 1] = [0u8];
+    match length <= code.length {
+        true -> {
+            let ran: |ft|::AlphaFullRunOutcome = |ft|::eval_alpha_full_tape(code, length, @stdin[0u64..0u64]);
+            require_true(ran.halted && ran.exit_code == 0u64);
+        },
+        false -> require_true(false)
+    }
+}
+
+public machine test_alpha_packed_integer_ext_on_vm()
+    satisfies AlphaPackedExtTests::run
+    crashes? Trap {
+    mutable t: |tape|::Tape;
+    mutable code: [u8; 32768];
+    t.writing = true;
+    let p_a: u64 = |tape|::FRAME_STACK_ORIGIN +% 64u64;
+    let p_b: u64 = |tape|::FRAME_STACK_ORIGIN +% 128u64;
+    let p_c: u64 = |tape|::FRAME_STACK_ORIGIN +% 192u64;
+    let p_d: u64 = |tape|::FRAME_STACK_ORIGIN +% 256u64;
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, p_a);
+    |tape|::immediate(@mutable t, @mutable code[..], 17u8, p_b);
+    |tape|::immediate(@mutable t, @mutable code[..], 18u8, p_c);
+    |tape|::immediate(@mutable t, @mutable code[..], 19u8, p_d);
+
+    // Seed 256-bit (4-word) A = [0x01020304_05060708, 0x80000000_00000001, 2, 3],
+    // B = [0x0F0F0F0F_0F0F0F0F, 0x80000000_00000000, 10, 20].
+    |tape|::immediate(@mutable t, @mutable code[..], 4u8, 8u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 0x0102_0304_0506_0708u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 16u8, 3u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 16u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 0x8000_0000_0000_0001u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 5u8, 3u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 2u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 5u8, 3u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 3u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 5u8, 3u8);
+
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 0x0F0F_0F0F_0F0F_0F0Fu64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 17u8, 3u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 17u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 0x8000_0000_0000_0000u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 5u8, 3u8);
+
+    // 1. 256-bit copy_words high half -> word0 = 2, word1 = 3.
+    require_true(|pi|::emit_packed_copy_words(@mutable t, @mutable code[..], 16u8, 19u8, 2u64, 2u64));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOAD, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 2u64);
+
+    // 2. 256-bit bitwise XOR: word0 = 0x0102030405060708 ^ 0x0F0F0F0F0F0F0F0F = 0x0E0D0C0B0A090807.
+    require_true(|pi|::emit_packed_bitwise_words(@mutable t, @mutable code[..], |pi|::ALPHA_PACKED_BIT_XOR, false, 4u64, 16u8, 17u8, 19u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOAD, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 0x0E0D_0C0B_0A09_0807u64);
+
+    // 3. MovemaskU64x2 on A (word0 MSB 0, word1 MSB 1) -> mask = 2.
+    require_true(|pi|::emit_packed_movemask(@mutable t, @mutable code[..], 8u8, 2u64, 16u8, 19u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 2u64);
+
+    // 4. Lane unary ShiftRightLogicalU64x2 by 63 on A word1 (0x80000000_00000001) -> 1.
+    require_true(|pi|::emit_packed_lane_unary(@mutable t, @mutable code[..], |pi|::ALPHA_PACKED_LUN_SHR_LOGICAL, 63u8, 8u8, 2u64, 16u8, 19u8));
+    |tape|::immediate(@mutable t, @mutable code[..], 4u8, 8u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 19u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOAD, 20u8, 5u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 1u64);
+
+    // 5. Lane reduce MaxU64x2 on A -> word1 (0x80000000_00000001).
+    require_true(|pi|::emit_packed_lane_reduce(@mutable t, @mutable code[..], |pi|::ALPHA_PACKED_REDUCE_MAX, 8u8, 2u64, false, 16u8, 19u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOAD, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 0x8000_0000_0000_0001u64);
+
+    // 6. Seed i16x8 A = [3, -4, ...], B = [5, 2, ...], C = [10, 10, ...].
+    // MulSubI16x8: lane0 = 10 - 3*5 = -5 (0xFFFB), lane1 = 10 - (-4)*2 = 18.
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 0x0000_0000_FFFC_0003u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 16u8, 3u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 0x0000_0000_0002_0005u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 17u8, 3u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 0x0000_0000_000A_000Au64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 18u8, 3u8);
+    require_true(|pi|::emit_packed_integer_ternary_ext(@mutable t, @mutable code[..], |pi|::ALPHA_PACKED_TERN_EXT_MUL_SUB_I16X8, 16u8, 17u8, 18u8, 19u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 251u64); // low byte of -5 (0xFFFB)
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 2u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 19u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 3u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 5u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 18u64);
+
+    // 7. MulHighI16x8(0x4000=16384, 0x4000=16384): 16384^2 >> 16 = 4096 (0x1000).
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 16384u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 16u8, 3u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 17u8, 3u8);
+    require_true(|pi|::emit_packed_lane_binary_ext(@mutable t, @mutable code[..], |pi|::ALPHA_PACKED_LBIN_MUL_HIGH, 2u8, 8u64, true, 16u8, 17u8, 19u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOAD, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 4096u64);
+
+    // 8. RoundingShiftRightArithmeticI32x4 by 2 on [-5, 5, 0, 0] -> round(-5+2=-3 -> floor=-1), round(5+2=7 -> 1).
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 0x0000_0005_FFFF_FFFBu64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 16u8, 3u8);
+    require_true(|pi|::emit_packed_rsra_i32x4(@mutable t, @mutable code[..], 2u8, 16u8, 19u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 255u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 4u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 19u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 3u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 5u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 1u64);
+
+    |tape|::immediate(@mutable t, @mutable code[..], 0u8, 0u64);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::HALT);
+    |tape|::byte(@mutable t, @mutable code[..], 0u8);
+    run_and_check(@code[..], t.length);
+
+    // Negative fail-closed checks (unknown op, bad width, shift overflow, bad word count).
+    mutable bt: |tape|::Tape;
+    mutable bc: [u8; 16];
+    require_true(!|pi|::emit_packed_copy_words(@mutable bt, @mutable bc[..], 16u8, 19u8, 0u64, 3u64));
+    require_true(!|pi|::emit_packed_bitwise_words(@mutable bt, @mutable bc[..], 9u8, false, 4u64, 16u8, 17u8, 19u8));
+    require_true(!|pi|::emit_packed_bitwise_words(@mutable bt, @mutable bc[..], |pi|::ALPHA_PACKED_BIT_XOR, false, 6u64, 16u8, 17u8, 19u8));
+    require_true(!|pi|::emit_packed_movemask(@mutable bt, @mutable bc[..], 3u8, 16u64, 16u8, 19u8));
+    require_true(!|pi|::emit_packed_movemask(@mutable bt, @mutable bc[..], 1u8, 33u64, 16u8, 19u8));
+    require_true(!|pi|::emit_packed_lane_unary(@mutable bt, @mutable bc[..], |pi|::ALPHA_PACKED_LUN_SHL, 16u8, 2u8, 8u64, 16u8, 19u8));
+    require_true(!|pi|::emit_packed_lane_unary(@mutable bt, @mutable bc[..], 9u8, 0u8, 2u8, 8u64, 16u8, 19u8));
+    require_true(!|pi|::emit_packed_lane_reduce(@mutable bt, @mutable bc[..], 9u8, 4u8, 4u64, true, 16u8, 19u8));
+    require_true(!|pi|::emit_packed_lane_binary_ext(@mutable bt, @mutable bc[..], |pi|::ALPHA_PACKED_LBIN_MUL_HIGH, 4u8, 4u64, true, 16u8, 17u8, 19u8));
+    require_true(!|pi|::emit_packed_lane_binary_ext(
+        @mutable bt,
+        @mutable bc[..],
+        |pi|::ALPHA_PACKED_LBIN_MUL_HIGH_ROUND_SCALE,
+        2u8,
+        8u64,
+        false,
+        16u8,
+        17u8,
+        19u8
+    ));
+    require_true(!|pi|::emit_packed_lane_binary_ext(@mutable bt, @mutable bc[..], 99u8, 2u8, 8u64, true, 16u8, 17u8, 19u8));
+    require_true(!|pi|::emit_packed_integer_ternary_ext(@mutable bt, @mutable bc[..], 99u8, 16u8, 17u8, 18u8, 19u8));
+    require_true(!|pi|::emit_packed_rsra_i32x4(@mutable bt, @mutable bc[..], 32u8, 16u8, 19u8));
+}
+
+public machine test_alpha_packed_shuffles_widen_and_float_ext_on_vm()
+    satisfies AlphaPackedExtTests::run
+    crashes? Trap {
+    mutable t: |tape|::Tape;
+    mutable code: [u8; 32768];
+    t.writing = true;
+    let p_a: u64 = |tape|::FRAME_STACK_ORIGIN +% 64u64;
+    let p_b: u64 = |tape|::FRAME_STACK_ORIGIN +% 128u64;
+    let p_c: u64 = |tape|::FRAME_STACK_ORIGIN +% 192u64;
+    let p_d: u64 = |tape|::FRAME_STACK_ORIGIN +% 256u64;
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, p_a);
+    |tape|::immediate(@mutable t, @mutable code[..], 17u8, p_b);
+    |tape|::immediate(@mutable t, @mutable code[..], 18u8, p_c);
+    |tape|::immediate(@mutable t, @mutable code[..], 19u8, p_d);
+
+    // 1. AlignRightBytesU8x16(high=A, low=B, count=4): byte 0 comes from B[4], byte 12 from A[0].
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 0x0807_0605_0403_0201u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 16u8, 3u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 0x1817_1615_1413_1211u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 17u8, 3u8);
+    require_true(|psw|::emit_packed_align_right_bytes(@mutable t, @mutable code[..], 4u8, 1u64, 16u8, 17u8, 19u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 0x15u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 12u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 19u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 3u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 5u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 0x01u64);
+
+    // 2. RoundingShiftRightNarrowU16x8ToU8x8(count=1): [1, 300, 600, 0] -> [1, 150, 255, 0].
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 0x0000_0258_012C_0001u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 16u8, 3u8);
+    require_true(|psw|::emit_packed_rounding_shift_right_narrow(@mutable t, @mutable code[..], 1u8, false, 16u8, 19u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 1u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 1u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 19u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 3u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 5u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 150u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 3u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 5u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 255u64);
+
+    // 3. ClmulStepU64x2: (0b11, 0) * (0b11, 0) = (0b101 = 5, 0).
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 3u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 16u8, 3u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 17u8, 3u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 4u8, 8u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 0u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 16u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 5u8, 3u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 17u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 5u8, 3u8);
+    require_true(|psw|::emit_packed_clmul_step_u64x2(@mutable t, @mutable code[..], 16u8, 17u8, 19u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOAD, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 5u64);
+
+    // 4. MulAddBytesSat: A=[200, 200, ...], B=[-100, -100, ...] -> -40000 clamped to -32768 (0x8000).
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 0xC8C8u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 16u8, 3u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 0x9C9Cu64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 17u8, 3u8);
+    require_true(|psw|::emit_packed_mul_add_bytes_sat(@mutable t, @mutable code[..], 8u64, 16u8, 17u8, 19u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 0u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 1u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 19u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 3u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOADB, 20u8, 5u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 128u64);
+
+    // 5. Float ConcatPairF32x4ToF32x8 + HighHalfF32x8 + ShuffleF32x4 + AddF32x16.
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 0x4000_0000_3F80_0000u64); // [1.0, 2.0]
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 16u8, 3u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 0x4080_0000_4040_0000u64); // [3.0, 4.0]
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 17u8, 3u8);
+    require_true(|pfe|::emit_packed_float_concat_pair_f32x4_to_f32x8(@mutable t, @mutable code[..], 16u8, 17u8, 18u8));
+    require_true(|pfe|::emit_packed_float_half_f32x8(@mutable t, @mutable code[..], true, 18u8, 19u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOAD, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 0x4080_0000_4040_0000u64);
+    // Shuffle [3.0, 4.0, ...] with control = 0x01 -> lane0 = lane1 (4.0), lane1 = lane0 (3.0).
+    require_true(|pfe|::emit_packed_float_shuffle_f32x4(@mutable t, @mutable code[..], 0x01u8, 19u8, 19u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOAD, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 0x4040_0000_4080_0000u64);
+    // AddF32x16([1.0, 2.0, ...], [1.0, 2.0, ...]) -> [2.0, 4.0, ...].
+    require_true(|pfe|::emit_packed_float_f32x16_op(@mutable t, @mutable code[..], |pfe|::ALPHA_PACKED_F32X16_ADD, 16u8, 16u8, 17u8, 19u8));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOAD, 20u8, 19u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 0x4080_0000_4000_0000u64);
+
+    |tape|::immediate(@mutable t, @mutable code[..], 0u8, 0u64);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::HALT);
+    |tape|::byte(@mutable t, @mutable code[..], 0u8);
+    run_and_check(@code[..], t.length);
+
+    // Negative fail-closed checks.
+    mutable bt: |tape|::Tape;
+    mutable bc: [u8; 16];
+    let bad_lanes: [u8; 8] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 16u8];
+    require_true(!|psw|::emit_packed_widen(@mutable bt, @mutable bc[..], 3u8, 2u8, 4u64, 0u64, false, 0u64, 16u8, 19u8));
+    require_true(!|psw|::emit_packed_unpack(@mutable bt, @mutable bc[..], 1u8, false, 3u64, 16u8, 17u8, 19u8));
+    require_true(!|psw|::emit_packed_rounding_shift_right_narrow(@mutable bt, @mutable bc[..], 9u8, false, 16u8, 19u8));
+    require_true(!|psw|::emit_packed_align_right_bytes(@mutable bt, @mutable bc[..], 16u8, 1u64, 16u8, 17u8, 19u8));
+    require_true(!|psw|::emit_packed_shuffle_i16x8(@mutable bt, @mutable bc[..], @bad_lanes, 16u8, 17u8, 19u8));
+    require_true(!|psw|::emit_packed_interleave(@mutable bt, @mutable bc[..], 0u64, 16u64, true, 16u8, 19u8));
+    require_true(!|pfe|::emit_packed_float_f32x16_op(@mutable bt, @mutable bc[..], 99u8, 16u8, 17u8, 18u8, 19u8));
+    require_true(!|pfe|::emit_packed_float_word_mask(@mutable bt, @mutable bc[..], 0u64, 0u8, 0u64, 16u8, 19u8));
+    // Keep unused imports referenced cleanly.
+    require_true(|flt|::ALPHA_FLOAT_F32 == 0u8 && |pk|::ALPHA_PACKED_UNARY_COPY_16 == 0u8);
+}
