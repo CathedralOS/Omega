@@ -1127,9 +1127,9 @@ public machine encode_codec_step_word(
                         word: |sfe|::word_cmp_reg(first_value, second_value)
                     },
                 step_kind == CODEC_TEST_SIGNED -> {
-                    transition target <= 8191u64 && position <= 8191u64 {
+                    let depth: i64 = |sfe|::branch_word_delta(target, position);
+                    transition depth >= -8192i64 && depth < 8192i64 {
                         true -> {
-                            let depth: i64 = (target as i64) - (position as i64);
                             let imm14: u32 = match depth >= 0i64 {
                                 true -> depth as u32,
                                 _ -> (16384u64 - ((0i64 - depth) as u64)) as u32
@@ -1143,29 +1143,23 @@ public machine encode_codec_step_word(
                     }
                 },
                 step_kind == CODEC_ZERO_BRANCH -> {
-                    transition target <= 262143u64 && position <= 262143u64 {
-                        true -> CodecWordResult {
-                                ok: true,
-                                word: |sfe|::word_cbz(first_value, (target as i64) - (position as i64))
-                            },
+                    let depth: i64 = |sfe|::branch_word_delta(target, position);
+                    transition depth >= -262144i64 && depth < 262144i64 {
+                        true -> CodecWordResult { ok: true, word: |sfe|::word_cbz(first_value, depth) },
                         _ -> CodecWordResult { ok: false, word: 0u32 }
                     }
                 },
                 step_kind == CODEC_LESS_BRANCH -> {
-                    transition target <= 262143u64 && position <= 262143u64 {
-                        true -> CodecWordResult {
-                                ok: true,
-                                word: |sfe|::word_b_cond(|sfe|::COND_LO, (target as i64) - (position as i64))
-                            },
+                    let depth: i64 = |sfe|::branch_word_delta(target, position);
+                    transition depth >= -262144i64 && depth < 262144i64 {
+                        true -> CodecWordResult { ok: true, word: |sfe|::word_b_cond(|sfe|::COND_LO, depth) },
                         _ -> CodecWordResult { ok: false, word: 0u32 }
                     }
                 },
                 step_kind == CODEC_BRANCH -> {
-                    transition target <= 33554431u64 && position <= 33554431u64 {
-                        true -> CodecWordResult {
-                                ok: true,
-                                word: |sfe|::word_b((target as i64) - (position as i64))
-                            },
+                    let depth: i64 = |sfe|::branch_word_delta(target, position);
+                    transition depth >= -33554432i64 && depth < 33554432i64 {
+                        true -> CodecWordResult { ok: true, word: |sfe|::word_b(depth) },
                         _ -> CodecWordResult { ok: false, word: 0u32 }
                     }
                 },

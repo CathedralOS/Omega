@@ -285,3 +285,24 @@ public machine test_wired_all_bound_framed_machine_entrypoints()
     mutable call: |ent|::BoundFixedActivationCall;
     require_true(!|ent|::bound_fixed_activation_is_valid(call));
 }
+
+public machine test_bound_slices_across_batch_boundaries()
+    satisfies BoundFramedMachineTests::run
+    crashes? Trap {
+    mutable program: |bfp|::BoundFramedMachineProgram;
+    mutable functions: [|bfp|::BoundFunctionEntry; 129];
+    program.function_count = 129u64;
+    require_true(|bfp|::bound_program_frames_aligned_16(@program, @functions[..]));
+    functions[128].frame_size_bytes = 8u64;
+    require_true(!|bfp|::bound_program_frames_aligned_16(@program, @functions[..]));
+    mutable records: [|bfp|::TrappingInteger; 513];
+    program.trapping.count = 512u64;
+    let record: |bfp|::TrappingInteger = |bfp|::TrappingInteger { psi_operation: 37u64, .. };
+    mutable instruction: |bfp|::BoundInstructionEntry;
+    instruction.trapping_index = |bfp|::record_trapping(@mutable program.trapping, @mutable records[..], record);
+    require_true(instruction.trapping_index == 513u16);
+    let stored: |bfp|::TrappingInteger = |bfp|::trapping_of(@program.trapping, @records[..], @instruction);
+    require_true(stored.psi_operation == 37u64);
+    require_true(|bfp|::record_trapping(@mutable program.trapping, @mutable records[..], record) == 0u16);
+    require_true(program.trapping.count == 513u64);
+}

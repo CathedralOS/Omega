@@ -1144,6 +1144,7 @@ machine compare_pending_batch_key(
 
 machine first_accounted_machine_id(
     upstream_ranges: @|vr|::ProvedValueRanges,
+    upstream_rows: @[|vr|::MachineRangesRow],
     upstream_param_orders: @[|vr|::ParameterOrder],
     upstream_sealed_orders: @[|vr|::SealedIndexOrder],
     upstream_entry_ranges: @[EntryContractRangeProvenance],
@@ -1152,7 +1153,7 @@ machine first_accounted_machine_id(
     upstream_carrier_entries: @[PhysicalCarrierEntry]
 ) -> u64 {
     transition {
-        upstream_ranges.count > 0u64 -> upstream_ranges.rows[0u64].machine_id,
+        upstream_ranges.count > 0u64 && upstream_ranges.count <= upstream_rows.length -> upstream_rows[0u64].machine_id,
         upstream_param_orders.length > 0u64 -> upstream_param_orders[0u64].machine_id,
         upstream_sealed_orders.length > 0u64 -> upstream_sealed_orders[0u64].machine_id,
         upstream_entry_ranges.length > 0u64 -> upstream_entry_ranges[0u64].machine_id,

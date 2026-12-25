@@ -4,20 +4,6 @@
 
 use storage_and_access.omg as storage_access;
 
-// Fixed-capacity table ceilings for flat, zero-allocation adaptation buffers.
-public const MAX_COHORT_FUNCTIONS: u64 = 16u64;
-public const MAX_UNIT_PLACES: u64 = 64u64;
-public const MAX_FLOW_STEPS: u64 = 64u64;
-public const MAX_FLOW_EDGES: u64 = 64u64;
-public const MAX_CASE_CONSTRUCTORS: u64 = 64u64;
-public const MAX_CASE_SUCCESSORS: u64 = 64u64;
-public const MAX_CALL_ENTRIES: u64 = 64u64;
-public const MAX_ORIGINATIONS: u64 = 64u64;
-public const MAX_NORMAL_EXITS: u64 = 32u64;
-public const MAX_RETURN_ROWS: u64 = 32u64;
-public const MAX_INDEX_LITERALS: u64 = 64u64;
-public const MAX_STORAGE_DERIVATIONS: u64 = 64u64;
-public const MAX_UNRESOLVED_WRITES: u64 = 32u64;
 public const BINARY_SEARCH_STEP_BUDGET: u64 = 64u64;
 
 // `DescriptorSlotKind` discriminants (`replay/replay.rs`).
@@ -487,35 +473,37 @@ public data NodeFlowStepAccumulator [copy] {
     has_scalar_postconditions: bool8;
 }
 
-public data UnitGraphOutput {
+// Each graph borrows disjoint caller storage. On capacity exhaustion the caller
+// can grow the exhausted table and rerun adaptation from the original input.
+public data UnitGraphOutput<'storage> {
     machine_id: u64;
     entry_block_id: u64;
     tracks_returns: bool8;
     track_native_address_effects: bool8;
     status: u8;
-    places: [DescriptorPlaceRow; 64];
+    places: @'storage mutable [DescriptorPlaceRow];
     place_count: u64;
-    flow_steps: [DescriptorFlowStepRow; 64];
+    flow_steps: @'storage mutable [DescriptorFlowStepRow];
     flow_step_count: u64;
-    flow_edges: [DescriptorFlowEdgeRow; 64];
+    flow_edges: @'storage mutable [DescriptorFlowEdgeRow];
     flow_edge_count: u64;
-    case_constructors: [DescriptorCasePredicateRow; 64];
+    case_constructors: @'storage mutable [DescriptorCasePredicateRow];
     case_constructor_count: u64;
-    case_successors: [DescriptorCasePredicateRow; 64];
+    case_successors: @'storage mutable [DescriptorCasePredicateRow];
     case_successor_count: u64;
-    calls: [DescriptorInvocationRow; 64];
+    calls: @'storage mutable [DescriptorInvocationRow];
     call_count: u64;
-    originations: [DescriptorOriginationRow; 64];
+    originations: @'storage mutable [DescriptorOriginationRow];
     origination_count: u64;
-    normal_exits: [NormalExitRow; 32];
+    normal_exits: @'storage mutable [NormalExitRow];
     normal_exit_count: u64;
-    returns: [ReturnValueRow; 32];
+    returns: @'storage mutable [ReturnValueRow];
     return_count: u64;
-    index_literals: [UnsignedIndexLiteralRow; 64];
+    index_literals: @'storage mutable [UnsignedIndexLiteralRow];
     index_literal_count: u64;
-    storage_derivations: [StorageDerivationRow; 64];
+    storage_derivations: @'storage mutable [StorageDerivationRow];
     storage_derivation_count: u64;
-    unresolved_contents_writes: [UnresolvedWriteRow; 32];
+    unresolved_contents_writes: @'storage mutable [UnresolvedWriteRow];
     unresolved_contents_write_count: u64;
 }
 
@@ -607,18 +595,18 @@ public machine reset_unit_graph_output(
     tracks_returns: bool8,
     track_native_address_effects: bool8
 )
-    ensures output.place_count <= MAX_UNIT_PLACES
-    ensures output.flow_step_count <= MAX_FLOW_STEPS
-    ensures output.flow_edge_count <= MAX_FLOW_EDGES
-    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
-    ensures output.case_successor_count <= MAX_CASE_SUCCESSORS
-    ensures output.call_count <= MAX_CALL_ENTRIES
-    ensures output.origination_count <= MAX_ORIGINATIONS
-    ensures output.normal_exit_count <= MAX_NORMAL_EXITS
-    ensures output.return_count <= MAX_RETURN_ROWS
-    ensures output.index_literal_count <= MAX_INDEX_LITERALS
-    ensures output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
-    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES {
+    ensures output.place_count <= output.places.length
+    ensures output.flow_step_count <= output.flow_steps.length
+    ensures output.flow_edge_count <= output.flow_edges.length
+    ensures output.case_constructor_count <= output.case_constructors.length
+    ensures output.case_successor_count <= output.case_successors.length
+    ensures output.call_count <= output.calls.length
+    ensures output.origination_count <= output.originations.length
+    ensures output.normal_exit_count <= output.normal_exits.length
+    ensures output.return_count <= output.returns.length
+    ensures output.index_literal_count <= output.index_literals.length
+    ensures output.storage_derivation_count <= output.storage_derivations.length
+    ensures output.unresolved_contents_write_count <= output.unresolved_contents_writes.length {
     output.machine_id = machine_id;
     output.entry_block_id = entry_block_id;
     output.tracks_returns = tracks_returns;
@@ -641,19 +629,19 @@ public machine reset_unit_graph_output(
 public machine reset_unit_graph_flow_tables(
     output: @mutable UnitGraphOutput
 )
-    requires output.place_count <= MAX_UNIT_PLACES
-    ensures output.place_count <= MAX_UNIT_PLACES
-    ensures output.flow_step_count <= MAX_FLOW_STEPS
-    ensures output.flow_edge_count <= MAX_FLOW_EDGES
-    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
-    ensures output.case_successor_count <= MAX_CASE_SUCCESSORS
-    ensures output.call_count <= MAX_CALL_ENTRIES
-    ensures output.origination_count <= MAX_ORIGINATIONS
-    ensures output.normal_exit_count <= MAX_NORMAL_EXITS
-    ensures output.return_count <= MAX_RETURN_ROWS
-    ensures output.index_literal_count <= MAX_INDEX_LITERALS
-    ensures output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
-    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES {
+    requires output.place_count <= output.places.length
+    ensures output.place_count <= output.places.length
+    ensures output.flow_step_count <= output.flow_steps.length
+    ensures output.flow_edge_count <= output.flow_edges.length
+    ensures output.case_constructor_count <= output.case_constructors.length
+    ensures output.case_successor_count <= output.case_successors.length
+    ensures output.call_count <= output.calls.length
+    ensures output.origination_count <= output.originations.length
+    ensures output.normal_exit_count <= output.normal_exits.length
+    ensures output.return_count <= output.returns.length
+    ensures output.index_literal_count <= output.index_literals.length
+    ensures output.storage_derivation_count <= output.storage_derivations.length
+    ensures output.unresolved_contents_write_count <= output.unresolved_contents_writes.length {
     output.flow_step_count = 0u64;
     output.flow_edge_count = 0u64;
     output.case_constructor_count = 0u64;
@@ -732,7 +720,7 @@ machine find_registered_place_binary_loop(
     low_index: u64,
     remaining_span: u64
 ) -> PlaceIndexLookupResult
-    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.place_count <= output.places.length
     requires low_index <= output.place_count
     requires remaining_span <= output.place_count - low_index
     ensures result.found == false || result.place_index < output.place_count
@@ -771,7 +759,7 @@ public machine find_registered_place_binary(
     output: @UnitGraphOutput,
     target_place_id: u64
 ) -> PlaceIndexLookupResult
-    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.place_count <= output.places.length
     ensures result.found == false || result.place_index < output.place_count {
     find_registered_place_binary_loop(output, target_place_id, 0u64, output.place_count)
 }
@@ -886,7 +874,7 @@ machine has_flow_step_at_loop(
     node_index: u32,
     scan_index: u64
 ) -> bool8
-    requires output.flow_step_count <= MAX_FLOW_STEPS
+    requires output.flow_step_count <= output.flow_steps.length
     requires scan_index <= output.flow_step_count
     terminates by output.flow_step_count - scan_index {
     transition scan_index < output.flow_step_count {
@@ -904,7 +892,7 @@ public machine has_flow_step_at(
     block_id: u64,
     node_index: u32
 ) -> bool8
-    requires output.flow_step_count <= MAX_FLOW_STEPS {
+    requires output.flow_step_count <= output.flow_steps.length {
     has_flow_step_at_loop(output, block_id, node_index, 0u64)
 }
 
@@ -914,7 +902,7 @@ machine has_call_entry_at_loop(
     node_index: u32,
     scan_index: u64
 ) -> bool8
-    requires output.call_count <= MAX_CALL_ENTRIES
+    requires output.call_count <= output.calls.length
     requires scan_index <= output.call_count
     terminates by output.call_count - scan_index {
     transition scan_index < output.call_count {
@@ -932,7 +920,7 @@ public machine has_call_entry_at(
     block_id: u64,
     node_index: u32
 ) -> bool8
-    requires output.call_count <= MAX_CALL_ENTRIES {
+    requires output.call_count <= output.calls.length {
     has_call_entry_at_loop(output, block_id, node_index, 0u64)
 }
 
@@ -942,7 +930,7 @@ machine has_normal_exit_at_loop(
     node_index: u32,
     scan_index: u64
 ) -> bool8
-    requires output.normal_exit_count <= MAX_NORMAL_EXITS
+    requires output.normal_exit_count <= output.normal_exits.length
     requires scan_index <= output.normal_exit_count
     terminates by output.normal_exit_count - scan_index {
     transition scan_index < output.normal_exit_count {
@@ -960,7 +948,7 @@ public machine has_normal_exit_at(
     block_id: u64,
     node_index: u32
 ) -> bool8
-    requires output.normal_exit_count <= MAX_NORMAL_EXITS {
+    requires output.normal_exit_count <= output.normal_exits.length {
     has_normal_exit_at_loop(output, block_id, node_index, 0u64)
 }
 
@@ -970,7 +958,7 @@ machine has_unresolved_write_at_loop(
     node_index: u32,
     scan_index: u64
 ) -> bool8
-    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+    requires output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
     requires scan_index <= output.unresolved_contents_write_count
     terminates by output.unresolved_contents_write_count - scan_index {
     transition scan_index < output.unresolved_contents_write_count {
@@ -991,9 +979,31 @@ public machine append_origination(
     output: @mutable UnitGraphOutput,
     row: DescriptorOriginationRow
 ) -> u8
-    requires output.origination_count <= MAX_ORIGINATIONS
-    ensures output.origination_count <= MAX_ORIGINATIONS {
-    match output.origination_count < MAX_ORIGINATIONS {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.origination_count <= output.originations.length
+    ensures output.origination_count <= output.originations.length {
+    match output.origination_count < output.originations.length {
         true -> {
             let write_index: u64 = output.origination_count;
             output.originations[write_index] = row;
@@ -1013,10 +1023,33 @@ machine strip_self_originations_loop(
     write_index: u64,
     initial_count: u64
 )
-    requires initial_count <= MAX_ORIGINATIONS
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires initial_count <= output.originations.length
     requires read_index <= initial_count
     requires write_index <= read_index
-    ensures output.origination_count <= MAX_ORIGINATIONS
+    ensures output.origination_count <= output.originations.length
     terminates by initial_count - read_index {
     transition read_index < initial_count {
         true -> {
@@ -1042,8 +1075,30 @@ public machine strip_self_originations(
     node_index: u32,
     place_id: u64
 )
-    requires output.origination_count <= MAX_ORIGINATIONS
-    ensures output.origination_count <= MAX_ORIGINATIONS {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.origination_count <= output.originations.length
+    ensures output.origination_count <= output.originations.length {
     let initial_count: u64 = output.origination_count;
     strip_self_originations_loop(output, block_id, node_index, place_id, 0u64, 0u64, initial_count);
 }
@@ -1052,9 +1107,31 @@ public machine append_case_constructor(
     output: @mutable UnitGraphOutput,
     row: DescriptorCasePredicateRow
 ) -> u8
-    requires output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
-    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS {
-    match output.case_constructor_count < MAX_CASE_CONSTRUCTORS {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.case_constructor_count <= output.case_constructors.length
+    ensures output.case_constructor_count <= output.case_constructors.length {
+    match output.case_constructor_count < output.case_constructors.length {
         true -> {
             let write_index: u64 = output.case_constructor_count;
             output.case_constructors[write_index] = row;
@@ -1069,9 +1146,31 @@ public machine append_case_successor(
     output: @mutable UnitGraphOutput,
     row: DescriptorCasePredicateRow
 ) -> u8
-    requires output.case_successor_count <= MAX_CASE_SUCCESSORS
-    ensures output.case_successor_count <= MAX_CASE_SUCCESSORS {
-    match output.case_successor_count < MAX_CASE_SUCCESSORS {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.case_successor_count <= output.case_successors.length
+    ensures output.case_successor_count <= output.case_successors.length {
+    match output.case_successor_count < output.case_successors.length {
         true -> {
             let write_index: u64 = output.case_successor_count;
             output.case_successors[write_index] = row;
@@ -1086,9 +1185,31 @@ public machine append_storage_derivation(
     output: @mutable UnitGraphOutput,
     row: StorageDerivationRow
 ) -> u8
-    requires output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
-    ensures output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS {
-    match output.storage_derivation_count < MAX_STORAGE_DERIVATIONS {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.storage_derivation_count <= output.storage_derivations.length
+    ensures output.storage_derivation_count <= output.storage_derivations.length {
+    match output.storage_derivation_count < output.storage_derivations.length {
         true -> {
             let write_index: u64 = output.storage_derivation_count;
             output.storage_derivations[write_index] = row;
@@ -1104,9 +1225,31 @@ public machine append_normal_exit(
     block_id: u64,
     node_index: u32
 ) -> u8
-    requires output.normal_exit_count <= MAX_NORMAL_EXITS
-    ensures output.normal_exit_count <= MAX_NORMAL_EXITS {
-    match output.normal_exit_count < MAX_NORMAL_EXITS {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.normal_exit_count <= output.normal_exits.length
+    ensures output.normal_exit_count <= output.normal_exits.length {
+    match output.normal_exit_count < output.normal_exits.length {
         true -> {
             let write_index: u64 = output.normal_exit_count;
             output.normal_exits[write_index] = NormalExitRow { block_id: block_id, node_index: node_index };
@@ -1123,9 +1266,31 @@ public machine append_return_row(
     node_index: u32,
     source_place_id: u64
 ) -> u8
-    requires output.return_count <= MAX_RETURN_ROWS
-    ensures output.return_count <= MAX_RETURN_ROWS {
-    match output.return_count < MAX_RETURN_ROWS {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.return_count <= output.returns.length
+    ensures output.return_count <= output.returns.length {
+    match output.return_count < output.returns.length {
         true -> {
             let write_index: u64 = output.return_count;
             output.returns[write_index] = ReturnValueRow {
@@ -1145,9 +1310,31 @@ public machine append_index_literal(
     value_id: u64,
     literal_value: u64
 ) -> u8
-    requires output.index_literal_count <= MAX_INDEX_LITERALS
-    ensures output.index_literal_count <= MAX_INDEX_LITERALS {
-    match output.index_literal_count < MAX_INDEX_LITERALS {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.index_literal_count <= output.index_literals.length
+    ensures output.index_literal_count <= output.index_literals.length {
+    match output.index_literal_count < output.index_literals.length {
         true -> {
             let write_index: u64 = output.index_literal_count;
             output.index_literals[write_index] = UnsignedIndexLiteralRow { value_id: value_id, literal_value: literal_value };
@@ -1163,12 +1350,34 @@ public machine record_unresolved_contents_write(
     block_id: u64,
     node_index: u32
 ) -> u8
-    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
-    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+    requires output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.unresolved_contents_write_count <= output.unresolved_contents_writes.length {
     match has_unresolved_write_at_loop(output, block_id, node_index, 0u64) {
         true -> ADAPT_STATUS_OK,
         false ->
-            match output.unresolved_contents_write_count < MAX_UNRESOLVED_WRITES {
+            match output.unresolved_contents_write_count < output.unresolved_contents_writes.length {
                 true -> {
                     let write_index: u64 = output.unresolved_contents_write_count;
                     output.unresolved_contents_writes[write_index] = UnresolvedWriteRow { block_id: block_id, node_index: node_index };
@@ -1184,9 +1393,31 @@ public machine append_flow_edge(
     output: @mutable UnitGraphOutput,
     row: DescriptorFlowEdgeRow
 ) -> u8
-    requires output.flow_edge_count <= MAX_FLOW_EDGES
-    ensures output.flow_edge_count <= MAX_FLOW_EDGES {
-    match output.flow_edge_count < MAX_FLOW_EDGES {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.flow_edge_count <= output.flow_edges.length
+    ensures output.flow_edge_count <= output.flow_edges.length {
+    match output.flow_edge_count < output.flow_edges.length {
         true -> {
             let write_index: u64 = output.flow_edge_count;
             output.flow_edges[write_index] = row;
@@ -1234,7 +1465,7 @@ machine validate_invocation_slot_conflicts_loop(
     incoming: DescriptorInvocationRow,
     scan_index: u64
 ) -> u8
-    requires output.call_count <= MAX_CALL_ENTRIES
+    requires output.call_count <= output.calls.length
     requires scan_index <= output.call_count
     terminates by output.call_count - scan_index {
     transition scan_index < output.call_count {
@@ -1266,7 +1497,7 @@ machine find_invocation_insert_index_loop(
     incoming: DescriptorInvocationRow,
     scan_index: u64
 ) -> u64
-    requires output.call_count <= MAX_CALL_ENTRIES
+    requires output.call_count <= output.calls.length
     requires scan_index <= output.call_count
     ensures result <= output.call_count
     terminates by output.call_count - scan_index {
@@ -1285,10 +1516,32 @@ machine shift_invocations_right_loop(
     insert_index: u64,
     shift_index: u64
 )
-    requires output.call_count < MAX_CALL_ENTRIES
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.call_count < output.calls.length
     requires insert_index <= shift_index
     requires shift_index <= output.call_count
-    ensures output.call_count < MAX_CALL_ENTRIES
+    ensures output.call_count < output.calls.length
     terminates by shift_index - insert_index {
     transition shift_index > insert_index {
         true -> {
@@ -1308,8 +1561,30 @@ public machine insert_invocation(
     action_ordinal: u32,
     callee_machine_id: u64
 ) -> u8
-    requires output.call_count <= MAX_CALL_ENTRIES
-    ensures output.call_count <= MAX_CALL_ENTRIES {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.call_count <= output.calls.length
+    ensures output.call_count <= output.calls.length {
     let incoming: DescriptorInvocationRow = DescriptorInvocationRow {
         block_id: block_id,
         node_index: node_index,
@@ -1323,7 +1598,7 @@ public machine insert_invocation(
     match conflict_status != ADAPT_STATUS_OK {
         true -> conflict_status,
         false ->
-            match output.call_count < MAX_CALL_ENTRIES {
+            match output.call_count < output.calls.length {
                 true -> {
                     let insert_index: u64 = find_invocation_insert_index_loop(output, incoming, 0u64);
                     let current_count: u64 = output.call_count;
@@ -1342,12 +1617,34 @@ public machine insert_unrepresented_call_sentinel(
     block_id: u64,
     node_index: u32
 ) -> u8
-    requires output.call_count <= MAX_CALL_ENTRIES
-    ensures output.call_count <= MAX_CALL_ENTRIES {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.call_count <= output.calls.length
+    ensures output.call_count <= output.calls.length {
     match has_call_entry_at(output, block_id, node_index) {
         true -> ADAPT_STATUS_OK,
         false ->
-            match output.call_count < MAX_CALL_ENTRIES {
+            match output.call_count < output.calls.length {
                 true -> {
                     let sentinel: DescriptorInvocationRow = DescriptorInvocationRow {
                         block_id: block_id,
@@ -1445,10 +1742,30 @@ public machine record_structural_result(
     result_type_id: u64,
     step_state: @mutable NodeFlowStepAccumulator
 ) -> u8
-    requires output.place_count <= MAX_UNIT_PLACES
-    requires output.origination_count <= MAX_ORIGINATIONS
-    ensures output.place_count <= MAX_UNIT_PLACES
-    ensures output.origination_count <= MAX_ORIGINATIONS {
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
+    requires output.origination_count <= output.originations.length
+    ensures output.place_count <= output.places.length
+    ensures output.origination_count <= output.originations.length {
     let place_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, result_place_id);
     match !place_lookup.found {
         true -> ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
@@ -1683,10 +2000,32 @@ machine record_escaped_invocation(
     node_index: u32,
     step_state: @mutable NodeFlowStepAccumulator
 ) -> u8
-    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+    requires output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
     requires argument_offset <= call_arguments.length
     requires argument_count <= call_arguments.length - argument_offset
-    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES {
+    ensures output.unresolved_contents_write_count <= output.unresolved_contents_writes.length {
     accumulate_writable_argument_slots_loop(call_arguments, argument_offset, argument_count, 0u64, step_state);
     match any_call_argument_writes_indirect_contents_loop(call_arguments, argument_offset, argument_count, 0u64) {
         true -> {
@@ -1703,10 +2042,30 @@ public machine adapt_callable_call_flow(
     call_arguments: @[CallArgumentInputRow],
     step_state: @mutable NodeFlowStepAccumulator
 ) -> u8
-    requires output.call_count <= MAX_CALL_ENTRIES
-    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
-    ensures output.call_count <= MAX_CALL_ENTRIES
-    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+    requires output.call_count <= output.calls.length
+    requires output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.call_count <= output.calls.length
+    ensures output.unresolved_contents_write_count <= output.unresolved_contents_writes.length {
     match node.call_argument_offset <= call_arguments.length && node.call_argument_count <= call_arguments.length - node.call_argument_offset {
         true -> {
             accumulate_writable_argument_slots_loop(call_arguments, node.call_argument_offset, node.call_argument_count, 0u64, step_state);
@@ -1734,10 +2093,30 @@ public machine adapt_module_call_flow(
     call_arguments: @[CallArgumentInputRow],
     step_state: @mutable NodeFlowStepAccumulator
 ) -> u8
-    requires output.call_count <= MAX_CALL_ENTRIES
-    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
-    ensures output.call_count <= MAX_CALL_ENTRIES
-    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+    requires output.call_count <= output.calls.length
+    requires output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.call_count <= output.calls.length
+    ensures output.unresolved_contents_write_count <= output.unresolved_contents_writes.length {
     match node.call_argument_offset <= call_arguments.length && node.call_argument_count <= call_arguments.length - node.call_argument_offset {
         true -> {
             let callee_lookup: FunctionLookupResult = find_unique_function_by_machine_id(cohort_functions, node.callee_machine_id);
@@ -1833,7 +2212,7 @@ machine record_resident_slice_derivation(
     call_arguments: @[CallArgumentInputRow],
     step_state: @mutable NodeFlowStepAccumulator
 ) -> u8
-    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.place_count <= output.places.length
     requires boundary_lookup.match_count == 0u64 || boundary_lookup.boundary_index < boundaries.length
     requires node.call_argument_offset <= call_arguments.length
     requires node.call_argument_count <= call_arguments.length - node.call_argument_offset {
@@ -1895,9 +2274,31 @@ machine record_boundary_access_origination(
     slot_kind: u8,
     node: UnitNodeInputRow
 ) -> u8
-    requires output.origination_count <= MAX_ORIGINATIONS
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.origination_count <= output.originations.length
     requires boundary_lookup.match_count == 0u64 || boundary_lookup.boundary_index < boundaries.length
-    ensures output.origination_count <= MAX_ORIGINATIONS {
+    ensures output.origination_count <= output.originations.length {
     match slot_kind == SLOT_KIND_REFERENCES && node.has_structural_result && boundary_lookup.match_count > 0u64 {
         false -> ADAPT_STATUS_OK,
         true -> {
@@ -1947,10 +2348,32 @@ machine record_boundary_escape_if_unpreserved(
     node_index: u32,
     step_state: @mutable NodeFlowStepAccumulator
 ) -> u8
-    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+    requires output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
     requires argument_offset <= call_arguments.length
     requires argument_count <= call_arguments.length - argument_offset
-    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES {
+    ensures output.unresolved_contents_write_count <= output.unresolved_contents_writes.length {
     match !is_preserved {
         true -> {
             step_state.may_escape = true;
@@ -1967,8 +2390,30 @@ machine record_boundary_provider_invocation(
     is_resident_slice: bool8,
     node: UnitNodeInputRow
 ) -> u8
-    requires output.call_count <= MAX_CALL_ENTRIES
-    ensures output.call_count <= MAX_CALL_ENTRIES {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.call_count <= output.calls.length
+    ensures output.call_count <= output.calls.length {
     let prepares: bool8 = boundary_row.execution_kind == BOUNDARY_EXECUTION_OWNED_ACTIVATION_PREPARE;
     let direct: bool8 = slot_kind == SLOT_KIND_REFERENCES && boundary_reference_origin(boundary_row.execution_kind) != CALL_ORIGIN_EMPTY;
     match prepares || (boundary_row.has_reference_outputs && slot_kind != SLOT_KIND_ACCESS_ORIGINS && !is_resident_slice && !direct) {
@@ -1986,14 +2431,30 @@ public machine adapt_boundary_call_flow(
     call_arguments: @[CallArgumentInputRow],
     step_state: @mutable NodeFlowStepAccumulator
 ) -> u8
-    requires output.place_count <= MAX_UNIT_PLACES
-    requires output.call_count <= MAX_CALL_ENTRIES
-    requires output.origination_count <= MAX_ORIGINATIONS
-    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
-    ensures output.place_count <= MAX_UNIT_PLACES
-    ensures output.call_count <= MAX_CALL_ENTRIES
-    ensures output.origination_count <= MAX_ORIGINATIONS
-    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES {
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+    requires output.place_count <= output.places.length
+    requires output.call_count <= output.calls.length
+    requires output.origination_count <= output.originations.length
+    requires output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+    ensures output.call_count <= output.calls.length
+    ensures output.origination_count <= output.originations.length
+    ensures output.unresolved_contents_write_count <= output.unresolved_contents_writes.length {
     match node.call_argument_offset <= call_arguments.length && node.call_argument_count <= call_arguments.length - node.call_argument_offset {
         true -> {
             let boundary_lookup: BoundaryLookupResult = find_unique_boundary_by_id(boundaries, node.boundary_id);
@@ -2059,7 +2520,7 @@ public machine validate_owned_cleanup_action(
     cohort_functions: @[FunctionSummaryInputRow],
     output: @UnitGraphOutput
 ) -> bool8
-    requires output.place_count <= MAX_UNIT_PLACES {
+    requires output.place_count <= output.places.length {
     // Invariant 1-3: type exists, has nominal cleanup, declaration identity & cleanup machine match.
     let type_lookup: TypeLookupResult = find_structural_type_index(types, action.declared_structural_type_id);
     match !type_lookup.found {
@@ -2101,13 +2562,33 @@ machine adapt_cleanup_slice_loop(
     scan_index: u64,
     step_state: @mutable NodeFlowStepAccumulator
 ) -> u8
-    requires output.place_count <= MAX_UNIT_PLACES
-    requires output.call_count <= MAX_CALL_ENTRIES
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
+    requires output.call_count <= output.calls.length
     requires cleanup_offset <= cleanup_actions.length
     requires cleanup_count <= cleanup_actions.length - cleanup_offset
     requires scan_index <= cleanup_count
-    ensures output.place_count <= MAX_UNIT_PLACES
-    ensures output.call_count <= MAX_CALL_ENTRIES
+    ensures output.place_count <= output.places.length
+    ensures output.call_count <= output.calls.length
     terminates by cleanup_count - scan_index {
     transition scan_index < cleanup_count {
         true -> {
@@ -2177,13 +2658,33 @@ machine adapt_successor_edge_cleanups_loop(
     scan_index: u64,
     step_state: @mutable NodeFlowStepAccumulator
 ) -> u8
-    requires output.place_count <= MAX_UNIT_PLACES
-    requires output.call_count <= MAX_CALL_ENTRIES
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
+    requires output.call_count <= output.calls.length
     requires successor_offset <= successor_edges.length
     requires successor_count <= successor_edges.length - successor_offset
     requires scan_index <= successor_count
-    ensures output.place_count <= MAX_UNIT_PLACES
-    ensures output.call_count <= MAX_CALL_ENTRIES
+    ensures output.place_count <= output.places.length
+    ensures output.call_count <= output.calls.length
     terminates by successor_count - scan_index {
     transition scan_index < successor_count {
         true -> {
@@ -2236,11 +2737,30 @@ public machine adapt_cleanup_rosters_for_node(
     cleanup_actions: @[CleanupActionInputRow],
     step_state: @mutable NodeFlowStepAccumulator
 ) -> u8
-    requires output.place_count <= MAX_UNIT_PLACES
-    requires output.call_count <= MAX_CALL_ENTRIES
-    requires output.normal_exit_count <= MAX_NORMAL_EXITS
-    ensures output.place_count <= MAX_UNIT_PLACES
-    ensures output.call_count <= MAX_CALL_ENTRIES {
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
+    requires output.call_count <= output.calls.length
+    requires output.normal_exit_count <= output.normal_exits.length
+    ensures output.place_count <= output.places.length
+    ensures output.call_count <= output.calls.length {
     match node.successor_count == 0u64 {
         true ->
             match has_normal_exit_at(output, node.block_id, node.node_index) {
@@ -2393,13 +2913,35 @@ machine adapt_case_successors_loop(
     case_successors: @[CaseSuccessorInputRow],
     scan_index: u64
 ) -> u8
-    requires output.case_successor_count <= MAX_CASE_SUCCESSORS
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.case_successor_count <= output.case_successors.length
     requires node.successor_offset <= successor_edges.length
     requires node.successor_count <= successor_edges.length - node.successor_offset
     requires node.case_successor_offset <= case_successors.length
     requires node.case_successor_count <= case_successors.length - node.case_successor_offset
     requires scan_index <= node.successor_count
-    ensures output.case_successor_count <= MAX_CASE_SUCCESSORS
+    ensures output.case_successor_count <= output.case_successors.length
     terminates by node.successor_count - scan_index {
     transition scan_index < node.successor_count {
         true -> {
@@ -2448,9 +2990,30 @@ public machine adapt_case_successors_for_node(
     successor_edges: @[SuccessorEdgeInputRow],
     case_successors: @[CaseSuccessorInputRow]
 ) -> u8
-    requires output.place_count <= MAX_UNIT_PLACES
-    requires output.case_successor_count <= MAX_CASE_SUCCESSORS
-    ensures output.case_successor_count <= MAX_CASE_SUCCESSORS {
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
+    requires output.case_successor_count <= output.case_successors.length
+    ensures output.case_successor_count <= output.case_successors.length {
     let source_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, node.source_place_id);
     match !source_lookup.found {
         true -> ADAPT_STATUS_MISSING_OR_MISMATCHED_PLACE_DECLARATION,
@@ -2550,7 +3113,7 @@ machine verify_edge_structural_bindings_loop(
     has_runtime_index_capture: bool8,
     step_state: @mutable NodeFlowStepAccumulator
 ) -> EdgeBindingCheckOutcome
-    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.place_count <= output.places.length
     requires parameter_offset <= block_structural_parameters.length
     requires parameter_count <= block_structural_parameters.length - parameter_offset
     requires binding_offset <= structural_bindings.length
@@ -2639,7 +3202,7 @@ machine verify_edge_cleanup_places_loop(
     cleanup_count: u64,
     scan_index: u64
 ) -> bool8
-    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.place_count <= output.places.length
     requires cleanup_offset <= cleanup_actions.length
     requires cleanup_count <= cleanup_actions.length - cleanup_offset
     requires scan_index <= cleanup_count
@@ -2669,12 +3232,33 @@ machine adapt_explicit_successors_loop(
     scan_index: u64,
     step_state: @mutable NodeFlowStepAccumulator
 ) -> u8
-    requires output.place_count <= MAX_UNIT_PLACES
-    requires output.flow_edge_count <= MAX_FLOW_EDGES
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
+    requires output.flow_edge_count <= output.flow_edges.length
     requires node.successor_offset <= successor_edges.length
     requires node.successor_count <= successor_edges.length - node.successor_offset
     requires scan_index <= node.successor_count
-    ensures output.flow_edge_count <= MAX_FLOW_EDGES
+    ensures output.flow_edge_count <= output.flow_edges.length
     terminates by node.successor_count - scan_index {
     transition scan_index < node.successor_count {
         true -> {
@@ -2807,9 +3391,30 @@ public machine adapt_node_successors(
     cleanup_actions: @[CleanupActionInputRow],
     step_state: @mutable NodeFlowStepAccumulator
 ) -> u8
-    requires output.place_count <= MAX_UNIT_PLACES
-    requires output.flow_edge_count <= MAX_FLOW_EDGES
-    ensures output.flow_edge_count <= MAX_FLOW_EDGES {
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
+    requires output.flow_edge_count <= output.flow_edges.length
+    ensures output.flow_edge_count <= output.flow_edges.length {
     match node.successor_count == 0u64 {
         true -> {
             match node.node_index < 4294967295u32 && (node.node_index as u64) + 1u64 < current_block.node_count {
@@ -2866,11 +3471,33 @@ machine append_zeroed_case_constructors_loop(
     result_place_id: u64,
     scan_index: u64
 ) -> u8
-    requires output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.case_constructor_count <= output.case_constructors.length
     requires template_offset <= zeroed_case_templates.length
     requires template_count <= zeroed_case_templates.length - template_offset
     requires scan_index <= template_count
-    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
+    ensures output.case_constructor_count <= output.case_constructors.length
     terminates by template_count - scan_index {
     transition scan_index < template_count {
         true -> {
@@ -2917,11 +3544,33 @@ machine append_zeroed_slot_originations_loop(
     result_place_id: u64,
     scan_index: u64
 ) -> u8
-    requires output.origination_count <= MAX_ORIGINATIONS
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.origination_count <= output.originations.length
     requires sum_offset <= sum_case_slots.length
     requires sum_count <= sum_case_slots.length - sum_offset
     requires scan_index <= sum_count
-    ensures output.origination_count <= MAX_ORIGINATIONS
+    ensures output.origination_count <= output.originations.length
     terminates by sum_count - scan_index {
     transition scan_index < sum_count {
         true -> {
@@ -3004,11 +3653,33 @@ machine append_establish_case_other_slot_originations_loop(
     result_place_id: u64,
     scan_index: u64
 ) -> u8
-    requires output.origination_count <= MAX_ORIGINATIONS
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.origination_count <= output.originations.length
     requires sum_offset <= sum_case_slots.length
     requires sum_count <= sum_case_slots.length - sum_offset
     requires scan_index <= sum_count
-    ensures output.origination_count <= MAX_ORIGINATIONS
+    ensures output.origination_count <= output.originations.length
     terminates by sum_count - scan_index {
     transition scan_index < sum_count {
         true -> {
@@ -3072,8 +3743,30 @@ machine record_zeroed_slot_originations(
     slot_kind: u8,
     node: UnitNodeInputRow
 ) -> u8
-    requires output.origination_count <= MAX_ORIGINATIONS
-    ensures output.origination_count <= MAX_ORIGINATIONS {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.origination_count <= output.originations.length
+    ensures output.origination_count <= output.originations.length {
     match type_row.sum_case_count > 0u64 {
         true ->
             match type_row.sum_case_offset <= sum_case_slots.length && type_row.sum_case_count <= sum_case_slots.length - type_row.sum_case_offset {
@@ -3118,11 +3811,31 @@ machine adapt_reference_or_view_derivation(
     source_place_index: u64,
     step_state: @mutable NodeFlowStepAccumulator
 ) -> u8
-    requires output.place_count <= MAX_UNIT_PLACES
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
     requires source_place_index < output.place_count
-    requires output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
-    ensures output.place_count <= MAX_UNIT_PLACES
-    ensures output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS {
+    requires output.storage_derivation_count <= output.storage_derivations.length
+    ensures output.place_count <= output.places.length
+    ensures output.storage_derivation_count <= output.storage_derivations.length {
     let operation_kind: u8 = node.operation_kind;
     match node.fixed_runtime_alternatives_count > 0u64 {
         true -> {
@@ -3172,8 +3885,30 @@ machine maybe_strip_transport_self_originations(
     types: @[StructuralTypeMetadataRow],
     node: UnitNodeInputRow
 )
-    requires output.origination_count <= MAX_ORIGINATIONS
-    ensures output.origination_count <= MAX_ORIGINATIONS {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.origination_count <= output.originations.length
+    ensures output.origination_count <= output.originations.length {
     let result_type_lookup: TypeLookupResult = find_structural_type_index(types, node.result_type_id);
     match result_type_lookup.found && (types[result_type_lookup.type_index].is_descriptor || types[result_type_lookup.type_index].is_reference) {
         true -> {
@@ -3189,8 +3924,30 @@ machine maybe_record_erased_lifetimes_empty_origin(
     type_row: StructuralTypeMetadataRow,
     node: UnitNodeInputRow
 ) -> u8
-    requires output.origination_count <= MAX_ORIGINATIONS
-    ensures output.origination_count <= MAX_ORIGINATIONS {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.origination_count <= output.originations.length
+    ensures output.origination_count <= output.originations.length {
     match slot_kind == SLOT_KIND_BORROWED_STORAGE && type_row.has_erased_lifetimes && !type_row.is_borrowed_descriptor {
         true ->
             append_origination(
@@ -3215,10 +3972,30 @@ machine maybe_record_establish_case_effects(
     type_row: StructuralTypeMetadataRow,
     node: UnitNodeInputRow
 ) -> u8
-    requires output.origination_count <= MAX_ORIGINATIONS
-    requires output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
-    ensures output.origination_count <= MAX_ORIGINATIONS
-    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.origination_count <= output.originations.length
+    requires output.case_constructor_count <= output.case_constructors.length
+    ensures output.origination_count <= output.originations.length
+    ensures output.case_constructor_count <= output.case_constructors.length {
     match node.operation_kind == OPERATION_ESTABLISH_CASE {
         true ->
             match type_row.sum_case_offset <= sum_case_slots.length && type_row.sum_case_count <= sum_case_slots.length - type_row.sum_case_offset {
@@ -3267,10 +4044,30 @@ machine maybe_append_tracked_return_row(
     current_function: FunctionSummaryInputRow,
     node: UnitNodeInputRow
 ) -> u8
-    requires output.place_count <= MAX_UNIT_PLACES
-    requires output.return_count <= MAX_RETURN_ROWS
-    ensures output.place_count <= MAX_UNIT_PLACES
-    ensures output.return_count <= MAX_RETURN_ROWS {
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
+    requires output.return_count <= output.returns.length
+    ensures output.place_count <= output.places.length
+    ensures output.return_count <= output.returns.length {
     match output.tracks_returns {
         true -> {
             let source_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, node.source_place_id);
@@ -3296,22 +4093,30 @@ machine adapt_operation_body(
     call_arguments: @[CallArgumentInputRow],
     step_state: @mutable NodeFlowStepAccumulator
 ) -> u8
-    requires output.place_count <= MAX_UNIT_PLACES
-    requires output.call_count <= MAX_CALL_ENTRIES
-    requires output.origination_count <= MAX_ORIGINATIONS
-    requires output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
-    requires output.normal_exit_count <= MAX_NORMAL_EXITS
-    requires output.return_count <= MAX_RETURN_ROWS
-    requires output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
-    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
-    ensures output.place_count <= MAX_UNIT_PLACES
-    ensures output.call_count <= MAX_CALL_ENTRIES
-    ensures output.origination_count <= MAX_ORIGINATIONS
-    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
-    ensures output.normal_exit_count <= MAX_NORMAL_EXITS
-    ensures output.return_count <= MAX_RETURN_ROWS
-    ensures output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
-    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES {
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.index_literal_count <= output.index_literals.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.index_literal_count <= output.index_literals.length
+    requires output.place_count <= output.places.length
+    requires output.call_count <= output.calls.length
+    requires output.origination_count <= output.originations.length
+    requires output.case_constructor_count <= output.case_constructors.length
+    requires output.normal_exit_count <= output.normal_exits.length
+    requires output.return_count <= output.returns.length
+    requires output.storage_derivation_count <= output.storage_derivations.length
+    requires output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+    ensures output.call_count <= output.calls.length
+    ensures output.origination_count <= output.originations.length
+    ensures output.case_constructor_count <= output.case_constructors.length
+    ensures output.normal_exit_count <= output.normal_exits.length
+    ensures output.return_count <= output.returns.length
+    ensures output.storage_derivation_count <= output.storage_derivations.length
+    ensures output.unresolved_contents_write_count <= output.unresolved_contents_writes.length {
     let operation_kind: u8 = node.operation_kind;
     let current_machine_id: u64 = output.machine_id;
     match operation_kind == OPERATION_DECOMPOSE_STRUCTURAL_VALUE {
@@ -3476,22 +4281,30 @@ machine adapt_operation_body_second_half(
     call_arguments: @[CallArgumentInputRow],
     step_state: @mutable NodeFlowStepAccumulator
 ) -> u8
-    requires output.place_count <= MAX_UNIT_PLACES
-    requires output.call_count <= MAX_CALL_ENTRIES
-    requires output.origination_count <= MAX_ORIGINATIONS
-    requires output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
-    requires output.normal_exit_count <= MAX_NORMAL_EXITS
-    requires output.return_count <= MAX_RETURN_ROWS
-    requires output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
-    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
-    ensures output.place_count <= MAX_UNIT_PLACES
-    ensures output.call_count <= MAX_CALL_ENTRIES
-    ensures output.origination_count <= MAX_ORIGINATIONS
-    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
-    ensures output.normal_exit_count <= MAX_NORMAL_EXITS
-    ensures output.return_count <= MAX_RETURN_ROWS
-    ensures output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
-    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES {
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.index_literal_count <= output.index_literals.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.index_literal_count <= output.index_literals.length
+    requires output.place_count <= output.places.length
+    requires output.call_count <= output.calls.length
+    requires output.origination_count <= output.originations.length
+    requires output.case_constructor_count <= output.case_constructors.length
+    requires output.normal_exit_count <= output.normal_exits.length
+    requires output.return_count <= output.returns.length
+    requires output.storage_derivation_count <= output.storage_derivations.length
+    requires output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+    ensures output.call_count <= output.calls.length
+    ensures output.origination_count <= output.originations.length
+    ensures output.case_constructor_count <= output.case_constructors.length
+    ensures output.normal_exit_count <= output.normal_exits.length
+    ensures output.return_count <= output.returns.length
+    ensures output.storage_derivation_count <= output.storage_derivations.length
+    ensures output.unresolved_contents_write_count <= output.unresolved_contents_writes.length {
     let operation_kind: u8 = node.operation_kind;
     match operation_kind == OPERATION_BORROW_AT {
         true -> {
@@ -3643,20 +4456,30 @@ machine adapt_operation_body_third_half(
     call_arguments: @[CallArgumentInputRow],
     step_state: @mutable NodeFlowStepAccumulator
 ) -> u8
-    requires output.place_count <= MAX_UNIT_PLACES
-    requires output.call_count <= MAX_CALL_ENTRIES
-    requires output.origination_count <= MAX_ORIGINATIONS
-    requires output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
-    requires output.normal_exit_count <= MAX_NORMAL_EXITS
-    requires output.return_count <= MAX_RETURN_ROWS
-    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
-    ensures output.place_count <= MAX_UNIT_PLACES
-    ensures output.call_count <= MAX_CALL_ENTRIES
-    ensures output.origination_count <= MAX_ORIGINATIONS
-    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
-    ensures output.normal_exit_count <= MAX_NORMAL_EXITS
-    ensures output.return_count <= MAX_RETURN_ROWS
-    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES {
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+    requires output.place_count <= output.places.length
+    requires output.call_count <= output.calls.length
+    requires output.origination_count <= output.originations.length
+    requires output.case_constructor_count <= output.case_constructors.length
+    requires output.normal_exit_count <= output.normal_exits.length
+    requires output.return_count <= output.returns.length
+    requires output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+    ensures output.call_count <= output.calls.length
+    ensures output.origination_count <= output.originations.length
+    ensures output.case_constructor_count <= output.case_constructors.length
+    ensures output.normal_exit_count <= output.normal_exits.length
+    ensures output.return_count <= output.returns.length
+    ensures output.unresolved_contents_write_count <= output.unresolved_contents_writes.length {
     let operation_kind: u8 = node.operation_kind;
     let current_machine_id: u64 = output.machine_id;
     match operation_kind == OPERATION_STORE_STRUCTURAL_FIELD {
@@ -3842,8 +4665,30 @@ machine maybe_append_node_index_literal(
     output: @mutable UnitGraphOutput,
     node: UnitNodeInputRow
 ) -> u8
-    requires output.index_literal_count <= MAX_INDEX_LITERALS
-    ensures output.index_literal_count <= MAX_INDEX_LITERALS {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.index_literal_count <= output.index_literals.length
+    ensures output.index_literal_count <= output.index_literals.length {
     match node.operation_kind == OPERATION_INTEGER_CONSTANT_UNSIGNED {
         true -> append_index_literal(output, node.unsigned_value_id, node.unsigned_literal_value),
         false -> ADAPT_STATUS_OK
@@ -3857,10 +4702,30 @@ machine maybe_record_node_structural_result(
     node: UnitNodeInputRow,
     step_state: @mutable NodeFlowStepAccumulator
 ) -> u8
-    requires output.place_count <= MAX_UNIT_PLACES
-    requires output.origination_count <= MAX_ORIGINATIONS
-    ensures output.place_count <= MAX_UNIT_PLACES
-    ensures output.origination_count <= MAX_ORIGINATIONS {
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
+    requires output.origination_count <= output.originations.length
+    ensures output.place_count <= output.places.length
+    ensures output.origination_count <= output.originations.length {
     match node.has_structural_result && node.operation_kind != OPERATION_ESTABLISH_BYTE_SEQUENCE_LITERAL && node.operation_kind != OPERATION_ESTABLISH_TRIVIAL_AFFINE_LOCAL {
         true -> record_structural_result(output, types, slot_kind, node.block_id, node.node_index, node.result_place_id, node.result_type_id, step_state),
         false -> ADAPT_STATUS_OK
@@ -3871,8 +4736,30 @@ machine maybe_insert_node_unrepresented_call_sentinel(
     output: @mutable UnitGraphOutput,
     node: UnitNodeInputRow
 ) -> u8
-    requires output.call_count <= MAX_CALL_ENTRIES
-    ensures output.call_count <= MAX_CALL_ENTRIES {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.call_count <= output.calls.length
+    ensures output.call_count <= output.calls.length {
     let is_call_operation: bool8 = node.operation_kind == OPERATION_CALL_SCALAR || node.operation_kind == OPERATION_CALL_MODULE || node.operation_kind == OPERATION_CALL_CALLABLE
         || node.operation_kind == OPERATION_BOUNDARY_CALL || node.operation_kind == OPERATION_INVOKE_NO_NORMAL;
     match is_call_operation {
@@ -3887,10 +4774,30 @@ machine maybe_adapt_node_case_successors(
     successor_edges: @[SuccessorEdgeInputRow],
     case_successors: @[CaseSuccessorInputRow]
 ) -> u8
-    requires output.place_count <= MAX_UNIT_PLACES
-    requires output.case_successor_count <= MAX_CASE_SUCCESSORS
-    ensures output.place_count <= MAX_UNIT_PLACES
-    ensures output.case_successor_count <= MAX_CASE_SUCCESSORS {
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
+    requires output.case_successor_count <= output.case_successors.length
+    ensures output.place_count <= output.places.length
+    ensures output.case_successor_count <= output.case_successors.length {
     match node.operation_kind == OPERATION_STRUCTURAL_CASE {
         true -> adapt_case_successors_for_node(output, node, successor_edges, case_successors),
         false -> ADAPT_STATUS_OK
@@ -3920,30 +4827,30 @@ public machine adapt_operation_flow_step(
     case_successors: @[CaseSuccessorInputRow],
     cleanup_actions: @[CleanupActionInputRow]
 ) -> u8
-    requires output.place_count <= MAX_UNIT_PLACES
-    requires output.flow_step_count <= MAX_FLOW_STEPS
-    requires output.flow_edge_count <= MAX_FLOW_EDGES
-    requires output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
-    requires output.case_successor_count <= MAX_CASE_SUCCESSORS
-    requires output.call_count <= MAX_CALL_ENTRIES
-    requires output.origination_count <= MAX_ORIGINATIONS
-    requires output.normal_exit_count <= MAX_NORMAL_EXITS
-    requires output.return_count <= MAX_RETURN_ROWS
-    requires output.index_literal_count <= MAX_INDEX_LITERALS
-    requires output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
-    requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
-    ensures output.place_count <= MAX_UNIT_PLACES
-    ensures output.flow_step_count <= MAX_FLOW_STEPS
-    ensures output.flow_edge_count <= MAX_FLOW_EDGES
-    ensures output.case_constructor_count <= MAX_CASE_CONSTRUCTORS
-    ensures output.case_successor_count <= MAX_CASE_SUCCESSORS
-    ensures output.call_count <= MAX_CALL_ENTRIES
-    ensures output.origination_count <= MAX_ORIGINATIONS
-    ensures output.normal_exit_count <= MAX_NORMAL_EXITS
-    ensures output.return_count <= MAX_RETURN_ROWS
-    ensures output.index_literal_count <= MAX_INDEX_LITERALS
-    ensures output.storage_derivation_count <= MAX_STORAGE_DERIVATIONS
-    ensures output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES {
+    requires output.place_count <= output.places.length
+    requires output.flow_step_count <= output.flow_steps.length
+    requires output.flow_edge_count <= output.flow_edges.length
+    requires output.case_constructor_count <= output.case_constructors.length
+    requires output.case_successor_count <= output.case_successors.length
+    requires output.call_count <= output.calls.length
+    requires output.origination_count <= output.originations.length
+    requires output.normal_exit_count <= output.normal_exits.length
+    requires output.return_count <= output.returns.length
+    requires output.index_literal_count <= output.index_literals.length
+    requires output.storage_derivation_count <= output.storage_derivations.length
+    requires output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+    ensures output.flow_step_count <= output.flow_steps.length
+    ensures output.flow_edge_count <= output.flow_edges.length
+    ensures output.case_constructor_count <= output.case_constructors.length
+    ensures output.case_successor_count <= output.case_successors.length
+    ensures output.call_count <= output.calls.length
+    ensures output.origination_count <= output.originations.length
+    ensures output.normal_exit_count <= output.normal_exits.length
+    ensures output.return_count <= output.returns.length
+    ensures output.index_literal_count <= output.index_literals.length
+    ensures output.storage_derivation_count <= output.storage_derivations.length
+    ensures output.unresolved_contents_write_count <= output.unresolved_contents_writes.length {
     mutable step_state: NodeFlowStepAccumulator = NodeFlowStepAccumulator {
         input_count: node.default_place_input_count,
         observed_input_place_id: node.source_place_id,
@@ -4080,7 +4987,7 @@ public machine adapt_operation_flow_step(
                                                                     match has_flow_step_at(output, node.block_id, node.node_index) {
                                                                         true -> ADAPT_STATUS_DUPLICATE_FLOW_POSITION,
                                                                         false ->
-                                                                            match output.flow_step_count < MAX_FLOW_STEPS {
+                                                                            match output.flow_step_count < output.flow_steps.length {
                                                                                 true -> {
                                                                                     let step_index: u64 = output.flow_step_count;
                                                                                     let edge_count: u64 = match output.flow_edge_count >= edge_start {

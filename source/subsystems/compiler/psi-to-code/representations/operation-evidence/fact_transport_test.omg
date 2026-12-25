@@ -11,7 +11,9 @@ use fact_transport/accounting.omg as ft_acct;
 public data OperationFactTransportTestBufs {
     encoder: |dde|::DomainDigestEncoder;
     up_ranges: |vr|::ProvedValueRanges;
+    up_rows: [|vr|::MachineRangesRow; 32];
     down_ranges: |vr|::ProvedValueRanges;
+    down_rows: [|vr|::MachineRangesRow; 32];
     m_ranges_a: |vr|::MachineValueRanges;
     m_ranges_b: |vr|::MachineValueRanges;
     up_entry_ranges: [|oft|::EntryContractRangeProvenance; 8];
@@ -173,6 +175,7 @@ public machine test_value_order_and_physical_carrier_encoding(
     let empty_err: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
         @mutable bufs.encoder,
         @bufs.up_ranges,
+        @bufs.up_rows[..],
         @bufs.up_sealed_orders[0u64..0u64],
         @bufs.up_entry_ranges[0u64..0u64],
         @bufs.up_entry_orders[0u64..0u64],
@@ -384,6 +387,7 @@ public machine test_many_to_one_carrier_merge_and_drop(
     let drop_res: |oft|::BoundaryVerificationResult = |ft_acct|::verify_proved_value_ranges_boundary(
         @mutable bufs.encoder,
         @bufs.up_ranges,
+        @bufs.up_rows[..],
         @bufs.up_param_orders[0u64..0u64],
         @bufs.up_sealed_orders[0u64..0u64],
         @bufs.up_entry_ranges[0u64..0u64],
@@ -393,6 +397,7 @@ public machine test_many_to_one_carrier_merge_and_drop(
         @bufs.up_carrier_subjects[0u64..2u64],
         @bufs.up_carrier_proofs[0u64..2u64],
         @bufs.down_ranges,
+        @bufs.down_rows[..],
         @bufs.down_param_orders[0u64..0u64],
         @bufs.down_sealed_orders[0u64..0u64],
         @bufs.down_entry_ranges[0u64..0u64],
@@ -479,8 +484,8 @@ public machine test_boundary_verification_clean_drop_and_mutation(
     bufs.m_ranges_a.has_return_range = true;
     bufs.m_ranges_a.return_range = closed_range(1u64, 10u64);
     let up_rows: [|vr|::MachineRangesRow; 1] = [|vr|::MachineRangesRow { machine_id: machine_id, ranges: bufs.m_ranges_a }];
-    |vr|::proved_ranges_from_entries(@up_rows[..], @mutable bufs.up_ranges);
-    |vr|::proved_ranges_from_entries(@up_rows[..], @mutable bufs.down_ranges);
+    |vr|::proved_ranges_from_entries(@up_rows[..], @mutable bufs.up_ranges, @mutable bufs.up_rows[..]);
+    |vr|::proved_ranges_from_entries(@up_rows[..], @mutable bufs.down_ranges, @mutable bufs.down_rows[..]);
 
     bufs.up_sealed_orders[0u64] = |vr|::SealedIndexOrder {
         machine_id: machine_id,
@@ -518,6 +523,7 @@ public machine test_boundary_verification_clean_drop_and_mutation(
     let clean_res: |oft|::BoundaryVerificationResult = |ft_acct|::verify_proved_value_ranges_boundary(
         @mutable bufs.encoder,
         @bufs.up_ranges,
+        @bufs.up_rows[..],
         @bufs.up_param_orders[0u64..0u64],
         @bufs.up_sealed_orders[0u64..1u64],
         @bufs.up_entry_ranges[0u64..1u64],
@@ -527,6 +533,7 @@ public machine test_boundary_verification_clean_drop_and_mutation(
         @bufs.up_carrier_subjects[0u64..0u64],
         @bufs.up_carrier_proofs[0u64..0u64],
         @bufs.down_ranges,
+        @bufs.down_rows[..],
         @bufs.down_param_orders[0u64..0u64],
         @bufs.down_sealed_orders[0u64..1u64],
         @bufs.down_entry_ranges[0u64..1u64],
@@ -552,6 +559,7 @@ public machine test_boundary_verification_clean_drop_and_mutation(
     let drop_res: |oft|::BoundaryVerificationResult = |ft_acct|::verify_proved_value_ranges_boundary(
         @mutable bufs.encoder,
         @bufs.up_ranges,
+        @bufs.up_rows[..],
         @bufs.up_param_orders[0u64..0u64],
         @bufs.up_sealed_orders[0u64..1u64],
         @bufs.up_entry_ranges[0u64..1u64],
@@ -561,6 +569,7 @@ public machine test_boundary_verification_clean_drop_and_mutation(
         @bufs.up_carrier_subjects[0u64..0u64],
         @bufs.up_carrier_proofs[0u64..0u64],
         @bufs.down_ranges,
+        @bufs.down_rows[..],
         @bufs.down_param_orders[0u64..0u64],
         @bufs.down_sealed_orders[0u64..0u64],
         @bufs.down_entry_ranges[0u64..1u64],
@@ -582,10 +591,11 @@ public machine test_boundary_verification_clean_drop_and_mutation(
     bufs.m_ranges_b = bufs.m_ranges_a;
     bufs.m_ranges_b.params[0u64].range = closed_range(0u64, 999u64);
     let widened_rows: [|vr|::MachineRangesRow; 1] = [|vr|::MachineRangesRow { machine_id: machine_id, ranges: bufs.m_ranges_b }];
-    |vr|::proved_ranges_from_entries(@widened_rows[..], @mutable bufs.down_ranges);
+    |vr|::proved_ranges_from_entries(@widened_rows[..], @mutable bufs.down_ranges, @mutable bufs.down_rows[..]);
     let widen_res: |oft|::BoundaryVerificationResult = |ft_acct|::verify_proved_value_ranges_boundary(
         @mutable bufs.encoder,
         @bufs.up_ranges,
+        @bufs.up_rows[..],
         @bufs.up_param_orders[0u64..0u64],
         @bufs.up_sealed_orders[0u64..1u64],
         @bufs.up_entry_ranges[0u64..1u64],
@@ -595,6 +605,7 @@ public machine test_boundary_verification_clean_drop_and_mutation(
         @bufs.up_carrier_subjects[0u64..0u64],
         @bufs.up_carrier_proofs[0u64..0u64],
         @bufs.down_ranges,
+        @bufs.down_rows[..],
         @bufs.down_param_orders[0u64..0u64],
         @bufs.down_sealed_orders[0u64..1u64],
         @bufs.down_entry_ranges[0u64..1u64],
@@ -627,11 +638,12 @@ public machine test_integrity_error_modes(
     };
     bufs.m_ranges_a.has_return_range = false;
     bufs.up_ranges.count = 2u64;
-    bufs.up_ranges.rows[0u64] = |vr|::MachineRangesRow { machine_id: 5u64, ranges: bufs.m_ranges_a };
-    bufs.up_ranges.rows[1u64] = |vr|::MachineRangesRow { machine_id: 5u64, ranges: bufs.m_ranges_a };
+    bufs.up_rows[0u64] = |vr|::MachineRangesRow { machine_id: 5u64, ranges: bufs.m_ranges_a };
+    bufs.up_rows[1u64] = |vr|::MachineRangesRow { machine_id: 5u64, ranges: bufs.m_ranges_a };
     let dup_m: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
         @mutable bufs.encoder,
         @bufs.up_ranges,
+        @bufs.up_rows[..],
         @bufs.up_sealed_orders[0u64..0u64],
         @bufs.up_entry_ranges[0u64..0u64],
         @bufs.up_entry_orders[0u64..0u64],
@@ -643,11 +655,12 @@ public machine test_integrity_error_modes(
     require_true(dup_m.kind == |oft|::INTEGRITY_ERR_DUPLICATE_MACHINE_FACTS);
 
     // Unsorted machine IDs fail closed instead of hiding non-adjacent duplicates.
-    bufs.up_ranges.rows[0u64].machine_id = 9u64;
-    bufs.up_ranges.rows[1u64].machine_id = 5u64;
+    bufs.up_rows[0u64].machine_id = 9u64;
+    bufs.up_rows[1u64].machine_id = 5u64;
     let unsort_m: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
         @mutable bufs.encoder,
         @bufs.up_ranges,
+        @bufs.up_rows[..],
         @bufs.up_sealed_orders[0u64..0u64],
         @bufs.up_entry_ranges[0u64..0u64],
         @bufs.up_entry_orders[0u64..0u64],
@@ -659,10 +672,11 @@ public machine test_integrity_error_modes(
     require_true(unsort_m.kind == |oft|::INTEGRITY_ERR_UNSORTED_ORDER);
 
     // Oversized machine count and parameter count fail closed.
-    bufs.up_ranges.count = |vr|::VR_MAX_MACHINES + 1u64;
+    bufs.up_ranges.count = bufs.up_rows.length + 1u64;
     let over_m: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
         @mutable bufs.encoder,
         @bufs.up_ranges,
+        @bufs.up_rows[..],
         @bufs.up_sealed_orders[0u64..0u64],
         @bufs.up_entry_ranges[0u64..0u64],
         @bufs.up_entry_orders[0u64..0u64],
@@ -673,10 +687,11 @@ public machine test_integrity_error_modes(
     );
     require_true(over_m.kind == |oft|::INTEGRITY_ERR_CAPACITY_EXCEEDED);
     bufs.up_ranges.count = 1u64;
-    bufs.up_ranges.rows[0u64].ranges.param_count = |vr|::VR_MAX_PARAMS + 1u64;
+    bufs.up_rows[0u64].ranges.param_count = |vr|::VR_MAX_PARAMS + 1u64;
     let over_p: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
         @mutable bufs.encoder,
         @bufs.up_ranges,
+        @bufs.up_rows[..],
         @bufs.up_sealed_orders[0u64..0u64],
         @bufs.up_entry_ranges[0u64..0u64],
         @bufs.up_entry_orders[0u64..0u64],
@@ -700,6 +715,7 @@ public machine test_integrity_error_modes(
     let self_sio: |oft|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
         @mutable bufs.encoder,
         @bufs.up_ranges,
+        @bufs.up_rows[..],
         @bufs.up_sealed_orders[0u64..1u64],
         @bufs.up_entry_ranges[0u64..0u64],
         @bufs.up_entry_orders[0u64..0u64],
@@ -844,6 +860,7 @@ public machine test_integrity_error_modes(
     let bad_acc: |oft|::BoundaryAccountingSummary = |ft_acct|::account_proved_value_ranges_boundary(
         @mutable bufs.encoder,
         @bufs.up_ranges,
+        @bufs.up_rows[..],
         @bufs.up_param_orders[0u64..0u64],
         @bufs.up_sealed_orders[0u64..0u64],
         @bufs.up_entry_ranges[0u64..0u64],
@@ -853,6 +870,7 @@ public machine test_integrity_error_modes(
         @bufs.up_carrier_subjects[0u64..0u64],
         @bufs.up_carrier_proofs[0u64..0u64],
         @bufs.down_ranges,
+        @bufs.down_rows[..],
         @bufs.down_param_orders[0u64..0u64],
         @bufs.down_sealed_orders[0u64..0u64],
         @bufs.down_entry_ranges[0u64..0u64],

@@ -265,14 +265,14 @@ public data BoundTrappingTable {
 }
 
 // Record rare trapping integer metadata out of the 64-byte instruction row.
-// Returns a one-based index, or 0 when the side-table is full (caller fails closed).
+// Return zero if the slice is full or the next one-based index cannot fit in trapping_index.
 public machine record_trapping(
     table: @mutable BoundTrappingTable,
     records: @mutable [TrappingInteger],
     record: TrappingInteger
 ) -> u16 {
     let index: u64 = table.count;
-    transition index < MAX_BOUND_TRAPPING && index < records.length {
+    transition index < 65535u64 && index < records.length {
         false -> 0u16,
         true -> {
             records[index] = record;
@@ -288,7 +288,7 @@ public machine trapping_of(
     inst: @BoundInstructionEntry
 ) -> TrappingInteger {
     let index: u64 = inst.trapping_index as u64;
-    transition index > 0u64 && index <= MAX_BOUND_TRAPPING && index <= table.count && index <= records.length {
+    transition index > 0u64 && index <= table.count && index <= records.length {
         false -> TrappingInteger { .. },
         true -> records[index - 1u64]
     }
@@ -321,7 +321,7 @@ public machine bound_program_frames_aligned_16(
     program: @BoundFramedMachineProgram,
     bf_functions: @[BoundFunctionEntry]
 ) -> bool8 {
-    match program.function_count <= MAX_BOUND_FUNCTIONS && program.function_count <= bf_functions.length {
+    match program.function_count <= bf_functions.length {
         true -> scan_functions(bf_functions, 0u64, program.function_count),
         false -> false
     }
@@ -331,7 +331,7 @@ public machine bound_program_frames_aligned_16(
         func_index: u64,
         limit: u64
     ) -> bool8
-        requires func_index <= limit && limit <= MAX_BOUND_FUNCTIONS && limit <= functions.length
+        requires func_index <= limit && limit <= functions.length
         terminates by limit - func_index {
         transition func_index < limit {
             true ->

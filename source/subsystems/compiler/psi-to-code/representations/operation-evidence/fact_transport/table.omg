@@ -1967,6 +1967,7 @@ public machine verify_table_canonical_identities(
 public machine verify_proved_ranges_transport_integrity(
     encoder: @mutable |dde|::DomainDigestEncoder,
     proved_ranges: @|vr|::ProvedValueRanges,
+    rows: @[|vr|::MachineRangesRow],
     sealed_index_orders: @[|vr|::SealedIndexOrder],
     entry_ranges: @[|ft_core|::EntryContractRangeProvenance],
     entry_orders: @[|ft_core|::EntryContractOrderProvenance],
@@ -1975,7 +1976,7 @@ public machine verify_proved_ranges_transport_integrity(
     carrier_subjects: @[|ft|::FactSubjectIdentity],
     carrier_proofs: @[|ft_core|::RetainedProofIdentity]
 ) -> |ft_core|::FactTransportIntegrityError {
-    match proved_ranges.count > |vr|::VR_MAX_MACHINES {
+    match proved_ranges.count > rows.length {
         true ->
             |ft_core|::integrity_err(
                 |ft_core|::INTEGRITY_ERR_CAPACITY_EXCEEDED,
@@ -1988,13 +1989,13 @@ public machine verify_proved_ranges_transport_integrity(
         false -> {
             let machine_count: u64 = proved_ranges.count;
             let dup_m_err: |ft_core|::FactTransportIntegrityError = match machine_count > 1u64 {
-                true -> check_dup_machines(proved_ranges, machine_count, 1u64),
+                true -> check_dup_machines(rows, machine_count, 1u64),
                 false -> |ft_core|::integrity_ok()
             };
             match dup_m_err.kind != |ft_core|::INTEGRITY_OK {
                 true -> dup_m_err,
                 false -> {
-                    let m_err: |ft_core|::FactTransportIntegrityError = check_machines(proved_ranges, machine_count, 0u64);
+                    let m_err: |ft_core|::FactTransportIntegrityError = check_machines(rows, machine_count, 0u64);
                     match m_err.kind != |ft_core|::INTEGRITY_OK {
                         true -> m_err,
                         false -> {
@@ -2020,36 +2021,36 @@ public machine verify_proved_ranges_transport_integrity(
     }
 
     machine check_dup_machines(
-        ranges: @|vr|::ProvedValueRanges,
+        rows: @[|vr|::MachineRangesRow],
         limit: u64,
         machine_index: u64
     ) -> |ft_core|::FactTransportIntegrityError
-        requires limit <= |vr|::VR_MAX_MACHINES && machine_index >= 1u64 && machine_index <= limit
+        requires limit <= rows.length && machine_index >= 1u64 && machine_index <= limit
         terminates by limit - machine_index {
         transition machine_index < limit {
             true ->
-                match ranges.rows[machine_index - 1u64].machine_id == ranges.rows[machine_index].machine_id {
+                match rows[machine_index - 1u64].machine_id == rows[machine_index].machine_id {
                     true ->
                         |ft_core|::integrity_err(
                             |ft_core|::INTEGRITY_ERR_DUPLICATE_MACHINE_FACTS,
-                            ranges.rows[machine_index].machine_id,
+                            rows[machine_index].machine_id,
                             0u64,
                             0u64,
                             |ft_core|::physical_carrier_virtual_register(0u32),
                             |ft|::subject_ssa_value(0u64)
                         ),
                     false ->
-                        match ranges.rows[machine_index - 1u64].machine_id > ranges.rows[machine_index].machine_id {
+                        match rows[machine_index - 1u64].machine_id > rows[machine_index].machine_id {
                             true ->
                                 |ft_core|::integrity_err(
                                     |ft_core|::INTEGRITY_ERR_UNSORTED_ORDER,
-                                    ranges.rows[machine_index].machine_id,
+                                    rows[machine_index].machine_id,
                                     0u64,
                                     0u64,
                                     |ft_core|::physical_carrier_virtual_register(0u32),
                                     |ft|::subject_ssa_value(0u64)
                                 ),
-                            false -> check_dup_machines(ranges, limit, machine_index + 1u64)
+                            false -> check_dup_machines(rows, limit, machine_index + 1u64)
                         }
                 },
             false -> |ft_core|::integrity_ok()
@@ -2117,15 +2118,15 @@ public machine verify_proved_ranges_transport_integrity(
     }
 
     machine check_machines(
-        ranges: @|vr|::ProvedValueRanges,
+        rows: @[|vr|::MachineRangesRow],
         limit: u64,
         machine_index: u64
     ) -> |ft_core|::FactTransportIntegrityError
-        requires limit <= |vr|::VR_MAX_MACHINES && machine_index <= limit
+        requires limit <= rows.length && machine_index <= limit
         terminates by limit - machine_index {
         transition machine_index < limit {
             true -> {
-                let row: |vr|::MachineRangesRow = ranges.rows[machine_index];
+                let row: |vr|::MachineRangesRow = rows[machine_index];
                 match row.ranges.param_count > |vr|::VR_MAX_PARAMS {
                     true ->
                         |ft_core|::integrity_err(
@@ -2151,7 +2152,7 @@ public machine verify_proved_ranges_transport_integrity(
                                             |ft_core|::physical_carrier_virtual_register(0u32),
                                             |ft|::subject_ssa_value(0u64)
                                         ),
-                                    false -> check_machines(ranges, limit, machine_index + 1u64)
+                                    false -> check_machines(rows, limit, machine_index + 1u64)
                                 }
                         }
                     }

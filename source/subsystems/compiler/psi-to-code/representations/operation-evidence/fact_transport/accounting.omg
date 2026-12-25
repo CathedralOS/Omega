@@ -502,12 +502,13 @@ machine ledger_push_multi_subject(
 
 machine lookup_parameter_range_opt(
     ranges: @|vr|::ProvedValueRanges,
+    machine_rows: @[|vr|::MachineRangesRow],
     machine_id: u64,
     value_id: u64
 ) -> |vr|::OptValueRange {
-    let m_idx: u64 = |vr|::proved_ranges_find_machine_idx(ranges, machine_id);
-    match m_idx < |vr|::VR_MAX_MACHINES && m_idx < ranges.count {
-        true -> |vr|::machine_ranges_parameter(@ranges.rows[m_idx].ranges, value_id),
+    let m_idx: u64 = |vr|::proved_ranges_find_machine_idx(ranges, machine_rows, machine_id);
+    match m_idx < machine_rows.length && m_idx < ranges.count {
+        true -> |vr|::machine_ranges_parameter(@machine_rows[m_idx].ranges, value_id),
         false -> |vr|::OptValueRange {
                 some: false,
                 value: |vr|::ValueRange {
@@ -520,11 +521,12 @@ machine lookup_parameter_range_opt(
 
 machine lookup_return_range_opt(
     ranges: @|vr|::ProvedValueRanges,
+    machine_rows: @[|vr|::MachineRangesRow],
     machine_id: u64
 ) -> |vr|::OptValueRange {
-    let m_idx: u64 = |vr|::proved_ranges_find_machine_idx(ranges, machine_id);
-    match m_idx < |vr|::VR_MAX_MACHINES && m_idx < ranges.count && ranges.rows[m_idx].ranges.has_return_range {
-        true -> |vr|::OptValueRange { some: true, value: ranges.rows[m_idx].ranges.return_range },
+    let m_idx: u64 = |vr|::proved_ranges_find_machine_idx(ranges, machine_rows, machine_id);
+    match m_idx < machine_rows.length && m_idx < ranges.count && machine_rows[m_idx].ranges.has_return_range {
+        true -> |vr|::OptValueRange { some: true, value: machine_rows[m_idx].ranges.return_range },
         false -> |vr|::OptValueRange {
                 some: false,
                 value: |vr|::ValueRange {
@@ -1051,6 +1053,7 @@ machine find_downstream_sealed_site_fact(
 public machine account_proved_value_ranges_boundary(
     encoder: @mutable |dde|::DomainDigestEncoder,
     upstream_ranges: @|vr|::ProvedValueRanges,
+    upstream_rows: @[|vr|::MachineRangesRow],
     upstream_param_orders: @[|vr|::ParameterOrder],
     upstream_sealed_orders: @[|vr|::SealedIndexOrder],
     upstream_entry_ranges: @[|ft_core|::EntryContractRangeProvenance],
@@ -1060,6 +1063,7 @@ public machine account_proved_value_ranges_boundary(
     upstream_carrier_subjects: @[|ft|::FactSubjectIdentity],
     upstream_carrier_proofs: @[|ft_core|::RetainedProofIdentity],
     downstream_ranges: @|vr|::ProvedValueRanges,
+    downstream_rows: @[|vr|::MachineRangesRow],
     downstream_param_orders: @[|vr|::ParameterOrder],
     downstream_sealed_orders: @[|vr|::SealedIndexOrder],
     downstream_entry_ranges: @[|ft_core|::EntryContractRangeProvenance],
@@ -1075,6 +1079,7 @@ public machine account_proved_value_ranges_boundary(
 ) -> |ft_core|::BoundaryAccountingSummary {
     let primary_machine: u64 = |ft_core|::first_accounted_machine_id(
         upstream_ranges,
+        upstream_rows,
         upstream_param_orders,
         upstream_sealed_orders,
         upstream_entry_ranges,
@@ -1088,19 +1093,21 @@ public machine account_proved_value_ranges_boundary(
     mutable use_count: u64 = 0u64;
     mutable overflowed: bool8 = false;
 
-    let machine_limit: u64 = match upstream_ranges.count <= |vr|::VR_MAX_MACHINES {
+    let machine_limit: u64 = match upstream_ranges.count <= upstream_rows.length {
         true -> upstream_ranges.count,
         false -> {
             overflowed = true;
-            |vr|::VR_MAX_MACHINES
+            upstream_rows.length
         }
     };
     account_machines_loop(
         encoder,
         upstream_ranges,
+        upstream_rows,
         machine_limit,
         0u64,
         downstream_ranges,
+        downstream_rows,
         boundary,
         @mutable observed_mask,
         facts_out,
@@ -1212,6 +1219,7 @@ public machine account_proved_value_ranges_boundary(
         machine_id: u64,
         entry: |vr|::ParamRangeEntry,
         down_ranges: @|vr|::ProvedValueRanges,
+        down_rows: @[|vr|::MachineRangesRow],
         right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
@@ -1230,7 +1238,7 @@ public machine account_proved_value_ranges_boundary(
                     entry.value_id,
                     entry.range
                 ));
-                let down_opt: |vr|::OptValueRange = lookup_parameter_range_opt(down_ranges, machine_id, entry.value_id);
+                let down_opt: |vr|::OptValueRange = lookup_parameter_range_opt(down_ranges, down_rows, machine_id, entry.value_id);
                 match down_opt.some {
                     true -> {
                         let fid: u32 = ledger_push_fact(
@@ -1290,6 +1298,7 @@ public machine account_proved_value_ranges_boundary(
         p_limit: u64,
         p_idx: u64,
         down_ranges: @|vr|::ProvedValueRanges,
+        down_rows: @[|vr|::MachineRangesRow],
         right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
@@ -1302,8 +1311,8 @@ public machine account_proved_value_ranges_boundary(
         terminates by p_limit - p_idx {
         transition p_idx < p_limit {
             true -> {
-                account_one_param(enc, machine_id, m_ranges.params[p_idx], down_ranges, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
-                account_params_loop(enc, machine_id, m_ranges, p_limit, p_idx + 1u64, down_ranges, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
+                account_one_param(enc, machine_id, m_ranges.params[p_idx], down_ranges, down_rows, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
+                account_params_loop(enc, machine_id, m_ranges, p_limit, p_idx + 1u64, down_ranges, down_rows, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
             },
             false -> {}
         }
@@ -1313,6 +1322,7 @@ public machine account_proved_value_ranges_boundary(
         enc: @mutable |dde|::DomainDigestEncoder,
         row: |vr|::MachineRangesRow,
         down_ranges: @|vr|::ProvedValueRanges,
+        down_rows: @[|vr|::MachineRangesRow],
         right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
@@ -1330,7 +1340,7 @@ public machine account_proved_value_ranges_boundary(
                     row.machine_id,
                     row.ranges.return_range
                 ));
-                let down_opt: |vr|::OptValueRange = lookup_return_range_opt(down_ranges, row.machine_id);
+                let down_opt: |vr|::OptValueRange = lookup_return_range_opt(down_ranges, down_rows, row.machine_id);
                 match down_opt.some {
                     true -> {
                         let fid: u32 = ledger_push_fact(
@@ -1385,9 +1395,11 @@ public machine account_proved_value_ranges_boundary(
     machine account_machines_loop(
         enc: @mutable |dde|::DomainDigestEncoder,
         up_ranges: @|vr|::ProvedValueRanges,
+        up_rows: @[|vr|::MachineRangesRow],
         m_limit: u64,
         m_idx: u64,
         down_ranges: @|vr|::ProvedValueRanges,
+        down_rows: @[|vr|::MachineRangesRow],
         right: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
@@ -1396,11 +1408,11 @@ public machine account_proved_value_ranges_boundary(
         u_cnt: @mutable u64,
         ovf: @mutable bool8
     )
-        requires m_limit <= |vr|::VR_MAX_MACHINES && m_idx <= m_limit
+        requires m_limit <= up_rows.length && m_idx <= m_limit
         terminates by m_limit - m_idx {
         transition m_idx < m_limit {
             true -> {
-                let row: |vr|::MachineRangesRow = up_ranges.rows[m_idx];
+                let row: |vr|::MachineRangesRow = up_rows[m_idx];
                 let p_limit: u64 = match row.ranges.param_count <= |vr|::VR_MAX_PARAMS {
                     true -> row.ranges.param_count,
                     false -> {
@@ -1408,9 +1420,9 @@ public machine account_proved_value_ranges_boundary(
                         |vr|::VR_MAX_PARAMS
                     }
                 };
-                account_params_loop(enc, row.machine_id, row.ranges, p_limit, 0u64, down_ranges, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
-                account_one_machine_return(enc, row, down_ranges, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
-                account_machines_loop(enc, up_ranges, m_limit, m_idx + 1u64, down_ranges, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
+                account_params_loop(enc, row.machine_id, row.ranges, p_limit, 0u64, down_ranges, down_rows, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
+                account_one_machine_return(enc, row, down_ranges, down_rows, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
+                account_machines_loop(enc, up_ranges, up_rows, m_limit, m_idx + 1u64, down_ranges, down_rows, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
             },
             false -> {}
         }
@@ -2474,6 +2486,7 @@ public machine account_proved_value_ranges_boundary(
 public machine verify_proved_value_ranges_boundary(
     encoder: @mutable |dde|::DomainDigestEncoder,
     upstream_ranges: @|vr|::ProvedValueRanges,
+    upstream_rows: @[|vr|::MachineRangesRow],
     upstream_param_orders: @[|vr|::ParameterOrder],
     upstream_sealed_orders: @[|vr|::SealedIndexOrder],
     upstream_entry_ranges: @[|ft_core|::EntryContractRangeProvenance],
@@ -2483,6 +2496,7 @@ public machine verify_proved_value_ranges_boundary(
     upstream_carrier_subjects: @[|ft|::FactSubjectIdentity],
     upstream_carrier_proofs: @[|ft_core|::RetainedProofIdentity],
     downstream_ranges: @|vr|::ProvedValueRanges,
+    downstream_rows: @[|vr|::MachineRangesRow],
     downstream_param_orders: @[|vr|::ParameterOrder],
     downstream_sealed_orders: @[|vr|::SealedIndexOrder],
     downstream_entry_ranges: @[|ft_core|::EntryContractRangeProvenance],
@@ -2500,6 +2514,7 @@ public machine verify_proved_value_ranges_boundary(
     let up_err: |ft_core|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
         encoder,
         upstream_ranges,
+        upstream_rows,
         upstream_sealed_orders,
         upstream_entry_ranges,
         upstream_entry_orders,
@@ -2511,6 +2526,7 @@ public machine verify_proved_value_ranges_boundary(
     let down_err: |ft_core|::FactTransportIntegrityError = |ft_table|::verify_proved_ranges_transport_integrity(
         encoder,
         downstream_ranges,
+        downstream_rows,
         downstream_sealed_orders,
         downstream_entry_ranges,
         downstream_entry_orders,
@@ -2522,6 +2538,7 @@ public machine verify_proved_value_ranges_boundary(
     let summary: |ft_core|::BoundaryAccountingSummary = account_proved_value_ranges_boundary(
         encoder,
         upstream_ranges,
+        upstream_rows,
         upstream_param_orders,
         upstream_sealed_orders,
         upstream_entry_ranges,
@@ -2531,6 +2548,7 @@ public machine verify_proved_value_ranges_boundary(
         upstream_carrier_subjects,
         upstream_carrier_proofs,
         downstream_ranges,
+        downstream_rows,
         downstream_param_orders,
         downstream_sealed_orders,
         downstream_entry_ranges,

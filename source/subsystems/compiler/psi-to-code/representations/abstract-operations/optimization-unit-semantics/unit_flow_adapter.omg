@@ -10,11 +10,6 @@
 use storage_and_access.omg as storage_access;
 use unit_flow_operations_and_calls.omg as flow_ops;
 
-public data UnitAdapterScratch {
-    sorted_machine_ids: [u64; 16];
-    sorted_place_declarations: [|flow_ops|::StructuralPlaceDeclarationRow; 64];
-}
-
 public data PlaceDeclarationLookupResult [copy] {
     found: bool8;
     duplicate_detected: bool8;
@@ -56,15 +51,15 @@ machine check_cohort_machine_ids_strictly_ascending_loop(
 
 machine copy_cohort_machine_ids_loop(
     cohort_functions: @[|flow_ops|::FunctionSummaryInputRow],
-    scratch: @mutable UnitAdapterScratch,
+    scratch: @mutable [u64],
     scan_index: u64
 )
-    requires cohort_functions.length <= |flow_ops|::MAX_COHORT_FUNCTIONS
+    requires cohort_functions.length <= scratch.length
     requires scan_index <= cohort_functions.length
     terminates by cohort_functions.length - scan_index {
     transition scan_index < cohort_functions.length {
         true -> {
-            scratch.sorted_machine_ids[scan_index] = cohort_functions[scan_index].machine_id;
+            scratch[scan_index] = cohort_functions[scan_index].machine_id;
             copy_cohort_machine_ids_loop(cohort_functions, scratch, scan_index + 1u64)
         },
         false -> {}
@@ -72,11 +67,11 @@ machine copy_cohort_machine_ids_loop(
 }
 
 machine sift_down_machine_ids(
-    scratch: @mutable UnitAdapterScratch,
+    scratch: @mutable [u64],
     heap_len: u64,
     root_index: u64
 )
-    requires heap_len <= |flow_ops|::MAX_COHORT_FUNCTIONS && root_index < heap_len
+    requires heap_len <= scratch.length && root_index < heap_len
     terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
@@ -86,18 +81,18 @@ machine sift_down_machine_ids(
             let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (rem_after_left - 1u64);
-                    match scratch.sorted_machine_ids[left_child] < scratch.sorted_machine_ids[right_child] {
+                    match scratch[left_child] < scratch[right_child] {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && scratch.sorted_machine_ids[root_index] < scratch.sorted_machine_ids[largest_child] {
+            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && scratch[root_index] < scratch[largest_child] {
                 true -> {
-                    let temporary: u64 = scratch.sorted_machine_ids[root_index];
-                    scratch.sorted_machine_ids[root_index] = scratch.sorted_machine_ids[largest_child];
-                    scratch.sorted_machine_ids[largest_child] = temporary;
+                    let temporary: u64 = scratch[root_index];
+                    scratch[root_index] = scratch[largest_child];
+                    scratch[largest_child] = temporary;
                     sift_down_machine_ids(scratch, heap_len, largest_child)
                 },
                 false -> {}
@@ -108,11 +103,11 @@ machine sift_down_machine_ids(
 }
 
 machine build_machine_ids_heap(
-    scratch: @mutable UnitAdapterScratch,
+    scratch: @mutable [u64],
     machine_count: u64,
     remaining: u64
 )
-    requires machine_count <= |flow_ops|::MAX_COHORT_FUNCTIONS && remaining <= machine_count
+    requires machine_count <= scratch.length && remaining <= machine_count
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
@@ -125,17 +120,17 @@ machine build_machine_ids_heap(
 }
 
 machine extract_machine_ids_heap(
-    scratch: @mutable UnitAdapterScratch,
+    scratch: @mutable [u64],
     heap_len: u64
 )
-    requires heap_len <= |flow_ops|::MAX_COHORT_FUNCTIONS
+    requires heap_len <= scratch.length
     terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_id: u64 = scratch.sorted_machine_ids[0u64];
-            scratch.sorted_machine_ids[0u64] = scratch.sorted_machine_ids[last_index];
-            scratch.sorted_machine_ids[last_index] = top_id;
+            let top_id: u64 = scratch[0u64];
+            scratch[0u64] = scratch[last_index];
+            scratch[last_index] = top_id;
             sift_down_machine_ids(scratch, last_index, 0u64);
             extract_machine_ids_heap(scratch, last_index)
         },
@@ -144,10 +139,10 @@ machine extract_machine_ids_heap(
 }
 
 machine sort_machine_ids_heapsort(
-    scratch: @mutable UnitAdapterScratch,
+    scratch: @mutable [u64],
     machine_count: u64
 )
-    requires machine_count <= |flow_ops|::MAX_COHORT_FUNCTIONS {
+    requires machine_count <= scratch.length {
     match machine_count <= 1u64 {
         true -> {},
         false -> {
@@ -158,18 +153,18 @@ machine sort_machine_ids_heapsort(
 }
 
 machine check_sorted_machine_ids_unique_loop(
-    scratch: @UnitAdapterScratch,
+    scratch: @[u64],
     scan_index: u64,
     machine_count: u64
 ) -> bool8
-    requires machine_count <= |flow_ops|::MAX_COHORT_FUNCTIONS
+    requires machine_count <= scratch.length
     requires scan_index <= machine_count
     terminates by machine_count - scan_index {
     transition scan_index < machine_count {
         true ->
             match scan_index > 0u64 {
                 true ->
-                    match scratch.sorted_machine_ids[scan_index - 1u64] == scratch.sorted_machine_ids[scan_index] {
+                    match scratch[scan_index - 1u64] == scratch[scan_index] {
                         true -> false,
                         false -> check_sorted_machine_ids_unique_loop(scratch, scan_index + 1u64, machine_count)
                     },
@@ -181,9 +176,9 @@ machine check_sorted_machine_ids_unique_loop(
 
 public machine validate_cohort_machine_ids(
     cohort_functions: @[|flow_ops|::FunctionSummaryInputRow],
-    scratch: @mutable UnitAdapterScratch
+    scratch: @mutable [u64]
 ) -> u8 {
-    match cohort_functions.length > |flow_ops|::MAX_COHORT_FUNCTIONS {
+    match cohort_functions.length > scratch.length {
         true -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED,
         false ->
             match check_cohort_machine_ids_strictly_ascending_loop(cohort_functions, 0u64) {
@@ -259,17 +254,17 @@ machine copy_place_declarations_loop(
     declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
     offset: u64,
     declaration_count: u64,
-    scratch: @mutable UnitAdapterScratch,
+    scratch: @mutable [|flow_ops|::StructuralPlaceDeclarationRow],
     scan_index: u64
 )
     requires offset <= declarations.length
     requires declaration_count <= declarations.length - offset
-    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires declaration_count <= scratch.length
     requires scan_index <= declaration_count
     terminates by declaration_count - scan_index {
     transition scan_index < declaration_count {
         true -> {
-            scratch.sorted_place_declarations[scan_index] = declarations[offset + scan_index];
+            scratch[scan_index] = declarations[offset + scan_index];
             copy_place_declarations_loop(declarations, offset, declaration_count, scratch, scan_index + 1u64)
         },
         false -> {}
@@ -277,11 +272,11 @@ machine copy_place_declarations_loop(
 }
 
 machine sift_down_place_declarations(
-    scratch: @mutable UnitAdapterScratch,
+    scratch: @mutable [|flow_ops|::StructuralPlaceDeclarationRow],
     heap_len: u64,
     root_index: u64
 )
-    requires heap_len <= |flow_ops|::MAX_UNIT_PLACES && root_index < heap_len
+    requires heap_len <= scratch.length && root_index < heap_len
     terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
@@ -291,18 +286,18 @@ machine sift_down_place_declarations(
             let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (rem_after_left - 1u64);
-                    match scratch.sorted_place_declarations[left_child].place_id < scratch.sorted_place_declarations[right_child].place_id {
+                    match scratch[left_child].place_id < scratch[right_child].place_id {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && scratch.sorted_place_declarations[root_index].place_id < scratch.sorted_place_declarations[largest_child].place_id {
+            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && scratch[root_index].place_id < scratch[largest_child].place_id {
                 true -> {
-                    let temporary: |flow_ops|::StructuralPlaceDeclarationRow = scratch.sorted_place_declarations[root_index];
-                    scratch.sorted_place_declarations[root_index] = scratch.sorted_place_declarations[largest_child];
-                    scratch.sorted_place_declarations[largest_child] = temporary;
+                    let temporary: |flow_ops|::StructuralPlaceDeclarationRow = scratch[root_index];
+                    scratch[root_index] = scratch[largest_child];
+                    scratch[largest_child] = temporary;
                     sift_down_place_declarations(scratch, heap_len, largest_child)
                 },
                 false -> {}
@@ -313,11 +308,11 @@ machine sift_down_place_declarations(
 }
 
 machine build_place_declarations_heap(
-    scratch: @mutable UnitAdapterScratch,
+    scratch: @mutable [|flow_ops|::StructuralPlaceDeclarationRow],
     declaration_count: u64,
     remaining: u64
 )
-    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES && remaining <= declaration_count
+    requires declaration_count <= scratch.length && remaining <= declaration_count
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
@@ -330,17 +325,17 @@ machine build_place_declarations_heap(
 }
 
 machine extract_place_declarations_heap(
-    scratch: @mutable UnitAdapterScratch,
+    scratch: @mutable [|flow_ops|::StructuralPlaceDeclarationRow],
     heap_len: u64
 )
-    requires heap_len <= |flow_ops|::MAX_UNIT_PLACES
+    requires heap_len <= scratch.length
     terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_row: |flow_ops|::StructuralPlaceDeclarationRow = scratch.sorted_place_declarations[0u64];
-            scratch.sorted_place_declarations[0u64] = scratch.sorted_place_declarations[last_index];
-            scratch.sorted_place_declarations[last_index] = top_row;
+            let top_row: |flow_ops|::StructuralPlaceDeclarationRow = scratch[0u64];
+            scratch[0u64] = scratch[last_index];
+            scratch[last_index] = top_row;
             sift_down_place_declarations(scratch, last_index, 0u64);
             extract_place_declarations_heap(scratch, last_index)
         },
@@ -349,10 +344,10 @@ machine extract_place_declarations_heap(
 }
 
 machine sort_place_declarations_heapsort(
-    scratch: @mutable UnitAdapterScratch,
+    scratch: @mutable [|flow_ops|::StructuralPlaceDeclarationRow],
     declaration_count: u64
 )
-    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES {
+    requires declaration_count <= scratch.length {
     match declaration_count <= 1u64 {
         true -> {},
         false -> {
@@ -366,11 +361,11 @@ public machine prepare_place_declarations_lookup(
     declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
     offset: u64,
     declaration_count: u64,
-    scratch: @mutable UnitAdapterScratch
+    scratch: @mutable [|flow_ops|::StructuralPlaceDeclarationRow]
 ) -> bool8
     requires offset <= declarations.length
     requires declaration_count <= declarations.length - offset
-    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES {
+    requires declaration_count <= scratch.length {
     match are_place_declarations_non_decreasing_loop(declarations, offset, declaration_count, 0u64) {
         true -> false,
         false -> {
@@ -402,16 +397,16 @@ machine read_declaration_entry(
     declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
     offset: u64,
     declaration_count: u64,
-    scratch: @UnitAdapterScratch,
+    scratch: @[|flow_ops|::StructuralPlaceDeclarationRow],
     use_sorted_scratch: bool8,
     entry_index: u64
 ) -> |flow_ops|::StructuralPlaceDeclarationRow
     requires offset <= declarations.length
     requires declaration_count <= declarations.length - offset
-    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires declaration_count <= scratch.length
     requires entry_index < declaration_count {
     match use_sorted_scratch {
-        true -> scratch.sorted_place_declarations[entry_index],
+        true -> scratch[entry_index],
         false -> declarations[offset + entry_index]
     }
 }
@@ -420,7 +415,7 @@ machine lookup_unique_place_declaration_binary_loop(
     declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
     offset: u64,
     declaration_count: u64,
-    scratch: @UnitAdapterScratch,
+    scratch: @[|flow_ops|::StructuralPlaceDeclarationRow],
     use_sorted_scratch: bool8,
     target_place_id: u64,
     low_index: u64,
@@ -428,7 +423,7 @@ machine lookup_unique_place_declaration_binary_loop(
 ) -> PlaceDeclarationLookupResult
     requires offset <= declarations.length
     requires declaration_count <= declarations.length - offset
-    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires declaration_count <= scratch.length
     requires low_index <= declaration_count
     requires remaining_span <= declaration_count - low_index
     terminates by remaining_span {
@@ -529,13 +524,13 @@ public machine lookup_unique_place_declaration(
     declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
     offset: u64,
     declaration_count: u64,
-    scratch: @UnitAdapterScratch,
+    scratch: @[|flow_ops|::StructuralPlaceDeclarationRow],
     use_sorted_scratch: bool8,
     target_place_id: u64
 ) -> PlaceDeclarationLookupResult
     requires offset <= declarations.length
     requires declaration_count <= declarations.length - offset
-    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES {
+    requires declaration_count <= scratch.length {
     lookup_unique_place_declaration_binary_loop(declarations, offset, declaration_count, scratch, use_sorted_scratch, target_place_id, 0u64, declaration_count)
 }
 
@@ -548,7 +543,7 @@ machine has_registered_place_linear_loop(
     target_place_id: u64,
     scan_index: u64
 ) -> bool8
-    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires output.place_count <= output.places.length
     requires scan_index <= output.place_count
     terminates by output.place_count - scan_index {
     transition scan_index < output.place_count {
@@ -569,12 +564,34 @@ machine append_registered_place(
     parameter_position: u32,
     access: u8
 ) -> u8
-    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
-    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES {
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
+    ensures output.place_count <= output.places.length {
     match has_registered_place_linear_loop(output, place_id, 0u64) {
         true -> |flow_ops|::ADAPT_STATUS_DUPLICATE_PLACE_REGISTRATION,
         false ->
-            match output.place_count < |flow_ops|::MAX_UNIT_PLACES {
+            match output.place_count < output.places.length {
                 true -> {
                     let write_index: u64 = output.place_count;
                     output.places[write_index] = |flow_ops|::DescriptorPlaceRow {
@@ -610,21 +627,43 @@ machine register_function_parameters_loop(
     declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
     declaration_offset: u64,
     declaration_count: u64,
-    scratch: @UnitAdapterScratch,
+    scratch: @[|flow_ops|::StructuralPlaceDeclarationRow],
     use_sorted_scratch: bool8,
     function_parameters: @[|flow_ops|::StructuralParameterRow],
     parameter_offset: u64,
     parameter_count: u64,
     scan_index: u64
 ) -> u8
-    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
     requires declaration_offset <= declarations.length
     requires declaration_count <= declarations.length - declaration_offset
-    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires declaration_count <= scratch.length
     requires parameter_offset <= function_parameters.length
     requires parameter_count <= function_parameters.length - parameter_offset
     requires scan_index <= parameter_count
-    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    ensures output.place_count <= output.places.length
     terminates by parameter_count - scan_index {
     transition scan_index < parameter_count {
         true -> {
@@ -685,7 +724,7 @@ machine register_single_block_parameters_loop(
     declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
     declaration_offset: u64,
     declaration_count: u64,
-    scratch: @UnitAdapterScratch,
+    scratch: @[|flow_ops|::StructuralPlaceDeclarationRow],
     use_sorted_scratch: bool8,
     block_id: u64,
     block_parameters: @[|flow_ops|::StructuralParameterRow],
@@ -693,14 +732,36 @@ machine register_single_block_parameters_loop(
     parameter_count: u64,
     scan_index: u64
 ) -> u8
-    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
     requires declaration_offset <= declarations.length
     requires declaration_count <= declarations.length - declaration_offset
-    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires declaration_count <= scratch.length
     requires parameter_offset <= block_parameters.length
     requires parameter_count <= block_parameters.length - parameter_offset
     requires scan_index <= parameter_count
-    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    ensures output.place_count <= output.places.length
     terminates by parameter_count - scan_index {
     transition scan_index < parameter_count {
         true -> {
@@ -763,15 +824,37 @@ machine register_single_node_place(
     declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
     declaration_offset: u64,
     declaration_count: u64,
-    scratch: @UnitAdapterScratch,
+    scratch: @[|flow_ops|::StructuralPlaceDeclarationRow],
     use_sorted_scratch: bool8,
     node: |flow_ops|::UnitNodeInputRow
 ) -> u8
-    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
     requires declaration_offset <= declarations.length
     requires declaration_count <= declarations.length - declaration_offset
-    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
-    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES {
+    requires declaration_count <= scratch.length
+    ensures output.place_count <= output.places.length {
     let is_byte_literal: bool8 = node.operation_kind == |flow_ops|::OPERATION_ESTABLISH_BYTE_SEQUENCE_LITERAL;
     let is_trivial_local: bool8 = node.operation_kind == |flow_ops|::OPERATION_ESTABLISH_TRIVIAL_AFFINE_LOCAL;
     match is_byte_literal || is_trivial_local {
@@ -846,21 +929,43 @@ machine register_single_block_node_places_loop(
     declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
     declaration_offset: u64,
     declaration_count: u64,
-    scratch: @UnitAdapterScratch,
+    scratch: @[|flow_ops|::StructuralPlaceDeclarationRow],
     use_sorted_scratch: bool8,
     nodes: @[|flow_ops|::UnitNodeInputRow],
     node_offset: u64,
     node_count: u64,
     scan_index: u64
 ) -> u8
-    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
     requires declaration_offset <= declarations.length
     requires declaration_count <= declarations.length - declaration_offset
-    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires declaration_count <= scratch.length
     requires node_offset <= nodes.length
     requires node_count <= nodes.length - node_offset
     requires scan_index <= node_count
-    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    ensures output.place_count <= output.places.length
     terminates by node_count - scan_index {
     transition scan_index < node_count {
         true -> {
@@ -892,7 +997,7 @@ machine register_blocks_places_loop(
     declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
     declaration_offset: u64,
     declaration_count: u64,
-    scratch: @UnitAdapterScratch,
+    scratch: @[|flow_ops|::StructuralPlaceDeclarationRow],
     use_sorted_scratch: bool8,
     blocks: @[|flow_ops|::BlockSummaryInputRow],
     block_offset: u64,
@@ -901,16 +1006,38 @@ machine register_blocks_places_loop(
     nodes: @[|flow_ops|::UnitNodeInputRow],
     scan_index: u64
 ) -> u8
-    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
     requires declaration_offset <= declarations.length
     requires declaration_count <= declarations.length - declaration_offset
-    requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires declaration_count <= scratch.length
     requires block_offset <=
     blocks.length
     requires block_count <=
     blocks.length - block_offset
     requires scan_index <= block_count
-    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    ensures output.place_count <= output.places.length
     terminates by block_count - scan_index {
     transition scan_index < block_count {
         true -> {
@@ -983,11 +1110,33 @@ machine register_remaining_trivial_affine_locals_loop(
     types: @[|flow_ops|::StructuralTypeMetadataRow],
     scan_index: u64
 ) -> u8
-    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
     requires declaration_offset <= declarations.length
     requires declaration_count <= declarations.length - declaration_offset
     requires scan_index <= declaration_count
-    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    ensures output.place_count <= output.places.length
     terminates by declaration_count - scan_index {
     transition scan_index < declaration_count {
         true -> {
@@ -1037,7 +1186,7 @@ machine are_registered_places_sorted_loop(
     output: @|flow_ops|::UnitGraphOutput,
     scan_index: u64
 ) -> bool8
-    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires output.place_count <= output.places.length
     requires scan_index <= output.place_count
     terminates by output.place_count - scan_index {
     transition scan_index < output.place_count {
@@ -1055,13 +1204,11 @@ machine are_registered_places_sorted_loop(
 }
 
 machine sift_down_registered_places(
-    output: @mutable |flow_ops|::UnitGraphOutput,
+    rows: @mutable [|flow_ops|::DescriptorPlaceRow],
     heap_len: u64,
     root_index: u64
 )
-    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
-    requires heap_len <= output.place_count && root_index < heap_len
-    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires heap_len <= rows.length && root_index < heap_len
     terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
@@ -1071,19 +1218,19 @@ machine sift_down_registered_places(
             let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (rem_after_left - 1u64);
-                    match output.places[left_child].place_id < output.places[right_child].place_id {
+                    match rows[left_child].place_id < rows[right_child].place_id {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && output.places[root_index].place_id < output.places[largest_child].place_id {
+            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && rows[root_index].place_id < rows[largest_child].place_id {
                 true -> {
-                    let temporary: |flow_ops|::DescriptorPlaceRow = output.places[root_index];
-                    output.places[root_index] = output.places[largest_child];
-                    output.places[largest_child] = temporary;
-                    sift_down_registered_places(output, heap_len, largest_child)
+                    let temporary: |flow_ops|::DescriptorPlaceRow = rows[root_index];
+                    rows[root_index] = rows[largest_child];
+                    rows[largest_child] = temporary;
+                    sift_down_registered_places(rows, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -1093,63 +1240,57 @@ machine sift_down_registered_places(
 }
 
 machine build_registered_places_heap(
-    output: @mutable |flow_ops|::UnitGraphOutput,
+    rows: @mutable [|flow_ops|::DescriptorPlaceRow],
     count: u64,
     remaining: u64
 )
-    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
-    requires count <= output.place_count && remaining <= count
-    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires count <= rows.length && remaining <= count
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_registered_places(output, count, node_index);
-            build_registered_places_heap(output, count, node_index)
+            sift_down_registered_places(rows, count, node_index);
+            build_registered_places_heap(rows, count, node_index)
         },
         false -> {}
     }
 }
 
 machine extract_registered_places_heap(
-    output: @mutable |flow_ops|::UnitGraphOutput,
+    rows: @mutable [|flow_ops|::DescriptorPlaceRow],
     heap_len: u64
 )
-    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
-    requires heap_len <= output.place_count
-    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
+    requires heap_len <= rows.length
     terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_place: |flow_ops|::DescriptorPlaceRow = output.places[0u64];
-            output.places[0u64] = output.places[last_index];
-            output.places[last_index] = top_place;
-            sift_down_registered_places(output, last_index, 0u64);
-            extract_registered_places_heap(output, last_index)
+            let top_place: |flow_ops|::DescriptorPlaceRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_place;
+            sift_down_registered_places(rows, last_index, 0u64);
+            extract_registered_places_heap(rows, last_index)
         },
         false -> {}
     }
 }
 
 machine sort_registered_places_heapsort(
-    output: @mutable |flow_ops|::UnitGraphOutput
-)
-    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
-    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES {
-    let count: u64 = output.place_count;
+    rows: @mutable [|flow_ops|::DescriptorPlaceRow]
+) {
+    let count: u64 = rows.length;
     match count <= 1u64 {
         true -> {},
         false -> {
-            build_registered_places_heap(output, count, count / 2u64);
-            extract_registered_places_heap(output, count)
+            build_registered_places_heap(rows, count, count / 2u64);
+            extract_registered_places_heap(rows, count)
         }
     }
 }
 
 public machine register_unit_structural_places(
     output: @mutable |flow_ops|::UnitGraphOutput,
-    scratch: @mutable UnitAdapterScratch,
+    scratch: @mutable [|flow_ops|::StructuralPlaceDeclarationRow],
     types: @[|flow_ops|::StructuralTypeMetadataRow],
     declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
     declaration_offset: u64,
@@ -1163,9 +1304,31 @@ public machine register_unit_structural_places(
     block_parameters: @[|flow_ops|::StructuralParameterRow],
     nodes: @[|flow_ops|::UnitNodeInputRow]
 ) -> u8
-    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
-    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES {
-    match declaration_count > |flow_ops|::MAX_UNIT_PLACES || declaration_offset > declarations.length || declaration_count > declarations.length - declaration_offset
+    requires output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.index_literal_count <= output.index_literals.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
+    ensures output.place_count <= output.places.length {
+    match declaration_count > scratch.length || declaration_offset > declarations.length || declaration_count > declarations.length - declaration_offset
             || parameter_offset > function_parameters.length || parameter_count > function_parameters.length - parameter_offset || block_offset > blocks.length
             || block_count > blocks.length - block_offset {
         true -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED,
@@ -1216,7 +1379,7 @@ public machine register_unit_structural_places(
                                 false -> {
                                     match output.place_count > 1u64 && !are_registered_places_sorted_loop(output, 0u64) {
                                         true -> {
-                                            sort_registered_places_heapsort(output);
+                                            sort_registered_places_heapsort(@mutable output.places[0u64..output.place_count]);
                                         },
                                         false -> {}
                                     };
@@ -1239,7 +1402,7 @@ machine are_index_literals_sorted_loop(
     output: @|flow_ops|::UnitGraphOutput,
     scan_index: u64
 ) -> bool8
-    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    requires output.index_literal_count <= output.index_literals.length
     requires scan_index <= output.index_literal_count
     terminates by output.index_literal_count - scan_index {
     transition scan_index < output.index_literal_count {
@@ -1257,13 +1420,11 @@ machine are_index_literals_sorted_loop(
 }
 
 machine sift_down_index_literals(
-    output: @mutable |flow_ops|::UnitGraphOutput,
+    rows: @mutable [|flow_ops|::UnsignedIndexLiteralRow],
     heap_len: u64,
     root_index: u64
 )
-    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
-    requires heap_len <= output.index_literal_count && root_index < heap_len
-    ensures output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    requires heap_len <= rows.length && root_index < heap_len
     terminates by heap_len - root_index {
     let tail_count: u64 = heap_len - root_index;
     transition tail_count > root_index + 1u64 {
@@ -1273,19 +1434,19 @@ machine sift_down_index_literals(
             let largest_child: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right_child: u64 = heap_len - (rem_after_left - 1u64);
-                    match output.index_literals[left_child].value_id < output.index_literals[right_child].value_id {
+                    match rows[left_child].value_id < rows[right_child].value_id {
                         true -> right_child,
                         false -> left_child
                     }
                 },
                 false -> left_child
             };
-            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && output.index_literals[root_index].value_id < output.index_literals[largest_child].value_id {
+            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && rows[root_index].value_id < rows[largest_child].value_id {
                 true -> {
-                    let temporary: |flow_ops|::UnsignedIndexLiteralRow = output.index_literals[root_index];
-                    output.index_literals[root_index] = output.index_literals[largest_child];
-                    output.index_literals[largest_child] = temporary;
-                    sift_down_index_literals(output, heap_len, largest_child)
+                    let temporary: |flow_ops|::UnsignedIndexLiteralRow = rows[root_index];
+                    rows[root_index] = rows[largest_child];
+                    rows[largest_child] = temporary;
+                    sift_down_index_literals(rows, heap_len, largest_child)
                 },
                 false -> {}
             }
@@ -1295,56 +1456,50 @@ machine sift_down_index_literals(
 }
 
 machine build_index_literals_heap(
-    output: @mutable |flow_ops|::UnitGraphOutput,
+    rows: @mutable [|flow_ops|::UnsignedIndexLiteralRow],
     count: u64,
     remaining: u64
 )
-    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
-    requires count <= output.index_literal_count && remaining <= count
-    ensures output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    requires count <= rows.length && remaining <= count
     terminates by remaining {
     transition remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
-            sift_down_index_literals(output, count, node_index);
-            build_index_literals_heap(output, count, node_index)
+            sift_down_index_literals(rows, count, node_index);
+            build_index_literals_heap(rows, count, node_index)
         },
         false -> {}
     }
 }
 
 machine extract_index_literals_heap(
-    output: @mutable |flow_ops|::UnitGraphOutput,
+    rows: @mutable [|flow_ops|::UnsignedIndexLiteralRow],
     heap_len: u64
 )
-    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
-    requires heap_len <= output.index_literal_count
-    ensures output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    requires heap_len <= rows.length
     terminates by heap_len {
     transition heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
-            let top_literal: |flow_ops|::UnsignedIndexLiteralRow = output.index_literals[0u64];
-            output.index_literals[0u64] = output.index_literals[last_index];
-            output.index_literals[last_index] = top_literal;
-            sift_down_index_literals(output, last_index, 0u64);
-            extract_index_literals_heap(output, last_index)
+            let top_literal: |flow_ops|::UnsignedIndexLiteralRow = rows[0u64];
+            rows[0u64] = rows[last_index];
+            rows[last_index] = top_literal;
+            sift_down_index_literals(rows, last_index, 0u64);
+            extract_index_literals_heap(rows, last_index)
         },
         false -> {}
     }
 }
 
 machine sort_index_literals_heapsort(
-    output: @mutable |flow_ops|::UnitGraphOutput
-)
-    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
-    ensures output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS {
-    let count: u64 = output.index_literal_count;
+    rows: @mutable [|flow_ops|::UnsignedIndexLiteralRow]
+) {
+    let count: u64 = rows.length;
     match count <= 1u64 {
         true -> {},
         false -> {
-            build_index_literals_heap(output, count, count / 2u64);
-            extract_index_literals_heap(output, count)
+            build_index_literals_heap(rows, count, count / 2u64);
+            extract_index_literals_heap(rows, count)
         }
     }
 }
@@ -1353,7 +1508,7 @@ machine check_sorted_index_literals_unique_loop(
     output: @|flow_ops|::UnitGraphOutput,
     scan_index: u64
 ) -> bool8
-    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    requires output.index_literal_count <= output.index_literals.length
     requires scan_index <= output.index_literal_count
     terminates by output.index_literal_count - scan_index {
     transition scan_index < output.index_literal_count {
@@ -1373,11 +1528,33 @@ machine check_sorted_index_literals_unique_loop(
 public machine finish_index_literals(
     output: @mutable |flow_ops|::UnitGraphOutput
 ) -> u8
-    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
-    ensures output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS {
+    requires output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.index_literal_count <= output.index_literals.length
+    ensures output.index_literal_count <= output.index_literals.length {
     match output.index_literal_count > 1u64 && !are_index_literals_sorted_loop(output, 0u64) {
         true -> {
-            sort_index_literals_heapsort(output);
+            sort_index_literals_heapsort(@mutable output.index_literals[0u64..output.index_literal_count]);
         },
         false -> {}
     };
@@ -1417,33 +1594,33 @@ machine adapt_single_block_nodes_loop(
     cleanup_actions: @[|flow_ops|::CleanupActionInputRow],
     scan_index: u64
 ) -> u8
-    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
-    requires output.flow_step_count <= |flow_ops|::MAX_FLOW_STEPS
-    requires output.flow_edge_count <= |flow_ops|::MAX_FLOW_EDGES
-    requires output.case_constructor_count <= |flow_ops|::MAX_CASE_CONSTRUCTORS
-    requires output.case_successor_count <= |flow_ops|::MAX_CASE_SUCCESSORS
-    requires output.call_count <= |flow_ops|::MAX_CALL_ENTRIES
-    requires output.origination_count <= |flow_ops|::MAX_ORIGINATIONS
-    requires output.normal_exit_count <= |flow_ops|::MAX_NORMAL_EXITS
-    requires output.return_count <= |flow_ops|::MAX_RETURN_ROWS
-    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
-    requires output.storage_derivation_count <= |flow_ops|::MAX_STORAGE_DERIVATIONS
-    requires output.unresolved_contents_write_count <= |flow_ops|::MAX_UNRESOLVED_WRITES
+    requires output.place_count <= output.places.length
+    requires output.flow_step_count <= output.flow_steps.length
+    requires output.flow_edge_count <= output.flow_edges.length
+    requires output.case_constructor_count <= output.case_constructors.length
+    requires output.case_successor_count <= output.case_successors.length
+    requires output.call_count <= output.calls.length
+    requires output.origination_count <= output.originations.length
+    requires output.normal_exit_count <= output.normal_exits.length
+    requires output.return_count <= output.returns.length
+    requires output.index_literal_count <= output.index_literals.length
+    requires output.storage_derivation_count <= output.storage_derivations.length
+    requires output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
     requires node_offset <= nodes.length
     requires node_count <= nodes.length - node_offset
     requires scan_index <= node_count
-    ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES
-    ensures output.flow_step_count <= |flow_ops|::MAX_FLOW_STEPS
-    ensures output.flow_edge_count <= |flow_ops|::MAX_FLOW_EDGES
-    ensures output.case_constructor_count <= |flow_ops|::MAX_CASE_CONSTRUCTORS
-    ensures output.case_successor_count <= |flow_ops|::MAX_CASE_SUCCESSORS
-    ensures output.call_count <= |flow_ops|::MAX_CALL_ENTRIES
-    ensures output.origination_count <= |flow_ops|::MAX_ORIGINATIONS
-    ensures output.normal_exit_count <= |flow_ops|::MAX_NORMAL_EXITS
-    ensures output.return_count <= |flow_ops|::MAX_RETURN_ROWS
-    ensures output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
-    ensures output.storage_derivation_count <= |flow_ops|::MAX_STORAGE_DERIVATIONS
-    ensures output.unresolved_contents_write_count <= |flow_ops|::MAX_UNRESOLVED_WRITES
+    ensures output.place_count <= output.places.length
+    ensures output.flow_step_count <= output.flow_steps.length
+    ensures output.flow_edge_count <= output.flow_edges.length
+    ensures output.case_constructor_count <= output.case_constructors.length
+    ensures output.case_successor_count <= output.case_successors.length
+    ensures output.call_count <= output.calls.length
+    ensures output.origination_count <= output.originations.length
+    ensures output.normal_exit_count <= output.normal_exits.length
+    ensures output.return_count <= output.returns.length
+    ensures output.index_literal_count <= output.index_literals.length
+    ensures output.storage_derivation_count <= output.storage_derivations.length
+    ensures output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
     terminates by node_count - scan_index {
     transition scan_index < node_count {
         true -> {
@@ -1529,20 +1706,31 @@ machine adapt_function_blocks_loop(
     cleanup_actions: @[|flow_ops|::CleanupActionInputRow],
     scan_index: u64
 ) -> u8
-    requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
-    requires output.flow_step_count <= |flow_ops|::MAX_FLOW_STEPS
-    requires output.flow_edge_count <= |flow_ops|::MAX_FLOW_EDGES
-    requires output.case_constructor_count <= |flow_ops|::MAX_CASE_CONSTRUCTORS
-    requires output.case_successor_count <= |flow_ops|::MAX_CASE_SUCCESSORS
-    requires output.call_count <= |flow_ops|::MAX_CALL_ENTRIES
-    requires output.origination_count <= |flow_ops|::MAX_ORIGINATIONS
-    requires output.normal_exit_count <= |flow_ops|::MAX_NORMAL_EXITS
-    requires output.return_count <= |flow_ops|::MAX_RETURN_ROWS
-    requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
-    requires output.storage_derivation_count <= |flow_ops|::MAX_STORAGE_DERIVATIONS
-    requires output.unresolved_contents_write_count <= |flow_ops|::MAX_UNRESOLVED_WRITES
+    ensures output.place_count <= output.places.length
+        && output.flow_step_count <= output.flow_steps.length
+        && output.flow_edge_count <= output.flow_edges.length
+        && output.case_constructor_count <= output.case_constructors.length
+        && output.case_successor_count <= output.case_successors.length
+        && output.call_count <= output.calls.length
+        && output.origination_count <= output.originations.length
+        && output.normal_exit_count <= output.normal_exits.length
+        && output.return_count <= output.returns.length
+        && output.storage_derivation_count <= output.storage_derivations.length
+        && output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
+    requires output.place_count <= output.places.length
+    requires output.flow_step_count <= output.flow_steps.length
+    requires output.flow_edge_count <= output.flow_edges.length
+    requires output.case_constructor_count <= output.case_constructors.length
+    requires output.case_successor_count <= output.case_successors.length
+    requires output.call_count <= output.calls.length
+    requires output.origination_count <= output.originations.length
+    requires output.normal_exit_count <= output.normal_exits.length
+    requires output.return_count <= output.returns.length
+    requires output.index_literal_count <= output.index_literals.length
+    requires output.storage_derivation_count <= output.storage_derivations.length
+    requires output.unresolved_contents_write_count <= output.unresolved_contents_writes.length
     requires scan_index <= function_blocks.length
-    ensures output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
+    ensures output.index_literal_count <= output.index_literals.length
     terminates by function_blocks.length - scan_index {
     transition scan_index < function_blocks.length {
         true -> {
@@ -1612,7 +1800,7 @@ machine adapt_function_blocks_loop(
 
 public machine adapt_function_unit(
     output: @mutable |flow_ops|::UnitGraphOutput,
-    scratch: @mutable UnitAdapterScratch,
+    scratch: @mutable [|flow_ops|::StructuralPlaceDeclarationRow],
     types: @[|flow_ops|::StructuralTypeMetadataRow],
     zeroed_case_templates: @[|flow_ops|::ZeroedCaseTemplateRow],
     sum_case_slots: @[|flow_ops|::SumCaseSlotRow],
@@ -1709,7 +1897,7 @@ public machine adapt_function_unit(
 
 machine adapt_cohort_units_loop(
     outputs: @mutable [|flow_ops|::UnitGraphOutput],
-    scratch: @mutable UnitAdapterScratch,
+    scratch: @mutable [|flow_ops|::StructuralPlaceDeclarationRow],
     types: @[|flow_ops|::StructuralTypeMetadataRow],
     zeroed_case_templates: @[|flow_ops|::ZeroedCaseTemplateRow],
     sum_case_slots: @[|flow_ops|::SumCaseSlotRow],
@@ -1812,7 +2000,8 @@ machine adapt_cohort_units_loop(
 
 public machine adapt_cohort_units(
     outputs: @mutable [|flow_ops|::UnitGraphOutput],
-    scratch: @mutable UnitAdapterScratch,
+    machine_ids: @mutable [u64],
+    scratch: @mutable [|flow_ops|::StructuralPlaceDeclarationRow],
     types: @[|flow_ops|::StructuralTypeMetadataRow],
     zeroed_case_templates: @[|flow_ops|::ZeroedCaseTemplateRow],
     sum_case_slots: @[|flow_ops|::SumCaseSlotRow],
@@ -1837,7 +2026,7 @@ public machine adapt_cohort_units(
     match cohort_functions.length != function_slices.length || cohort_functions.length > outputs.length {
         true -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED,
         false -> {
-            let cohort_status: u8 = validate_cohort_machine_ids(cohort_functions, scratch);
+            let cohort_status: u8 = validate_cohort_machine_ids(cohort_functions, machine_ids);
             match cohort_status != |flow_ops|::ADAPT_STATUS_OK {
                 true -> cohort_status,
                 false -> {
