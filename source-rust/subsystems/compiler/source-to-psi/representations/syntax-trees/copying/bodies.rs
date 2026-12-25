@@ -205,7 +205,7 @@ impl SyntaxCopy<'_> {
                 && let Some(actual) = self
                     .scoped_arguments
                     .iter()
-                    .find(|arg| arg.binder == name_str)
+                    .find(|arg| arg.binder.as_ref() == name_str)
             {
                 *argument = self.static_argument_for_actual(actual.ty);
                 return;
@@ -672,7 +672,7 @@ impl SyntaxCopy<'_> {
             let name_str = name.as_str(other);
             self.scoped_arguments
                 .iter()
-                .find(|arg| arg.binder == name_str)
+                .find(|arg| arg.binder.as_ref() == name_str)
                 .map(|arg| arg.ty)
         } else {
             None
@@ -752,7 +752,7 @@ impl SyntaxCopy<'_> {
                                 let actual = self
                                     .scoped_arguments
                                     .iter()
-                                    .find(|argument| argument.binder == name_str)?
+                                    .find(|argument| argument.binder.as_ref() == name_str)?
                                     .ty;
                                 if let TypeReferenceNode::Named(value) =
                                     self.type_references.type_reference(actual)

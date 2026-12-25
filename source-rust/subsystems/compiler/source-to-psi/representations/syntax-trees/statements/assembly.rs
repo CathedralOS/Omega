@@ -122,7 +122,7 @@ pub enum AssemblyOperands {
 )]
 pub struct AssemblyControlFlow {
     /// Sorted register writes inferred from entry bindings and the instruction catalog.
-    pub realized_clobbers: Box<[String]>,
+    pub realized_clobbers: Box<[Box<str>]>,
     pub target_requirement: language_core::inline_assembly::AsmTargetApplicability,
     pub primitives: HandleSpan<ExpressionHandle>, // Lowered primitive operand expressions referenced by block instructions.
     pub scratch: [ExpressionHandle; language_core::inline_assembly::ASM_SCRATCH_SLOT_COUNT], // Unused slots hold `ExpressionHandle::invalid()`.

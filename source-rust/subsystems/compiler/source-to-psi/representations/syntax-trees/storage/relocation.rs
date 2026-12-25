@@ -115,6 +115,7 @@ coordinate_free!(
     u32,
     u64,
     i64,
+    str,
     String,
     source_text::Span,
     source_text::SourceBytes,
