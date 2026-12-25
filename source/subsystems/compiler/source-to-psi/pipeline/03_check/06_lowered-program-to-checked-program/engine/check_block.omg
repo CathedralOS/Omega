@@ -160,7 +160,7 @@ machine check_block(
                             match |cverdict|::is_ok(verdict) && block.term_val_a > 0u32 && ((block.term_val_a - 1u32) as u64) < |lpir|::MAX_LOWERED_INSTS {
                                 true -> {
                                     let ret_val_ty: u32 = program.insts[(block.term_val_a - 1u32) as u64].type_id as u32;
-                                    match ret_val_ty == |lowered_types|::TYPE_NONE || !|lowered_types|::types_compatible(@facts.pool, return_type, ret_val_ty) {
+                                    match ret_val_ty == |lowered_types|::TYPE_NONE || !|lowered_types|::runtime_types_compatible(facts, return_type, ret_val_ty) {
                                         true ->
                                             |cverdict|::record_refusal(
                                                 verdict,

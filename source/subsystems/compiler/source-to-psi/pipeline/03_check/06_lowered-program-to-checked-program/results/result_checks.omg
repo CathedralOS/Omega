@@ -4940,6 +4940,105 @@ machine proves_ensures_field_bounds(
         }
     }
 
+    machine call_proves_guarded_field_bound(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        call_inst: |lpir|::LoweredInst,
+        bound: |lpir|::EnsuresFieldBound
+    ) -> bool8 {
+        let resolved: u32 = |lpir|::find_machine_by_spec(program, call_inst.arg_a);
+        let limit: u64 = match program.ensures_field_bound_count <= |lpir|::MAX_ENSURES_FIELD_BOUNDS {
+            true -> program.ensures_field_bound_count,
+            false -> |lpir|::MAX_ENSURES_FIELD_BOUNDS
+        };
+        transition resolved == |lpir|::MACHINE_NONE || (resolved as u64) > program.machines.length || (resolved as u64) > program.residual_ensures.length
+                || program.residual_ensures[(resolved as u64) - 1u64] {
+            true -> false,
+            false -> {
+                let callee_slot: u64 = (resolved as u64) - 1u64;
+                scan_guarded_bounds(program, facts, callee_slot, program.machines[callee_slot], call_inst, bound, 0u64, limit)
+            }
+        }
+
+        machine same_prefix_offsets(
+            left_offsets: @[u32; 8],
+            right_offsets: @[u32; 8],
+            index: u64,
+            depth: u64
+        ) -> bool8
+            requires index <= depth && depth <= 8u64
+            terminates by depth - index {
+            transition index == depth {
+                true -> true,
+                false ->
+                    match left_offsets[index] == right_offsets[index] {
+                        true -> same_prefix_offsets(left_offsets, right_offsets, index + 1u64, depth),
+                        false -> false
+                    }
+            }
+        }
+
+        machine arg_matches_value_param(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            callee: |lpir|::LoweredMachine,
+            call_inst: |lpir|::LoweredInst,
+            callee_param: u32,
+            caller_param: u32,
+            is_length: bool8
+        ) -> bool8 {
+            let p_idx: u64 = (callee_param as u64) -| 1u64;
+            let p_start: u64 = callee.param_start as u64;
+            let p_end: u64 = p_start +| (callee.param_count as u64);
+            let arg_pos: u64 = (call_inst.arg_b as u64) +| (p_idx -| p_start);
+            transition callee_param == 0u32 || caller_param == 0u32 || p_idx < p_start || p_idx >= p_end || (p_idx -| p_start) >= call_inst.imm_u64
+                    || arg_pos >= (program.arg_count as u64) || arg_pos >= program.args.length {
+                true -> false,
+                false -> {
+                    let arg_val: u32 = program.args[arg_pos];
+                    match is_length {
+                        true -> |branch_bounds|::stable_collection_local(program, facts, arg_val) == caller_param,
+                        false -> stable_or_param_local(program, arg_val) == caller_param
+                    }
+                }
+            }
+        }
+
+        machine scan_guarded_bounds(
+            program: @|lpir|::LoweredProgram,
+            facts: @|lowered_types|::LoweredTypes,
+            callee_slot: u64,
+            callee: |lpir|::LoweredMachine,
+            call_inst: |lpir|::LoweredInst,
+            bound: |lpir|::EnsuresFieldBound,
+            index: u64,
+            limit: u64
+        ) -> bool8
+            requires index <= limit && limit <= |lpir|::MAX_ENSURES_FIELD_BOUNDS
+            terminates by limit - index {
+            transition index >= limit {
+                true -> false,
+                false -> {
+                    let crow: |lpir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+                    let header_ok: bool8 = crow.owner == callee_slot && crow.param_local == 0u32 && crow.guard_variant == 0u32 && crow.guard_field == bound.guard_field
+                        && crow.has_index == bound.has_index && (!bound.has_index || crow.index_const == bound.index_const) && crow.prefix_depth == bound.prefix_depth
+                        && crow.prefix_depth <= 8u64 && crow.suffix_depth == 0u64 && bound.suffix_depth == 0u64 && crow.result_peer == bound.result_peer
+                        && crow.lower == bound.lower && crow.upper == bound.upper && (!bound.strict || crow.strict) && crow.value_param_is_length == bound.value_param_is_length;
+                    let limit_ok: bool8 = header_ok && same_prefix_offsets(@crow.prefix_offsets, @bound.prefix_offsets, 0u64, bound.prefix_depth)
+                        && match bound.value_param == 0u32 {
+                        true ->
+                            crow.value_param == 0u32 && (!bound.upper || crow.endpoint <= bound.endpoint) && (!bound.lower || crow.endpoint >= bound.endpoint),
+                        false -> arg_matches_value_param(program, facts, callee, call_inst, crow.value_param, bound.value_param, bound.value_param_is_length)
+                    };
+                    transition limit_ok {
+                        true -> true,
+                        false -> scan_guarded_bounds(program, facts, callee_slot, callee, call_inst, bound, index + 1u64, limit)
+                    }
+                }
+            }
+        }
+    }
+
     machine proves_guarded(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
@@ -5024,8 +5123,19 @@ machine proves_ensures_field_bounds(
                                 }
                             },
                             false -> {
-                                let ok: bool8 = guard_value_is_false(program, workspace, verdict, item.id, item.block_local, bound.guard_field)
-                                    || proves_leaf_unguarded(program, facts, owner, item.block_idx, item.block_local, item.id, bound, workspace, verdict);
+                                let by_false: bool8 = guard_value_is_false(program, workspace, verdict, item.id, item.block_local, bound.guard_field);
+                                let by_call: bool8 = !by_false && inst.op == |lpir|::OP_CALL && call_proves_guarded_field_bound(program, facts, inst, bound);
+                                let ok: bool8 = by_false || by_call || proves_leaf_unguarded(
+                                    program,
+                                    facts,
+                                    owner,
+                                    item.block_idx,
+                                    item.block_local,
+                                    item.id,
+                                    bound,
+                                    workspace,
+                                    verdict
+                                );
                                 transition ok {
                                     true -> visit_guarded(program, facts, owner, owner_row, bound, workspace, verdict, pending, slot, remaining - 1u64),
                                     false -> false
