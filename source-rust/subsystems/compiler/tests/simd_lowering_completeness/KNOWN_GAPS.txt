@@ -13,18 +13,14 @@ macos_arm64 i32x8 | repeated scalar memory accesses alongside packed operations 
 macos_arm64 i64x2 | no packed computation | wrapping_mul
 macos_arm64 i64x2 | repeated scalar memory accesses alongside packed operations | clamp rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right
 macos_arm64 i8x16 | repeated scalar memory accesses alongside packed operations | shift_elements_left shift_elements_right
-macos_arm64 mask | no packed computation | from_bitmask_u16x8 from_bitmask_u32x16 from_bitmask_u32x4 from_bitmask_u32x8 from_bitmask_u64x2 from_bitmask_u64x4 from_bitmask_u64x8 from_bitmask_u8x16 from_bitmask_u8x32 from_bitmask_u8x64 from_bools_u16x8 from_bools_u32x4 from_bools_u64x2 from_bools_u8x16 from_raw_u8x32 test_u16x8 test_u32x16 test_u32x4 test_u32x8 test_u64x2 test_u64x4 test_u64x8 test_u8x16 test_u8x32 test_u8x64 to_bitmask_u16x8
-macos_arm64 mask | no packed transfer | join_u64x4
-macos_arm64 mask | repeated scalar memory accesses alongside packed operations | join_u32x8 join_u8x32
+macos_arm64 mask | no packed computation | from_bools_u16x8 from_bools_u32x4 from_bools_u64x2 from_bools_u8x16 from_raw_u8x32 test_u16x8 test_u32x16 test_u32x4 test_u32x8 test_u64x2 test_u64x4 test_u64x8 test_u8x16 test_u8x32 test_u8x64
 macos_arm64 sha256 | no packed computation | sha256_msg1 sha256_msg2 sha256_rounds2
 macos_arm64 u16x8 | no packed transfer | store_low4
 macos_arm64 u32x8 | no packed computation | gather
 macos_arm64 u32x8 | repeated scalar memory accesses alongside packed operations | from_halves
 macos_arm64 u64x2 | no packed computation | wrapping_mul
 macos_arm64 u64x4 | no packed transfer | from_halves high low
-macos_arm64 u64x4 | repeated scalar memory accesses alongside packed operations | cmp_ge cmp_gt cmp_le cmp_lt
 macos_arm64 u64x8 | no packed transfer | high low
-macos_arm64 u64x8 | repeated scalar memory accesses alongside packed operations | cmp_ge cmp_gt cmp_le cmp_lt
 macos_arm64 u8x64 | control-flow or call cycle | bit_and_into bit_or_into bit_xor_into saturating_add_into saturating_sub_into wrapping_add_into wrapping_sub_into
 macos_arm64 u8x8 | no packed transfer | from_slice load store store_slice
 windows_x86_64 aes | control-flow or call cycle | aes_decrypt_last_round aes_decrypt_round aes_encrypt_last_round aes_encrypt_round
@@ -60,9 +56,9 @@ windows_x86_64 i64x8 | no packed computation | from_halves high low
 windows_x86_64 i8x16 | repeated scalar memory accesses alongside packed operations | shift_elements_left shift_elements_right
 windows_x86_64 i8x64 | 256-bit operation for 512-bit vector | cmp_eq cmp_gt cmp_lt
 windows_x86_64 i8x64 | no packed computation | from_halves high low
-windows_x86_64 mask | 128-bit operation for 256-bit vector | all_u32x8 all_u64x4 all_u8x32 and_u32x8 and_u64x4 and_u8x32 any_u32x8 any_u64x4 any_u8x32 not_u32x8 not_u64x4 not_u8x32 or_u32x8 or_u64x4 or_u8x32 select_f32x8 select_f64x4 select_u32x8 select_u64x4 select_u8x32 splat_u32x8 splat_u64x4 splat_u8x32 to_bitmask_u32x8 to_bitmask_u64x4 to_bitmask_u8x32 xor_u32x8 xor_u64x4 xor_u8x32
-windows_x86_64 mask | 128-bit operation for 512-bit vector | all_u32x16 all_u64x8 all_u8x64 and_u32x16 and_u64x8 and_u8x64 any_u32x16 any_u64x8 any_u8x64 not_u32x16 not_u64x8 not_u8x64 or_u32x16 or_u64x8 or_u8x64 select_f32x16 select_f64x8 select_u32x16 select_u64x8 select_u8x64 splat_u32x16 splat_u64x8 splat_u8x64 to_bitmask_u32x16 to_bitmask_u64x8 to_bitmask_u8x64 xor_u32x16 xor_u64x8 xor_u8x64
-windows_x86_64 mask | no packed computation | from_bitmask_u16x8 from_bitmask_u32x16 from_bitmask_u32x4 from_bitmask_u32x8 from_bitmask_u64x2 from_bitmask_u64x4 from_bitmask_u64x8 from_bitmask_u8x16 from_bitmask_u8x32 from_bitmask_u8x64 from_bools_u16x8 from_bools_u32x4 from_bools_u64x2 from_bools_u8x16 from_raw_u8x32 join_u32x8 join_u64x4 join_u8x32 test_u16x8 test_u32x16 test_u32x4 test_u32x8 test_u64x2 test_u64x4 test_u64x8 test_u8x16 test_u8x32 test_u8x64 to_bitmask_u16x8
+windows_x86_64 mask | 128-bit operation for 256-bit vector | all_u32x8 all_u64x4 all_u8x32 and_u32x8 and_u64x4 and_u8x32 any_u32x8 any_u64x4 any_u8x32 from_bitmask_u32x8 from_bitmask_u64x4 from_bitmask_u8x32 not_u32x8 not_u64x4 not_u8x32 or_u32x8 or_u64x4 or_u8x32 select_f32x8 select_f64x4 select_u32x8 select_u64x4 select_u8x32 splat_u32x8 splat_u64x4 splat_u8x32 to_bitmask_u32x8 to_bitmask_u64x4 to_bitmask_u8x32 xor_u32x8 xor_u64x4 xor_u8x32
+windows_x86_64 mask | 128-bit operation for 512-bit vector | all_u32x16 all_u64x8 all_u8x64 and_u32x16 and_u64x8 and_u8x64 any_u32x16 any_u64x8 any_u8x64 from_bitmask_u32x16 from_bitmask_u64x8 from_bitmask_u8x64 not_u32x16 not_u64x8 not_u8x64 or_u32x16 or_u64x8 or_u8x64 select_f32x16 select_f64x8 select_u32x16 select_u64x8 select_u8x64 splat_u32x16 splat_u64x8 splat_u8x64 to_bitmask_u32x16 to_bitmask_u64x8 to_bitmask_u8x64 xor_u32x16 xor_u64x8 xor_u8x64
+windows_x86_64 mask | no packed computation | from_bools_u16x8 from_bools_u32x4 from_bools_u64x2 from_bools_u8x16 from_raw_u8x32 join_u32x8 join_u64x4 join_u8x32 test_u16x8 test_u32x16 test_u32x4 test_u32x8 test_u64x2 test_u64x4 test_u64x8 test_u8x16 test_u8x32 test_u8x64
 windows_x86_64 sha256 | no packed computation | sha256_msg1 sha256_msg2 sha256_rounds2
 windows_x86_64 u16x16 | no packed computation | from_halves high low
 windows_x86_64 u16x32 | 256-bit operation for 512-bit vector | cmp_eq
