@@ -323,7 +323,7 @@ public machine extra_members_has(
             _ -> {
                 let span: |custody|::TextSpan = rows[index].stem;
                 let span_end: u64 = span.start +| span.len;
-                transition span.start <= span_end && span_end <= text.length && |byte_obs|::bytes_equal(@text[span.start..span_end], stem) {
+                transition span.start <= span_end && span_end <= text.length && |tokens|::bytes_equal(@text[span.start..span_end], stem) {
                     true -> true,
                     false -> scan(rows, text, owner, stem, index + 1u64)
                 }
