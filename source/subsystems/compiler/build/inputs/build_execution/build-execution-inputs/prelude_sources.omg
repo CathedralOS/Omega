@@ -1321,6 +1321,7 @@ machine prepare_sources_with_scratch(
     }
 }
 
+// Demand-zeroed DynamicBuffer fallback keeps the >1.75 MiB edge arrays off the stack.
 machine prepare_sources_large_edges(
     imp_hdr: |imports|::EntryImportsHeader,
     imports_in: @|imports|::EntryImports,
@@ -1335,28 +1336,237 @@ machine prepare_sources_large_edges(
     scratch_flags: @mutable [bool8],
     selected_buf: @mutable [|bindings|::SelectedSourceEntry],
     out: @mutable PreparedSources
-) -> PreparedSourcesHeader {
-    mutable selection_edges: [|imports|::Occurrence; |imports|::IMPORT_CAPACITY];
-    mutable requests_buf: [|bindings|::ResolvedImportRow; |imports|::IMPORT_CAPACITY];
-    mutable retained_buf: [|bindings|::RetainedImportBinding; |imports|::IMPORT_CAPACITY];
-    prepare_sources_with_scratch(
-        imp_hdr,
-        imports_in,
-        decision,
-        entry_source_id,
-        files,
-        file_count,
-        bytes,
-        byte_count,
-        selection,
-        pending_flags,
-        scratch_flags,
-        selected_buf,
-        @mutable selection_edges[..],
-        @mutable requests_buf[..],
-        @mutable retained_buf[..],
-        out
-    )
+) -> PreparedSourcesHeader
+    reaches |vm|::OsPageMemory {
+    match |dynamic_buffer|::allocate_zeroed::<|imports|::Occurrence>(|imports|::IMPORT_CAPACITY) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PreparedSourcesHeader { units: PreludeSources { status: PRELUDE_CAPACITY,.. }, .. },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as edges_init } -> {
+            mutable selection_edges: |dynamic_buffer|::DynamicBuffer<|imports|::Occurrence> = move edges_init;
+            let hdr: PreparedSourcesHeader = prepare_edges_with_requests(
+                imp_hdr,
+                imports_in,
+                decision,
+                entry_source_id,
+                files,
+                file_count,
+                bytes,
+                byte_count,
+                selection,
+                pending_flags,
+                scratch_flags,
+                selected_buf,
+                @mutable selection_edges,
+                out
+            );
+            |dynamic_buffer|::release::<|imports|::Occurrence>(move selection_edges);
+            hdr
+        }
+    }
+
+    machine prepare_edges_with_requests(
+        imp_hdr: |imports|::EntryImportsHeader,
+        imports_in: @|imports|::EntryImports,
+        decision: |vocabulary|::BuildPreludeDecision,
+        entry_source_id: u64,
+        files: @mutable [|custody|::SourceFile],
+        file_count: u64,
+        bytes: @mutable [u8],
+        byte_count: u64,
+        selection: @mutable |sources|::SourceSelection,
+        pending_flags: @mutable [bool8],
+        scratch_flags: @mutable [bool8],
+        selected_buf: @mutable [|bindings|::SelectedSourceEntry],
+        selection_edges: @mutable |dynamic_buffer|::DynamicBuffer<|imports|::Occurrence>,
+        out: @mutable PreparedSources
+    ) -> PreparedSourcesHeader
+        reaches |vm|::OsPageMemory {
+        match |dynamic_buffer|::allocate_zeroed::<|bindings|::ResolvedImportRow>(|imports|::IMPORT_CAPACITY) {
+            |dynamic_buffer|::CreateOutcome::Failed -> PreparedSourcesHeader { units: PreludeSources { status: PRELUDE_CAPACITY,.. }, .. },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as req_init } -> {
+                mutable requests_buf: |dynamic_buffer|::DynamicBuffer<|bindings|::ResolvedImportRow> = move req_init;
+                let hdr: PreparedSourcesHeader = prepare_edges_with_retained(
+                    imp_hdr,
+                    imports_in,
+                    decision,
+                    entry_source_id,
+                    files,
+                    file_count,
+                    bytes,
+                    byte_count,
+                    selection,
+                    pending_flags,
+                    scratch_flags,
+                    selected_buf,
+                    selection_edges,
+                    @mutable requests_buf,
+                    out
+                );
+                |dynamic_buffer|::release::<|bindings|::ResolvedImportRow>(move requests_buf);
+                hdr
+            }
+        }
+    }
+
+    machine prepare_edges_with_retained(
+        imp_hdr: |imports|::EntryImportsHeader,
+        imports_in: @|imports|::EntryImports,
+        decision: |vocabulary|::BuildPreludeDecision,
+        entry_source_id: u64,
+        files: @mutable [|custody|::SourceFile],
+        file_count: u64,
+        bytes: @mutable [u8],
+        byte_count: u64,
+        selection: @mutable |sources|::SourceSelection,
+        pending_flags: @mutable [bool8],
+        scratch_flags: @mutable [bool8],
+        selected_buf: @mutable [|bindings|::SelectedSourceEntry],
+        selection_edges: @mutable |dynamic_buffer|::DynamicBuffer<|imports|::Occurrence>,
+        requests_buf: @mutable |dynamic_buffer|::DynamicBuffer<|bindings|::ResolvedImportRow>,
+        out: @mutable PreparedSources
+    ) -> PreparedSourcesHeader
+        reaches |vm|::OsPageMemory {
+        match |dynamic_buffer|::allocate_zeroed::<|bindings|::RetainedImportBinding>(|imports|::IMPORT_CAPACITY) {
+            |dynamic_buffer|::CreateOutcome::Failed -> PreparedSourcesHeader { units: PreludeSources { status: PRELUDE_CAPACITY,.. }, .. },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as ret_init } -> {
+                mutable retained_buf: |dynamic_buffer|::DynamicBuffer<|bindings|::RetainedImportBinding> = move ret_init;
+                let hdr: PreparedSourcesHeader = prepare_sources_with_scratch(
+                    imp_hdr,
+                    imports_in,
+                    decision,
+                    entry_source_id,
+                    files,
+                    file_count,
+                    bytes,
+                    byte_count,
+                    selection,
+                    pending_flags,
+                    scratch_flags,
+                    selected_buf,
+                    |dynamic_buffer|::as_mut_slice::<|imports|::Occurrence>(selection_edges),
+                    |dynamic_buffer|::as_mut_slice::<|bindings|::ResolvedImportRow>(requests_buf),
+                    |dynamic_buffer|::as_mut_slice::<|bindings|::RetainedImportBinding>(@mutable retained_buf),
+                    out
+                );
+                |dynamic_buffer|::release::<|bindings|::RetainedImportBinding>(move retained_buf);
+                hdr
+            }
+        }
+    }
+}
+
+// Demand-zeroed DynamicBuffer fallback keeps the ~168 KiB file arrays off the stack.
+machine prepare_sources_large_files(
+    imp_hdr: |imports|::EntryImportsHeader,
+    imports_in: @|imports|::EntryImports,
+    decision: |vocabulary|::BuildPreludeDecision,
+    entry_source_id: u64,
+    files: @mutable [|custody|::SourceFile],
+    file_count: u64,
+    bytes: @mutable [u8],
+    byte_count: u64,
+    selection: @mutable |sources|::SourceSelection,
+    out: @mutable PreparedSources
+) -> PreparedSourcesHeader
+    reaches |vm|::OsPageMemory {
+    match |dynamic_buffer|::allocate_zeroed::<bool8>(|sources|::SRC_MAX_FILES) {
+        |dynamic_buffer|::CreateOutcome::Failed -> PreparedSourcesHeader { units: PreludeSources { status: PRELUDE_CAPACITY,.. }, .. },
+        |dynamic_buffer|::CreateOutcome::Ok { buffer as pending_init } -> {
+            mutable pending_flags: |dynamic_buffer|::DynamicBuffer<bool8> = move pending_init;
+            let hdr: PreparedSourcesHeader = prepare_files_with_scratch(
+                imp_hdr,
+                imports_in,
+                decision,
+                entry_source_id,
+                files,
+                file_count,
+                bytes,
+                byte_count,
+                selection,
+                @mutable pending_flags,
+                out
+            );
+            |dynamic_buffer|::release::<bool8>(move pending_flags);
+            hdr
+        }
+    }
+
+    machine prepare_files_with_scratch(
+        imp_hdr: |imports|::EntryImportsHeader,
+        imports_in: @|imports|::EntryImports,
+        decision: |vocabulary|::BuildPreludeDecision,
+        entry_source_id: u64,
+        files: @mutable [|custody|::SourceFile],
+        file_count: u64,
+        bytes: @mutable [u8],
+        byte_count: u64,
+        selection: @mutable |sources|::SourceSelection,
+        pending_flags: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        out: @mutable PreparedSources
+    ) -> PreparedSourcesHeader
+        reaches |vm|::OsPageMemory {
+        match |dynamic_buffer|::allocate_zeroed::<bool8>(|sources|::SRC_MAX_FILES) {
+            |dynamic_buffer|::CreateOutcome::Failed -> PreparedSourcesHeader { units: PreludeSources { status: PRELUDE_CAPACITY,.. }, .. },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as scratch_init } -> {
+                mutable scratch_flags: |dynamic_buffer|::DynamicBuffer<bool8> = move scratch_init;
+                let hdr: PreparedSourcesHeader = prepare_files_with_selected(
+                    imp_hdr,
+                    imports_in,
+                    decision,
+                    entry_source_id,
+                    files,
+                    file_count,
+                    bytes,
+                    byte_count,
+                    selection,
+                    pending_flags,
+                    @mutable scratch_flags,
+                    out
+                );
+                |dynamic_buffer|::release::<bool8>(move scratch_flags);
+                hdr
+            }
+        }
+    }
+
+    machine prepare_files_with_selected(
+        imp_hdr: |imports|::EntryImportsHeader,
+        imports_in: @|imports|::EntryImports,
+        decision: |vocabulary|::BuildPreludeDecision,
+        entry_source_id: u64,
+        files: @mutable [|custody|::SourceFile],
+        file_count: u64,
+        bytes: @mutable [u8],
+        byte_count: u64,
+        selection: @mutable |sources|::SourceSelection,
+        pending_flags: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        scratch_flags: @mutable |dynamic_buffer|::DynamicBuffer<bool8>,
+        out: @mutable PreparedSources
+    ) -> PreparedSourcesHeader
+        reaches |vm|::OsPageMemory {
+        match |dynamic_buffer|::allocate_zeroed::<|bindings|::SelectedSourceEntry>(FILE_CAPACITY) {
+            |dynamic_buffer|::CreateOutcome::Failed -> PreparedSourcesHeader { units: PreludeSources { status: PRELUDE_CAPACITY,.. }, .. },
+            |dynamic_buffer|::CreateOutcome::Ok { buffer as sel_init } -> {
+                mutable selected_buf: |dynamic_buffer|::DynamicBuffer<|bindings|::SelectedSourceEntry> = move sel_init;
+                let hdr: PreparedSourcesHeader = prepare_sources_tier_edges(
+                    imp_hdr,
+                    imports_in,
+                    decision,
+                    entry_source_id,
+                    files,
+                    file_count,
+                    bytes,
+                    byte_count,
+                    selection,
+                    |dynamic_buffer|::as_mut_slice::<bool8>(pending_flags),
+                    |dynamic_buffer|::as_mut_slice::<bool8>(scratch_flags),
+                    |dynamic_buffer|::as_mut_slice::<|bindings|::SelectedSourceEntry>(@mutable selected_buf),
+                    out
+                );
+                |dynamic_buffer|::release::<|bindings|::SelectedSourceEntry>(move selected_buf);
+                hdr
+            }
+        }
+    }
 }
 
 machine prepare_sources_tier_edges(
@@ -1496,26 +1706,8 @@ public machine prepare_sources(
                         @mutable out
                     )
                 },
-                false -> {
-                    mutable pending_flags: [bool8; |sources|::SRC_MAX_FILES];
-                    mutable scratch_flags: [bool8; |sources|::SRC_MAX_FILES];
-                    mutable selected_buf: [|bindings|::SelectedSourceEntry; FILE_CAPACITY];
-                    prepare_sources_tier_edges(
-                        imp_hdr,
-                        imports_in,
-                        decision,
-                        entry_source_id,
-                        files,
-                        file_count,
-                        bytes,
-                        byte_count,
-                        selection,
-                        @mutable pending_flags[..],
-                        @mutable scratch_flags[..],
-                        @mutable selected_buf[..],
-                        @mutable out
-                    )
-                }
+                false ->
+                    prepare_sources_large_files(imp_hdr, imports_in, decision, entry_source_id, files, file_count, bytes, byte_count, selection, @mutable out)
             };
             out.units = hdr.units;
             out.roots = hdr.roots;
