@@ -396,7 +396,7 @@ public machine test_wired_build_value_entrypoints()
     require_true(dec_payload.status == |cfg|::CONFIG_ERR_X86_CLAIM_PAYLOAD);
     require_true(dec_unknown.status == |cfg|::CONFIG_ERR_UNKNOWN_X86_CLAIM);
 
-    require_true(|entrypoints|::initial_cpu_feature_profile_count() == 7u64);
+    require_true(|entrypoints|::initial_cpu_feature_profile_count() == 9u64);
 
     let slots: |opt|::OptimizationSlots = |entrypoints|::initial_optimization_slots();
     require_true(slots.human_report == 0i64 && slots.selected[0u64] == 0i64);
