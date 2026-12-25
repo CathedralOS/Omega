@@ -57,12 +57,12 @@ public data ConstructedSubjectSummary [copy] {
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition a <= b {
-        true -> a,
-        false -> b
+    transition left <= right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -117,9 +117,9 @@ machine sift_down_pkgs_slice(
             };
             transition best > root && end - best < end - root && pkgs[root].package_key_id < pkgs[best].package_key_id {
                 true -> {
-                    let tmp: ResolvedPackageEntry = pkgs[root];
+                    let temporary: ResolvedPackageEntry = pkgs[root];
                     pkgs[root] = pkgs[best];
-                    pkgs[best] = tmp;
+                    pkgs[best] = temporary;
                     sift_down_pkgs_slice(pkgs, best, end)
                 },
                 false -> {}
@@ -131,15 +131,15 @@ machine sift_down_pkgs_slice(
 
 machine build_pkgs_heap_slice(
     pkgs: @mutable [ResolvedPackageEntry],
-    n: u64,
-    pos: u64
+    count: u64,
+    position: u64
 )
-    requires n <= ABSOLUTE_PACKAGE_LIMIT && n <= pkgs.length && pos <= n
-    terminates by pos {
-    transition pos > 0u64 {
+    requires count <= ABSOLUTE_PACKAGE_LIMIT && count <= pkgs.length && position <= count
+    terminates by position {
+    transition position > 0u64 {
         true -> {
-            sift_down_pkgs_slice(pkgs, pos - 1u64, n);
-            build_pkgs_heap_slice(pkgs, n, pos - 1u64)
+            sift_down_pkgs_slice(pkgs, position - 1u64, count);
+            build_pkgs_heap_slice(pkgs, count, position - 1u64)
         },
         false -> {}
     }
@@ -154,9 +154,9 @@ machine drain_pkgs_heap_slice(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: ResolvedPackageEntry = pkgs[0u64];
+            let temporary: ResolvedPackageEntry = pkgs[0u64];
             pkgs[0u64] = pkgs[last];
-            pkgs[last] = tmp;
+            pkgs[last] = temporary;
             sift_down_pkgs_slice(pkgs, 0u64, last);
             drain_pkgs_heap_slice(pkgs, last)
         },
@@ -188,9 +188,9 @@ machine sift_down_deps_slice(
             };
             transition best > root && end - best < end - root && dep_key_lt(deps[root], deps[best]) {
                 true -> {
-                    let tmp: ResolvedDepRequestEntry = deps[root];
+                    let temporary: ResolvedDepRequestEntry = deps[root];
                     deps[root] = deps[best];
-                    deps[best] = tmp;
+                    deps[best] = temporary;
                     sift_down_deps_slice(deps, best, end)
                 },
                 false -> {}
@@ -202,15 +202,15 @@ machine sift_down_deps_slice(
 
 machine build_deps_heap_slice(
     deps: @mutable [ResolvedDepRequestEntry],
-    n: u64,
-    pos: u64
+    count: u64,
+    position: u64
 )
-    requires n <= ABSOLUTE_DEP_REQUEST_LIMIT && n <= deps.length && pos <= n
-    terminates by pos {
-    transition pos > 0u64 {
+    requires count <= ABSOLUTE_DEP_REQUEST_LIMIT && count <= deps.length && position <= count
+    terminates by position {
+    transition position > 0u64 {
         true -> {
-            sift_down_deps_slice(deps, pos - 1u64, n);
-            build_deps_heap_slice(deps, n, pos - 1u64)
+            sift_down_deps_slice(deps, position - 1u64, count);
+            build_deps_heap_slice(deps, count, position - 1u64)
         },
         false -> {}
     }
@@ -225,9 +225,9 @@ machine drain_deps_heap_slice(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: ResolvedDepRequestEntry = deps[0u64];
+            let temporary: ResolvedDepRequestEntry = deps[0u64];
             deps[0u64] = deps[last];
-            deps[last] = tmp;
+            deps[last] = temporary;
             sift_down_deps_slice(deps, 0u64, last);
             drain_deps_heap_slice(deps, last)
         },
@@ -239,34 +239,34 @@ machine project_custody_slice_loop(
     pkgs: @[ResolvedPackageEntry],
     navs_out: @mutable [u64],
     projs_out: @mutable [u64],
-    idx: u64,
+    index: u64,
     count: u64,
     hash_acc: u64
 ) -> u64
-    requires count <= pkgs.length && count <= navs_out.length && count <= projs_out.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= pkgs.length && count <= navs_out.length && count <= projs_out.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let cur: ResolvedPackageEntry = pkgs[idx];
-            let tag_mix: u64 = (cur.custody_tag & 0xFFFFu64) * 31u64;
-            let next_h: u64 = ((hash_acc ^ cur.package_key_id) ^ tag_mix) | 1u64;
-            transition idx > 0u64 {
+            let current: ResolvedPackageEntry = pkgs[index];
+            let tag_mix: u64 = (current.custody_tag & 0xFFFFu64) * 31u64;
+            let next_h: u64 = ((hash_acc ^ current.package_key_id) ^ tag_mix) | 1u64;
+            transition index > 0u64 {
                 true -> {
-                    let prev_idx: u64 = idx - 1u64;
+                    let prev_idx: u64 = index - 1u64;
                     let prev: ResolvedPackageEntry = pkgs[prev_idx];
-                    transition prev.package_key_id == cur.package_key_id {
+                    transition prev.package_key_id == current.package_key_id {
                         true -> 0u64,
                         false -> {
-                            navs_out[idx] = cur.nav_kind;
-                            projs_out[idx] = cur.dep_projection_count;
-                            project_custody_slice_loop(pkgs, navs_out, projs_out, idx + 1u64, count, next_h)
+                            navs_out[index] = current.nav_kind;
+                            projs_out[index] = current.dep_projection_count;
+                            project_custody_slice_loop(pkgs, navs_out, projs_out, index + 1u64, count, next_h)
                         }
                     }
                 },
                 false -> {
-                    navs_out[idx] = cur.nav_kind;
-                    projs_out[idx] = cur.dep_projection_count;
-                    project_custody_slice_loop(pkgs, navs_out, projs_out, idx + 1u64, count, next_h)
+                    navs_out[index] = current.nav_kind;
+                    projs_out[index] = current.dep_projection_count;
+                    project_custody_slice_loop(pkgs, navs_out, projs_out, index + 1u64, count, next_h)
                 }
             }
         },
@@ -276,28 +276,28 @@ machine project_custody_slice_loop(
 
 machine check_deps_slice_loop(
     deps: @[ResolvedDepRequestEntry],
-    idx: u64,
+    index: u64,
     count: u64,
     hash_acc: u64
 ) -> u64
-    requires count <= deps.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= deps.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            let cur: ResolvedDepRequestEntry = deps[idx];
-            let r_mix: u64 = (cur.requester_key_id & 0xFFFFu64) * 17u64;
-            let s_mix: u64 = (cur.selected_key_id & 0xFFFFu64) * 13u64;
+            let current: ResolvedDepRequestEntry = deps[index];
+            let r_mix: u64 = (current.requester_key_id & 0xFFFFu64) * 17u64;
+            let s_mix: u64 = (current.selected_key_id & 0xFFFFu64) * 13u64;
             let next_h: u64 = ((hash_acc ^ r_mix) ^ s_mix) | 1u64;
-            transition idx > 0u64 {
+            transition index > 0u64 {
                 true -> {
-                    let prev_idx: u64 = idx - 1u64;
+                    let prev_idx: u64 = index - 1u64;
                     let prev: ResolvedDepRequestEntry = deps[prev_idx];
-                    transition dep_key_eq(prev, cur) {
+                    transition dep_key_eq(prev, current) {
                         true -> 0u64,
-                        false -> check_deps_slice_loop(deps, idx + 1u64, count, next_h)
+                        false -> check_deps_slice_loop(deps, index + 1u64, count, next_h)
                     }
                 },
-                false -> check_deps_slice_loop(deps, idx + 1u64, count, next_h)
+                false -> check_deps_slice_loop(deps, index + 1u64, count, next_h)
             }
         },
         false -> hash_acc
@@ -396,16 +396,16 @@ machine make_summary(
 machine all_pkg_navs_valid_slice(
     pkgs: @[ResolvedPackageEntry],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= pkgs.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= pkgs.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true -> {
-            let nav: u64 = pkgs[idx].nav_kind;
+            let nav: u64 = pkgs[index].nav_kind;
             transition nav == |req|::NAV_ROOT || nav == |req|::NAV_MEMBER {
-                true -> all_pkg_navs_valid_slice(pkgs, count, idx + 1u64),
+                true -> all_pkg_navs_valid_slice(pkgs, count, index + 1u64),
                 false -> false
             }
         }
@@ -415,15 +415,15 @@ machine all_pkg_navs_valid_slice(
 machine pkgs_strictly_ascending_slice_step(
     pkgs: @[ResolvedPackageEntry],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= pkgs.length && idx <= count
-    terminates by count - idx {
-    transition idx >= 1u64 && idx < count {
+    requires count <= pkgs.length && index <= count
+    terminates by count - index {
+    transition index >= 1u64 && index < count {
         false -> true,
         true -> {
-            transition pkgs[idx - 1u64].package_key_id < pkgs[idx].package_key_id {
-                true -> pkgs_strictly_ascending_slice_step(pkgs, count, idx + 1u64),
+            transition pkgs[index - 1u64].package_key_id < pkgs[index].package_key_id {
+                true -> pkgs_strictly_ascending_slice_step(pkgs, count, index + 1u64),
                 false -> false
             }
         }
@@ -433,17 +433,17 @@ machine pkgs_strictly_ascending_slice_step(
 machine has_dup_pkg_inner_slice(
     pkgs: @[ResolvedPackageEntry],
     key: u64,
-    j: u64,
+    inner_index: u64,
     count: u64
 ) -> bool8
-    requires count <= pkgs.length && j <= count
-    terminates by count - j {
-    transition j < count {
+    requires count <= pkgs.length && inner_index <= count
+    terminates by count - inner_index {
+    transition inner_index < count {
         false -> false,
         true -> {
-            transition pkgs[j].package_key_id == key {
+            transition pkgs[inner_index].package_key_id == key {
                 true -> true,
-                false -> has_dup_pkg_inner_slice(pkgs, key, j + 1u64, count)
+                false -> has_dup_pkg_inner_slice(pkgs, key, inner_index + 1u64, count)
             }
         }
     }
@@ -451,17 +451,17 @@ machine has_dup_pkg_inner_slice(
 
 machine has_dup_pkg_outer_slice(
     pkgs: @[ResolvedPackageEntry],
-    i: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires count <= pkgs.length && i <= count
-    terminates by count - i {
-    transition i < count {
+    requires count <= pkgs.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> false,
         true -> {
-            transition has_dup_pkg_inner_slice(pkgs, pkgs[i].package_key_id, i + 1u64, count) {
+            transition has_dup_pkg_inner_slice(pkgs, pkgs[index].package_key_id, index + 1u64, count) {
                 true -> true,
-                false -> has_dup_pkg_outer_slice(pkgs, i + 1u64, count)
+                false -> has_dup_pkg_outer_slice(pkgs, index + 1u64, count)
             }
         }
     }
@@ -475,11 +475,11 @@ machine subj_u64_slot_hash(
     value: u64
 ) -> u64
     ensures result < SUBJ_DUP_SLOTS {
-    let p0: u64 = value & 65535u64;
-    let p1: u64 = (value >> 16u64) & 65535u64;
+    let first_param: u64 = value & 65535u64;
+    let second_param: u64 = (value >> 16u64) & 65535u64;
     let p2: u64 = (value >> 32u64) & 65535u64;
     let p3: u64 = (value >> 48u64) & 65535u64;
-    let mixed: u64 = p0 + p1 * 37u64 + p2 * 193u64 + p3 * 521u64;
+    let mixed: u64 = first_param + second_param * 37u64 + p2 * 193u64 + p3 * 521u64;
     let product: u64 = mixed * 40503u64;
     (product >> 4u64) & SUBJ_DUP_MASK
 }
@@ -500,24 +500,24 @@ const PKG_DUP_CAP: u64 = 128u64;
 machine has_dup_pkg_indexed_loop(
     pkgs: @[ResolvedPackageEntry],
     count: u64,
-    idx: u64,
+    index: u64,
     hdr: @mutable |dp|::DirectProbeHeader,
     slots: @mutable [|dp|::DirectProbeSlotU64U32]
 ) -> bool8
-    requires count <= pkgs.length && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires count <= pkgs.length && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> false,
         false -> {
-            let key: u64 = pkgs[idx].package_key_id;
+            let key: u64 = pkgs[index].package_key_id;
             let ins: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert(hdr, slots, key, 1u32);
             match ins.status == |dp|::DIRECT_PROBE_OK {
                 true ->
                     match ins.replaced {
                         true -> true,
-                        false -> has_dup_pkg_indexed_loop(pkgs, count, idx + 1u64, hdr, slots)
+                        false -> has_dup_pkg_indexed_loop(pkgs, count, index + 1u64, hdr, slots)
                     },
-                false -> has_dup_pkg_outer_slice(pkgs, idx, count)
+                false -> has_dup_pkg_outer_slice(pkgs, index, count)
             }
         }
     }
@@ -526,13 +526,13 @@ machine has_dup_pkg_indexed_loop(
 machine dep_insert_probe(
     deps: @[ResolvedDepRequestEntry],
     count: u64,
-    idx: u64,
+    index: u64,
     target: ResolvedDepRequestEntry,
     slots: @mutable [u16; SUBJ_DUP_SLOTS],
     slot: u64,
     steps_left: u64
 ) -> bool8
-    requires count <= deps.length && count <= SUBJ_DUP_CAP && idx < count && slot < SUBJ_DUP_SLOTS
+    requires count <= deps.length && count <= SUBJ_DUP_CAP && index < count && slot < SUBJ_DUP_SLOTS
     terminates by steps_left {
     transition steps_left == 0u64 {
         true -> false,
@@ -540,7 +540,7 @@ machine dep_insert_probe(
             let entry: u16 = slots[slot];
             match entry == 0u16 {
                 true -> {
-                    let stored: u64 = idx + 1u64;
+                    let stored: u64 = index + 1u64;
                     slots[slot] = stored as u16;
                     true
                 },
@@ -548,7 +548,7 @@ machine dep_insert_probe(
                     let prior: u64 = (entry - 1u16) as u64;
                     match prior < count && dep_key_eq(target, deps[prior]) {
                         true -> false,
-                        false -> dep_insert_probe(deps, count, idx, target, slots, (slot + 1u64) & SUBJ_DUP_MASK, steps_left - 1u64)
+                        false -> dep_insert_probe(deps, count, index, target, slots, (slot + 1u64) & SUBJ_DUP_MASK, steps_left - 1u64)
                     }
                 }
             }
@@ -559,18 +559,18 @@ machine dep_insert_probe(
 machine has_dup_dep_indexed_loop(
     deps: @[ResolvedDepRequestEntry],
     count: u64,
-    idx: u64,
+    index: u64,
     slots: @mutable [u16; SUBJ_DUP_SLOTS]
 ) -> bool8
-    requires count <= deps.length && count <= SUBJ_DUP_CAP && idx <= count
-    terminates by count - idx {
-    transition idx >= count {
+    requires count <= deps.length && count <= SUBJ_DUP_CAP && index <= count
+    terminates by count - index {
+    transition index >= count {
         true -> false,
         false -> {
-            let cur: ResolvedDepRequestEntry = deps[idx];
-            match dep_insert_probe(deps, count, idx, cur, slots, subj_dep_slot_hash(cur), SUBJ_DUP_SLOTS) {
+            let current: ResolvedDepRequestEntry = deps[index];
+            match dep_insert_probe(deps, count, index, current, slots, subj_dep_slot_hash(current), SUBJ_DUP_SLOTS) {
                 false -> true,
-                true -> has_dup_dep_indexed_loop(deps, count, idx + 1u64, slots)
+                true -> has_dup_dep_indexed_loop(deps, count, index + 1u64, slots)
             }
         }
     }
@@ -603,15 +603,15 @@ machine has_dup_pkg_slice(
 machine all_dep_purposes_valid_slice(
     deps: @[ResolvedDepRequestEntry],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= deps.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= deps.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> true,
         true -> {
-            transition deps[idx].purpose <= 1u64 {
-                true -> all_dep_purposes_valid_slice(deps, count, idx + 1u64),
+            transition deps[index].purpose <= 1u64 {
+                true -> all_dep_purposes_valid_slice(deps, count, index + 1u64),
                 false -> false
             }
         }
@@ -621,15 +621,15 @@ machine all_dep_purposes_valid_slice(
 machine deps_strictly_ascending_slice_step(
     deps: @[ResolvedDepRequestEntry],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= deps.length && idx <= count
-    terminates by count - idx {
-    transition idx >= 1u64 && idx < count {
+    requires count <= deps.length && index <= count
+    terminates by count - index {
+    transition index >= 1u64 && index < count {
         false -> true,
         true -> {
-            transition dep_key_lt(deps[idx - 1u64], deps[idx]) {
-                true -> deps_strictly_ascending_slice_step(deps, count, idx + 1u64),
+            transition dep_key_lt(deps[index - 1u64], deps[index]) {
+                true -> deps_strictly_ascending_slice_step(deps, count, index + 1u64),
                 false -> false
             }
         }
@@ -639,17 +639,17 @@ machine deps_strictly_ascending_slice_step(
 machine has_dup_dep_inner_slice(
     deps: @[ResolvedDepRequestEntry],
     target: ResolvedDepRequestEntry,
-    j: u64,
+    inner_index: u64,
     count: u64
 ) -> bool8
-    requires count <= deps.length && j <= count
-    terminates by count - j {
-    transition j < count {
+    requires count <= deps.length && inner_index <= count
+    terminates by count - inner_index {
+    transition inner_index < count {
         false -> false,
         true -> {
-            transition dep_key_eq(target, deps[j]) {
+            transition dep_key_eq(target, deps[inner_index]) {
                 true -> true,
-                false -> has_dup_dep_inner_slice(deps, target, j + 1u64, count)
+                false -> has_dup_dep_inner_slice(deps, target, inner_index + 1u64, count)
             }
         }
     }
@@ -657,17 +657,17 @@ machine has_dup_dep_inner_slice(
 
 machine has_dup_dep_outer_slice(
     deps: @[ResolvedDepRequestEntry],
-    i: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires count <= deps.length && i <= count
-    terminates by count - i {
-    transition i < count {
+    requires count <= deps.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> false,
         true -> {
-            transition has_dup_dep_inner_slice(deps, deps[i], i + 1u64, count) {
+            transition has_dup_dep_inner_slice(deps, deps[index], index + 1u64, count) {
                 true -> true,
-                false -> has_dup_dep_outer_slice(deps, i + 1u64, count)
+                false -> has_dup_dep_outer_slice(deps, index + 1u64, count)
             }
         }
     }
@@ -715,14 +715,14 @@ public machine has_dup_dep_slice_with_slots(
     machine insert_probe(
         deps: @[ResolvedDepRequestEntry],
         count: u64,
-        idx: u64,
+        index: u64,
         target: ResolvedDepRequestEntry,
         slots: @mutable [u16],
         mask: u64,
         slot: u64,
         steps_left: u64
     ) -> bool8
-        requires count <= deps.length && count <= 65534u64 && idx < count && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length
+        requires count <= deps.length && count <= 65534u64 && index < count && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length
         terminates by steps_left {
         transition steps_left == 0u64 {
             true -> false,
@@ -730,14 +730,14 @@ public machine has_dup_dep_slice_with_slots(
                 let entry: u16 = slots[slot];
                 match entry == 0u16 {
                     true -> {
-                        slots[slot] = (idx as u16) + 1u16;
+                        slots[slot] = (index as u16) + 1u16;
                         true
                     },
                     false -> {
                         let prior: u64 = (entry - 1u16) as u64;
                         match prior < count && dep_key_eq(target, deps[prior]) {
                             true -> false,
-                            false -> insert_probe(deps, count, idx, target, slots, mask, (slot + 1u64) & mask, steps_left - 1u64)
+                            false -> insert_probe(deps, count, index, target, slots, mask, (slot + 1u64) & mask, steps_left - 1u64)
                         }
                     }
                 }
@@ -748,20 +748,20 @@ public machine has_dup_dep_slice_with_slots(
     machine scan_indexed(
         deps: @[ResolvedDepRequestEntry],
         count: u64,
-        idx: u64,
+        index: u64,
         slots: @mutable [u16],
         mask: u64
     ) -> bool8
-        requires count <= deps.length && count <= 65534u64 && idx <= count && slots.length > 0u64 && mask == slots.length - 1u64
-        terminates by count - idx {
-        transition idx >= count {
+        requires count <= deps.length && count <= 65534u64 && index <= count && slots.length > 0u64 && mask == slots.length - 1u64
+        terminates by count - index {
+        transition index >= count {
             true -> false,
             false -> {
-                let cur: ResolvedDepRequestEntry = deps[idx];
-                let start: u64 = subj_dep_slot_hash(cur) & mask;
-                match insert_probe(deps, count, idx, cur, slots, mask, start, slots.length) {
+                let current: ResolvedDepRequestEntry = deps[index];
+                let start: u64 = subj_dep_slot_hash(current) & mask;
+                match insert_probe(deps, count, index, current, slots, mask, start, slots.length) {
                     false -> true,
-                    true -> scan_indexed(deps, count, idx + 1u64, slots, mask)
+                    true -> scan_indexed(deps, count, index + 1u64, slots, mask)
                 }
             }
         }

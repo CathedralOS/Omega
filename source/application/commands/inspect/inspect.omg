@@ -97,14 +97,14 @@ data FileCreateOutcome [copy] {
 }
 
 machine chunk_len(
-    rem: u64,
-    cap: u64
+    remaining: u64,
+    capacity: u64
 ) -> u64
-    requires rem > 0u64, cap > 0u64
-    ensures result > 0u64, result <= rem, result <= cap {
-    transition rem > cap {
-        true -> cap,
-        false -> rem
+    requires remaining > 0u64, capacity > 0u64
+    ensures result > 0u64, result <= remaining, result <= capacity {
+    transition remaining > capacity {
+        true -> capacity,
+        false -> remaining
     }
 }
 
@@ -193,7 +193,7 @@ machine handle_profile_action(
                             false
                         },
                         true -> {
-                            let res: |mobs|::ObservationProfileResult = |mobs|::derive_and_encode_observation_profile(
+                            let outcome: |mobs|::ObservationProfileResult = |mobs|::derive_and_encode_observation_profile(
                                 @artifact[sem_start..sem_start + sem_len],
                                 ids,
                                 summary,
@@ -202,15 +202,15 @@ machine handle_profile_action(
                                 @mutable scratch.obs_ws,
                                 obs_buf
                             );
-                            transition res.ok && res.written <= obs_buf.length {
+                            transition outcome.ok && outcome.written <= obs_buf.length {
                                 false -> {
-                                    |inspection_error|::report_safe_message("", profile_status_message(res.status));
+                                    |inspection_error|::report_safe_message("", profile_status_message(outcome.status));
                                     false
                                 },
                                 true -> {
                                     blocks? |new_file|::save(
                                         @path_buf[0u64..length],
-                                        @obs_buf[0u64..res.written],
+                                        @obs_buf[0u64..outcome.written],
                                         "cannot inspect Psi observation profile: cannot save observation profile: ",
                                         "cannot inspect Psi observation profile: missing profile output file name"
                                     )
@@ -299,8 +299,8 @@ machine write_stdout_chunks(
     transition offset < text.length {
         false -> {},
         true -> {
-            let rem: u64 = text.length - offset;
-            let chunk: u64 = chunk_len(rem, WRITE_CHUNK_BYTES);
+            let remaining: u64 = text.length - offset;
+            let chunk: u64 = chunk_len(remaining, WRITE_CHUNK_BYTES);
             let next_offset: u64 = offset + chunk;
             |console|::Console::write(@text[offset..next_offset]);
             transition next_offset <= text.length && text.length - next_offset < text.length - offset {

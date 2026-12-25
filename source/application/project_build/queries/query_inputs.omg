@@ -40,11 +40,16 @@ public machine request(
     output: @mutable |authored|::EntryImports
 ) -> Request {
     |authored|::reset(output);
-    let n: u64 = execution.dependencies.call_count;
+    let count: u64 = execution.dependencies.call_count;
     transition {
-        n == 0 || n > execution.dependencies.calls.length -> Request::Refused,
+        count == 0 || count > execution.dependencies.calls.length -> Request::Refused,
         _ -> {
-            let call: |queries|::Selection = |queries|::select(|build_publication|::sites(publication), entry, @execution.dependencies.calls[..n], @vm.waiting);
+            let call: |queries|::Selection = |queries|::select(
+                |build_publication|::sites(publication),
+                entry,
+                @execution.dependencies.calls[..count],
+                @vm.waiting
+            );
             locate(call, publication, roots, inputs, slabs, restored, output)
         }
     }

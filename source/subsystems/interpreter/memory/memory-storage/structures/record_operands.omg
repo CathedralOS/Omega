@@ -106,12 +106,12 @@ machine starts_with(
 
 machine same_path(
     steps: @[ClaimStep],
-    a: ClaimPath,
-    b: ClaimPath
+    left: ClaimPath,
+    right: ClaimPath
 ) -> bool8 {
-    transition (a.start <= a.end && a.end <= steps.length && b.start <= b.end && b.end <= steps.length) {
+    transition (left.start <= left.end && left.end <= steps.length && right.start <= right.end && right.end <= steps.length) {
         false -> false,
-        true -> a.end - a.start == b.end - b.start && starts_with(@steps[a.start..a.end], @steps[b.start..b.end])
+        true -> left.end - left.start == right.end - right.start && starts_with(@steps[left.start..left.end], @steps[right.start..right.end])
     }
 }
 
@@ -119,14 +119,14 @@ machine same_path(
 // take a single pass. Unordered inputs use an in-place heap.
 machine ordered(
     rows: @[Claim],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= rows.length
-    terminates by rows.length - i {
+    requires index <= rows.length
+    terminates by rows.length - index {
     transition {
-        i == rows.length -> true,
-        i > 0u64 && rows[i - 1u64].id >= rows[i].id -> false,
-        _ -> ordered(rows, i + 1u64)
+        index == rows.length -> true,
+        index > 0u64 && rows[index - 1u64].id >= rows[index].id -> false,
+        _ -> ordered(rows, index + 1u64)
     }
 }
 
@@ -211,16 +211,16 @@ machine copy_transport(
     steps: @[ClaimStep],
     transported: @[Claim],
     scratch: @mutable [Claim],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= transported.length
-    terminates by transported.length - i {
+    requires index <= transported.length
+    terminates by transported.length - index {
     transition {
-        i == transported.length -> true,
-        i >= scratch.length || transported[i].id == 0u64 || !valid_path(steps, transported[i].path) -> false,
+        index == transported.length -> true,
+        index >= scratch.length || transported[index].id == 0u64 || !valid_path(steps, transported[index].path) -> false,
         _ -> {
-            scratch[i] = transported[i];
-            copy_transport(steps, transported, scratch, i + 1u64)
+            scratch[index] = transported[index];
+            copy_transport(steps, transported, scratch, index + 1u64)
         }
     }
 }
@@ -229,15 +229,15 @@ machine stage_active(
     steps: @[ClaimStep],
     requested: @[RequestedClaim],
     scratch: @mutable [Claim],
-    i: u64,
+    index: u64,
     count: u64
 ) -> BindingResult
-    requires i <= requested.length
-    terminates by requested.length - i {
-    transition (i == requested.length) {
+    requires index <= requested.length
+    terminates by requested.length - index {
+    transition (index == requested.length) {
         true -> BindingResult { status: |record|::RC_OK, bound_count: count },
         false -> {
-            let row: RequestedClaim = requested[i];
+            let row: RequestedClaim = requested[index];
             transition (row.claim.id == 0u64 || !valid_path(steps, row.claim.path)) {
                 true -> mismatch(),
                 false -> {
@@ -246,7 +246,7 @@ machine stage_active(
                         CaseMembership::Inactive -> {
                             transition (row.already_live) {
                                 true -> mismatch(),
-                                false -> stage_active(steps, requested, scratch, i + 1u64, count)
+                                false -> stage_active(steps, requested, scratch, index + 1u64, count)
                             }
                         },
                         CaseMembership::Active -> {
@@ -254,7 +254,7 @@ machine stage_active(
                                 false -> mismatch(),
                                 true -> {
                                     scratch[count] = row.claim;
-                                    stage_active(steps, requested, scratch, i + 1u64, count + 1u64)
+                                    stage_active(steps, requested, scratch, index + 1u64, count + 1u64)
                                 }
                             }
                         }
@@ -269,15 +269,15 @@ machine same_claims(
     steps: @[ClaimStep],
     transported: @[Claim],
     active: @[Claim],
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= active.length
-    terminates by active.length - i {
+    requires index <= active.length
+    terminates by active.length - index {
     transition {
         transported.length != active.length -> false,
-        i == active.length -> true,
-        i >= transported.length || transported[i].id != active[i].id || !same_path(steps, transported[i].path, active[i].path) -> false,
-        _ -> same_claims(steps, transported, active, i + 1u64)
+        index == active.length -> true,
+        index >= transported.length || transported[index].id != active[index].id || !same_path(steps, transported[index].path, active[index].path) -> false,
+        _ -> same_claims(steps, transported, active, index + 1u64)
     }
 }
 
@@ -301,15 +301,15 @@ machine publish(
     active: @[Claim],
     slot: u64,
     out: @mutable [BoundClaim],
-    i: u64
+    index: u64
 )
-    requires i <= active.length && active.length <= out.length
-    terminates by active.length - i {
-    transition (i == active.length) {
+    requires index <= active.length && active.length <= out.length
+    terminates by active.length - index {
+    transition (index == active.length) {
         true -> {},
         false -> {
-            out[i] = BoundClaim { claim: active[i], result_slot: slot };
-            publish(active, slot, out, i + 1u64)
+            out[index] = BoundClaim { claim: active[index], result_slot: slot };
+            publish(active, slot, out, index + 1u64)
         }
     }
 }

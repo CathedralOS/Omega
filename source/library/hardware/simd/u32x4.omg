@@ -361,10 +361,10 @@ public machine wrapping_mul(
     right: @|simd|::Lanes<u32, 4>
 ) -> |simd|::Lanes<u32, 4>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
-    let l: [i32; 4] = to_i32_array(left);
-    let r: [i32; 4] = to_i32_array(right);
+    let list: [i32; 4] = to_i32_array(left);
+    let range_value: [i32; 4] = to_i32_array(right);
     mutable out: [i32; 4];
-    vpmulld(@write out, @l, @r);
+    vpmulld(@write out, @list, @range_value);
     from_i32_array(@out)
 }
 
@@ -476,11 +476,11 @@ asm machine vpmaxud(
 }
 
 public machine select(
-    m: @|mask|::Mask<u32, 4>,
+    member: @|mask|::Mask<u32, 4>,
     when_true: @|simd|::Lanes<u32, 4>,
     when_false: @|simd|::Lanes<u32, 4>
 ) -> |simd|::Lanes<u32, 4> {
-    |mask|::select_u32x4(m, when_true, when_false)
+    |mask|::select_u32x4(member, when_true, when_false)
 }
 
 public machine min(
@@ -530,9 +530,9 @@ machine pick_u32_shl(
         count: u64
     ) -> u32
         requires lane < 4u64 && count < 4u64 {
-        let idx: u64 = lane + count;
-        transition idx < 4u64 {
-            true -> (values[idx]),
+        let index: u64 = lane + count;
+        transition index < 4u64 {
+            true -> (values[index]),
             false -> (0u32)
         }
     }
@@ -594,13 +594,13 @@ public machine rotate_elements_left(
     input: @|simd|::Lanes<u32, 4>,
     count: u64
 ) -> |simd|::Lanes<u32, 4> {
-    let c: u64 = count & 3u64;
+    let third: u64 = count & 3u64;
     |simd|::Lanes {
         values: [
-            input.values[(0u64 + c) & 3u64],
-            input.values[(1u64 + c) & 3u64],
-            input.values[(2u64 + c) & 3u64],
-            input.values[(3u64 + c) & 3u64]
+            input.values[(0u64 + third) & 3u64],
+            input.values[(1u64 + third) & 3u64],
+            input.values[(2u64 + third) & 3u64],
+            input.values[(3u64 + third) & 3u64]
         ]
     }
 }
@@ -609,13 +609,13 @@ public machine rotate_elements_right(
     input: @|simd|::Lanes<u32, 4>,
     count: u64
 ) -> |simd|::Lanes<u32, 4> {
-    let c: u64 = 4u64 - (count & 3u64);
+    let third: u64 = 4u64 - (count & 3u64);
     |simd|::Lanes {
         values: [
-            input.values[(0u64 + c) & 3u64],
-            input.values[(1u64 + c) & 3u64],
-            input.values[(2u64 + c) & 3u64],
-            input.values[(3u64 + c) & 3u64]
+            input.values[(0u64 + third) & 3u64],
+            input.values[(1u64 + third) & 3u64],
+            input.values[(2u64 + third) & 3u64],
+            input.values[(3u64 + third) & 3u64]
         ]
     }
 }
@@ -623,9 +623,9 @@ public machine rotate_elements_right(
 public machine reduce_sum(
     input: @|simd|::Lanes<u32, 4>
 ) -> u32 {
-    let s: [i32; 4] = to_i32_array(input);
+    let slice: [i32; 4] = to_i32_array(input);
     mutable out: [u32; 1];
-    vaddv_i32x4(@write out, @s);
+    vaddv_i32x4(@write out, @slice);
     out[0]
 }
 
@@ -753,12 +753,12 @@ public machine rotate_elements_right_const<const Count: u64>(
 // Unsigned 4-way 8-bit dot-product accumulate into four u32 lanes:
 // lane i accumulates acc[i] +% sum_{k=0..4} ((a[4*i + k] as u32) * (b[4*i + k] as u32)).
 public machine dot_add_u8x16(
-    acc: @|simd|::Lanes<u32, 4>,
-    a: @[u8; 16],
-    b: @[u8; 16]
+    accumulator: @|simd|::Lanes<u32, 4>,
+    left_slice: @[u8; 16],
+    bytes: @[u8; 16]
 ) -> |simd|::Lanes<u32, 4> {
     mutable values: [u32; 4];
-    vudot_add(@write values, a, b, acc);
+    vudot_add(@write values, left_slice, bytes, accumulator);
     |simd|::Lanes { values: values }
 }
 
@@ -774,12 +774,12 @@ asm machine vudot_add(
 
 // Unsigned 4-way 8-bit dot-product accumulate on Lanes<u8, 16> inputs.
 public machine dot_add_u8x16_lanes(
-    acc: @|simd|::Lanes<u32, 4>,
-    a: @|simd|::Lanes<u8, 16>,
-    b: @|simd|::Lanes<u8, 16>
+    accumulator: @|simd|::Lanes<u32, 4>,
+    first_byte: @|simd|::Lanes<u8, 16>,
+    byte: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u32, 4> {
     mutable values: [u32; 4];
-    dot_add_u8x16_lanes_vudot_add(@write values, a, b, acc);
+    dot_add_u8x16_lanes_vudot_add(@write values, first_byte, byte, accumulator);
     |simd|::Lanes { values: values }
 }
 

@@ -3127,20 +3127,20 @@ public machine vcgeq_f64(
 }
 
 public machine vmulhq_s16(
-    a: @|reg|::Int16x8,
-    b: @|reg|::Int16x8
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
 ) -> |reg|::Int16x8 {
     mutable output: [i16; 8];
-    vpmulhw(@write output, a, b);
+    vpmulhw(@write output, left, right);
     |reg|::Int16x8 { lanes: output }
 }
 
 public machine vmulhq_u16(
-    a: @|reg|::Uint16x8,
-    b: @|reg|::Uint16x8
+    left: @|reg|::Uint16x8,
+    right: @|reg|::Uint16x8
 ) -> |reg|::Uint16x8 {
-    let sa: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(a);
-    let sb: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(b);
+    let sa: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(left);
+    let sb: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(right);
     mutable output: [i16; 8];
     vpmulhuw(@write output, @sa, @sb);
     let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: output };
@@ -3148,19 +3148,19 @@ public machine vmulhq_u16(
 }
 
 public machine vmadd_s16_s32(
-    a: @|reg|::Int16x8,
-    b: @|reg|::Int16x8
+    left: @|reg|::Int16x8,
+    right: @|reg|::Int16x8
 ) -> |reg|::Int32x4 {
     mutable output: [i32; 4];
-    vpmaddwd(@write output, a, b);
+    vpmaddwd(@write output, left, right);
     |reg|::Int32x4 { lanes: output }
 }
 
 public machine vshlq_n_u16<const Count: u64>(
-    a: @|reg|::Uint16x8
+    left: @|reg|::Uint16x8
 ) -> |reg|::Uint16x8
     requires Count < 16u64 {
-    let sa: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(a);
+    let sa: |reg|::Int16x8 = |reg|::vreinterpretq_s16_u16(left);
     mutable output: [i16; 8];
     vpsllw::<Count>(@write output, @sa);
     let packed: |reg|::Int16x8 = |reg|::Int16x8 { lanes: output };
@@ -3168,104 +3168,104 @@ public machine vshlq_n_u16<const Count: u64>(
 }
 
 public machine vaddq_s64(
-    a: @|reg|::Int64x2,
-    b: @|reg|::Int64x2
+    left: @|reg|::Int64x2,
+    right: @|reg|::Int64x2
 ) -> |reg|::Int64x2 {
-    let ua: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(a);
-    let ub: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(b);
+    let ua: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(left);
+    let ub: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(right);
     let sum: |reg|::Uint64x2 = vaddq_u64(@ua, @ub);
     |reg|::vreinterpretq_s64_u64(@sum)
 }
 
 public machine vsubq_s64(
-    a: @|reg|::Int64x2,
-    b: @|reg|::Int64x2
+    left: @|reg|::Int64x2,
+    right: @|reg|::Int64x2
 ) -> |reg|::Int64x2 {
-    let ua: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(a);
-    let ub: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(b);
+    let ua: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(left);
+    let ub: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(right);
     let diff: |reg|::Uint64x2 = vsubq_u64(@ua, @ub);
     |reg|::vreinterpretq_s64_u64(@diff)
 }
 
 public machine vceqq_s64(
-    a: @|reg|::Int64x2,
-    b: @|reg|::Int64x2
+    left: @|reg|::Int64x2,
+    right: @|reg|::Int64x2
 ) -> |reg|::Uint64x2
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
-    let ua: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(a);
-    let ub: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(b);
+    let ua: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(left);
+    let ub: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(right);
     vceqq_u64(@ua, @ub)
 }
 
 public machine vshlq_n_s64<const Count: u64>(
-    a: @|reg|::Int64x2
+    left: @|reg|::Int64x2
 ) -> |reg|::Int64x2
     requires Count < 64u64 {
-    let ua: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(a);
+    let ua: |reg|::Uint64x2 = |reg|::vreinterpretq_u64_s64(left);
     let shifted: |reg|::Uint64x2 = vshlq_n_u64::<Count>(@ua);
     |reg|::vreinterpretq_s64_u64(@shifted)
 }
 
 public machine vextq_s8<const Count: u64>(
-    a: @|reg|::Int8x16,
-    b: @|reg|::Int8x16
+    left: @|reg|::Int8x16,
+    right: @|reg|::Int8x16
 ) -> |reg|::Int8x16
     requires Count < 16u64
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
-    let ua: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(a);
-    let ub: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(b);
-    let res: |reg|::Uint8x16 = vextq_u8::<Count>(@ua, @ub);
-    |reg|::vreinterpretq_s8_u8(@res)
+    let ua: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(left);
+    let ub: |reg|::Uint8x16 = |reg|::vreinterpretq_u8_s8(right);
+    let outcome: |reg|::Uint8x16 = vextq_u8::<Count>(@ua, @ub);
+    |reg|::vreinterpretq_s8_u8(@outcome)
 }
 
 public machine vrev64q_u32(
-    a: @|reg|::Uint32x4
+    left: @|reg|::Uint32x4
 ) -> |reg|::Uint32x4 {
-    shuffle_u32x4::<177u64>(a)
+    shuffle_u32x4::<177u64>(left)
 }
 
 public machine vrev64q_s32(
-    a: @|reg|::Int32x4
+    left: @|reg|::Int32x4
 ) -> |reg|::Int32x4 {
-    let ua: |reg|::Uint32x4 = |reg|::vreinterpretq_u32_s32(a);
+    let ua: |reg|::Uint32x4 = |reg|::vreinterpretq_u32_s32(left);
     let rev: |reg|::Uint32x4 = vrev64q_u32(@ua);
     |reg|::vreinterpretq_s32_u32(@rev)
 }
 
 public machine vrev64q_f32(
-    a: @|reg|::Float32x4
+    left: @|reg|::Float32x4
 ) -> |reg|::Float32x4 {
-    let ua: |reg|::Uint32x4 = |reg|::vreinterpretq_u32_f32(a);
+    let ua: |reg|::Uint32x4 = |reg|::vreinterpretq_u32_f32(left);
     let rev: |reg|::Uint32x4 = vrev64q_u32(@ua);
     |reg|::vreinterpretq_f32_u32(@rev)
 }
 
 public machine vdupq_laneq_u32<const Lane: u64>(
-    a: @|reg|::Uint32x4
+    left: @|reg|::Uint32x4
 ) -> |reg|::Uint32x4
     requires Lane < 4u64 {
     transition Lane {
-        0u64 -> shuffle_u32x4::<0u64>(a),
-        1u64 -> shuffle_u32x4::<85u64>(a),
-        2u64 -> shuffle_u32x4::<170u64>(a),
-        _ -> shuffle_u32x4::<255u64>(a)
+        0u64 -> shuffle_u32x4::<0u64>(left),
+        1u64 -> shuffle_u32x4::<85u64>(left),
+        2u64 -> shuffle_u32x4::<170u64>(left),
+        _ -> shuffle_u32x4::<255u64>(left)
     }
 }
 
 public machine vdupq_laneq_s32<const Lane: u64>(
-    a: @|reg|::Int32x4
+    left: @|reg|::Int32x4
 ) -> |reg|::Int32x4
     requires Lane < 4u64 {
-    let ua: |reg|::Uint32x4 = |reg|::vreinterpretq_u32_s32(a);
+    let ua: |reg|::Uint32x4 = |reg|::vreinterpretq_u32_s32(left);
     let dup: |reg|::Uint32x4 = vdupq_laneq_u32::<Lane>(@ua);
     |reg|::vreinterpretq_s32_u32(@dup)
 }
 
 public machine vdupq_laneq_f32<const Lane: u64>(
-    a: @|reg|::Float32x4
+    left: @|reg|::Float32x4
 ) -> |reg|::Float32x4
     requires Lane < 4u64 {
-    let ua: |reg|::Uint32x4 = |reg|::vreinterpretq_u32_f32(a);
+    let ua: |reg|::Uint32x4 = |reg|::vreinterpretq_u32_f32(left);
     let dup: |reg|::Uint32x4 = vdupq_laneq_u32::<Lane>(@ua);
     |reg|::vreinterpretq_f32_u32(@dup)
 }
@@ -3307,11 +3307,11 @@ asm machine vpsllw<const Count: u64>(
 }
 
 machine shuffle_u32x4<const Control: u64>(
-    a: @|reg|::Uint32x4
+    left: @|reg|::Uint32x4
 ) -> |reg|::Uint32x4
     requires Control < 256u64 {
     mutable output: [u32; 4];
-    shuffle_u32x4_vpshufd::<Control>(@write output, a);
+    shuffle_u32x4_vpshufd::<Control>(@write output, left);
     |reg|::Uint32x4 { lanes: output }
 }
 

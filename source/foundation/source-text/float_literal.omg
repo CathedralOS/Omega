@@ -24,9 +24,9 @@ machine is_digit(
 public machine parse_float_suffix_kind(
     source: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> u8 {
-    transition len == 3 && source.length >= 3 && start <= source.length - 3 {
+    transition byte_length == 3 && source.length >= 3 && start <= source.length - 3 {
         true -> match_three_byte_suffix(source, start),
         _ -> FLT_SUF_NONE
     }
@@ -48,21 +48,21 @@ public machine parse_float_suffix_kind(
 }
 
 machine wrapping_shl_u64(
-    x: u64,
-    k: u64
+    first_value: u64,
+    key: u64
 ) -> u64 {
-    let xw: u64 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
-    transition k < 64 {
-        true -> ((xw << k) as - |numeric_policy|::Wrapping),
+    let xw: u64 in |numeric_policy|::Wrapping = first_value as + |numeric_policy|::Wrapping;
+    transition key < 64 {
+        true -> ((xw << key) as - |numeric_policy|::Wrapping),
         _ -> 0
     }
 }
 
 machine wrapping_add_u64(
-    a: u64,
+    left: u64,
     byte: u64
 ) -> u64 {
-    let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    let aw: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;
     let bw: u64 in |numeric_policy|::Wrapping = byte as + |numeric_policy|::Wrapping;
     (aw + bw) as - |numeric_policy|::Wrapping
 }
@@ -79,11 +79,11 @@ data Norm128 [copy] {
 public machine parse_float_span(
     source: @[u8],
     start: u64,
-    len: u64,
+    byte_length: u64,
     want_f64: bool8
 ) -> ParsedFloat {
-    transition len > 0 && start <= source.length && len <= source.length - start {
-        true -> scan_int(source, start, start + len, 0, 0, 0, false, false, want_f64),
+    transition byte_length > 0 && start <= source.length && byte_length <= source.length - start {
+        true -> scan_int(source, start, start + byte_length, 0, 0, 0, false, false, want_f64),
         _ -> ParsedFloat { bits: 0, is_f64: 0, suf_kind: FLT_SUF_NONE, ok: false }
     }
 

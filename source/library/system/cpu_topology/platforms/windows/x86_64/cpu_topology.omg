@@ -41,39 +41,39 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
     machine query(
     ) -> |cpu_topology|::CpuTopology
         reaches |core_wait|::WaitWake {
-        mutable buf: [u64; 1024];
-        zero_buf(@mutable buf, 0u64, 1024u64);
+        mutable buffer: [u64; 1024];
+        zero_buf(@mutable buffer, 0u64, 1024u64);
         mutable returned_len: u32 = 8192u32;
-        let ok: i32 = WindowsCpuTopologyIo::get_logical_processor_information(@mutable buf, @mutable returned_len);
+        let ok: i32 = WindowsCpuTopologyIo::get_logical_processor_information(@mutable buffer, @mutable returned_len);
         transition ok != 0i32 && returned_len >= 32u32 {
-            true -> parse_records(@buf, returned_len),
+            true -> parse_records(@buffer, returned_len),
             false -> fallback_system_info()
         }
 
         machine zero_buf(
-            buf: @mutable [u64; 1024],
-            idx: u64,
-            rem: u64
+            buffer: @mutable [u64; 1024],
+            index: u64,
+            remaining: u64
         )
-            requires idx <= 1024u64, rem <= 1024u64, idx + rem == 1024u64
-            terminates by rem
+            requires index <= 1024u64, remaining <= 1024u64, index + remaining == 1024u64
+            terminates by remaining
             reaches none {
-            transition rem > 0u64 {
-                true -> zero_one(buf, idx, rem),
+            transition remaining > 0u64 {
+                true -> zero_one(buffer, index, remaining),
                 false -> done()
             }
         }
 
         machine zero_one(
-            buf: @mutable [u64; 1024],
-            idx: u64,
-            rem: u64
+            buffer: @mutable [u64; 1024],
+            index: u64,
+            remaining: u64
         )
-            requires idx < 1024u64, rem <= 1024u64, rem > 0u64, idx + rem == 1024u64
-            terminates by rem
+            requires index < 1024u64, remaining <= 1024u64, remaining > 0u64, index + remaining == 1024u64
+            terminates by remaining
             reaches none {
-            buf[idx] = 0u64;
-            zero_buf(buf, idx + 1u64, rem - 1u64)
+            buffer[index] = 0u64;
+            zero_buf(buffer, index + 1u64, remaining - 1u64)
         }
 
         machine done()
@@ -108,55 +108,55 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         }
 
         machine parse_records(
-            buf: @[u64; 1024],
+            buffer: @[u64; 1024],
             returned_len: u32
         ) -> |cpu_topology|::CpuTopology
             reaches none {
             let raw_count: u64 = (returned_len as u64) / 32u64;
             let count: u64 = clamp_256(raw_count);
-            scan_records(buf, 0u64, count, 0u64, 0u64, 0u64, 0u64, 0u64)
+            scan_records(buffer, 0u64, count, 0u64, 0u64, 0u64, 0u64, 0u64)
         }
 
         machine clamp_256(
-            n: u64
+            count: u64
         ) -> u64
             ensures result <= 256u64
             reaches none {
-            transition n > 256u64 {
+            transition count > 256u64 {
                 true -> 256u64,
-                false -> n
+                false -> count
             }
         }
 
         machine popcount_u64(
             mask: u64,
             bits_left: u64,
-            acc: u64
+            accumulator: u64
         ) -> u64
             requires bits_left <= 64u64
             terminates by bits_left
             reaches none {
             transition bits_left > 0u64 {
-                true -> popcount_u64(mask >> 1u64, bits_left - 1u64, acc +% (mask & 1u64)),
-                false -> acc
+                true -> popcount_u64(mask >> 1u64, bits_left - 1u64, accumulator +% (mask & 1u64)),
+                false -> accumulator
             }
         }
 
         machine scan_records(
-            buf: @[u64; 1024],
-            idx: u64,
-            rem: u64,
+            buffer: @[u64; 1024],
+            index: u64,
+            remaining: u64,
             phys: u64,
             log: u64,
             line: u64,
             l1d: u64,
             l2: u64
         ) -> |cpu_topology|::CpuTopology
-            requires idx <= 256u64, rem <= 256u64
-            terminates by rem
+            requires index <= 256u64, remaining <= 256u64
+            terminates by remaining
             reaches none {
-            transition rem > 0u64 && idx < 256u64 {
-                true -> scan_one(buf, idx, rem, phys, log, line, l1d, l2),
+            transition remaining > 0u64 && index < 256u64 {
+                true -> scan_one(buffer, index, remaining, phys, log, line, l1d, l2),
                 false ->
                     |cpu_topology|::CpuTopology {
                         physical_cores: phys,
@@ -171,34 +171,34 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         }
 
         machine scan_one(
-            buf: @[u64; 1024],
-            idx: u64,
-            rem: u64,
+            buffer: @[u64; 1024],
+            index: u64,
+            remaining: u64,
             phys: u64,
             log: u64,
             line: u64,
             l1d: u64,
             l2: u64
         ) -> |cpu_topology|::CpuTopology
-            requires idx < 256u64, rem <= 256u64, rem > 0u64
-            terminates by rem
+            requires index < 256u64, remaining <= 256u64, remaining > 0u64
+            terminates by remaining
             reaches none {
-            let base: u64 = idx * 4u64;
-            let w0: u64 = buf[base];
-            let w1: u64 = buf[base + 1u64];
-            let w2: u64 = buf[base + 2u64];
-            let w3: u64 = buf[base + 3u64];
+            let base: u64 = index * 4u64;
+            let w0: u64 = buffer[base];
+            let w1: u64 = buffer[base + 1u64];
+            let w2: u64 = buffer[base + 2u64];
+            let w3: u64 = buffer[base + 3u64];
             let rel: u64 = w1 & 4294967295u64;
             transition rel == 0u64 {
-                true -> scan_records(buf, idx + 1u64, rem - 1u64, phys +% 1u64, log +% popcount_u64(w0, 64u64, 0u64), line, l1d, l2),
-                false -> check_cache(buf, idx, rem, phys, log, line, l1d, l2, rel, w2, w3)
+                true -> scan_records(buffer, index + 1u64, remaining - 1u64, phys +% 1u64, log +% popcount_u64(w0, 64u64, 0u64), line, l1d, l2),
+                false -> check_cache(buffer, index, remaining, phys, log, line, l1d, l2, rel, w2, w3)
             }
         }
 
         machine check_cache(
-            buf: @[u64; 1024],
-            idx: u64,
-            rem: u64,
+            buffer: @[u64; 1024],
+            index: u64,
+            remaining: u64,
             phys: u64,
             log: u64,
             line: u64,
@@ -208,19 +208,19 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
             w2: u64,
             w3: u64
         ) -> |cpu_topology|::CpuTopology
-            requires idx < 256u64, rem <= 256u64, rem > 0u64
-            terminates by rem
+            requires index < 256u64, remaining <= 256u64, remaining > 0u64
+            terminates by remaining
             reaches none {
             transition rel == 2u64 {
-                true -> apply_cache(buf, idx, rem, phys, log, line, l1d, l2, w2, w3),
-                false -> scan_records(buf, idx + 1u64, rem - 1u64, phys, log, line, l1d, l2)
+                true -> apply_cache(buffer, index, remaining, phys, log, line, l1d, l2, w2, w3),
+                false -> scan_records(buffer, index + 1u64, remaining - 1u64, phys, log, line, l1d, l2)
             }
         }
 
         machine apply_cache(
-            buf: @[u64; 1024],
-            idx: u64,
-            rem: u64,
+            buffer: @[u64; 1024],
+            index: u64,
+            remaining: u64,
             phys: u64,
             log: u64,
             line: u64,
@@ -229,8 +229,8 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
             w2: u64,
             w3: u64
         ) -> |cpu_topology|::CpuTopology
-            requires idx < 256u64, rem <= 256u64, rem > 0u64
-            terminates by rem
+            requires index < 256u64, remaining <= 256u64, remaining > 0u64
+            terminates by remaining
             reaches none {
             let level: u64 = w2 & 255u64;
             let line_size: u64 = (w2 >> 16u64) & 65535u64;
@@ -250,7 +250,7 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
                 true -> cache_size,
                 false -> l2
             };
-            scan_records(buf, idx + 1u64, rem - 1u64, phys, log, next_line, next_l1d, next_l2)
+            scan_records(buffer, index + 1u64, remaining - 1u64, phys, log, next_line, next_l1d, next_l2)
         }
     }
 }

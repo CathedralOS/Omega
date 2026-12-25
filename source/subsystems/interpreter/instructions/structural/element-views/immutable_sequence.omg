@@ -32,28 +32,28 @@ public machine empty_structural_summary(
 }
 
 machine checked_mul_seq_loop(
-    a: u64,
-    b: u64,
-    acc: u64
+    left: u64,
+    right: u64,
+    accumulator: u64
 ) -> CheckedMulSeq
-    terminates by b {
-    transition (b == 0u64) {
-        true -> CheckedMulSeq { ok: true, value: acc },
+    terminates by right {
+    transition (right == 0u64) {
+        true -> CheckedMulSeq { ok: true, value: accumulator },
         false -> {
-            let odd: bool8 = b % 2u64 == 1u64;
-            let half: u64 = b / 2u64;
+            let odd: bool8 = right % 2u64 == 1u64;
+            let half: u64 = right / 2u64;
             transition (odd) {
                 true -> {
-                    transition (acc > U64_MAX - a) {
+                    transition (accumulator > U64_MAX - left) {
                         true -> CheckedMulSeq { ok: false, value: 0u64 },
                         false -> {
-                            let next_acc: u64 = acc + a;
-                            transition (half == 0u64 || half >= b) {
+                            let next_acc: u64 = accumulator + left;
+                            transition (half == 0u64 || half >= right) {
                                 true -> CheckedMulSeq { ok: true, value: next_acc },
                                 false -> {
-                                    transition (a > U64_MAX - a) {
+                                    transition (left > U64_MAX - left) {
                                         true -> CheckedMulSeq { ok: false, value: 0u64 },
-                                        false -> checked_mul_seq_loop(a + a, half, next_acc)
+                                        false -> checked_mul_seq_loop(left + left, half, next_acc)
                                     }
                                 }
                             }
@@ -61,9 +61,9 @@ machine checked_mul_seq_loop(
                     }
                 },
                 false -> {
-                    transition (half >= b || a > U64_MAX - a) {
+                    transition (half >= right || left > U64_MAX - left) {
                         true -> CheckedMulSeq { ok: false, value: 0u64 },
-                        false -> checked_mul_seq_loop(a + a, half, acc)
+                        false -> checked_mul_seq_loop(left + left, half, accumulator)
                     }
                 }
             }

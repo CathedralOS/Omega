@@ -136,14 +136,14 @@ machine heapsort_sites_extract_loop(
 
 machine check_existing_sites_valid(
     calls: @[|requests|::Site],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= calls.length
-    terminates by calls.length - idx {
+    requires index <= calls.length
+    terminates by calls.length - index {
     transition {
-        idx == calls.length -> true,
-        !site_valid(calls[idx]) -> false,
-        _ -> check_existing_sites_valid(calls, idx + 1)
+        index == calls.length -> true,
+        !site_valid(calls[index]) -> false,
+        _ -> check_existing_sites_valid(calls, index + 1)
     }
 }
 
@@ -194,14 +194,14 @@ machine append_pairs_loop(
 
 machine check_strictly_sorted_sites(
     calls: @[|requests|::Site],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= calls.length
-    terminates by calls.length - idx {
+    requires index <= calls.length
+    terminates by calls.length - index {
     transition {
-        calls.length <= 1 || idx >= calls.length - 1 -> true,
-        !site_less(calls[idx], calls[idx + 1]) -> false,
-        _ -> check_strictly_sorted_sites(calls, idx + 1)
+        calls.length <= 1 || index >= calls.length - 1 -> true,
+        !site_less(calls[index], calls[index + 1]) -> false,
+        _ -> check_strictly_sorted_sites(calls, index + 1)
     }
 }
 

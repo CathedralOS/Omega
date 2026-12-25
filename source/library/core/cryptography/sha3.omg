@@ -413,13 +413,13 @@ public machine squeeze(
         ensures sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing
         reaches none
         terminates by output.length - byte_index {
-        let pos: u64 = sponge.position;
+        let cursor_position: u64 = sponge.position;
         let rate: u64 = sponge.rate;
         transition {
-            (pos & 7u64) == 0u64 && rate - pos >= 8u64 && output.length - byte_index >= 8u64 && pos / 8u64 < 25u64 -> {
-                let lane_index: u64 = pos / 8u64;
+            (cursor_position & 7u64) == 0u64 && rate - cursor_position >= 8u64 && output.length - byte_index >= 8u64 && cursor_position / 8u64 < 25u64 -> {
+                let lane_index: u64 = cursor_position / 8u64;
                 |byte_obs|::store_u64_le(@mutable output[byte_index..byte_index + 8u64], 0u64, sponge.lanes[lane_index]);
-                sponge.position = pos + 8u64;
+                sponge.position = cursor_position + 8u64;
                 squeeze_loop(sponge, output, byte_index + 8u64)
             },
             byte_index < output.length -> squeeze_step(sponge, output, byte_index),

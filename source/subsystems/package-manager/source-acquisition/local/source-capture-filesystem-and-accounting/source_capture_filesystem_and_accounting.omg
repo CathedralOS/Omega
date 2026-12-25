@@ -54,12 +54,12 @@ public data ReadAccountingState [copy] {
 }
 
 machine dec_u64(
-    v: u64
+    value: u64
 ) -> u64
-    ensures result <= v {
-    transition (v > 0u64) {
+    ensures result <= value {
+    transition (value > 0u64) {
         true -> {
-            v - 1u64
+            value - 1u64
         },
         false -> 0u64
     }
@@ -80,22 +80,22 @@ const MAX_JOIN_SLICE_LEN: u64 = 4611686018427387903u64;
 
 machine check_mount_exact_slice_loop(
     mounts: @[MountedCapture],
-    idx: u64,
+    index: u64,
     candidate_root_id: u64,
     candidate_tree_hash: u64
 ) -> u64
-    requires idx <= mounts.length
-    terminates by mounts.length - idx {
-    transition (idx >= mounts.length) {
+    requires index <= mounts.length
+    terminates by mounts.length - index {
+    transition (index >= mounts.length) {
         true -> STATUS_OK,
         false -> {
-            let m: MountedCapture = mounts[idx];
-            transition (m.root_id != candidate_root_id && (m.is_prefix_of_target || m.target_is_prefix_of_mount)) {
+            let mask: MountedCapture = mounts[index];
+            transition (mask.root_id != candidate_root_id && (mask.is_prefix_of_target || mask.target_is_prefix_of_mount)) {
                 true -> ERR_OVERLAPPING_MOUNT,
                 false -> {
-                    transition (m.root_id == candidate_root_id && m.tree_hash != candidate_tree_hash) {
+                    transition (mask.root_id == candidate_root_id && mask.tree_hash != candidate_tree_hash) {
                         true -> ERR_CAPTURE_DISAGREES,
-                        false -> check_mount_exact_slice_loop(mounts, idx + 1u64, candidate_root_id, candidate_tree_hash)
+                        false -> check_mount_exact_slice_loop(mounts, index + 1u64, candidate_root_id, candidate_tree_hash)
                     }
                 }
             }
@@ -105,16 +105,16 @@ machine check_mount_exact_slice_loop(
 
 machine all_mounts_nonzero_root_slice(
     mounts: @[MountedCapture],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= mounts.length
-    terminates by mounts.length - idx {
-    transition (idx >= mounts.length) {
+    requires index <= mounts.length
+    terminates by mounts.length - index {
+    transition (index >= mounts.length) {
         true -> true,
         false -> {
-            transition (mounts[idx].root_id == 0u64) {
+            transition (mounts[index].root_id == 0u64) {
                 true -> false,
-                false -> all_mounts_nonzero_root_slice(mounts, idx + 1u64)
+                false -> all_mounts_nonzero_root_slice(mounts, index + 1u64)
             }
         }
     }
@@ -146,18 +146,18 @@ public machine check_mount_exact_capture_slice(
 
 machine find_mount_at_node_slice_loop(
     mounts: @[MountedCapture],
-    idx: u64,
+    index: u64,
     node_id: u64
 ) -> u64
-    requires idx <= mounts.length
-    terminates by mounts.length - idx {
-    transition (node_id == 0u64 || idx >= mounts.length) {
+    requires index <= mounts.length
+    terminates by mounts.length - index {
+    transition (node_id == 0u64 || index >= mounts.length) {
         true -> 0u64,
         false -> {
-            let m: MountedCapture = mounts[idx];
-            transition (m.root_id != 0u64 && m.root_id == node_id) {
-                true -> m.root_id,
-                false -> find_mount_at_node_slice_loop(mounts, idx + 1u64, node_id)
+            let mask: MountedCapture = mounts[index];
+            transition (mask.root_id != 0u64 && mask.root_id == node_id) {
+                true -> mask.root_id,
+                false -> find_mount_at_node_slice_loop(mounts, index + 1u64, node_id)
             }
         }
     }
@@ -166,15 +166,15 @@ machine find_mount_at_node_slice_loop(
 machine route_steps_slice_loop(
     mounts: @[MountedCapture],
     steps: @[PathStep],
-    idx: u64,
+    index: u64,
     depth: u64,
     matched_root_id: u64,
     matched_root_depth: u64
 ) -> RouteOutcome
-    requires idx <= steps.length
-    requires depth <= idx
-    terminates by steps.length - idx {
-    transition (idx >= steps.length) {
+    requires index <= steps.length
+    requires depth <= index
+    terminates by steps.length - index {
+    transition (index >= steps.length) {
         true -> {
             transition (matched_root_id == 0u64) {
                 true -> RouteOutcome {
@@ -192,9 +192,9 @@ machine route_steps_slice_loop(
             }
         },
         false -> {
-            let step: PathStep = steps[idx];
+            let step: PathStep = steps[index];
             transition (step.kind == COMP_CUR_DIR) {
-                true -> route_steps_slice_loop(mounts, steps, idx + 1u64, depth, matched_root_id, matched_root_depth),
+                true -> route_steps_slice_loop(mounts, steps, index + 1u64, depth, matched_root_id, matched_root_depth),
                 false -> {
                     transition (step.kind == COMP_PARENT_DIR) {
                         true -> {
@@ -208,7 +208,7 @@ machine route_steps_slice_loop(
                                     },
                                 false -> {
                                     let next_depth: u64 = dec_u64(depth);
-                                    route_steps_slice_loop(mounts, steps, idx + 1u64, next_depth, matched_root_id, matched_root_depth)
+                                    route_steps_slice_loop(mounts, steps, index + 1u64, next_depth, matched_root_id, matched_root_depth)
                                 }
                             }
                         },
@@ -224,8 +224,8 @@ machine route_steps_slice_loop(
                                     let next_depth: u64 = depth + 1u64;
                                     let found: u64 = find_mount_at_node_slice_loop(mounts, 0u64, step.node_id);
                                     transition (found != 0u64) {
-                                        true -> route_steps_slice_loop(mounts, steps, idx + 1u64, next_depth, found, next_depth),
-                                        false -> route_steps_slice_loop(mounts, steps, idx + 1u64, next_depth, matched_root_id, matched_root_depth)
+                                        true -> route_steps_slice_loop(mounts, steps, index + 1u64, next_depth, found, next_depth),
+                                        false -> route_steps_slice_loop(mounts, steps, index + 1u64, next_depth, matched_root_id, matched_root_depth)
                                     }
                                 }
                             }
@@ -436,20 +436,20 @@ machine merge_sorted_captures_slice_loop(
 
 machine captures_strictly_sorted_nonzero_slice(
     entries: @[SortedCaptureEntry],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    transition (idx >= entries.length) {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition (index >= entries.length) {
         true -> true,
         false -> {
-            let cur: u64 = entries[idx].root_id;
-            transition (cur == 0u64) {
+            let current: u64 = entries[index].root_id;
+            transition (current == 0u64) {
                 true -> false,
                 false -> {
-                    transition (idx > 0u64 && entries[idx - 1u64].root_id >= cur) {
+                    transition (index > 0u64 && entries[index - 1u64].root_id >= current) {
                         true -> false,
-                        false -> captures_strictly_sorted_nonzero_slice(entries, idx + 1u64)
+                        false -> captures_strictly_sorted_nonzero_slice(entries, index + 1u64)
                     }
                 }
             }
@@ -647,34 +647,34 @@ public machine source_reads_inventory_new(
 machine compare_pool_path_loop(
     pool: @[u8],
     start: u64,
-    len: u64,
+    byte_length: u64,
     target: @[u8],
-    idx: u64,
+    index: u64,
     min_len: u64
 ) -> i8
-    requires start <= pool.length && len <= pool.length - start
-    requires min_len <= len && min_len <= target.length && idx <= min_len
+    requires start <= pool.length && byte_length <= pool.length - start
+    requires min_len <= byte_length && min_len <= target.length && index <= min_len
     reaches none
-    terminates by min_len - idx {
-    transition idx < min_len {
+    terminates by min_len - index {
+    transition index < min_len {
         false ->
-            match len < target.length {
+            match byte_length < target.length {
                 true -> PATH_CMP_LESS,
                 false ->
-                    match len > target.length {
+                    match byte_length > target.length {
                         true -> PATH_CMP_GREATER,
                         false -> PATH_CMP_EQUAL
                     }
             },
         true -> {
-            let a: u8 = pool[start + idx];
-            let b: u8 = target [idx];
-            match a < b {
+            let first_byte: u8 = pool[start + index];
+            let byte: u8 = target [index];
+            match first_byte < byte {
                 true -> PATH_CMP_LESS,
                 false ->
-                    match a > b {
+                    match first_byte > byte {
                         true -> PATH_CMP_GREATER,
-                        false -> compare_pool_path_loop(pool, start, len, target, idx + 1u64, min_len)
+                        false -> compare_pool_path_loop(pool, start, byte_length, target, index + 1u64, min_len)
                     }
             }
         }
@@ -688,15 +688,15 @@ machine compare_row_path(
 ) -> i8
     reaches none {
     let start: u64 = row.path_start;
-    let len: u64 = row.path_len;
-    transition start <= pool.length && len <= pool.length - start {
+    let byte_length: u64 = row.path_len;
+    transition start <= pool.length && byte_length <= pool.length - start {
         false -> PATH_CMP_LESS,
         true -> {
-            let min_len: u64 = match len < target.length {
-                true -> len,
+            let min_len: u64 = match byte_length < target.length {
+                true -> byte_length,
                 false -> target.length
             };
-            compare_pool_path_loop(pool, start, len, target, 0u64, min_len)
+            compare_pool_path_loop(pool, start, byte_length, target, 0u64, min_len)
         }
     }
 }
@@ -744,19 +744,19 @@ machine bsearch_by_path(
 }
 
 machine copy_bytes_into_observed_pool(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_start: u64,
-    src: @[u8],
-    idx: u64
+    source: @[u8],
+    index: u64
 )
-    requires idx <= src.length && dst_start <= dst.length && src.length <= dst.length - dst_start
+    requires index <= source.length && dst_start <= destination.length && source.length <= destination.length - dst_start
     reaches none
-    terminates by src.length - idx {
-    transition idx < src.length {
+    terminates by source.length - index {
+    transition index < source.length {
         false -> {},
         true -> {
-            dst[dst_start + idx] = src[idx];
-            copy_bytes_into_observed_pool(dst, dst_start, src, idx + 1u64)
+            destination[dst_start + index] = source[index];
+            copy_bytes_into_observed_pool(destination, dst_start, source, index + 1u64)
         }
     }
 }

@@ -12,14 +12,14 @@ use component_references.omg as cref;
 public machine execute_atomic_u64(
     access: u64,
     ordering_legal: bool8,
-    op: u64,
+    operation: u64,
     cell: u64,
     expected: u64,
     operand: u64,
     once_payload_when_matched: u64,
     once_payload_when_unmatched: u64
 ) -> |atom|::AtomicOutcome {
-    |atom|::execute_atomic_u64(access, ordering_legal, op, cell, expected, operand, once_payload_when_matched, once_payload_when_unmatched)
+    |atom|::execute_atomic_u64(access, ordering_legal, operation, cell, expected, operand, once_payload_when_matched, once_payload_when_unmatched)
 }
 
 public machine access_covers(

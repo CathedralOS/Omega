@@ -666,8 +666,8 @@ public machine range_for_ticket(
         requires start < total, chunk > 0u64
         ensures result.start <= result.end
         reaches none {
-        let rem: u64 = total - start;
-        transition chunk >= rem {
+        let remaining: u64 = total - start;
+        transition chunk >= remaining {
             true -> (WorkerRange { start: start, end: total }),
             false -> (WorkerRange { start: start, end: start + chunk })
         }
@@ -697,10 +697,10 @@ public machine partition_for_worker(
         ensures result.start <= result.end
         reaches none {
         let base: u64 = total_items / worker_count;
-        let rem: u64 = total_items % worker_count;
-        transition worker_id < rem {
+        let remaining: u64 = total_items % worker_count;
+        transition worker_id < remaining {
             true -> head_worker(total_items, worker_id, base),
-            false -> tail_worker(total_items, worker_id, base, rem)
+            false -> tail_worker(total_items, worker_id, base, remaining)
         }
     }
 
@@ -719,39 +719,39 @@ public machine partition_for_worker(
         total_items: u64,
         worker_id: u64,
         base: u64,
-        rem: u64
+        remaining: u64
     ) -> WorkerRange
         ensures result.start <= result.end
         reaches none {
-        let start: u64 = (worker_id *% base) +% rem;
+        let start: u64 = (worker_id *% base) +% remaining;
         clamp_span(total_items, start, base)
     }
 
     machine clamp_span(
         total_items: u64,
         start: u64,
-        len: u64
+        length: u64
     ) -> WorkerRange
         ensures result.start <= result.end
         reaches none {
         transition start >= total_items {
             true -> (WorkerRange { start: total_items, end: total_items }),
-            false -> bounded(total_items, start, len)
+            false -> bounded(total_items, start, length)
         }
     }
 
     machine bounded(
         total_items: u64,
         start: u64,
-        len: u64
+        length: u64
     ) -> WorkerRange
         requires start < total_items
         ensures result.start <= result.end
         reaches none {
-        let rem: u64 = total_items - start;
-        transition len >= rem {
+        let remaining: u64 = total_items - start;
+        transition length >= remaining {
             true -> (WorkerRange { start: start, end: total_items }),
-            false -> (WorkerRange { start: start, end: start + len })
+            false -> (WorkerRange { start: start, end: start + length })
         }
     }
 }

@@ -595,9 +595,9 @@ machine cap_table_fill_loop(
     match capture_index == capture_count {
         true -> row_count,
         false -> {
-            let cap: ReferenceCaptureSummary = captures[capture_index];
-            let next_count: u64 = match cap.access != ACCESS_OWNED && cap.access <= ACCESS_WRITE_ONLY_BORROW {
-                true -> cap_table_insert_loop(rows, slots, row_count, cap.argument_index, cap.access, cap_hash_u64(cap.argument_index), 0u64),
+            let capacity: ReferenceCaptureSummary = captures[capture_index];
+            let next_count: u64 = match capacity.access != ACCESS_OWNED && capacity.access <= ACCESS_WRITE_ONLY_BORROW {
+                true -> cap_table_insert_loop(rows, slots, row_count, capacity.argument_index, capacity.access, cap_hash_u64(capacity.argument_index), 0u64),
                 false -> row_count
             };
             cap_table_fill_loop(captures, capture_count, capture_index + 1u64, rows, slots, next_count)
@@ -985,15 +985,15 @@ public machine type_contents_record_slice(
 
 machine clear_u64_words_loop(
     words: @mutable [u64],
-    idx: u64
+    index: u64
 )
-    requires idx <= words.length
-    terminates by words.length - idx {
-    match idx < words.length {
+    requires index <= words.length
+    terminates by words.length - index {
+    match index < words.length {
         false -> {},
         true -> {
-            words[idx] = 0u64;
-            clear_u64_words_loop(words, idx + 1u64)
+            words[index] = 0u64;
+            clear_u64_words_loop(words, index + 1u64)
         }
     }
 }
@@ -1021,18 +1021,18 @@ public machine type_contents_visit_slice(
 }
 
 machine or_u64_words_loop(
-    dst: @mutable [u64],
-    src: @[u64],
-    idx: u64
+    destination: @mutable [u64],
+    source: @[u64],
+    index: u64
 )
-    requires dst.length == src.length
-    requires idx <= dst.length
-    terminates by dst.length - idx {
-    match idx < dst.length {
+    requires destination.length == source.length
+    requires index <= destination.length
+    terminates by destination.length - index {
+    match index < destination.length {
         false -> {},
         true -> {
-            dst[idx] = dst[idx] | src[idx];
-            or_u64_words_loop(dst, src, idx + 1u64)
+            destination[index] = destination[index] | source[index];
+            or_u64_words_loop(destination, source, index + 1u64)
         }
     }
 }
@@ -1477,22 +1477,22 @@ machine path_matches_evidence_loop(
     path_stack: @[ScalarFieldPathSegment],
     evidence_segs: @[ScalarFieldPathSegment],
     ev_start: u64,
-    len: u64,
+    byte_length: u64,
     index: u64
 ) -> bool8
-    requires len <= path_stack.length
+    requires byte_length <= path_stack.length
     requires ev_start <= evidence_segs.length
-    requires len <= evidence_segs.length - ev_start
-    requires index <= len
-    terminates by len - index {
-    match index < len {
+    requires byte_length <= evidence_segs.length - ev_start
+    requires index <= byte_length
+    terminates by byte_length - index {
+    match index < byte_length {
         false -> true,
         true -> {
-            let a: ScalarFieldPathSegment = path_stack[index];
-            let b: ScalarFieldPathSegment = evidence_segs[ev_start + index];
-            match a.kind == b.kind && a.value == b.value {
+            let left: ScalarFieldPathSegment = path_stack[index];
+            let right: ScalarFieldPathSegment = evidence_segs[ev_start + index];
+            match left.kind == right.kind && left.value == right.value {
                 false -> false,
-                true -> path_matches_evidence_loop(path_stack, evidence_segs, ev_start, len, index + 1u64)
+                true -> path_matches_evidence_loop(path_stack, evidence_segs, ev_start, byte_length, index + 1u64)
             }
         }
     }
@@ -2165,22 +2165,22 @@ machine validate_required_type_loop(
 }
 
 machine copy_root_path_segs(
-    src: @[ScalarFieldPathSegment],
+    source: @[ScalarFieldPathSegment],
     src_start: u64,
-    dst: @mutable [ScalarFieldPathSegment],
+    destination: @mutable [ScalarFieldPathSegment],
     count: u64,
     index: u64
 )
-    requires src_start <= src.length
-    requires count <= src.length - src_start
-    requires count <= dst.length
+    requires src_start <= source.length
+    requires count <= source.length - src_start
+    requires count <= destination.length
     requires index <= count
     terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
-            dst[index] = src[src_start + index];
-            copy_root_path_segs(src, src_start, dst, count, index + 1u64)
+            destination[index] = source[src_start + index];
+            copy_root_path_segs(source, src_start, destination, count, index + 1u64)
         }
     }
 }

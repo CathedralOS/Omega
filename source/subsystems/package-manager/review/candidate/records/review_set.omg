@@ -69,11 +69,11 @@ public data CustodyVerifyResult [copy] {
 }
 
 public machine checked_context_eq(
-    a: PackageCheckedContext,
-    b: PackageCheckedContext
+    left: PackageCheckedContext,
+    right: PackageCheckedContext
 ) -> bool8 {
-    a.purpose == b.purpose && a.target_id == b.target_id && a.has_build_execution_profile == b.has_build_execution_profile && (!a.has_build_execution_profile
-        || a.build_execution_profile_id == b.build_execution_profile_id)
+    left.purpose == right.purpose && left.target_id == right.target_id && left.has_build_execution_profile == right.has_build_execution_profile
+        && (!left.has_build_execution_profile || left.build_execution_profile_id == right.build_execution_profile_id)
 }
 
 public machine review_slice_count_for(
@@ -90,18 +90,18 @@ public machine review_slice_count_for(
         reviews: @[CompilerIssuedPackageReview],
         limit: u64,
         package_id: u32,
-        i: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires limit <= reviews.length && i <= limit && acc <= i
-        terminates by limit - i {
-        transition i < limit {
+        requires limit <= reviews.length && index <= limit && accumulator <= index
+        terminates by limit - index {
+        transition index < limit {
             true ->
-                match reviews[i].package_id == package_id {
-                    true -> scan(reviews, limit, package_id, i + 1u64, acc + 1u64),
-                    _ -> scan(reviews, limit, package_id, i + 1u64, acc)
+                match reviews[index].package_id == package_id {
+                    true -> scan(reviews, limit, package_id, index + 1u64, accumulator + 1u64),
+                    _ -> scan(reviews, limit, package_id, index + 1u64, accumulator)
                 },
-            _ -> acc
+            _ -> accumulator
         }
     }
 }
@@ -122,15 +122,15 @@ public machine review_slice_occurrence(
         limit: u64,
         package_id: u32,
         purpose: u8,
-        i: u64
+        entry_index: u64
     ) -> OptReviewIndex
-        requires limit <= reviews.length && i <= limit
-        terminates by limit - i {
-        transition i < limit {
+        requires limit <= reviews.length && entry_index <= limit
+        terminates by limit - entry_index {
+        transition entry_index < limit {
             true ->
-                match reviews[i].package_id == package_id && reviews[i].context.purpose == purpose {
-                    true -> OptReviewIndex { found: true, index: i },
-                    _ -> scan(reviews, limit, package_id, purpose, i + 1u64)
+                match reviews[entry_index].package_id == package_id && reviews[entry_index].context.purpose == purpose {
+                    true -> OptReviewIndex { found: true, index: entry_index },
+                    _ -> scan(reviews, limit, package_id, purpose, entry_index + 1u64)
                 },
             _ -> OptReviewIndex { found: false, index: 0u64 }
         }
@@ -151,15 +151,15 @@ public machine custody_entries_find(
         entries: @[SourceCustodyEntry],
         limit: u64,
         package_id: u32,
-        i: u64
+        entry_index: u64
     ) -> OptReviewIndex
-        requires limit <= entries.length && i <= limit
-        terminates by limit - i {
-        transition i < limit {
+        requires limit <= entries.length && entry_index <= limit
+        terminates by limit - entry_index {
+        transition entry_index < limit {
             true ->
-                match entries[i].package_id == package_id {
-                    true -> OptReviewIndex { found: true, index: i },
-                    _ -> scan(entries, limit, package_id, i + 1u64)
+                match entries[entry_index].package_id == package_id {
+                    true -> OptReviewIndex { found: true, index: entry_index },
+                    _ -> scan(entries, limit, package_id, entry_index + 1u64)
                 },
             _ -> OptReviewIndex { found: false, index: 0u64 }
         }
@@ -193,13 +193,13 @@ public machine verify_selected_source_custody_slice(
         compiling_package: u32,
         scope_packages: @[u32],
         phase: u8,
-        i: u64
+        entry_index: u64
     ) -> CustodyVerifyResult
-        requires count <= entries.length && i <= scope_packages.length
-        terminates by scope_packages.length - i {
-        transition i < scope_packages.length {
+        requires count <= entries.length && entry_index <= scope_packages.length
+        terminates by scope_packages.length - entry_index {
+        transition entry_index < scope_packages.length {
             true -> {
-                let source_pkg: u32 = scope_packages[i];
+                let source_pkg: u32 = scope_packages[entry_index];
                 let hit: OptReviewIndex = custody_entries_find(entries, count, source_pkg);
                 match hit.found && hit.index < count {
                     false ->
@@ -228,7 +228,7 @@ public machine verify_selected_source_custody_slice(
                                             source_package: source_pkg,
                                             phase: phase
                                         },
-                                    _ -> check_loop(entries, count, compiling_package, scope_packages, phase, i + 1u64)
+                                    _ -> check_loop(entries, count, compiling_package, scope_packages, phase, entry_index + 1u64)
                                 }
                         }
                     }

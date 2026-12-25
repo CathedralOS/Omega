@@ -35,7 +35,7 @@ public machine decode_lower_hex_nibble(
 }
 
 machine encode_hex_step(
-    src: @[u8],
+    source: @[u8],
     count: u64,
     index: u64,
     out: @mutable [u8],
@@ -43,35 +43,35 @@ machine encode_hex_step(
 ) -> u64
     requires index <= count
     terminates by count - index {
-    match index >= count || index >= src.length {
+    match index >= count || index >= source.length {
         true -> out_pos,
         false ->
             match out.length < 2u64 || out_pos > out.length - 2u64 {
                 true -> out_pos,
                 false -> {
-                    let byte: u8 = src[index];
+                    let byte: u8 = source[index];
                     let high: u8 = byte >> 4u8;
                     let low: u8 = byte & 15u8;
                     out[out_pos] = lower_hex_digit(high);
                     out[out_pos + 1u64] = lower_hex_digit(low);
-                    encode_hex_step(src, count, index + 1u64, out, out_pos + 2u64)
+                    encode_hex_step(source, count, index + 1u64, out, out_pos + 2u64)
                 }
             }
     }
 }
 
 public machine encode_hex(
-    src: @[u8],
+    source: @[u8],
     out: @mutable [u8]
 ) -> u64 {
-    match src.length <= 9223372036854775807u64 && src.length * 2u64 <= out.length {
+    match source.length <= 9223372036854775807u64 && source.length * 2u64 <= out.length {
         false -> 0u64,
-        true -> encode_hex_step(src, src.length, 0u64, out, 0u64)
+        true -> encode_hex_step(source, source.length, 0u64, out, 0u64)
     }
 }
 
 machine copy_digest_bytes(
-    src: @[u8; 32],
+    source: @[u8; 32],
     out: @mutable [u8],
     slot: u64
 )
@@ -80,8 +80,8 @@ machine copy_digest_bytes(
     transition slot < 32u64 {
         false -> {},
         true -> {
-            out[slot] = src[slot];
-            copy_digest_bytes(src, out, slot + 1u64)
+            out[slot] = source[slot];
+            copy_digest_bytes(source, out, slot + 1u64)
         }
     }
 }
@@ -139,21 +139,21 @@ machine parse_canonical_u64_step(
     text: @[u8],
     count: u64,
     index: u64,
-    acc: u64
+    accumulator: u64
 ) -> CanonicalU64Result
     requires index <= count
     terminates by count - index {
     match index >= count || index >= text.length {
-        true -> CanonicalU64Result { ok: true, value: acc },
+        true -> CanonicalU64Result { ok: true, value: accumulator },
         false -> {
             let byte: u8 = text[index];
             match byte < 48u8 || byte > 57u8 {
                 true -> CanonicalU64Result { ok: false, value: 0u64 },
                 false -> {
                     let digit: u64 = (byte - 48u8) as u64;
-                    match acc > 1844674407370955161u64 || (acc == 1844674407370955161u64 && digit > 5u64) {
+                    match accumulator > 1844674407370955161u64 || (accumulator == 1844674407370955161u64 && digit > 5u64) {
                         true -> CanonicalU64Result { ok: false, value: 0u64 },
-                        false -> parse_canonical_u64_step(text, count, index + 1u64, acc * 10u64 + digit)
+                        false -> parse_canonical_u64_step(text, count, index + 1u64, accumulator * 10u64 + digit)
                     }
                 }
             }

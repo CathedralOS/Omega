@@ -22,10 +22,10 @@ public machine validate_utf8_span(
 
 public machine validate_utf8_at(
     bytes: @[u8],
-    i: u64
+    index: u64
 ) -> Utf8ValidationOutcome
-    requires i <= bytes.length {
-    let outcome: |st|::Utf8ValidationOutcome = |st|::validate_utf8_at(bytes, i);
+    requires index <= bytes.length {
+    let outcome: |st|::Utf8ValidationOutcome = |st|::validate_utf8_at(bytes, index);
     Utf8ValidationOutcome {
         ok: outcome.ok,
         valid_up_to: outcome.valid_up_to,

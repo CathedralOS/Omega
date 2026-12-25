@@ -17,17 +17,17 @@ machine find_seen(
         seen: @[u32],
         bound: u64,
         target: u32,
-        idx: u64
+        index: u64
     ) -> u64
         requires bound <= seen.length
-        requires idx <= bound
-        terminates by bound - idx {
-        transition idx < bound {
+        requires index <= bound
+        terminates by bound - index {
+        transition index < bound {
             false -> bound,
             true ->
-                match seen[idx] == target {
-                    true -> idx,
-                    false -> walk(seen, bound, target, idx + 1u64)
+                match seen[index] == target {
+                    true -> index,
+                    false -> walk(seen, bound, target, index + 1u64)
                 }
         }
     }
@@ -58,18 +58,18 @@ public machine validate_external_lifetime_partition(
         args: @[u32],
         limit: u64,
         target: u32,
-        pos: u64
+        position: u64
     ) -> u64
         requires limit <= args.length
-        requires pos <= limit
+        requires position <= limit
         ensures result <= limit
-        terminates by limit - pos {
-        transition pos < limit {
+        terminates by limit - position {
+        transition position < limit {
             false -> limit,
             true ->
-                match args[pos] == target {
-                    true -> pos,
-                    false -> find_prior_arg(args, limit, target, pos + 1u64)
+                match args[position] == target {
+                    true -> position,
+                    false -> find_prior_arg(args, limit, target, position + 1u64)
                 }
         }
     }
@@ -80,33 +80,33 @@ public machine validate_external_lifetime_partition(
         partition: @[u32],
         scratch_cap: u64,
         distinct_count: u64,
-        idx: u64
+        index: u64
     ) -> u8
         requires args.length == partition.length
-        requires idx <= args.length
-        requires distinct_count <= idx
-        terminates by args.length - idx {
-        transition idx < args.length {
+        requires index <= args.length
+        requires distinct_count <= index
+        terminates by args.length - index {
+        transition index < args.length {
             false -> 0u8,
             true -> {
-                let ord: u32 = args[idx];
+                let ord: u32 = args[index];
                 match (ord as u64) >= lifetime_parameter_count {
                     true -> 1u8,
                     false -> {
-                        let prior: u64 = find_prior_arg(args, idx, ord, 0u64);
-                        match prior < idx {
+                        let prior: u64 = find_prior_arg(args, index, ord, 0u64);
+                        match prior < index {
                             true ->
-                                match partition[idx] != partition[prior] {
+                                match partition[index] != partition[prior] {
                                     true -> 2u8,
-                                    false -> precheck(lifetime_parameter_count, args, partition, scratch_cap, distinct_count, idx + 1u64)
+                                    false -> precheck(lifetime_parameter_count, args, partition, scratch_cap, distinct_count, index + 1u64)
                                 },
                             false ->
                                 match distinct_count >= scratch_cap {
                                     true -> 3u8,
                                     false ->
-                                        match (partition[idx] as u64) != distinct_count {
+                                        match (partition[index] as u64) != distinct_count {
                                             true -> 2u8,
-                                            false -> precheck(lifetime_parameter_count, args, partition, scratch_cap, distinct_count + 1u64, idx + 1u64)
+                                            false -> precheck(lifetime_parameter_count, args, partition, scratch_cap, distinct_count + 1u64, index + 1u64)
                                         }
                                 }
                         }
@@ -122,15 +122,15 @@ public machine validate_external_lifetime_partition(
         partition: @[u32],
         seen: @mutable [u32],
         seen_len: u64,
-        idx: u64
+        index: u64
     ) -> u8
         requires args.length == partition.length
-        requires idx <= args.length
-        terminates by args.length - idx {
-        transition idx < args.length {
+        requires index <= args.length
+        terminates by args.length - index {
+        transition index < args.length {
             false -> 0u8,
             true -> {
-                let ord: u32 = args[idx];
+                let ord: u32 = args[index];
                 match (ord as u64) >= lifetime_parameter_count {
                     true -> 1u8,
                     false -> {
@@ -141,18 +141,18 @@ public machine validate_external_lifetime_partition(
                         let found: u64 = find_seen(@seen[..], bound, ord);
                         match found < bound {
                             true ->
-                                match (partition[idx] as u64) != found {
+                                match (partition[index] as u64) != found {
                                     true -> 2u8,
-                                    false -> walk(lifetime_parameter_count, args, partition, seen, bound, idx + 1u64)
+                                    false -> walk(lifetime_parameter_count, args, partition, seen, bound, index + 1u64)
                                 },
                             false ->
                                 match bound >= seen.length {
                                     true -> 3u8,
                                     false -> {
                                         seen[bound] = ord;
-                                        match (partition[idx] as u64) != bound {
+                                        match (partition[index] as u64) != bound {
                                             true -> 2u8,
-                                            false -> walk(lifetime_parameter_count, args, partition, seen, bound + 1u64, idx + 1u64)
+                                            false -> walk(lifetime_parameter_count, args, partition, seen, bound + 1u64, index + 1u64)
                                         }
                                     }
                                 }

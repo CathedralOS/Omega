@@ -33,11 +33,11 @@ machine cmp_name_bytes_loop(
     a_len: u64,
     b_off: u64,
     b_len: u64,
-    idx: u64
+    index: u64
 ) -> i8
-    requires a_off <= pool.length && a_len <= pool.length - a_off && b_off <= pool.length && b_len <= pool.length - b_off && idx <= a_len && idx <= b_len
-    terminates by a_len - idx {
-    transition (idx < a_len && idx < b_len) {
+    requires a_off <= pool.length && a_len <= pool.length - a_off && b_off <= pool.length && b_len <= pool.length - b_off && index <= a_len && index <= b_len
+    terminates by a_len - index {
+    transition (index < a_len && index < b_len) {
         false ->
             match a_len < b_len {
                 true -> -1i8,
@@ -48,14 +48,14 @@ machine cmp_name_bytes_loop(
                     }
             },
         true -> {
-            let ca: u8 = pool[a_off + idx];
-            let cb: u8 = pool[b_off + idx];
+            let ca: u8 = pool[a_off + index];
+            let cb: u8 = pool[b_off + index];
             match ca < cb {
                 true -> -1i8,
                 false ->
                     match ca > cb {
                         true -> 1i8,
-                        false -> cmp_name_bytes_loop(pool, a_off, a_len, b_off, b_len, idx + 1u64)
+                        false -> cmp_name_bytes_loop(pool, a_off, a_len, b_off, b_len, index + 1u64)
                     }
             }
         }
@@ -64,41 +64,41 @@ machine cmp_name_bytes_loop(
 
 machine cmp_name_span(
     pool: @[u8],
-    a: NameSpan,
-    b: NameSpan
+    left: NameSpan,
+    right: NameSpan
 ) -> i8
-    requires a.offset <= pool.length && a.length <= pool.length - a.offset && b.offset <= pool.length && b.length <= pool.length - b.offset {
-    cmp_name_bytes_loop(pool, a.offset, a.length, b.offset, b.length, 0u64)
+    requires left.offset <= pool.length && left.length <= pool.length - left.offset && right.offset <= pool.length && right.length <= pool.length - right.offset {
+    cmp_name_bytes_loop(pool, left.offset, left.length, right.offset, right.length, 0u64)
 }
 
 machine check_names_nonempty_and_ascending(
     pool: @[u8],
     spans: @[NameSpan],
-    idx: u64,
+    index: u64,
     ascending: bool8
 ) -> u8
-    requires idx <= spans.length
-    terminates by spans.length - idx {
-    transition (idx < spans.length) {
+    requires index <= spans.length
+    terminates by spans.length - index {
+    transition (index < spans.length) {
         false ->
             match ascending {
                 true -> 0u8,
                 false -> 2u8
             },
         true -> {
-            let cur: NameSpan = spans[idx];
-            match cur.length == 0u64 || cur.offset > pool.length || cur.length > pool.length - cur.offset {
+            let current: NameSpan = spans[index];
+            match current.length == 0u64 || current.offset > pool.length || current.length > pool.length - current.offset {
                 true -> 1u8,
                 false ->
-                    match idx == 0u64 {
+                    match index == 0u64 {
                         true -> check_names_nonempty_and_ascending(pool, spans, 1u64, ascending),
                         false -> {
-                            let prev: NameSpan = spans[idx - 1u64];
+                            let prev: NameSpan = spans[index - 1u64];
                             match prev.offset <= pool.length && prev.length <= pool.length - prev.offset {
                                 false -> 1u8,
                                 true -> {
-                                    let next_asc: bool8 = ascending && cmp_name_span(pool, prev, cur) < 0i8;
-                                    check_names_nonempty_and_ascending(pool, spans, idx + 1u64, next_asc)
+                                    let next_asc: bool8 = ascending && cmp_name_span(pool, prev, current) < 0i8;
+                                    check_names_nonempty_and_ascending(pool, spans, index + 1u64, next_asc)
                                 }
                             }
                         }
@@ -112,20 +112,20 @@ machine has_dup_name_inner(
     pool: @[u8],
     spans: @[NameSpan],
     target: NameSpan,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires target.offset <= pool.length && target.length <= pool.length - target.offset && idx <= spans.length
-    terminates by spans.length - idx {
-    transition (idx < spans.length) {
+    requires target.offset <= pool.length && target.length <= pool.length - target.offset && index <= spans.length
+    terminates by spans.length - index {
+    transition (index < spans.length) {
         false -> false,
         true -> {
-            let cur: NameSpan = spans[idx];
-            match cur.offset <= pool.length && cur.length <= pool.length - cur.offset {
+            let current: NameSpan = spans[index];
+            match current.offset <= pool.length && current.length <= pool.length - current.offset {
                 false -> true,
                 true ->
-                    match cmp_name_span(pool, target, cur) == 0i8 {
+                    match cmp_name_span(pool, target, current) == 0i8 {
                         true -> true,
-                        false -> has_dup_name_inner(pool, spans, target, idx + 1u64)
+                        false -> has_dup_name_inner(pool, spans, target, index + 1u64)
                     }
             }
         }
@@ -135,20 +135,20 @@ machine has_dup_name_inner(
 machine has_dup_name_outer(
     pool: @[u8],
     spans: @[NameSpan],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= spans.length
-    terminates by spans.length - idx {
-    transition (idx < spans.length) {
+    requires index <= spans.length
+    terminates by spans.length - index {
+    transition (index < spans.length) {
         false -> false,
         true -> {
-            let cur: NameSpan = spans[idx];
-            match cur.offset <= pool.length && cur.length <= pool.length - cur.offset {
+            let current: NameSpan = spans[index];
+            match current.offset <= pool.length && current.length <= pool.length - current.offset {
                 false -> true,
                 true ->
-                    match has_dup_name_inner(pool, spans, cur, idx + 1u64) {
+                    match has_dup_name_inner(pool, spans, current, index + 1u64) {
                         true -> true,
-                        false -> has_dup_name_outer(pool, spans, idx + 1u64)
+                        false -> has_dup_name_outer(pool, spans, index + 1u64)
                     }
             }
         }
@@ -166,15 +166,15 @@ public data OmittedOrdinalsSliceResult [copy] {
 machine init_order_indices_loop(
     order: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= order.length && idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
+    requires count <= order.length && index <= count
+    terminates by count - index {
+    transition (index < count) {
         false -> {},
         true -> {
-            order[idx] = idx;
-            init_order_indices_loop(order, count, idx + 1u64)
+            order[index] = index;
+            init_order_indices_loop(order, count, index + 1u64)
         }
     }
 }
@@ -188,17 +188,17 @@ machine name_idx_less(
     transition (a_idx < spans.length && b_idx < spans.length) {
         false -> a_idx < b_idx,
         true -> {
-            let a: NameSpan = spans[a_idx];
-            let b: NameSpan = spans[b_idx];
-            let ao: u64 = a.offset;
-            let al: u64 = a.length;
-            let bo: u64 = b.offset;
-            let bl: u64 = b.length;
+            let left: NameSpan = spans[a_idx];
+            let right: NameSpan = spans[b_idx];
+            let ao: u64 = left.offset;
+            let al: u64 = left.length;
+            let bo: u64 = right.offset;
+            let bl: u64 = right.length;
             transition (ao <= pool.length && al <= pool.length - ao && bo <= pool.length && bl <= pool.length - bo) {
                 false -> a_idx < b_idx,
                 true -> {
-                    let c: i8 = cmp_name_bytes_loop(pool, ao, al, bo, bl, 0u64);
-                    c < 0i8 || (c == 0i8 && a_idx < b_idx)
+                    let count: i8 = cmp_name_bytes_loop(pool, ao, al, bo, bl, 0u64);
+                    count < 0i8 || (count == 0i8 && a_idx < b_idx)
                 }
             }
         }
@@ -231,9 +231,9 @@ machine sift_down_name_order(
             };
             transition best > root && end - best < end - root && name_idx_less(pool, spans, order[root], order[best]) {
                 true -> {
-                    let tmp: u64 = order[root];
+                    let temporary: u64 = order[root];
                     order[root] = order[best];
-                    order[best] = tmp;
+                    order[best] = temporary;
                     sift_down_name_order(pool, spans, order, end, best)
                 },
                 false -> {}
@@ -255,9 +255,9 @@ machine build_name_heap_loop(
     transition (next_root == 0u64) {
         true -> {},
         false -> {
-            let r: u64 = next_root - 1u64;
-            sift_down_name_order(pool, spans, order, count, r);
-            build_name_heap_loop(pool, spans, order, count, r)
+            let range_value: u64 = next_root - 1u64;
+            sift_down_name_order(pool, spans, order, count, range_value);
+            build_name_heap_loop(pool, spans, order, count, range_value)
         }
     }
 }
@@ -288,28 +288,28 @@ machine sorted_name_order_has_dup_loop(
     spans: @[NameSpan],
     order: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= order.length && idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
+    requires count <= order.length && index <= count
+    terminates by count - index {
+    transition (index < count) {
         false -> false,
         true -> {
-            let next: u64 = idx + 1u64;
+            let next: u64 = index + 1u64;
             transition (next < count) {
                 false -> false,
                 true -> {
-                    let ai: u64 = order[idx];
+                    let ai: u64 = order[index];
                     let bi: u64 = order[next];
                     transition (ai < spans.length && bi < spans.length) {
                         false -> true,
                         true -> {
-                            let a: NameSpan = spans[ai];
-                            let b: NameSpan = spans[bi];
-                            let ao: u64 = a.offset;
-                            let al: u64 = a.length;
-                            let bo: u64 = b.offset;
-                            let bl: u64 = b.length;
+                            let left: NameSpan = spans[ai];
+                            let right: NameSpan = spans[bi];
+                            let ao: u64 = left.offset;
+                            let al: u64 = left.length;
+                            let bo: u64 = right.offset;
+                            let bl: u64 = right.length;
                             transition (ao <= pool.length && al <= pool.length - ao && bo <= pool.length && bl <= pool.length - bo) {
                                 false -> true,
                                 true ->
@@ -344,14 +344,14 @@ public machine validate_unused_generic_unbound_params_with_scratch(
                     transition (spans.length <= order_scratch.length && spans.length <= MAX_SCRATCH_SORT_LEN) {
                         false -> BIDV_ERR_CAPACITY,
                         true -> {
-                            let n: u64 = spans.length;
-                            transition (n > 1u64) {
+                            let count: u64 = spans.length;
+                            transition (count > 1u64) {
                                 false -> BIDV_OK,
                                 true -> {
-                                    init_order_indices_loop(order_scratch, n, 0u64);
-                                    build_name_heap_loop(pool, spans, order_scratch, n, n / 2u64);
-                                    extract_name_heap_loop(pool, spans, order_scratch, n);
-                                    match sorted_name_order_has_dup_loop(pool, spans, @order_scratch[..], n, 0u64) {
+                                    init_order_indices_loop(order_scratch, count, 0u64);
+                                    build_name_heap_loop(pool, spans, order_scratch, count, count / 2u64);
+                                    extract_name_heap_loop(pool, spans, order_scratch, count);
+                                    match sorted_name_order_has_dup_loop(pool, spans, @order_scratch[..], count, 0u64) {
                                         true -> BIDV_ERR_DUPLICATE,
                                         false -> BIDV_OK
                                     }
@@ -389,16 +389,16 @@ public machine validate_unused_generic_unbound_params(
 
 machine copy_ordinals_slice_loop(
     binders: @[u32],
-    idx: u64,
+    index: u64,
     out: @mutable [u64]
 )
-    requires binders.length <= out.length && idx <= binders.length
-    terminates by binders.length - idx {
-    transition (idx < binders.length) {
+    requires binders.length <= out.length && index <= binders.length
+    terminates by binders.length - index {
+    transition (index < binders.length) {
         false -> {},
         true -> {
-            out[idx] = binders[idx] as u64;
-            copy_ordinals_slice_loop(binders, idx + 1u64, out)
+            out[index] = binders[index] as u64;
+            copy_ordinals_slice_loop(binders, index + 1u64, out)
         }
     }
 }
@@ -418,29 +418,29 @@ public machine collect_omitted_callback_ordinals_into(
 
 machine coords_strictly_ascending_loop(
     coords: @[DataCoordinate],
-    idx: u64,
+    index: u64,
     has_prev_name: bool8,
     prev_name: u64,
     has_prev_id: bool8,
     prev_id: u64
 ) -> bool8
-    requires idx <= coords.length
-    terminates by coords.length - idx {
-    transition (idx < coords.length) {
+    requires index <= coords.length
+    terminates by coords.length - index {
+    transition (index < coords.length) {
         false -> true,
         true -> {
-            let c: DataCoordinate = coords[idx];
-            let name_ok: bool8 = !has_prev_name || prev_name < c.name_key;
-            let id_ok: bool8 = !c.has_identity || !has_prev_id || prev_id < c.identity;
+            let count: DataCoordinate = coords[index];
+            let name_ok: bool8 = !has_prev_name || prev_name < count.name_key;
+            let id_ok: bool8 = !count.has_identity || !has_prev_id || prev_id < count.identity;
             match name_ok && id_ok {
                 false -> false,
                 true -> {
-                    let next_has_id: bool8 = has_prev_id || c.has_identity;
-                    let next_id: u64 = match c.has_identity {
-                        true -> c.identity,
+                    let next_has_id: bool8 = has_prev_id || count.has_identity;
+                    let next_id: u64 = match count.has_identity {
+                        true -> count.identity,
                         false -> prev_id
                     };
-                    coords_strictly_ascending_loop(coords, idx + 1u64, true, c.name_key, next_has_id, next_id)
+                    coords_strictly_ascending_loop(coords, index + 1u64, true, count.name_key, next_has_id, next_id)
                 }
             }
         }
@@ -449,7 +449,7 @@ machine coords_strictly_ascending_loop(
 
 machine matches_prior_coord(
     coords: @[DataCoordinate],
-    cur: DataCoordinate,
+    current: DataCoordinate,
     prior_idx: u64,
     limit: u64
 ) -> bool8
@@ -458,12 +458,12 @@ machine matches_prior_coord(
     transition (prior_idx < limit) {
         false -> false,
         true -> {
-            let p: DataCoordinate = coords[prior_idx];
-            let same_name: bool8 = p.name_key == cur.name_key;
-            let same_id: bool8 = cur.has_identity && p.has_identity && p.identity == cur.identity;
+            let position: DataCoordinate = coords[prior_idx];
+            let same_name: bool8 = position.name_key == current.name_key;
+            let same_id: bool8 = current.has_identity && position.has_identity && position.identity == current.identity;
             match same_name || same_id {
                 true -> true,
-                false -> matches_prior_coord(coords, cur, prior_idx + 1u64, limit)
+                false -> matches_prior_coord(coords, current, prior_idx + 1u64, limit)
             }
         }
     }
@@ -471,16 +471,16 @@ machine matches_prior_coord(
 
 machine find_earliest_dup_coord_loop(
     coords: @[DataCoordinate],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= coords.length
-    terminates by coords.length - idx {
-    transition (idx < coords.length) {
+    requires index <= coords.length
+    terminates by coords.length - index {
+    transition (index < coords.length) {
         false -> NO_DUP_INDEX,
         true ->
-            match matches_prior_coord(coords, coords[idx], 0u64, idx) {
-                true -> idx,
-                false -> find_earliest_dup_coord_loop(coords, idx + 1u64)
+            match matches_prior_coord(coords, coords[index], 0u64, index) {
+                true -> index,
+                false -> find_earliest_dup_coord_loop(coords, index + 1u64)
             }
     }
 }
@@ -533,9 +533,9 @@ machine sift_down_coord_order(
             };
             transition best > root && end - best < end - root && coord_key_less(coords, by_identity, order[root], order[best]) {
                 true -> {
-                    let tmp: u64 = order[root];
+                    let temporary: u64 = order[root];
                     order[root] = order[best];
-                    order[best] = tmp;
+                    order[best] = temporary;
                     sift_down_coord_order(coords, by_identity, order, end, best)
                 },
                 false -> {}
@@ -557,9 +557,9 @@ machine build_coord_heap_loop(
     transition (next_root == 0u64) {
         true -> {},
         false -> {
-            let r: u64 = next_root - 1u64;
-            sift_down_coord_order(coords, by_identity, order, count, r);
-            build_coord_heap_loop(coords, by_identity, order, count, r)
+            let range_value: u64 = next_root - 1u64;
+            sift_down_coord_order(coords, by_identity, order, count, range_value);
+            build_coord_heap_loop(coords, by_identity, order, count, range_value)
         }
     }
 }
@@ -588,22 +588,22 @@ machine extract_coord_heap_loop(
 machine collect_identity_indices_loop(
     coords: @[DataCoordinate],
     order: @mutable [u64],
-    idx: u64,
+    index: u64,
     out_len: u64
 ) -> u64
     requires coords.length <= order.length
-    requires idx <= coords.length
-    requires out_len <= idx
+    requires index <= coords.length
+    requires out_len <= index
     ensures result <= coords.length
-    terminates by coords.length - idx {
-    transition (idx < coords.length) {
+    terminates by coords.length - index {
+    transition (index < coords.length) {
         false -> out_len,
         true ->
-            match coords[idx].has_identity {
-                false -> collect_identity_indices_loop(coords, order, idx + 1u64, out_len),
+            match coords[index].has_identity {
+                false -> collect_identity_indices_loop(coords, order, index + 1u64, out_len),
                 true -> {
-                    order[out_len] = idx;
-                    collect_identity_indices_loop(coords, order, idx + 1u64, out_len + 1u64)
+                    order[out_len] = index;
+                    collect_identity_indices_loop(coords, order, index + 1u64, out_len + 1u64)
                 }
             }
     }
@@ -614,19 +614,19 @@ machine min_dup_in_sorted_coord_order_loop(
     by_identity: bool8,
     order: @[u64],
     count: u64,
-    idx: u64,
+    index: u64,
     best_dup: u64
 ) -> u64
-    requires count <= order.length && idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
+    requires count <= order.length && index <= count
+    terminates by count - index {
+    transition (index < count) {
         false -> best_dup,
         true -> {
-            let next: u64 = idx + 1u64;
+            let next: u64 = index + 1u64;
             transition (next < count) {
                 false -> best_dup,
                 true -> {
-                    let ai: u64 = order[idx];
+                    let ai: u64 = order[index];
                     let bi: u64 = order[next];
                     transition (ai < coords.length && bi < coords.length) {
                         false -> best_dup,
@@ -668,11 +668,11 @@ public machine earliest_duplicate_data_coordinate_with_scratch(
                     transition (coords.length <= order_scratch.length && coords.length <= MAX_SCRATCH_SORT_LEN) {
                         false -> find_earliest_dup_coord_loop(coords, 1u64),
                         true -> {
-                            let n: u64 = coords.length;
-                            init_order_indices_loop(order_scratch, n, 0u64);
-                            build_coord_heap_loop(coords, false, order_scratch, n, n / 2u64);
-                            extract_coord_heap_loop(coords, false, order_scratch, n);
-                            let name_dup: u64 = min_dup_in_sorted_coord_order_loop(coords, false, @order_scratch[..], n, 0u64, NO_DUP_INDEX);
+                            let count: u64 = coords.length;
+                            init_order_indices_loop(order_scratch, count, 0u64);
+                            build_coord_heap_loop(coords, false, order_scratch, count, count / 2u64);
+                            extract_coord_heap_loop(coords, false, order_scratch, count);
+                            let name_dup: u64 = min_dup_in_sorted_coord_order_loop(coords, false, @order_scratch[..], count, 0u64, NO_DUP_INDEX);
 
                             let id_count: u64 = collect_identity_indices_loop(coords, order_scratch, 0u64, 0u64);
                             transition (id_count <= 1u64) {
@@ -707,25 +707,25 @@ public machine earliest_duplicate_data_coordinate(
 }
 
 machine cmp_plan_key(
-    a: ProviderPlanKey,
-    b: ProviderPlanKey
+    left: ProviderPlanKey,
+    right: ProviderPlanKey
 ) -> i8 {
-    match a.schema_id < b.schema_id {
+    match left.schema_id < right.schema_id {
         true -> -1i8,
         false ->
-            match a.schema_id > b.schema_id {
+            match left.schema_id > right.schema_id {
                 true -> 1i8,
                 false ->
-                    match a.provider_id < b.provider_id {
+                    match left.provider_id < right.provider_id {
                         true -> -1i8,
                         false ->
-                            match a.provider_id > b.provider_id {
+                            match left.provider_id > right.provider_id {
                                 true -> 1i8,
                                 false ->
-                                    match a.plan_index < b.plan_index {
+                                    match left.plan_index < right.plan_index {
                                         true -> -1i8,
                                         false ->
-                                            match a.plan_index > b.plan_index {
+                                            match left.plan_index > right.plan_index {
                                                 true -> 1i8,
                                                 false -> 0i8
                                             }
@@ -739,19 +739,19 @@ machine cmp_plan_key(
 machine plan_keys_sorted_loop(
     keys: @[ProviderPlanKey],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= keys.length && idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
+    requires count <= keys.length && index <= count
+    terminates by count - index {
+    transition (index < count) {
         false -> true,
         true ->
-            match idx == 0u64 {
+            match index == 0u64 {
                 true -> plan_keys_sorted_loop(keys, count, 1u64),
                 false ->
-                    match cmp_plan_key(keys[idx - 1u64], keys[idx]) <= 0i8 {
+                    match cmp_plan_key(keys[index - 1u64], keys[index]) <= 0i8 {
                         false -> false,
-                        true -> plan_keys_sorted_loop(keys, count, idx + 1u64)
+                        true -> plan_keys_sorted_loop(keys, count, index + 1u64)
                     }
             }
     }

@@ -137,12 +137,12 @@ machine capture(
             index == groups.length -> true,
             _ -> {
                 let root: u64 = groups[index].settings_root;
-                let off: |tests|::Setting = |tests|::read(vm, root, disabled);
+                let offset: |tests|::Setting = |tests|::read(vm, root, disabled);
                 let private_input: |tests|::Setting = |tests|::read(vm, root, private_filesystem);
                 transition {
-                    root == 0 || (off in |tests|::Setting::Invalid) || (private_input in |tests|::Setting::Invalid) -> false,
+                    root == 0 || (offset in |tests|::Setting::Invalid) || (private_input in |tests|::Setting::Invalid) -> false,
                     _ -> {
-                        groups[index].disabled = off in |tests|::Setting::Set;
+                        groups[index].disabled = offset in |tests|::Setting::Set;
                         groups[index].private_filesystem = private_input in |tests|::Setting::Set;
                         read(groups, vm, disabled, private_filesystem, index + 1)
                     }

@@ -44,11 +44,11 @@ machine binary_search_u64_step(
             match half <= span_minus_one && half < sorted_ids.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    let cur: u64 = sorted_ids[mid];
-                    match cur == needle {
+                    let current: u64 = sorted_ids[mid];
+                    match current == needle {
                         true -> true,
                         false ->
-                            match cur < needle {
+                            match current < needle {
                                 true -> binary_search_u64_step(sorted_ids, mid + 1u64, span_minus_one - half, needle),
                                 false -> binary_search_u64_step(sorted_ids, lo, half, needle)
                             }
@@ -322,17 +322,17 @@ machine sort_u64_if_needed(
 
     machine build_heap(
         values: @mutable [u64],
-        len: u64,
+        byte_length: u64,
         remaining: u64
     )
-        requires len <= values.length && remaining <= len
+        requires byte_length <= values.length && remaining <= byte_length
         terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
                 let root_index: u64 = remaining - 1u64;
-                sift_down(values, root_index, len);
-                build_heap(values, len, root_index)
+                sift_down(values, root_index, byte_length);
+                build_heap(values, byte_length, root_index)
             }
         }
     }
@@ -372,10 +372,10 @@ machine sort_baselines_if_needed(
     }
 
     machine baseline_gt(
-        a: PolicyBaselineRow,
-        b: PolicyBaselineRow
+        left: PolicyBaselineRow,
+        right: PolicyBaselineRow
     ) -> bool8 {
-        a.package_id > b.package_id || (a.package_id == b.package_id && a.context_id > b.context_id)
+        left.package_id > right.package_id || (left.package_id == right.package_id && left.context_id > right.context_id)
     }
 
     machine sift_down(
@@ -416,17 +416,17 @@ machine sort_baselines_if_needed(
 
     machine build_heap(
         rows: @mutable [PolicyBaselineRow],
-        len: u64,
+        byte_length: u64,
         remaining: u64
     )
-        requires len <= rows.length && remaining <= len
+        requires byte_length <= rows.length && remaining <= byte_length
         terminates by remaining {
         transition remaining > 0u64 {
             false -> {},
             true -> {
                 let root_index: u64 = remaining - 1u64;
-                sift_down(rows, root_index, len);
-                build_heap(rows, len, root_index)
+                sift_down(rows, root_index, byte_length);
+                build_heap(rows, byte_length, root_index)
             }
         }
     }

@@ -72,18 +72,18 @@ public machine git_command_deadline_new(
 
 public machine project_deadline_error(
     deadline: GitCommandDeadline,
-    err: u64,
+    error: u64,
     err_timeout_ms: u64
 ) -> ProjectedError {
-    transition (err > ERR_GIT_OTHER) {
+    transition (error > ERR_GIT_OTHER) {
         true -> ProjectedError { err: ERR_GIT_OTHER, timeout_ms: err_timeout_ms },
         false -> {
-            transition (err == ERR_GIT_TIMED_OUT && deadline.has_resolution_timeout) {
+            transition (error == ERR_GIT_TIMED_OUT && deadline.has_resolution_timeout) {
                 true -> ProjectedError {
                         err: ERR_GIT_RESOLUTION_TIMED_OUT,
                         timeout_ms: deadline.resolution_timeout_ms
                     },
-                false -> ProjectedError { err: err, timeout_ms: err_timeout_ms }
+                false -> ProjectedError { err: error, timeout_ms: err_timeout_ms }
             }
         }
     }
@@ -140,13 +140,13 @@ public machine git_resolution_captured_output_ceiling(
 }
 
 machine ascii_lower(
-    b: u8
+    byte: u8
 ) -> u8 {
-    transition (b >= 65u8 && b <= 90u8) {
+    transition (byte >= 65u8 && byte <= 90u8) {
         true -> {
-            b + 32u8
+            byte + 32u8
         },
-        false -> b
+        false -> byte
     }
 }
 
@@ -251,33 +251,33 @@ public data FrozenPathOutcome [copy] {
 }
 
 machine has_nul_byte_loop(
-    buf: @[u8],
-    pos: u64
+    buffer: @[u8],
+    position: u64
 ) -> bool8
-    requires pos <= buf.length
-    terminates by buf.length - pos {
-    transition pos >= buf.length {
+    requires position <= buffer.length
+    terminates by buffer.length - position {
+    transition position >= buffer.length {
         true -> false,
         false -> {
-            transition buf[pos] == 0u8 {
+            transition buffer[position] == 0u8 {
                 true -> true,
-                false -> has_nul_byte_loop(buf, pos + 1u64)
+                false -> has_nul_byte_loop(buffer, position + 1u64)
             }
         }
     }
 }
 
 machine is_sep_byte(
-    b: u8,
+    byte: u8,
     is_windows: bool8
 ) -> bool8 {
-    b == 47u8 || (is_windows && b == 92u8)
+    byte == 47u8 || (is_windows && byte == 92u8)
 }
 
 machine is_ascii_letter(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8)
+    (byte >= 65u8 && byte <= 90u8) || (byte >= 97u8 && byte <= 122u8)
 }
 
 machine is_absolute_path_entry(
@@ -309,24 +309,24 @@ machine is_dot_component(
 
 machine has_dot_component_loop(
     entry: @[u8],
-    pos: u64,
+    position: u64,
     comp_start: u64,
     is_windows: bool8
 ) -> bool8
-    requires pos <= entry.length
-    requires comp_start <= pos
-    terminates by entry.length - pos {
-    transition pos >= entry.length {
-        true -> is_dot_component(@entry[comp_start..pos]),
+    requires position <= entry.length
+    requires comp_start <= position
+    terminates by entry.length - position {
+    transition position >= entry.length {
+        true -> is_dot_component(@entry[comp_start..position]),
         false -> {
-            transition is_sep_byte(entry[pos], is_windows) {
+            transition is_sep_byte(entry[position], is_windows) {
                 true -> {
-                    transition is_dot_component(@entry[comp_start..pos]) {
+                    transition is_dot_component(@entry[comp_start..position]) {
                         true -> true,
-                        false -> has_dot_component_loop(entry, pos + 1u64, pos + 1u64, is_windows)
+                        false -> has_dot_component_loop(entry, position + 1u64, position + 1u64, is_windows)
                     }
                 },
-                false -> has_dot_component_loop(entry, pos + 1u64, comp_start, is_windows)
+                false -> has_dot_component_loop(entry, position + 1u64, comp_start, is_windows)
             }
         }
     }
@@ -351,33 +351,33 @@ public machine verify_frozen_path_entry_slice(
 
 machine verify_frozen_path_snapshot_loop(
     snapshot: @[u8],
-    pos: u64,
+    position: u64,
     entry_start: u64,
     separator_byte: u8,
     is_windows: bool8,
     count: u64
 ) -> FrozenPathOutcome
-    requires pos <= snapshot.length
-    requires entry_start <= pos
-    terminates by snapshot.length - pos {
-    transition pos >= snapshot.length {
+    requires position <= snapshot.length
+    requires entry_start <= position
+    terminates by snapshot.length - position {
+    transition position >= snapshot.length {
         true -> {
-            let err: u64 = verify_frozen_path_entry_slice(@snapshot[entry_start..pos], is_windows, false);
-            transition err != PATH_OK {
-                true -> FrozenPathOutcome { err: err, entry_count: count },
+            let error: u64 = verify_frozen_path_entry_slice(@snapshot[entry_start..position], is_windows, false);
+            transition error != PATH_OK {
+                true -> FrozenPathOutcome { err: error, entry_count: count },
                 false -> FrozenPathOutcome { err: PATH_OK, entry_count: count +| 1u64 }
             }
         },
         false -> {
-            transition snapshot[pos] == separator_byte {
+            transition snapshot[position] == separator_byte {
                 true -> {
-                    let err: u64 = verify_frozen_path_entry_slice(@snapshot[entry_start..pos], is_windows, false);
-                    transition err != PATH_OK {
-                        true -> FrozenPathOutcome { err: err, entry_count: count },
-                        false -> verify_frozen_path_snapshot_loop(snapshot, pos + 1u64, pos + 1u64, separator_byte, is_windows, count +| 1u64)
+                    let failure: u64 = verify_frozen_path_entry_slice(@snapshot[entry_start..position], is_windows, false);
+                    transition failure != PATH_OK {
+                        true -> FrozenPathOutcome { err: failure, entry_count: count },
+                        false -> verify_frozen_path_snapshot_loop(snapshot, position + 1u64, position + 1u64, separator_byte, is_windows, count +| 1u64)
                     }
                 },
-                false -> verify_frozen_path_snapshot_loop(snapshot, pos + 1u64, entry_start, separator_byte, is_windows, count)
+                false -> verify_frozen_path_snapshot_loop(snapshot, position + 1u64, entry_start, separator_byte, is_windows, count)
             }
         }
     }

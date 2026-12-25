@@ -154,25 +154,25 @@ public LinuxPosixNetworkTarget satisfies |raw_net|::PosixNetworkTarget {
 }
 
 machine copy_sockaddr_out(
-    src: @[u8; 28],
-    dst: @mutable [u8]
+    source: @[u8; 28],
+    destination: @mutable [u8]
 )
     reaches none {
-    let lim: u64 = clamp_u64(28, dst.length);
-    walk(src, dst, lim)
+    let limit: u64 = clamp_u64(28, destination.length);
+    walk(source, destination, limit)
 
     machine walk(
-        src: @[u8; 28],
-        dst: @mutable [u8],
+        source: @[u8; 28],
+        destination: @mutable [u8],
         remaining: u64
     )
-        requires remaining <= 28 && remaining <= dst.length
+        requires remaining <= 28 && remaining <= destination.length
         terminates by remaining {
         transition remaining > 0 {
             true -> {
-                let idx: u64 = remaining - 1;
-                dst[idx] = src[idx];
-                walk(src, dst, idx)
+                let index: u64 = remaining - 1;
+                destination[index] = source[index];
+                walk(source, destination, index)
             },
             false -> {}
         }
@@ -180,13 +180,13 @@ machine copy_sockaddr_out(
 }
 
 machine clamp_u64(
-    v: u64,
+    value: u64,
     hi: u64
 ) -> u64
     reaches none
-    ensures result <= v && result <= hi {
-    transition v <= hi {
-        true -> v,
+    ensures result <= value && result <= hi {
+    transition value <= hi {
+        true -> value,
         false -> hi
     }
 }
@@ -282,13 +282,13 @@ public machine posix_recvfrom_raw<const Io: LinuxPosixNetworkIo>(
     let want: u64 = clamp_u64(count, buffer.length);
     mutable addr: [u8; 28];
     mutable addrlen: u32 = 28;
-    let n: i64 = Io::recvfrom_addr(fd, @mutable buffer[0..want], flags, @mutable addr, @mutable addrlen);
-    transition n >= 0 {
+    let total_count: i64 = Io::recvfrom_addr(fd, @mutable buffer[0..want], flags, @mutable addr, @mutable addrlen);
+    transition total_count >= 0 {
         true -> {
             copy_sockaddr_out(@addr, src_addr_out);
-            n
+            total_count
         },
-        false -> n
+        false -> total_count
     }
 }
 

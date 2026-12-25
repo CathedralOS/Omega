@@ -142,16 +142,16 @@ machine increment_count_if(
 
 machine summarize_entries_slice_loop(
     entries: @[CapturedEntry],
-    idx: u64,
+    index: u64,
     prev_key: u64,
     sorted: bool8,
     files: u64,
     bytes: u64
 ) -> CaptureSummary
-    requires idx <= entries.length
-    requires files <= idx
-    terminates by entries.length - idx {
-    transition (idx >= entries.length) {
+    requires index <= entries.length
+    requires files <= index
+    terminates by entries.length - index {
+    transition (index >= entries.length) {
         true -> CaptureSummary {
                 valid: true,
                 already_sorted: sorted,
@@ -160,23 +160,31 @@ machine summarize_entries_slice_loop(
                 byte_count: bytes
             },
         false -> {
-            let e: CapturedEntry = entries[idx];
-            let kind_ok: bool8 = e.kind == ENTRY_DIR || e.kind == ENTRY_FILE || e.kind == ENTRY_SYMLINK;
+            let entry: CapturedEntry = entries[index];
+            let kind_ok: bool8 = entry.kind == ENTRY_DIR || entry.kind == ENTRY_FILE || entry.kind == ENTRY_SYMLINK;
             transition (!kind_ok) {
                 true -> invalid_capture_summary(),
                 false -> {
-                    let step_sorted: bool8 = idx == 0u64 || prev_key <= e.sort_key;
-                    let is_file: bool8 = e.kind == ENTRY_FILE;
-                    let is_symlink: bool8 = e.kind == ENTRY_SYMLINK;
+                    let step_sorted: bool8 = index == 0u64 || prev_key <= entry.sort_key;
+                    let is_file: bool8 = entry.kind == ENTRY_FILE;
+                    let is_symlink: bool8 = entry.kind == ENTRY_SYMLINK;
                     let next_files: u64 = increment_count_if(files, is_file || is_symlink);
                     transition (is_file) {
                         true -> {
-                            transition (e.byte_len > 18446744073709551615u64 - bytes) {
+                            transition (entry.byte_len > 18446744073709551615u64 - bytes) {
                                 true -> invalid_capture_summary(),
-                                false -> summarize_entries_slice_loop(entries, idx + 1u64, e.sort_key, sorted && step_sorted, next_files, bytes + e.byte_len)
+                                false ->
+                                    summarize_entries_slice_loop(
+                                        entries,
+                                        index + 1u64,
+                                        entry.sort_key,
+                                        sorted && step_sorted,
+                                        next_files,
+                                        bytes + entry.byte_len
+                                    )
                             }
                         },
-                        false -> summarize_entries_slice_loop(entries, idx + 1u64, e.sort_key, sorted && step_sorted, next_files, bytes)
+                        false -> summarize_entries_slice_loop(entries, index + 1u64, entry.sort_key, sorted && step_sorted, next_files, bytes)
                     }
                 }
             }

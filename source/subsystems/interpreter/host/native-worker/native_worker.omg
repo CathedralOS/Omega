@@ -35,26 +35,26 @@ public machine nw_validate_windows_clock_selector(
 }
 
 public machine nw_packet_new(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     tag: u8
 ) -> |wire|::PacketWriter {
-    |wire|::packet_new(buf, tag)
+    |wire|::packet_new(buffer, tag)
 }
 
 public machine nw_packet_number(
     writer: |wire|::PacketWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     value: u64
 ) -> |wire|::PacketWriter {
-    |wire|::packet_number(writer, buf, value)
+    |wire|::packet_number(writer, buffer, value)
 }
 
 public machine nw_packet_bytes(
     writer: |wire|::PacketWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     bytes: @[u8]
 ) -> |wire|::PacketWriter {
-    |wire|::packet_bytes(writer, buf, bytes)
+    |wire|::packet_bytes(writer, buffer, bytes)
 }
 
 public machine nw_is_modeled_standard_descriptor(

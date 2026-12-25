@@ -24,16 +24,16 @@ public data DeltaEditResult [copy] {
 
 machine bit_for_id(
     id: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
     requires id <= 62u64
     terminates by id {
     transition (id == 0u64) {
-        true -> acc,
+        true -> accumulator,
         false -> {
-            transition (acc > 9223372036854775807u64) {
+            transition (accumulator > 9223372036854775807u64) {
                 true -> 0u64,
-                false -> bit_for_id(id - 1u64, acc + acc)
+                false -> bit_for_id(id - 1u64, accumulator + accumulator)
             }
         }
     }

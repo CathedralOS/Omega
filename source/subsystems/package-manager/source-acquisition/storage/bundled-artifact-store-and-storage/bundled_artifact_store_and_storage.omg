@@ -67,25 +67,25 @@ public data LruEvictionPlan [copy] {
 }
 
 public machine saturating_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (a > U64_MAX_VALUE - b) {
+    transition (left > U64_MAX_VALUE - right) {
         true -> U64_MAX_VALUE,
         false -> {
-            a + b
+            left + right
         }
     }
 }
 
 public machine saturating_sub_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (a <= b) {
+    transition (left <= right) {
         true -> 0u64,
         false -> {
-            a - b
+            left - right
         }
     }
 }
@@ -93,10 +93,10 @@ public machine saturating_sub_u64(
 public machine cache_high_water_bytes(
     max_bytes: u64
 ) -> u64 {
-    let q: u64 = max_bytes / CACHE_HIGH_WATER_DENOMINATOR;
-    let r: u64 = max_bytes % CACHE_HIGH_WATER_DENOMINATOR;
-    let main_part: u64 = q * CACHE_HIGH_WATER_NUMERATOR;
-    let rem_part: u64 = (r * CACHE_HIGH_WATER_NUMERATOR) / CACHE_HIGH_WATER_DENOMINATOR;
+    let quotient: u64 = max_bytes / CACHE_HIGH_WATER_DENOMINATOR;
+    let range_value: u64 = max_bytes % CACHE_HIGH_WATER_DENOMINATOR;
+    let main_part: u64 = quotient * CACHE_HIGH_WATER_NUMERATOR;
+    let rem_part: u64 = (range_value * CACHE_HIGH_WATER_NUMERATOR) / CACHE_HIGH_WATER_DENOMINATOR;
     main_part + rem_part
 }
 
@@ -120,17 +120,17 @@ machine is_ascii_whitespace(
 
 machine skip_leading_ws_slice(
     bytes: @[u8],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= bytes.length
+    requires index <= bytes.length
     ensures result <= bytes.length
-    terminates by bytes.length - idx {
-    transition (idx >= bytes.length) {
-        true -> idx,
+    terminates by bytes.length - index {
+    transition (index >= bytes.length) {
+        true -> index,
         false -> {
-            transition (is_ascii_whitespace(bytes[idx])) {
-                true -> skip_leading_ws_slice(bytes, idx + 1u64),
-                false -> idx
+            transition (is_ascii_whitespace(bytes[index])) {
+                true -> skip_leading_ws_slice(bytes, index + 1u64),
+                false -> index
             }
         }
     }
@@ -158,27 +158,27 @@ machine trim_trailing_ws_slice(
 
 machine parse_decimal_slice_loop(
     bytes: @[u8],
-    idx: u64,
+    index: u64,
     end: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires idx <= end && end <= bytes.length
-    terminates by end - idx {
-    transition (idx >= end) {
-        true -> acc,
+    requires index <= end && end <= bytes.length
+    terminates by end - index {
+    transition (index >= end) {
+        true -> accumulator,
         false -> {
-            let b: u8 = bytes[idx];
-            transition (b >= 48u8 && b <= 57u8) {
+            let byte: u8 = bytes[index];
+            transition (byte >= 48u8 && byte <= 57u8) {
                 false -> DEFAULT_CACHE_MAX_BYTES,
                 true -> {
-                    let digit: u64 = (b - 48u8) as u64;
-                    transition (acc > 1844674407370955161u64) {
+                    let digit: u64 = (byte - 48u8) as u64;
+                    transition (accumulator > 1844674407370955161u64) {
                         true -> DEFAULT_CACHE_MAX_BYTES,
                         false -> {
-                            let scaled: u64 = acc * 10u64;
+                            let scaled: u64 = accumulator * 10u64;
                             transition (digit <= 9u64 && digit <= U64_MAX_VALUE - scaled) {
                                 false -> DEFAULT_CACHE_MAX_BYTES,
-                                true -> parse_decimal_slice_loop(bytes, idx + 1u64, end, scaled + digit)
+                                true -> parse_decimal_slice_loop(bytes, index + 1u64, end, scaled + digit)
                             }
                         }
                     }
@@ -218,26 +218,26 @@ machine hex_nibble_ascii(
 machine format_hex_slice_loop(
     digest: @[u8],
     out: @mutable [u8],
-    idx: u64
+    index: u64
 )
     requires digest.length <= 9223372036854775807u64
-    requires idx <= digest.length
+    requires index <= digest.length
     requires out.length >= digest.length * 2u64
-    terminates by digest.length - idx {
-    transition (idx >= digest.length) {
+    terminates by digest.length - index {
+    transition (index >= digest.length) {
         true -> {},
         false -> {
-            let byte: u8 = digest[idx];
+            let byte: u8 = digest[index];
             let hi: u8 = (byte >> 4u8) & 15u8;
             let lo: u8 = byte & 15u8;
-            let dst_hi: u64 = idx * 2u64;
+            let dst_hi: u64 = index * 2u64;
             let dst_lo: u64 = dst_hi + 1u64;
             transition (dst_hi < out.length && dst_lo < out.length) {
                 false -> {},
                 true -> {
                     out[dst_hi] = hex_nibble_ascii(hi);
                     out[dst_lo] = hex_nibble_ascii(lo);
-                    format_hex_slice_loop(digest, out, idx + 1u64)
+                    format_hex_slice_loop(digest, out, index + 1u64)
                 }
             }
         }
@@ -397,16 +397,16 @@ public machine validate_read_entry_metadata(
 }
 
 machine candidate_is_older(
-    a: LruCandidate,
-    b: LruCandidate
+    left: LruCandidate,
+    right: LruCandidate
 ) -> bool8 {
-    transition (a.mtime_secs < b.mtime_secs) {
+    transition (left.mtime_secs < right.mtime_secs) {
         true -> true,
         false -> {
-            transition (a.mtime_secs > b.mtime_secs) {
+            transition (left.mtime_secs > right.mtime_secs) {
                 true -> false,
                 false -> {
-                    a.name_id < b.name_id
+                    left.name_id < right.name_id
                 }
             }
         }

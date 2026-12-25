@@ -132,18 +132,18 @@ machine lower_bound_identity_loop(
 machine check_lent_overlap_loop(
     lent: @[HostAtomRow],
     lent_len: u64,
-    idx: u64,
+    index: u64,
     changed_id: u64,
     changed_len: u64,
     changed_seg0: u64,
     changed_seg1: u64
 ) -> u8
-    requires lent_len <= lent.length && idx <= lent_len
-    terminates by lent_len - idx {
-    transition (idx >= lent_len) {
+    requires lent_len <= lent.length && index <= lent_len
+    terminates by lent_len - index {
+    transition (index >= lent_len) {
         true -> SS_OK,
         false -> {
-            let row: HostAtomRow = lent[idx];
+            let row: HostAtomRow = lent[index];
             transition (row.opaque_identity != changed_id) {
                 true -> SS_OK,
                 false -> {
@@ -151,7 +151,7 @@ machine check_lent_overlap_loop(
                         || path_may_be_prefix_fail_closed(changed_len, changed_seg0, changed_seg1, row.path_len, row.seg0, row.seg1);
                     transition (overlaps) {
                         true -> SS_ERR_OPAQUE_COMPONENT_LOAN,
-                        false -> check_lent_overlap_loop(lent, lent_len, idx + 1u64, changed_id, changed_len, changed_seg0, changed_seg1)
+                        false -> check_lent_overlap_loop(lent, lent_len, index + 1u64, changed_id, changed_len, changed_seg0, changed_seg1)
                     }
                 }
             }
@@ -178,11 +178,11 @@ public machine require_guest_storage_mutation(
 }
 
 machine sat_inc_u64(
-    x: u64
+    first_value: u64
 ) -> u64 {
-    transition (x < 18446744073709551615u64) {
+    transition (first_value < 18446744073709551615u64) {
         true -> {
-            x + 1u64
+            first_value + 1u64
         },
         false -> 18446744073709551615u64
     }
@@ -192,35 +192,35 @@ machine sat_inc_u64(
 machine invalidate_atoms_loop(
     atoms: @mutable [HostAtomRow],
     atom_len: u64,
-    idx: u64,
+    index: u64,
     changed_id: u64,
     changed_len: u64,
     changed_seg0: u64,
     changed_seg1: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires atom_len <= atoms.length && idx <= atom_len
-    terminates by atom_len - idx {
-    transition (idx >= atom_len) {
-        true -> acc,
+    requires atom_len <= atoms.length && index <= atom_len
+    terminates by atom_len - index {
+    transition (index >= atom_len) {
+        true -> accumulator,
         false -> {
-            transition (atoms[idx].opaque_identity != changed_id) {
-                true -> acc,
+            transition (atoms[index].opaque_identity != changed_id) {
+                true -> accumulator,
                 false -> {
                     let is_ancestor: bool8 = path_may_be_prefix_fail_closed(
-                        atoms[idx].path_len,
-                        atoms[idx].seg0,
-                        atoms[idx].seg1,
+                        atoms[index].path_len,
+                        atoms[index].seg0,
+                        atoms[index].seg1,
                         changed_len,
                         changed_seg0,
                         changed_seg1
                     );
                     transition (is_ancestor) {
                         true -> {
-                            atoms[idx].payload_kind = HOST_MODIFIED;
-                            invalidate_atoms_loop(atoms, atom_len, idx + 1u64, changed_id, changed_len, changed_seg0, changed_seg1, sat_inc_u64(acc))
+                            atoms[index].payload_kind = HOST_MODIFIED;
+                            invalidate_atoms_loop(atoms, atom_len, index + 1u64, changed_id, changed_len, changed_seg0, changed_seg1, sat_inc_u64(accumulator))
                         },
-                        false -> invalidate_atoms_loop(atoms, atom_len, idx + 1u64, changed_id, changed_len, changed_seg0, changed_seg1, acc)
+                        false -> invalidate_atoms_loop(atoms, atom_len, index + 1u64, changed_id, changed_len, changed_seg0, changed_seg1, accumulator)
                     }
                 }
             }
@@ -250,16 +250,16 @@ public machine invalidate_host_atoms(
 machine export_atom_scan_loop(
     atoms: @[HostAtomRow],
     atom_len: u64,
-    idx: u64,
+    index: u64,
     val_id: u64,
     val_len: u64,
     val_seg0: u64,
     val_seg1: u64,
     saw_modified_ancestor: bool8
 ) -> ExportAtomResult
-    requires atom_len <= atoms.length && idx <= atom_len
-    terminates by atom_len - idx {
-    transition (idx >= atom_len) {
+    requires atom_len <= atoms.length && index <= atom_len
+    terminates by atom_len - index {
+    transition (index >= atom_len) {
         true -> {
             transition (saw_modified_ancestor) {
                 true -> ExportAtomResult {
@@ -277,7 +277,7 @@ machine export_atom_scan_loop(
             }
         },
         false -> {
-            let row: HostAtomRow = atoms[idx];
+            let row: HostAtomRow = atoms[index];
             transition (row.opaque_identity != val_id) {
                 true -> {
                     transition (saw_modified_ancestor) {
@@ -313,7 +313,7 @@ machine export_atom_scan_loop(
                                 val_seg0,
                                 val_seg1
                             ));
-                            export_atom_scan_loop(atoms, atom_len, idx + 1u64, val_id, val_len, val_seg0, val_seg1, mod_anc)
+                            export_atom_scan_loop(atoms, atom_len, index + 1u64, val_id, val_len, val_seg0, val_seg1, mod_anc)
                         }
                     }
                 }
@@ -349,15 +349,15 @@ public machine export_host_atom(
 machine forward_atom_scan_loop(
     atoms: @[HostAtomRow],
     atom_len: u64,
-    idx: u64,
+    index: u64,
     val_id: u64,
     val_len: u64,
     val_seg0: u64,
     val_seg1: u64
 ) -> ExportAtomResult
-    requires atom_len <= atoms.length && idx <= atom_len
-    terminates by atom_len - idx {
-    transition (idx >= atom_len) {
+    requires atom_len <= atoms.length && index <= atom_len
+    terminates by atom_len - index {
+    transition (index >= atom_len) {
         true -> ExportAtomResult {
                 status: SS_OK,
                 rewritten: false,
@@ -365,7 +365,7 @@ machine forward_atom_scan_loop(
                 new_path_len: val_len
             },
         false -> {
-            let row: HostAtomRow = atoms[idx];
+            let row: HostAtomRow = atoms[index];
             transition (row.opaque_identity != val_id) {
                 true -> ExportAtomResult {
                         status: SS_OK,
@@ -381,7 +381,7 @@ machine forward_atom_scan_loop(
                                 new_identity: row.host_identity,
                                 new_path_len: 0u64
                             },
-                        false -> forward_atom_scan_loop(atoms, atom_len, idx + 1u64, val_id, val_len, val_seg0, val_seg1)
+                        false -> forward_atom_scan_loop(atoms, atom_len, index + 1u64, val_id, val_len, val_seg0, val_seg1)
                     }
                 }
             }
@@ -474,8 +474,8 @@ machine lower_bound_place_loop(
                 false -> lo,
                 true -> {
                     let mid: u64 = lo + half;
-                    let r: HostAtomRow = rows[mid];
-                    match place_key_less(r.opaque_identity, r.path_len, r.seg0, r.seg1, target_id, target_len, target_seg0, target_seg1) {
+                    let row: HostAtomRow = rows[mid];
+                    match place_key_less(row.opaque_identity, row.path_len, row.seg0, row.seg1, target_id, target_len, target_seg0, target_seg1) {
                         true -> lower_bound_place_loop(rows, count, mid + 1u64, span_minus_one - half, target_id, target_len, target_seg0, target_seg1),
                         false -> lower_bound_place_loop(rows, count, lo, half, target_id, target_len, target_seg0, target_seg1)
                     }
@@ -494,12 +494,12 @@ machine contains_exact_place(
     target_seg1: u64
 ) -> bool8
     requires count <= rows.length {
-    let idx: u64 = lower_bound_place_loop(rows, count, 0u64, count, target_id, target_len, target_seg0, target_seg1);
-    match idx < count {
+    let index: u64 = lower_bound_place_loop(rows, count, 0u64, count, target_id, target_len, target_seg0, target_seg1);
+    match index < count {
         false -> false,
         true -> {
-            let r: HostAtomRow = rows[idx];
-            r.opaque_identity == target_id && paths_equal(r.path_len, r.seg0, r.seg1, target_len, target_seg0, target_seg1)
+            let row: HostAtomRow = rows[index];
+            row.opaque_identity == target_id && paths_equal(row.path_len, row.seg0, row.seg1, target_len, target_seg0, target_seg1)
         }
     }
 }
@@ -507,21 +507,21 @@ machine contains_exact_place(
 machine linear_place_prefix_loop(
     rows: @[HostAtomRow],
     count: u64,
-    idx: u64,
+    index: u64,
     target_id: u64,
     path_len: u64,
     seg0: u64,
     seg1: u64
 ) -> bool8
-    requires count <= rows.length && idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    requires count <= rows.length && index <= count
+    terminates by count - index {
+    match index >= count {
         true -> false,
         false -> {
-            let r: HostAtomRow = rows[idx];
-            match r.opaque_identity == target_id && path_is_prefix(r.path_len, r.seg0, r.seg1, path_len, seg0, seg1) {
+            let row: HostAtomRow = rows[index];
+            match row.opaque_identity == target_id && path_is_prefix(row.path_len, row.seg0, row.seg1, path_len, seg0, seg1) {
                 true -> true,
-                false -> linear_place_prefix_loop(rows, count, idx + 1u64, target_id, path_len, seg0, seg1)
+                false -> linear_place_prefix_loop(rows, count, index + 1u64, target_id, path_len, seg0, seg1)
             }
         }
     }

@@ -18,7 +18,7 @@ use memory/storage.omg as st;
 use instructions/values.omg as vals;
 
 machine exec_subslice_op(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
@@ -28,17 +28,17 @@ machine exec_subslice_op(
     pres_ty: u64,
     multiplicity: u8
 ) -> |eng|::OpOutcome {
-    let sa: |paths|::StructArgRead = |paths|::eval_structural_argument(r, semantic, stypes, vm);
+    let sa: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
     let st_id: |wire|::ReadU64Result = match sa.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: sa.status, value: 0u64 }
     };
     let en_id: |wire|::ReadU64Result = match st_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: st_id.status, value: 0u64 }
     };
     let len_id: |wire|::ReadU64Result = match en_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: en_id.status, value: 0u64 }
     };
     let st_v: |st|::ScalarLookupResult = |paths|::view_count(vm, st_id.value);
@@ -134,7 +134,7 @@ machine exec_subslice_op(
 // ============================================================================
 
 machine exec_byte_sequence_predicate_op(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
@@ -142,9 +142,9 @@ machine exec_byte_sequence_predicate_op(
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire
 ) -> |eng|::OpOutcome {
-    let operand: |paths|::StructArgRead = |paths|::eval_byte_sequence_operand(r, semantic, stypes, vm);
+    let operand: |paths|::StructArgRead = |paths|::eval_byte_sequence_operand(reader, semantic, stypes, vm);
     let wire_tag: |wire|::ReadU8Result = match operand.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u8(r, semantic),
+        true -> |wire|::read_u8(reader, semantic),
         false -> |wire|::ReadU8Result { status: operand.status, value: 0u8 }
     };
     let canonical_kind: u8 = match wire_tag.value {
@@ -174,7 +174,7 @@ machine exec_byte_sequence_predicate_op(
 }
 
 machine exec_byte_sequence_concat(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
@@ -182,13 +182,13 @@ machine exec_byte_sequence_concat(
     pres_id: u64,
     pres_ty: u64
 ) -> |eng|::OpOutcome {
-    let left_op: |paths|::StructArgRead = |paths|::eval_byte_sequence_operand(r, semantic, stypes, vm);
+    let left_op: |paths|::StructArgRead = |paths|::eval_byte_sequence_operand(reader, semantic, stypes, vm);
     let right_op: |paths|::StructArgRead = match left_op.status == |codec|::CODEC_OK {
-        true -> |paths|::eval_byte_sequence_operand(r, semantic, stypes, vm),
+        true -> |paths|::eval_byte_sequence_operand(reader, semantic, stypes, vm),
         false -> |paths|::StructArgRead { status: left_op.status, binding: |st|::empty_place() }
     };
     let obl_status: u8 = match right_op.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic).status,
+        true -> |wire|::read_id(reader, semantic).status,
         false -> right_op.status
     };
     let res_row: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, pres_ty, 0u64);
@@ -241,23 +241,23 @@ machine exec_byte_sequence_concat(
 }
 
 machine exec_byte_sequence_store(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     unit_result: bool8
 ) -> |eng|::OpOutcome {
-    let dest_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let dest_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let src_id: |wire|::ReadU64Result = match dest_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: dest_id.status, value: 0u64 }
     };
     let len_id: |wire|::ReadU64Result = match src_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: src_id.status, value: 0u64 }
     };
     let obl_id: |wire|::ReadU64Result = match len_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: len_id.status, value: 0u64 }
     };
     let dest_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, dest_id.value);
@@ -364,21 +364,21 @@ machine readable_byte_home(
 }
 
 machine exec_struct_byte_field_store(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     unit_result: bool8
 ) -> |eng|::OpOutcome {
-    let dest_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let dest_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let dest_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, dest_id.value);
-    let field: |paths|::PathRead = read_byte_field(r, semantic, stypes, vm, @dest_id, @dest_lookup, false);
+    let field: |paths|::PathRead = read_byte_field(reader, semantic, stypes, vm, @dest_id, @dest_lookup, false);
     let src_id: |wire|::ReadU64Result = match field.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: field.status, value: 0u64 }
     };
     let len_id: |wire|::ReadU64Result = match src_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: src_id.status, value: 0u64 }
     };
     let src_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, src_id.value);
@@ -425,16 +425,16 @@ machine exec_struct_byte_field_store(
 }
 
 machine exec_struct_byte_field_length(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     valid_result: bool8,
     sres_id: u64
 ) -> |eng|::OpOutcome {
-    let src_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let src_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let src_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, src_id.value);
-    let field: |paths|::PathRead = read_byte_field(r, semantic, stypes, vm, @src_id, @src_lookup, false);
+    let field: |paths|::PathRead = read_byte_field(reader, semantic, stypes, vm, @src_id, @src_lookup, false);
     transition field.status == |codec|::CODEC_OK && src_lookup.found && valid_result {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 184u8 }),
         true -> {
@@ -448,25 +448,25 @@ machine exec_struct_byte_field_length(
 }
 
 machine exec_struct_byte_field_byte_store(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     unit_result: bool8
 ) -> |eng|::OpOutcome {
-    let dest_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let dest_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let dest_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, dest_id.value);
-    let field: |paths|::PathRead = read_byte_field(r, semantic, stypes, vm, @dest_id, @dest_lookup, false);
+    let field: |paths|::PathRead = read_byte_field(reader, semantic, stypes, vm, @dest_id, @dest_lookup, false);
     let idx_id: |wire|::ReadU64Result = match field.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: field.status, value: 0u64 }
     };
     let val_id: |wire|::ReadU64Result = match idx_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: idx_id.status, value: 0u64 }
     };
     let len_id: |wire|::ReadU64Result = match val_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: val_id.status, value: 0u64 }
     };
     let idx_val: |st|::ScalarLookupResult = |paths|::view_count(vm, idx_id.value);
@@ -491,22 +491,22 @@ machine exec_struct_byte_field_byte_store(
 }
 
 machine exec_struct_byte_field_read(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     valid_result: bool8,
     sres_id: u64
 ) -> |eng|::OpOutcome {
-    let src_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let src_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let src_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, src_id.value);
-    let field: |paths|::PathRead = read_byte_field(r, semantic, stypes, vm, @src_id, @src_lookup, false);
+    let field: |paths|::PathRead = read_byte_field(reader, semantic, stypes, vm, @src_id, @src_lookup, false);
     let idx_id: |wire|::ReadU64Result = match field.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: field.status, value: 0u64 }
     };
     let len_id: |wire|::ReadU64Result = match idx_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: idx_id.status, value: 0u64 }
     };
     let idx_val: |st|::ScalarLookupResult = |paths|::view_count(vm, idx_id.value);
@@ -530,17 +530,17 @@ machine exec_struct_byte_field_read(
 }
 
 machine exec_struct_byte_view_field_store(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     unit_result: bool8
 ) -> |eng|::OpOutcome {
-    let dest_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let dest_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let dest_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, dest_id.value);
-    let field: |paths|::PathRead = read_byte_field(r, semantic, stypes, vm, @dest_id, @dest_lookup, true);
+    let field: |paths|::PathRead = read_byte_field(reader, semantic, stypes, vm, @dest_id, @dest_lookup, true);
     let src_id: |wire|::ReadU64Result = match field.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: field.status, value: 0u64 }
     };
     let src_lookup: |st|::PlaceLookupResult = |st|::frame_get_place(vm, src_id.value);
@@ -564,7 +564,7 @@ machine exec_struct_byte_view_field_store(
 }
 
 machine exec_elem_view_read(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
@@ -573,7 +573,7 @@ machine exec_elem_view_read(
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire
 ) -> |eng|::OpOutcome {
-    let first_word: |wire|::ReadU64Result = |wire|::read_u64(r, semantic);
+    let first_word: |wire|::ReadU64Result = |wire|::read_u64(reader, semantic);
     let source_read: |paths|::StructArgRead = match first_word.status != |codec|::CODEC_OK {
         true -> |paths|::StructArgRead { status: first_word.status, binding: |st|::empty_place() },
         false ->
@@ -589,9 +589,9 @@ machine exec_elem_view_read(
                     }
                 },
                 false -> {
-                    let desc_count: |wire|::ReadU32Result = |wire|::read_u32(r, semantic);
+                    let desc_count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
                     match desc_count.status == |codec|::CODEC_OK && desc_count.value == 1u32 {
-                        true -> |paths|::eval_structural_argument(r, semantic, stypes, vm),
+                        true -> |paths|::eval_structural_argument(reader, semantic, stypes, vm),
                         false -> |paths|::StructArgRead {
                                 status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                                 binding: |st|::empty_place()
@@ -601,15 +601,15 @@ machine exec_elem_view_read(
             }
     };
     let idx_id: |wire|::ReadU64Result = match source_read.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: source_read.status, value: 0u64 }
     };
     let len_id: |wire|::ReadU64Result = match idx_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: idx_id.status, value: 0u64 }
     };
     let obl_status: u8 = match len_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic).status,
+        true -> |wire|::read_id(reader, semantic).status,
         false -> len_id.status
     };
     let inner_path: |paths|::PathRead = match obl_status == |codec|::CODEC_OK {
@@ -621,7 +621,7 @@ machine exec_elem_view_read(
                         path: |st|::empty_path(),
                         type_id: source_read.binding.type_id
                     },
-                true -> |paths|::eval_structural_path(r, semantic, stypes, vm, source_read.binding.type_id)
+                true -> |paths|::eval_structural_path(reader, semantic, stypes, vm, source_read.binding.type_id)
             }
     };
     let idx_val: |st|::ScalarLookupResult = |paths|::view_count(vm, idx_id.value);
@@ -706,14 +706,14 @@ machine exec_elem_view_read(
 }
 
 machine exec_elem_view_write(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState
 ) -> |eng|::OpOutcome {
-    let dest_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(r, semantic, stypes, vm, |tags|::ACCESS_MUTABLE_BORROW, false);
+    let dest_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(reader, semantic, stypes, vm, |tags|::ACCESS_MUTABLE_BORROW, false);
     let elem_path: |paths|::PathRead = match dest_arg.status == |codec|::CODEC_OK {
-        true -> |paths|::eval_structural_path(r, semantic, stypes, vm, dest_arg.binding.type_id),
+        true -> |paths|::eval_structural_path(reader, semantic, stypes, vm, dest_arg.binding.type_id),
         false -> |paths|::PathRead {
                 status: dest_arg.status,
                 path: |st|::empty_path(),
@@ -721,15 +721,15 @@ machine exec_elem_view_write(
             }
     };
     let idx_id: |wire|::ReadU64Result = match elem_path.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: elem_path.status, value: 0u64 }
     };
     let val_id: |wire|::ReadU64Result = match idx_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: idx_id.status, value: 0u64 }
     };
     let len_id: |wire|::ReadU64Result = match val_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: val_id.status, value: 0u64 }
     };
     let idx_val: |st|::ScalarLookupResult = |paths|::view_count(vm, idx_id.value);
@@ -770,7 +770,7 @@ machine exec_elem_view_write(
 }
 
 machine exec_elem_view_fixed_array(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
@@ -778,13 +778,13 @@ machine exec_elem_view_fixed_array(
     pres_id: u64,
     pres_ty: u64
 ) -> |eng|::OpOutcome {
-    let source_arg: |paths|::StructArgRead = |paths|::eval_structural_argument(r, semantic, stypes, vm);
+    let source_arg: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
     let len_id: |wire|::ReadU64Result = match source_arg.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: source_arg.status, value: 0u64 }
     };
     let extent_val: |wire|::ReadU64Result = match len_id.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u64(r, semantic),
+        true -> |wire|::read_u64(reader, semantic),
         false -> |wire|::ReadU64Result { status: len_id.status, value: 0u64 }
     };
     let len_lookup: |st|::ScalarLookupResult = |paths|::view_count(vm, len_id.value);
@@ -804,7 +804,7 @@ machine exec_elem_view_fixed_array(
 }
 
 machine exec_collection_length(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
@@ -813,7 +813,7 @@ machine exec_collection_length(
     sres_id: u64,
     sres_ty: |places|::ScalarTypeWire
 ) -> |eng|::OpOutcome {
-    let source_arg: |paths|::StructArgRead = |paths|::eval_structural_argument(r, semantic, stypes, vm);
+    let source_arg: |paths|::StructArgRead = |paths|::eval_structural_argument(reader, semantic, stypes, vm);
     transition source_arg.status == |codec|::CODEC_OK && has_sres && unsigned_result_type(sres_ty, 64u16) {
         false ->
             match fixed_array {
@@ -972,7 +972,7 @@ machine bind_byte_representation(
 }
 
 machine exec_establish_elem_view(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
@@ -980,17 +980,17 @@ machine exec_establish_elem_view(
     pres_id: u64,
     access: u8
 ) -> |eng|::OpOutcome {
-    let dest_place: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let dest_place: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     let sa: |paths|::StructArgRead = match dest_place.status == |codec|::CODEC_OK {
-        true -> |paths|::eval_structural_argument_with_access(r, semantic, stypes, vm, access, false),
+        true -> |paths|::eval_structural_argument_with_access(reader, semantic, stypes, vm, access, false),
         false -> |paths|::StructArgRead { status: dest_place.status, binding: |st|::empty_place() }
     };
     let elem_ty: |wire|::ReadU64Result = match sa.status == |codec|::CODEC_OK {
-        true -> |wire|::read_id(r, semantic),
+        true -> |wire|::read_id(reader, semantic),
         false -> |wire|::ReadU64Result { status: sa.status, value: 0u64 }
     };
     let rtag: |wire|::ReadU8Result = match elem_ty.status == |codec|::CODEC_OK {
-        true -> |wire|::read_u8(r, semantic),
+        true -> |wire|::read_u8(reader, semantic),
         false -> |wire|::ReadU8Result { status: elem_ty.status, value: 0u8 }
     };
     transition rtag.status == |codec|::CODEC_OK && has_pres && dest_place.value == pres_id {
@@ -1010,9 +1010,9 @@ machine exec_establish_elem_view(
                     }
                 },
                 1u8 -> {
-                    let st_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+                    let st_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
                     let en_id: |wire|::ReadU64Result = match st_id.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_id(r, semantic),
+                        true -> |wire|::read_id(reader, semantic),
                         false -> |wire|::ReadU64Result { status: st_id.status, value: 0u64 }
                     };
                     let st_v: |st|::ScalarLookupResult = |paths|::view_count(vm, st_id.value);
@@ -1029,7 +1029,7 @@ machine exec_establish_elem_view(
                     }
                 },
                 2u8 -> {
-                    let len_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+                    let len_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
                     let len_v: |st|::ScalarLookupResult = |paths|::view_count(vm, len_id.value);
                     // WholeRepresentation authenticates the captured length. It cannot resize the source window.
                     transition {

@@ -738,15 +738,15 @@ machine run_proposition_sweep(
 machine clear_truth_table_loop(
     truths: @mutable [u8],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= truths.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         true -> {
-            truths[idx] = TRUTH_UNKNOWN;
-            clear_truth_table_loop(truths, count, idx + 1u64)
+            truths[index] = TRUTH_UNKNOWN;
+            clear_truth_table_loop(truths, count, index + 1u64)
         },
         false -> {}
     }
@@ -924,14 +924,14 @@ public machine evaluate_closed_proposition_with_scratch(
             fuel == 0u64 -> false,
             _ -> {
                 let top: u64 = sp - 1u64;
-                let cur: u64 = stack_nodes[top] as u64;
+                let current: u64 = stack_nodes[top] as u64;
                 let expanded: bool8 = stack_expanded[top];
                 match {
-                    cur >= total_nodes -> false,
+                    current >= total_nodes -> false,
                     expanded -> {
-                        let val: u8 = evaluate_single_proposition_node(prop_nodes[cur], truths, total_nodes, entries, entry_count, aggregate);
-                        truths[cur] = val;
-                        state [cur] = 2u8;
+                        let value: u8 = evaluate_single_proposition_node(prop_nodes[current], truths, total_nodes, entries, entry_count, aggregate);
+                        truths[current] = value;
+                        state [current] = 2u8;
                         eval_dag_dfs_loop(
                             prop_nodes,
                             total_nodes,
@@ -946,7 +946,7 @@ public machine evaluate_closed_proposition_with_scratch(
                             fuel - 1u64
                         )
                     },
-                    state [cur] == 2u8 ->
+                    state [current] == 2u8 ->
                         eval_dag_dfs_loop(
                             prop_nodes,
                             total_nodes,
@@ -960,11 +960,11 @@ public machine evaluate_closed_proposition_with_scratch(
                             top,
                             fuel - 1u64
                         ),
-                    state [cur] == 1u8 -> false,
+                    state [current] == 1u8 -> false,
                     _ -> {
-                        state [cur] = 1u8;
+                        state [current] = 1u8;
                         stack_expanded[top] = true;
-                        let step: DfsExpandResult = expand_dfs_node(prop_nodes[cur], total_nodes, stack_nodes, stack_expanded, @state [..], sp);
+                        let step: DfsExpandResult = expand_dfs_node(prop_nodes[current], total_nodes, stack_nodes, stack_expanded, @state [..], sp);
                         match step.ok {
                             false -> false,
                             true ->

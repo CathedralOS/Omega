@@ -28,9 +28,9 @@ public machine split_path_last(
 }
 
 public machine is_power_of_two_u64(
-    x: u64
+    first_value: u64
 ) -> bool8 {
-    |lc|::is_power_of_two_u64(x)
+    |lc|::is_power_of_two_u64(first_value)
 }
 
 public machine ledger_find_claim(

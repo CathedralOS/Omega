@@ -241,10 +241,10 @@ machine place_canonical_abi_parameters(
     ) -> u64
         requires value <= 1000000, align >= 1, align <= 8
         ensures result <= 1000008 {
-        let rem: u64 = value % align;
-        transition rem == 0 {
+        let remaining: u64 = value % align;
+        transition remaining == 0 {
             true -> value,
-            false -> (value + (align - rem))
+            false -> (value + (align - remaining))
         }
     }
 

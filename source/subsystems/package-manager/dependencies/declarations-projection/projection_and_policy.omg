@@ -191,12 +191,12 @@ public machine empty_span(
 
 public machine empty_item(
 ) -> RootItem {
-    let e: TextSpan = empty_span();
+    let entry: TextSpan = empty_span();
     RootItem {
         kind: ITEM_OTHER,
-        name: e,
+        name: entry,
         has_attached_data: false,
-        attached_data: e,
+        attached_data: entry,
         bodyless: false,
         boundary: false,
         has_lifetime_params: false,
@@ -208,31 +208,31 @@ public machine empty_item(
         param_has_lifetime: false,
         param_is_exclusive: false,
         param_is_readable: false,
-        param_referee_name: e,
-        param_name: e,
+        param_referee_name: entry,
+        param_name: entry,
         stmt_start: 0,
         stmt_len: 0,
         import_is_dependency_module: false,
-        import_alias: e
+        import_alias: entry
     }
 }
 
 public machine empty_expr(
 ) -> ExprNode {
-    let e: TextSpan = empty_span();
+    let entry: TextSpan = empty_span();
     ExprNode {
         kind: EXPR_OTHER,
         name_seg_count: 0,
-        name_first: e,
+        name_first: entry,
         has_application: false,
-        str_val: e,
+        str_val: entry,
         str_valid_utf8: true,
-        ctor_name: e,
+        ctor_name: entry,
         field_start: 0,
         field_len: 0,
         receiver_valid: false,
         receiver_expr: 0,
-        target: e,
+        target: entry,
         target_is_static: false,
         has_machine_args: false,
         has_evidence_args: false,
@@ -274,16 +274,16 @@ public machine empty_row(
 
 public machine empty_projected_row(
 ) -> ProjectedRow {
-    let e: TextSpan = empty_span();
+    let entry: TextSpan = empty_span();
     ProjectedRow {
         source_expr: 0,
         source_kind: SOURCE_KIND_NONE,
         has_alias: false,
-        alias_span: e,
-        primary_span: e,
-        revision_span: e,
+        alias_span: entry,
+        primary_span: entry,
+        revision_span: entry,
         selection_kind: SELECTION_ROOT,
-        selection_package: e
+        selection_package: entry
     }
 }
 
@@ -295,15 +295,15 @@ machine span_eq_span_loop(
     pool: @[u8],
     s1: u64,
     s2: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires s1 <= pool.length, s2 <= pool.length, len <= pool.length - s1, len <= pool.length - s2, idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires s1 <= pool.length, s2 <= pool.length, byte_length <= pool.length - s1, byte_length <= pool.length - s2, index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            match pool[s1 + idx] == pool[s2 + idx] {
-                true -> span_eq_span_loop(pool, s1, s2, len, idx + 1u64),
+            match pool[s1 + index] == pool[s2 + index] {
+                true -> span_eq_span_loop(pool, s1, s2, byte_length, index + 1u64),
                 false -> false
             }
         },
@@ -313,13 +313,13 @@ machine span_eq_span_loop(
 
 public machine span_eq_span(
     pool: @[u8],
-    a: TextSpan,
-    b: TextSpan
+    left: TextSpan,
+    right: TextSpan
 ) -> bool8 {
-    let s1: u64 = a.start;
-    let l1: u64 = a.len;
-    let s2: u64 = b.start;
-    let l2: u64 = b.len;
+    let s1: u64 = left.start;
+    let l1: u64 = left.len;
+    let s2: u64 = right.start;
+    let l2: u64 = right.len;
     transition l1 == l2 && s1 <= pool.length && l1 <= pool.length - s1 && s2 <= pool.length && l2 <= pool.length - s2 {
         true -> span_eq_span_loop(pool, s1, s2, l1, 0u64),
         false -> false
@@ -330,14 +330,14 @@ machine span_eq_lit_loop(
     pool: @[u8],
     start: u64,
     lit: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires start <= pool.length, lit.length <= pool.length - start, idx <= lit.length
-    terminates by lit.length - idx {
-    transition idx < lit.length {
+    requires start <= pool.length, lit.length <= pool.length - start, index <= lit.length
+    terminates by lit.length - index {
+    transition index < lit.length {
         true -> {
-            match pool[start + idx] == lit[idx] {
-                true -> span_eq_lit_loop(pool, start, lit, idx + 1u64),
+            match pool[start + index] == lit[index] {
+                true -> span_eq_lit_loop(pool, start, lit, index + 1u64),
                 false -> false
             }
         },
@@ -350,10 +350,10 @@ public machine span_eq_lit(
     span: TextSpan,
     lit: @[u8]
 ) -> bool8 {
-    let s: u64 = span.start;
-    let l: u64 = span.len;
-    transition l == lit.length && s <= pool.length && l <= pool.length - s {
-        true -> span_eq_lit_loop(pool, s, lit, 0u64),
+    let slice: u64 = span.start;
+    let left_bound: u64 = span.len;
+    transition left_bound == lit.length && slice <= pool.length && left_bound <= pool.length - slice {
+        true -> span_eq_lit_loop(pool, slice, lit, 0u64),
         false -> false
     }
 }
@@ -362,26 +362,26 @@ public machine span_eq_lit(
 machine rfind_double_colon_loop(
     pool: @[u8],
     start: u64,
-    len: u64,
-    pos: u64
+    byte_length: u64,
+    position: u64
 ) -> u64
-    requires start <= pool.length, len <= pool.length - start, len >= 2u64, pos <= len - 2u64
-    terminates by pos {
-    let p0: u64 = start + pos;
-    transition p0 + 1u64 < pool.length {
+    requires start <= pool.length, byte_length <= pool.length - start, byte_length >= 2u64, position <= byte_length - 2u64
+    terminates by position {
+    let first_param: u64 = start + position;
+    transition first_param + 1u64 < pool.length {
         true -> {
-            let p1: u64 = p0 + 1u64;
-            transition pool[p0] == 58u8 && pool[p1] == 58u8 {
-                true -> pos,
+            let second_param: u64 = first_param + 1u64;
+            transition pool[first_param] == 58u8 && pool[second_param] == 58u8 {
+                true -> position,
                 false -> {
-                    transition pos == 0u64 {
-                        true -> len,
-                        false -> rfind_double_colon_loop(pool, start, len, pos - 1u64)
+                    transition position == 0u64 {
+                        true -> byte_length,
+                        false -> rfind_double_colon_loop(pool, start, byte_length, position - 1u64)
                     }
                 }
             }
         },
-        false -> len
+        false -> byte_length
     }
 }
 
@@ -389,17 +389,17 @@ public machine machine_leaf_name(
     pool: @[u8],
     name: TextSpan
 ) -> TextSpan {
-    let s: u64 = name.start;
-    let l: u64 = name.len;
-    transition s <= pool.length && l <= pool.length - s && l >= 2u64 {
+    let slice: u64 = name.start;
+    let left_bound: u64 = name.len;
+    transition slice <= pool.length && left_bound <= pool.length - slice && left_bound >= 2u64 {
         true -> {
-            let end: u64 = s + l;
-            let sep: u64 = rfind_double_colon_loop(pool, s, l, l - 2u64);
-            transition sep <= l - 2u64 {
+            let end: u64 = slice + left_bound;
+            let sep: u64 = rfind_double_colon_loop(pool, slice, left_bound, left_bound - 2u64);
+            transition sep <= left_bound - 2u64 {
                 true -> {
-                    let off: u64 = sep + 2u64;
-                    let rem: u64 = l - off;
-                    TextSpan { start: end - rem, len: rem }
+                    let offset: u64 = sep + 2u64;
+                    let remaining: u64 = left_bound - offset;
+                    TextSpan { start: end - remaining, len: remaining }
                 },
                 false -> name
             }
@@ -412,20 +412,20 @@ public machine constructor_parts(
     pool: @[u8],
     ctor_name: TextSpan
 ) -> CtorParts {
-    let s: u64 = ctor_name.start;
-    let l: u64 = ctor_name.len;
-    transition s <= pool.length && l <= pool.length - s && l >= 2u64 {
+    let slice: u64 = ctor_name.start;
+    let left_bound: u64 = ctor_name.len;
+    transition slice <= pool.length && left_bound <= pool.length - slice && left_bound >= 2u64 {
         true -> {
-            let end: u64 = s + l;
-            let sep: u64 = rfind_double_colon_loop(pool, s, l, l - 2u64);
-            transition sep <= l - 2u64 {
+            let end: u64 = slice + left_bound;
+            let sep: u64 = rfind_double_colon_loop(pool, slice, left_bound, left_bound - 2u64);
+            transition sep <= left_bound - 2u64 {
                 true -> {
-                    let off: u64 = sep + 2u64;
-                    let rem: u64 = l - off;
+                    let offset: u64 = sep + 2u64;
+                    let remaining: u64 = left_bound - offset;
                     CtorParts {
-                        owner: TextSpan { start: s, len: sep },
+                        owner: TextSpan { start: slice, len: sep },
                         has_case: true,
-                        case_name: TextSpan { start: end - rem, len: rem }
+                        case_name: TextSpan { start: end - remaining, len: remaining }
                     }
                 },
                 false -> CtorParts { owner: ctor_name, has_case: false, case_name: empty_span() }
@@ -438,29 +438,29 @@ public machine constructor_parts(
 // PackageName / AliasName lexical validity (ASCII lowercase/digit/`_`/`-` for package;
 // ASCII identifier starting with lowercase/underscore for alias).
 machine is_lower_or_digit_or_under(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
+    (byte >= 97u8 && byte <= 122u8) || (byte >= 48u8 && byte <= 57u8) || byte == 95u8
 }
 
 machine is_package_char(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    is_lower_or_digit_or_under(b) || b == 45u8
+    is_lower_or_digit_or_under(byte) || byte == 45u8
 }
 
 machine valid_package_name_loop(
     pool: @[u8],
     start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires start <= pool.length, len <= pool.length - start, idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires start <= pool.length, byte_length <= pool.length - start, index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            match is_package_char(pool[start + idx]) {
-                true -> valid_package_name_loop(pool, start, len, idx + 1u64),
+            match is_package_char(pool[start + index]) {
+                true -> valid_package_name_loop(pool, start, byte_length, index + 1u64),
                 false -> false
             }
         },
@@ -472,13 +472,13 @@ public machine is_valid_package_name(
     pool: @[u8],
     span: TextSpan
 ) -> bool8 {
-    let s: u64 = span.start;
-    let l: u64 = span.len;
-    transition l > 0u64 && s < pool.length && l <= pool.length - s {
+    let slice: u64 = span.start;
+    let left_bound: u64 = span.len;
+    transition left_bound > 0u64 && slice < pool.length && left_bound <= pool.length - slice {
         true -> {
-            let b0: u8 = pool[s];
+            let b0: u8 = pool[slice];
             transition b0 >= 97u8 && b0 <= 122u8 {
-                true -> valid_package_name_loop(pool, s, l, 1u64),
+                true -> valid_package_name_loop(pool, slice, left_bound, 1u64),
                 false -> false
             }
         },
@@ -489,15 +489,15 @@ public machine is_valid_package_name(
 machine valid_alias_loop(
     pool: @[u8],
     start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires start <= pool.length, len <= pool.length - start, idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires start <= pool.length, byte_length <= pool.length - start, index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            match is_lower_or_digit_or_under(pool[start + idx]) {
-                true -> valid_alias_loop(pool, start, len, idx + 1u64),
+            match is_lower_or_digit_or_under(pool[start + index]) {
+                true -> valid_alias_loop(pool, start, byte_length, index + 1u64),
                 false -> false
             }
         },
@@ -509,13 +509,13 @@ public machine is_valid_alias_name(
     pool: @[u8],
     span: TextSpan
 ) -> bool8 {
-    let s: u64 = span.start;
-    let l: u64 = span.len;
-    transition l > 0u64 && s < pool.length && l <= pool.length - s {
+    let slice: u64 = span.start;
+    let left_bound: u64 = span.len;
+    transition left_bound > 0u64 && slice < pool.length && left_bound <= pool.length - slice {
         true -> {
-            let b0: u8 = pool[s];
+            let b0: u8 = pool[slice];
             transition (b0 >= 97u8 && b0 <= 122u8) || b0 == 95u8 {
-                true -> valid_alias_loop(pool, s, l, 1u64),
+                true -> valid_alias_loop(pool, slice, left_bound, 1u64),
                 false -> false
             }
         },
@@ -531,27 +531,27 @@ public machine is_valid_alias_name(
 machine find_bar_colon_loop(
     pool: @[u8],
     start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> u64
-    requires start <= pool.length, len <= pool.length - start, len >= 4u64, idx <= len - 3u64
-    terminates by len - idx {
-    let p0: u64 = start + idx;
-    let p1: u64 = start + (idx + 1u64);
-    let p2: u64 = start + (idx + 2u64);
-    transition p0 < pool.length && p1 < pool.length && p2 < pool.length {
+    requires start <= pool.length, byte_length <= pool.length - start, byte_length >= 4u64, index <= byte_length - 3u64
+    terminates by byte_length - index {
+    let first_param: u64 = start + index;
+    let second_param: u64 = start + (index + 1u64);
+    let p2: u64 = start + (index + 2u64);
+    transition first_param < pool.length && second_param < pool.length && p2 < pool.length {
         true -> {
-            transition pool[p0] == 124u8 && pool[p1] == 58u8 && pool[p2] == 58u8 {
-                true -> idx,
+            transition pool[first_param] == 124u8 && pool[second_param] == 58u8 && pool[p2] == 58u8 {
+                true -> index,
                 false -> {
-                    transition idx < len - 3u64 {
-                        true -> find_bar_colon_loop(pool, start, len, idx + 1u64),
-                        false -> len
+                    transition index < byte_length - 3u64 {
+                        true -> find_bar_colon_loop(pool, start, byte_length, index + 1u64),
+                        false -> byte_length
                     }
                 }
             }
         },
-        false -> len
+        false -> byte_length
     }
 }
 
@@ -560,16 +560,16 @@ machine has_dependency_import_alias_loop(
     items: @[RootItem],
     item_count: u64,
     alias_span: TextSpan,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires item_count <= items.length, idx <= item_count
-    terminates by item_count - idx {
-    transition idx < item_count {
+    requires item_count <= items.length, index <= item_count
+    terminates by item_count - index {
+    transition index < item_count {
         true -> {
-            let it: RootItem = items[idx];
+            let it: RootItem = items[index];
             match it.kind == ITEM_IMPORT && it.import_is_dependency_module && span_eq_span(pool, it.import_alias, alias_span) {
                 true -> true,
-                false -> has_dependency_import_alias_loop(pool, items, item_count, alias_span, idx + 1u64)
+                false -> has_dependency_import_alias_loop(pool, items, item_count, alias_span, index + 1u64)
             }
         },
         false -> false
@@ -583,20 +583,20 @@ public machine imported_dependency_helper(
     target: TextSpan
 ) -> u8
     requires item_count <= items.length {
-    let s: u64 = target.start;
-    let l: u64 = target.len;
-    transition s < pool.length && l <= pool.length - s && l >= 5u64 {
+    let slice: u64 = target.start;
+    let left_bound: u64 = target.len;
+    transition slice < pool.length && left_bound <= pool.length - slice && left_bound >= 5u64 {
         true -> {
-            let end: u64 = s + l;
-            transition pool[s] == 124u8 {
+            let end: u64 = slice + left_bound;
+            transition pool[slice] == 124u8 {
                 true -> {
-                    let bar: u64 = find_bar_colon_loop(pool, s, l, 1u64);
-                    transition bar > 1u64 && bar < l - 3u64 {
+                    let bar: u64 = find_bar_colon_loop(pool, slice, left_bound, 1u64);
+                    transition bar > 1u64 && bar < left_bound - 3u64 {
                         true -> {
-                            let off: u64 = bar + 3u64;
-                            let rem: u64 = l - off;
-                            let alias_span: TextSpan = TextSpan { start: s + 1u64, len: bar - 1u64 };
-                            let helper_span: TextSpan = TextSpan { start: end - rem, len: rem };
+                            let offset: u64 = bar + 3u64;
+                            let remaining: u64 = left_bound - offset;
+                            let alias_span: TextSpan = TextSpan { start: slice + 1u64, len: bar - 1u64 };
+                            let helper_span: TextSpan = TextSpan { start: end - remaining, len: remaining };
                             match has_dependency_import_alias_loop(pool, items, item_count, alias_span, 0u64) {
                                 true -> {
                                     match span_eq_lit(pool, helper_span, "from_source") {
@@ -639,13 +639,13 @@ machine reject_authored_vocab_loop(
     pool: @[u8],
     items: @[RootItem],
     item_count: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires item_count <= items.length, idx <= item_count
-    terminates by item_count - idx {
-    transition idx < item_count {
+    requires item_count <= items.length, index <= item_count
+    terminates by item_count - index {
+    transition index < item_count {
         true -> {
-            let it: RootItem = items[idx];
+            let it: RootItem = items[index];
             let is_type_decl: bool8 = it.kind == ITEM_DATA || it.kind == ITEM_DOMAIN || it.kind == ITEM_TRAIT;
             match is_type_decl && is_reserved_toolchain_type(pool, it.name) {
                 true -> ERR_AUTHORED_VOCABULARY,
@@ -654,7 +654,7 @@ machine reject_authored_vocab_loop(
                         && span_eq_lit(pool, machine_leaf_name(pool, it.name), "dependency");
                     match is_build_dep_machine {
                         true -> ERR_AUTHORED_VOCABULARY,
-                        false -> reject_authored_vocab_loop(pool, items, item_count, idx + 1u64)
+                        false -> reject_authored_vocab_loop(pool, items, item_count, index + 1u64)
                     }
                 }
             }
@@ -677,16 +677,16 @@ machine scan_build_machines_loop(
     pool: @[u8],
     items: @[RootItem],
     item_count: u64,
-    idx: u64,
+    index: u64,
     has_first: bool8,
     first_idx: u64,
     count: u64
 ) -> BuildEntryProjection
-    requires item_count <= items.length, idx <= item_count
-    terminates by item_count - idx {
-    transition idx < item_count {
+    requires item_count <= items.length, index <= item_count
+    terminates by item_count - index {
+    transition index < item_count {
         true -> {
-            let it: RootItem = items[idx];
+            let it: RootItem = items[index];
             let is_build: bool8 = it.kind == ITEM_MACHINE && span_eq_lit(pool, machine_leaf_name(pool, it.name), "build");
             match is_build {
                 true -> {
@@ -694,7 +694,7 @@ machine scan_build_machines_loop(
                         true ->
                             BuildEntryProjection {
                                 err: ERR_SCOPED_BUILD_MACHINE,
-                                item_index: idx,
+                                item_index: index,
                                 duplicate_count: 0,
                                 receiver_name: empty_span(),
                                 stmt_start: 0,
@@ -703,7 +703,7 @@ machine scan_build_machines_loop(
                         false -> {
                             let next_first: u64 = match has_first {
                                 true -> first_idx,
-                                false -> idx
+                                false -> index
                             };
                             let next_count: u64 = match count < item_count {
                                 true -> {
@@ -711,11 +711,11 @@ machine scan_build_machines_loop(
                                 },
                                 false -> count
                             };
-                            scan_build_machines_loop(pool, items, item_count, idx + 1u64, true, next_first, next_count)
+                            scan_build_machines_loop(pool, items, item_count, index + 1u64, true, next_first, next_count)
                         }
                     }
                 },
-                false -> scan_build_machines_loop(pool, items, item_count, idx + 1u64, has_first, first_idx, count)
+                false -> scan_build_machines_loop(pool, items, item_count, index + 1u64, has_first, first_idx, count)
             }
         },
         false -> {
@@ -777,8 +777,8 @@ public machine project_build_entry_syntax(
             match scan.err != PROJ_OK || scan.item_index >= item_count {
                 true -> scan,
                 false -> {
-                    let b: RootItem = items[scan.item_index];
-                    match b.bodyless || b.boundary || b.has_lifetime_params || b.has_type_params {
+                    let right: RootItem = items[scan.item_index];
+                    match right.bodyless || right.boundary || right.has_lifetime_params || right.has_type_params {
                         true ->
                             BuildEntryProjection {
                                 err: ERR_INVALID_BUILD_MACHINE,
@@ -789,7 +789,7 @@ public machine project_build_entry_syntax(
                                 stmt_len: 0
                             },
                         false -> {
-                            match b.has_entry {
+                            match right.has_entry {
                                 false ->
                                     BuildEntryProjection {
                                         err: ERR_MISSING_BUILD_ENTRY,
@@ -800,17 +800,17 @@ public machine project_build_entry_syntax(
                                         stmt_len: 0
                                     },
                                 true -> {
-                                    let valid_param: bool8 = b.entry_param_count == 1u64 && !b.param_is_const && b.param_is_ref && !b.param_has_lifetime
-                                        && b.param_is_exclusive && b.param_is_readable && span_eq_lit(pool, b.param_referee_name, "BuildPlan");
+                                    let valid_param: bool8 = right.entry_param_count == 1u64 && !right.param_is_const && right.param_is_ref && !right.param_has_lifetime
+                                        && right.param_is_exclusive && right.param_is_readable && span_eq_lit(pool, right.param_referee_name, "BuildPlan");
                                     match valid_param {
                                         true ->
                                             BuildEntryProjection {
                                                 err: PROJ_OK,
                                                 item_index: scan.item_index,
                                                 duplicate_count: 1,
-                                                receiver_name: b.param_name,
-                                                stmt_start: b.stmt_start,
-                                                stmt_len: b.stmt_len
+                                                receiver_name: right.param_name,
+                                                stmt_start: right.stmt_start,
+                                                stmt_len: right.stmt_len
                                             },
                                         false ->
                                             BuildEntryProjection {
@@ -847,8 +847,8 @@ machine expr_owner_matches_lit(
     requires expr_count <= exprs.length {
     transition valid && expr_id < expr_count {
         true -> {
-            let e: ExprNode = exprs[expr_id];
-            e.kind == EXPR_NAME && !e.has_application && e.name_seg_count == 1u64 && span_eq_lit(pool, e.name_first, lit)
+            let expression: ExprNode = exprs[expr_id];
+            expression.kind == EXPR_NAME && !expression.has_application && expression.name_seg_count == 1u64 && span_eq_lit(pool, expression.name_first, lit)
         },
         false -> false
     }
@@ -865,8 +865,12 @@ machine expr_owner_matches_span(
     requires expr_count <= exprs.length {
     transition valid && expr_id < expr_count {
         true -> {
-            let e: ExprNode = exprs[expr_id];
-            e.kind == EXPR_NAME && !e.has_application && e.name_seg_count == 1u64 && span_eq_span(pool, e.name_first, expected)
+            let expression: ExprNode = exprs[expr_id];
+            expression.kind == EXPR_NAME && !expression.has_application && expression.name_seg_count == 1u64 && span_eq_span(
+                pool,
+                expression.name_first,
+                expected
+            )
         },
         false -> false
     }
@@ -881,8 +885,8 @@ machine expr_has_single_owner(
     requires expr_count <= exprs.length {
     transition valid && expr_id < expr_count {
         true -> {
-            let e: ExprNode = exprs[expr_id];
-            e.kind == EXPR_NAME && !e.has_application && e.name_seg_count == 1u64
+            let expression: ExprNode = exprs[expr_id];
+            expression.kind == EXPR_NAME && !expression.has_application && expression.name_seg_count == 1u64
         },
         false -> false
     }
@@ -896,9 +900,9 @@ data RegCheckResult {
 }
 
 machine reg_check_none(
-    err: u8
+    error: u8
 ) -> RegCheckResult {
-    RegCheckResult { found: false, err: err, operand: 0, expression: 0 }
+    RegCheckResult { found: false, err: error, operand: 0, expression: 0 }
 }
 
 // `direct_build_call_operands` + `registration`
@@ -979,9 +983,9 @@ data AliasedRowResult {
 }
 
 machine aliased_row_err(
-    err: u8
+    error: u8
 ) -> AliasedRowResult {
-    AliasedRowResult { err: err, row: empty_row() }
+    AliasedRowResult { err: error, row: empty_row() }
 }
 
 machine check_aliased_row(
@@ -1023,11 +1027,11 @@ machine check_aliased_row(
                                 bnode.borrow_target,
                                 local_stmt.local_name
                             );
-                            let reg: RegCheckResult = check_registration_stmt(pool, exprs, expr_count, args, reg_stmt, receiver_name);
+                            let register: RegCheckResult = check_registration_stmt(pool, exprs, expr_count, args, reg_stmt, receiver_name);
                             match {
                                 !ok_borrow -> aliased_row_err(ERR_WRONG_DEPENDENCY_ARGUMENTS),
-                                reg.err != PROJ_OK -> aliased_row_err(reg.err),
-                                !reg.found || !expr_owner_matches_span(pool, exprs, expr_count, true, reg.operand, local_stmt.local_name) ->
+                                register.err != PROJ_OK -> aliased_row_err(register.err),
+                                !register.found || !expr_owner_matches_span(pool, exprs, expr_count, true, register.operand, local_stmt.local_name) ->
                                     aliased_row_err(ERR_WRONG_DEPENDENCY_ARGUMENTS),
                                 _ ->
                                     AliasedRowResult {
@@ -1036,7 +1040,7 @@ machine check_aliased_row(
                                             has_alias: true,
                                             alias_expr: alias_id,
                                             source_expr: source_expr,
-                                            calls: [local_stmt.expr, config_expr_id, reg.expression],
+                                            calls: [local_stmt.expr, config_expr_id, register.expression],
                                             call_count: 3
                                         }
                                     }
@@ -1068,25 +1072,25 @@ machine project_direct_registration_row(
     exprs: @[ExprNode],
     expr_count: u64,
     args: @[u64],
-    reg: RegCheckResult
+    register: RegCheckResult
 ) -> AliasedRowResult
     requires item_count <= items.length, expr_count <= exprs.length {
-    let fd: FreshDescResult = check_fresh_description(pool, items, item_count, exprs, expr_count, args, reg.operand);
-    let valid_direct: bool8 = !fd.matched && reg.operand < expr_count && exprs[reg.operand].kind == EXPR_STRUCT;
+    let fd: FreshDescResult = check_fresh_description(pool, items, item_count, exprs, expr_count, args, register.operand);
+    let valid_direct: bool8 = !fd.matched && register.operand < expr_count && exprs[register.operand].kind == EXPR_STRUCT;
     match !fd.matched && !valid_direct {
         true -> aliased_row_err(ERR_WRONG_DEPENDENCY_ARGUMENTS),
         false -> {
             let src_expr: u64 = match fd.matched {
                 true -> fd.source_expr,
-                false -> reg.operand
+                false -> register.operand
             };
             let ccount: u8 = match fd.matched {
                 true -> 2u8,
                 false -> 1u8
             };
             let c1: u64 = match fd.matched {
-                true -> reg.operand,
-                false -> reg.expression
+                true -> register.operand,
+                false -> register.expression
             };
             AliasedRowResult {
                 err: PROJ_OK,
@@ -1094,7 +1098,7 @@ machine project_direct_registration_row(
                     has_alias: false,
                     alias_expr: 0,
                     source_expr: src_expr,
-                    calls: [reg.expression, c1, reg.expression],
+                    calls: [register.expression, c1, register.expression],
                     call_count: ccount
                 }
             }
@@ -1113,22 +1117,22 @@ machine project_row_at_stmt(
     stmt_start: u64,
     stmt_len: u64,
     receiver_name: TextSpan,
-    pos: u64
+    position: u64
 ) -> RowStepResult
-    requires item_count <= items.length, expr_count <= exprs.length, stmt_start <= stmts.length, stmt_len <= stmts.length - stmt_start, pos < stmt_len
-    ensures result.next_pos > pos && result.next_pos <= stmt_len {
-    let next1: u64 = pos + 1u64;
-    let st: StmtNode = stmts[stmt_start + pos];
-    let reg: RegCheckResult = check_registration_stmt(pool, exprs, expr_count, args, st, receiver_name);
+    requires item_count <= items.length, expr_count <= exprs.length, stmt_start <= stmts.length, stmt_len <= stmts.length - stmt_start, position < stmt_len
+    ensures result.next_pos > position && result.next_pos <= stmt_len {
+    let next1: u64 = position + 1u64;
+    let st: StmtNode = stmts[stmt_start + position];
+    let register: RegCheckResult = check_registration_stmt(pool, exprs, expr_count, args, st, receiver_name);
     match {
-        reg.err != PROJ_OK -> RowStepResult {
-                err: reg.err,
+        register.err != PROJ_OK -> RowStepResult {
+                err: register.err,
                 emitted: false,
                 next_pos: next1,
                 row: empty_row()
             },
-        reg.found -> {
-            let direct: AliasedRowResult = project_direct_registration_row(pool, items, item_count, exprs, expr_count, args, reg);
+        register.found -> {
+            let direct: AliasedRowResult = project_direct_registration_row(pool, items, item_count, exprs, expr_count, args, register);
             RowStepResult {
                 err: direct.err,
                 emitted: direct.err == PROJ_OK,
@@ -1149,21 +1153,21 @@ machine project_row_at_stmt(
                         next_pos: next1,
                         row: empty_row()
                     },
-                stmt_len < 3u64 || pos > stmt_len - 3u64 ->
+                stmt_len < 3u64 || position > stmt_len - 3u64 ->
                     RowStepResult {
                         err: ERR_WRONG_DEPENDENCY_ARGUMENTS,
                         emitted: false,
                         next_pos: next1,
                         row: empty_row()
                     },
-                pos + 1u64 >= stmt_len || pos + 2u64 >= stmt_len ->
+                position + 1u64 >= stmt_len || position + 2u64 >= stmt_len ->
                     RowStepResult {
                         err: ERR_WRONG_DEPENDENCY_ARGUMENTS,
                         emitted: false,
                         next_pos: next1,
                         row: empty_row()
                     },
-                pos + 1u64 >= stmts.length - stmt_start || pos + 2u64 >= stmts.length - stmt_start ->
+                position + 1u64 >= stmts.length - stmt_start || position + 2u64 >= stmts.length - stmt_start ->
                     RowStepResult {
                         err: ERR_WRONG_DEPENDENCY_ARGUMENTS,
                         emitted: false,
@@ -1171,9 +1175,9 @@ machine project_row_at_stmt(
                         row: empty_row()
                     },
                 _ -> {
-                    let p1: u64 = stmt_start + (pos + 1u64);
-                    let p2: u64 = stmt_start + (pos + 2u64);
-                    match p1 < stmts.length && p2 < stmts.length {
+                    let second_param: u64 = stmt_start + (position + 1u64);
+                    let p2: u64 = stmt_start + (position + 2u64);
+                    match second_param < stmts.length && p2 < stmts.length {
                         false -> RowStepResult {
                                 err: ERR_WRONG_DEPENDENCY_ARGUMENTS,
                                 emitted: false,
@@ -1189,7 +1193,7 @@ machine project_row_at_stmt(
                                 expr_count,
                                 args,
                                 st,
-                                stmts[p1],
+                                stmts[second_param],
                                 stmts[p2],
                                 fd2.source_expr,
                                 receiver_name
@@ -1204,7 +1208,7 @@ machine project_row_at_stmt(
                                 false -> RowStepResult {
                                         err: PROJ_OK,
                                         emitted: true,
-                                        next_pos: pos + 3u64,
+                                        next_pos: position + 3u64,
                                         row: ares.row
                                     }
                             }
@@ -1227,16 +1231,28 @@ machine project_rows_loop(
     stmt_start: u64,
     stmt_len: u64,
     receiver_name: TextSpan,
-    pos: u64,
+    position: u64,
     row_count: u64,
     rows_out: @mutable [DependencyRow]
 ) -> RowsResult
-    requires item_count <= items.length, expr_count <= exprs.length, stmt_start <= stmts.length, stmt_len <= stmts.length - stmt_start, pos <= stmt_len, row_count <= rows_out.length
-    terminates by stmt_len - pos {
-    transition pos < stmt_len {
+    requires item_count <= items.length, expr_count <= exprs.length, stmt_start <= stmts.length, stmt_len <= stmts.length - stmt_start, position <= stmt_len, row_count <= rows_out.length
+    terminates by stmt_len - position {
+    transition position < stmt_len {
         false -> RowsResult { err: PROJ_OK, count: row_count },
         true -> {
-            let step: RowStepResult = project_row_at_stmt(pool, items, item_count, exprs, expr_count, args, stmts, stmt_start, stmt_len, receiver_name, pos);
+            let step: RowStepResult = project_row_at_stmt(
+                pool,
+                items,
+                item_count,
+                exprs,
+                expr_count,
+                args,
+                stmts,
+                stmt_start,
+                stmt_len,
+                receiver_name,
+                position
+            );
             match {
                 step.err != PROJ_OK -> RowsResult { err: step.err, count: row_count },
                 !step.emitted ->
@@ -1318,12 +1334,12 @@ machine read_string_field(
     requires expr_count <= exprs.length {
     transition expr_id < expr_count {
         true -> {
-            let e: ExprNode = exprs[expr_id];
-            match e.kind == EXPR_STRING {
+            let expression: ExprNode = exprs[expr_id];
+            match expression.kind == EXPR_STRING {
                 false -> StringFieldResult { err: not_str_err, val: empty_span() },
                 true -> {
-                    match e.str_valid_utf8 {
-                        true -> StringFieldResult { err: PROJ_OK, val: e.str_val },
+                    match expression.str_valid_utf8 {
+                        true -> StringFieldResult { err: PROJ_OK, val: expression.str_val },
                         false -> StringFieldResult { err: not_utf8_err, val: empty_span() }
                     }
                 }
@@ -1340,9 +1356,9 @@ public data SelectionResult {
 }
 
 machine selection_err(
-    err: u8
+    error: u8
 ) -> SelectionResult {
-    SelectionResult { err: err, kind: SELECTION_ROOT, package_span: empty_span() }
+    SelectionResult { err: error, kind: SELECTION_ROOT, package_span: empty_span() }
 }
 
 public machine project_package_selection(
@@ -1356,12 +1372,12 @@ public machine project_package_selection(
     transition sel_expr < expr_count {
         false -> selection_err(ERR_SELECTION_NOT_LITERAL),
         true -> {
-            let e: ExprNode = exprs[sel_expr];
-            let parts: CtorParts = constructor_parts(pool, e.ctor_name);
-            let fstart: u64 = e.field_start;
-            let flen: u64 = e.field_len;
+            let expression: ExprNode = exprs[sel_expr];
+            let parts: CtorParts = constructor_parts(pool, expression.ctor_name);
+            let fstart: u64 = expression.field_start;
+            let flen: u64 = expression.field_len;
             match {
-                e.kind != EXPR_STRUCT -> selection_err(ERR_SELECTION_NOT_LITERAL),
+                expression.kind != EXPR_STRUCT -> selection_err(ERR_SELECTION_NOT_LITERAL),
                 !span_eq_lit(pool, parts.owner, "PackageSelection") -> selection_err(ERR_WRONG_SELECTION_TYPE),
                 !parts.has_case -> selection_err(ERR_MISSING_SELECTION_CASE),
                 fstart > fields.length || flen > fields.length - fstart -> selection_err(ERR_WRONG_SELECTION_FIELDS),
@@ -1414,7 +1430,7 @@ machine scan_git_fields_loop(
     fields: @[StructFieldNode],
     fstart: u64,
     flen: u64,
-    idx: u64,
+    index: u64,
     has_repo: bool8,
     repo_expr: u64,
     has_rev: bool8,
@@ -1422,9 +1438,9 @@ machine scan_git_fields_loop(
     has_sel: bool8,
     sel_expr: u64
 ) -> GitFieldsScan
-    requires fstart <= fields.length, flen <= fields.length - fstart, idx <= flen
-    terminates by flen - idx {
-    transition idx < flen {
+    requires fstart <= fields.length, flen <= fields.length - fstart, index <= flen
+    terminates by flen - index {
+    transition index < flen {
         false -> {
             match has_repo && has_rev {
                 true ->
@@ -1449,14 +1465,14 @@ machine scan_git_fields_loop(
             }
         },
         true -> {
-            let f: StructFieldNode = fields[fstart + idx];
+            let field: StructFieldNode = fields[fstart + index];
             match {
-                !has_repo && span_eq_lit(pool, f.name, "repository") ->
-                    scan_git_fields_loop(pool, fields, fstart, flen, idx + 1u64, true, f.value_expr, has_rev, rev_expr, has_sel, sel_expr),
-                !has_rev && span_eq_lit(pool, f.name, "revision") ->
-                    scan_git_fields_loop(pool, fields, fstart, flen, idx + 1u64, has_repo, repo_expr, true, f.value_expr, has_sel, sel_expr),
-                !has_sel && span_eq_lit(pool, f.name, "selection") ->
-                    scan_git_fields_loop(pool, fields, fstart, flen, idx + 1u64, has_repo, repo_expr, has_rev, rev_expr, true, f.value_expr),
+                !has_repo && span_eq_lit(pool, field.name, "repository") ->
+                    scan_git_fields_loop(pool, fields, fstart, flen, index + 1u64, true, field.value_expr, has_rev, rev_expr, has_sel, sel_expr),
+                !has_rev && span_eq_lit(pool, field.name, "revision") ->
+                    scan_git_fields_loop(pool, fields, fstart, flen, index + 1u64, has_repo, repo_expr, true, field.value_expr, has_sel, sel_expr),
+                !has_sel && span_eq_lit(pool, field.name, "selection") ->
+                    scan_git_fields_loop(pool, fields, fstart, flen, index + 1u64, has_repo, repo_expr, has_rev, rev_expr, true, field.value_expr),
                 _ -> GitFieldsScan {
                         err: ERR_WRONG_SOURCE_FIELDS,
                         has_repo: false,
@@ -1477,9 +1493,9 @@ public data SourceLiteralResult {
 }
 
 machine source_literal_err(
-    err: u8
+    error: u8
 ) -> SourceLiteralResult {
-    SourceLiteralResult { err: err, projected: empty_projected_row() }
+    SourceLiteralResult { err: error, projected: empty_projected_row() }
 }
 
 machine project_single_field_source(
@@ -1585,12 +1601,12 @@ public machine project_source_literal(
     transition source_expr < expr_count {
         false -> source_literal_err(ERR_SOURCE_NOT_LITERAL),
         true -> {
-            let e: ExprNode = exprs[source_expr];
-            let parts: CtorParts = constructor_parts(pool, e.ctor_name);
-            let fstart: u64 = e.field_start;
-            let flen: u64 = e.field_len;
+            let expression: ExprNode = exprs[source_expr];
+            let parts: CtorParts = constructor_parts(pool, expression.ctor_name);
+            let fstart: u64 = expression.field_start;
+            let flen: u64 = expression.field_len;
             match {
-                e.kind != EXPR_STRUCT -> source_literal_err(ERR_SOURCE_NOT_LITERAL),
+                expression.kind != EXPR_STRUCT -> source_literal_err(ERR_SOURCE_NOT_LITERAL),
                 !span_eq_lit(pool, parts.owner, "Source") -> source_literal_err(ERR_WRONG_SOURCE_TYPE),
                 !parts.has_case -> source_literal_err(ERR_MISSING_SOURCE_CASE),
                 fstart > fields.length || flen > fields.length - fstart -> source_literal_err(ERR_WRONG_SOURCE_FIELDS),
@@ -1656,18 +1672,18 @@ public machine project_alias_literal(
 // =========================================================================
 
 machine contains_u64_loop(
-    buf: @[u64],
+    buffer: @[u64],
     count: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires count <= buf.length, idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= buffer.length, index <= count
+    terminates by count - index {
+    transition index < count {
         true -> {
-            match buf[idx] == target {
+            match buffer[index] == target {
                 true -> true,
-                false -> contains_u64_loop(buf, count, target, idx + 1u64)
+                false -> contains_u64_loop(buffer, count, target, index + 1u64)
             }
         },
         false -> false
@@ -1684,27 +1700,27 @@ machine collect_selection_fields_loop(
     fields: @[StructFieldNode],
     fstart: u64,
     flen: u64,
-    idx: u64,
+    index: u64,
     sel_count: u64,
     accepted_sels: @mutable [u64]
 ) -> SelCollectResult
-    requires fstart <= fields.length, flen <= fields.length - fstart, idx <= flen, sel_count <= accepted_sels.length
+    requires fstart <= fields.length, flen <= fields.length - fstart, index <= flen, sel_count <= accepted_sels.length
     ensures result.count <= accepted_sels.length
-    terminates by flen - idx {
-    transition idx < flen {
+    terminates by flen - index {
+    transition index < flen {
         false -> SelCollectResult { ok: true, count: sel_count },
         true -> {
-            let f: StructFieldNode = fields[fstart + idx];
-            match span_eq_lit(pool, f.name, "selection") {
+            let field: StructFieldNode = fields[fstart + index];
+            match span_eq_lit(pool, field.name, "selection") {
                 true ->
                     match sel_count < accepted_sels.length {
                         true -> {
-                            accepted_sels[sel_count] = f.value_expr;
-                            collect_selection_fields_loop(pool, fields, fstart, flen, idx + 1u64, sel_count + 1u64, accepted_sels)
+                            accepted_sels[sel_count] = field.value_expr;
+                            collect_selection_fields_loop(pool, fields, fstart, flen, index + 1u64, sel_count + 1u64, accepted_sels)
                         },
                         false -> SelCollectResult { ok: false, count: sel_count }
                     },
-                false -> collect_selection_fields_loop(pool, fields, fstart, flen, idx + 1u64, sel_count, accepted_sels)
+                false -> collect_selection_fields_loop(pool, fields, fstart, flen, index + 1u64, sel_count, accepted_sels)
             }
         }
     }
@@ -1717,23 +1733,23 @@ machine collect_accepted_selections_loop(
     fields: @[StructFieldNode],
     accepted_sources: @[u64],
     source_count: u64,
-    idx: u64,
+    index: u64,
     sel_count: u64,
     accepted_sels: @mutable [u64]
 ) -> SelCollectResult
-    requires expr_count <= exprs.length, source_count <= accepted_sources.length, idx <= source_count, sel_count <= accepted_sels.length
+    requires expr_count <= exprs.length, source_count <= accepted_sources.length, index <= source_count, sel_count <= accepted_sels.length
     ensures result.count <= accepted_sels.length
-    terminates by source_count - idx {
-    transition idx < source_count {
+    terminates by source_count - index {
+    transition index < source_count {
         false -> SelCollectResult { ok: true, count: sel_count },
         true -> {
-            let sid: u64 = accepted_sources[idx];
+            let sid: u64 = accepted_sources[index];
             transition sid < expr_count && sid < exprs.length {
                 true -> {
-                    let e: ExprNode = exprs[sid];
-                    let fstart: u64 = e.field_start;
-                    let flen: u64 = e.field_len;
-                    transition e.kind == EXPR_STRUCT && fstart <= fields.length && flen <= fields.length - fstart {
+                    let expression: ExprNode = exprs[sid];
+                    let fstart: u64 = expression.field_start;
+                    let flen: u64 = expression.field_len;
+                    transition expression.kind == EXPR_STRUCT && fstart <= fields.length && flen <= fields.length - fstart {
                         true -> {
                             let next_sel: SelCollectResult = collect_selection_fields_loop(pool, fields, fstart, flen, 0u64, sel_count, accepted_sels);
                             transition next_sel.ok {
@@ -1745,7 +1761,7 @@ machine collect_accepted_selections_loop(
                                         fields,
                                         accepted_sources,
                                         source_count,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         next_sel.count,
                                         accepted_sels
                                     ),
@@ -1760,13 +1776,14 @@ machine collect_accepted_selections_loop(
                                 fields,
                                 accepted_sources,
                                 source_count,
-                                idx + 1u64,
+                                index + 1u64,
                                 sel_count,
                                 accepted_sels
                             )
                     }
                 },
-                false -> collect_accepted_selections_loop(pool, exprs, expr_count, fields, accepted_sources, source_count, idx + 1u64, sel_count, accepted_sels)
+                false ->
+                    collect_accepted_selections_loop(pool, exprs, expr_count, fields, accepted_sources, source_count, index + 1u64, sel_count, accepted_sels)
             }
         }
     }
@@ -1785,20 +1802,20 @@ machine scan_unprojected_exprs_loop(
     sel_count: u64,
     accepted_calls: @[u64],
     call_count: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires item_count <= items.length, expr_count <= exprs.length, source_count <= accepted_sources.length, sel_count <= accepted_sels.length, call_count <= accepted_calls.length, idx <= expr_count
-    terminates by expr_count - idx {
-    transition idx < expr_count {
+    requires item_count <= items.length, expr_count <= exprs.length, source_count <= accepted_sources.length, sel_count <= accepted_sels.length, call_count <= accepted_calls.length, index <= expr_count
+    terminates by expr_count - index {
+    transition index < expr_count {
         false -> PROJ_OK,
         true -> {
-            let e: ExprNode = exprs[idx];
-            match e.kind == EXPR_STRUCT {
+            let expression: ExprNode = exprs[index];
+            match expression.kind == EXPR_STRUCT {
                 true -> {
-                    let parts: CtorParts = constructor_parts(pool, e.ctor_name);
+                    let parts: CtorParts = constructor_parts(pool, expression.ctor_name);
                     match span_eq_lit(pool, parts.owner, "Source") {
                         true -> {
-                            match contains_u64_loop(accepted_sources, source_count, idx, 0u64) {
+                            match contains_u64_loop(accepted_sources, source_count, index, 0u64) {
                                 true ->
                                     scan_unprojected_exprs_loop(
                                         pool,
@@ -1812,7 +1829,7 @@ machine scan_unprojected_exprs_loop(
                                         sel_count,
                                         accepted_calls,
                                         call_count,
-                                        idx + 1u64
+                                        index + 1u64
                                     ),
                                 false -> ERR_UNSUPPORTED_DEPENDENCY_SHAPE
                             }
@@ -1820,7 +1837,7 @@ machine scan_unprojected_exprs_loop(
                         false -> {
                             match span_eq_lit(pool, parts.owner, "PackageSelection") {
                                 true -> {
-                                    match contains_u64_loop(accepted_sels, sel_count, idx, 0u64) {
+                                    match contains_u64_loop(accepted_sels, sel_count, index, 0u64) {
                                         true ->
                                             scan_unprojected_exprs_loop(
                                                 pool,
@@ -1834,7 +1851,7 @@ machine scan_unprojected_exprs_loop(
                                                 sel_count,
                                                 accepted_calls,
                                                 call_count,
-                                                idx + 1u64
+                                                index + 1u64
                                             ),
                                         false -> ERR_UNSUPPORTED_DEPENDENCY_SHAPE
                                     }
@@ -1852,18 +1869,24 @@ machine scan_unprojected_exprs_loop(
                                         sel_count,
                                         accepted_calls,
                                         call_count,
-                                        idx + 1u64
+                                        index + 1u64
                                     )
                             }
                         }
                     }
                 },
                 false -> {
-                    match e.kind == EXPR_CALL && !contains_u64_loop(accepted_calls, call_count, idx, 0u64) {
+                    match expression.kind == EXPR_CALL && !contains_u64_loop(accepted_calls, call_count, index, 0u64) {
                         true -> {
-                            let is_build_dep: bool8 = expr_owner_matches_lit(pool, exprs, expr_count, e.receiver_valid, e.receiver_expr, "Build")
-                                && span_eq_lit(pool, e.target, "dependency");
-                            let is_dep_helper: bool8 = !e.receiver_valid && imported_dependency_helper(pool, items, item_count, e.target) != HELPER_NONE;
+                            let is_build_dep: bool8 = expr_owner_matches_lit(
+                                pool,
+                                exprs,
+                                expr_count,
+                                expression.receiver_valid,
+                                expression.receiver_expr,
+                                "Build"
+                            ) && span_eq_lit(pool, expression.target, "dependency");
+                            let is_dep_helper: bool8 = !expression.receiver_valid && imported_dependency_helper(pool, items, item_count, expression.target) != HELPER_NONE;
                             match is_build_dep || is_dep_helper {
                                 true -> ERR_UNSUPPORTED_DEPENDENCY_SHAPE,
                                 false ->
@@ -1879,7 +1902,7 @@ machine scan_unprojected_exprs_loop(
                                         sel_count,
                                         accepted_calls,
                                         call_count,
-                                        idx + 1u64
+                                        index + 1u64
                                     )
                             }
                         },
@@ -1896,7 +1919,7 @@ machine scan_unprojected_exprs_loop(
                                 sel_count,
                                 accepted_calls,
                                 call_count,
-                                idx + 1u64
+                                index + 1u64
                             )
                     }
                 }
@@ -1975,12 +1998,12 @@ machine append_row_calls(
         false ->
             match c0 == 2u8 && call_count < accepted_calls.length {
                 true -> {
-                    let p1: u64 = call_count + 1u64;
-                    match p1 < accepted_calls.length {
+                    let second_param: u64 = call_count + 1u64;
+                    match second_param < accepted_calls.length {
                         true -> {
                             accepted_calls[call_count] = row.calls[0];
-                            accepted_calls[p1] = row.calls[1];
-                            AppendCallsResult { ok: true, count: p1 + 1u64 }
+                            accepted_calls[second_param] = row.calls[1];
+                            AppendCallsResult { ok: true, count: second_param + 1u64 }
                         },
                         false -> AppendCallsResult { ok: false, count: call_count }
                     }
@@ -1988,14 +2011,14 @@ machine append_row_calls(
                 false ->
                     match c0 == 3u8 && call_count < accepted_calls.length {
                         true -> {
-                            let p1: u64 = call_count + 1u64;
-                            match p1 < accepted_calls.length {
+                            let second_point: u64 = call_count + 1u64;
+                            match second_point < accepted_calls.length {
                                 true -> {
-                                    let p2: u64 = p1 + 1u64;
+                                    let p2: u64 = second_point + 1u64;
                                     match p2 < accepted_calls.length {
                                         true -> {
                                             accepted_calls[call_count] = row.calls[0];
-                                            accepted_calls[p1] = row.calls[1];
+                                            accepted_calls[second_point] = row.calls[1];
                                             accepted_calls[p2] = row.calls[2];
                                             AppendCallsResult { ok: true, count: p2 + 1u64 }
                                         },
@@ -2012,18 +2035,18 @@ machine append_row_calls(
 }
 
 machine copy_projected_rows_loop(
-    src: @[ProjectedRow],
-    dst: @mutable [ProjectedRow],
-    idx: u64,
+    source: @[ProjectedRow],
+    destination: @mutable [ProjectedRow],
+    index: u64,
     count: u64
 )
-    requires idx <= count && count <= src.length && count <= dst.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= source.length && count <= destination.length
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            dst[idx] = src[idx];
-            copy_projected_rows_loop(src, dst, idx + 1u64, count)
+            destination[index] = source[index];
+            copy_projected_rows_loop(source, destination, index + 1u64, count)
         }
     }
 }
@@ -2035,15 +2058,15 @@ machine project_rows_to_requests_loop(
     fields: @[StructFieldNode],
     raw_rows: @[DependencyRow],
     row_count: u64,
-    idx: u64,
+    index: u64,
     call_count: u64,
     projected_out: @mutable [ProjectedRow],
     accepted_sources: @mutable [u64],
     accepted_calls: @mutable [u64]
 ) -> ProjectionSummary
-    requires expr_count <= exprs.length, row_count <= raw_rows.length, row_count <= projected_out.length, row_count <= accepted_sources.length, idx <= row_count, call_count <= accepted_calls.length
-    terminates by row_count - idx {
-    transition idx < row_count {
+    requires expr_count <= exprs.length, row_count <= raw_rows.length, row_count <= projected_out.length, row_count <= accepted_sources.length, index <= row_count, call_count <= accepted_calls.length
+    terminates by row_count - index {
+    transition index < row_count {
         false -> ProjectionSummary {
                 err: PROJ_OK,
                 row_count: row_count,
@@ -2051,9 +2074,9 @@ machine project_rows_to_requests_loop(
                 duplicate_count: 1
             },
         true -> {
-            let r: DependencyRow = raw_rows[idx];
-            let alias_res: StringFieldResult = match r.has_alias {
-                true -> project_alias_literal(pool, exprs, expr_count, r.alias_expr),
+            let row: DependencyRow = raw_rows[index];
+            let alias_res: StringFieldResult = match row.has_alias {
+                true -> project_alias_literal(pool, exprs, expr_count, row.alias_expr),
                 false -> StringFieldResult { err: PROJ_OK, val: empty_span() }
             };
             match alias_res.err != PROJ_OK {
@@ -2064,7 +2087,7 @@ machine project_rows_to_requests_loop(
                         duplicate_count: 1
                     },
                 false -> {
-                    let src_res: SourceLiteralResult = project_source_literal(pool, exprs, expr_count, fields, r.source_expr, r.has_alias, alias_res.val);
+                    let src_res: SourceLiteralResult = project_source_literal(pool, exprs, expr_count, fields, row.source_expr, row.has_alias, alias_res.val);
                     match src_res.err != PROJ_OK {
                         true -> ProjectionSummary {
                                 err: src_res.err,
@@ -2073,9 +2096,9 @@ machine project_rows_to_requests_loop(
                                 duplicate_count: 1
                             },
                         false -> {
-                            projected_out[idx] = src_res.projected;
-                            accepted_sources[idx] = r.source_expr;
-                            let next_calls: AppendCallsResult = append_row_calls(r, call_count, accepted_calls);
+                            projected_out[index] = src_res.projected;
+                            accepted_sources[index] = row.source_expr;
+                            let next_calls: AppendCallsResult = append_row_calls(row, call_count, accepted_calls);
                             transition next_calls.ok {
                                 true ->
                                     project_rows_to_requests_loop(
@@ -2085,7 +2108,7 @@ machine project_rows_to_requests_loop(
                                         fields,
                                         raw_rows,
                                         row_count,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         next_calls.count,
                                         projected_out,
                                         accepted_sources,
@@ -2107,11 +2130,11 @@ machine project_rows_to_requests_loop(
 }
 
 machine projection_summary_err(
-    err: u8,
+    error: u8,
     duplicate_count: u64
 ) -> ProjectionSummary {
     ProjectionSummary {
-        err: err,
+        err: error,
         row_count: 0,
         accepted_call_count: 0,
         duplicate_count: duplicate_count

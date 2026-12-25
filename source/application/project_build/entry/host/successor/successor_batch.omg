@@ -95,7 +95,7 @@ public machine bind_with_deferred(
             next.selection.kind = selection.kind;
             next.selection.flags = selection.flags;
             next.selection.flag_len = selection.flag_len;
-            let res: Result = collect(
+            let outcome: Result = collect(
                 plan,
                 plan_buffers,
                 children,
@@ -112,12 +112,12 @@ public machine bind_with_deferred(
                 next,
                 0
             );
-            transition res {
+            transition outcome {
                 Result::Bound { count as bound } -> {
                     ensure_imports_sorted(@mutable next.prepared.imports[..], next.prepared.import_count);
                     Result::Bound { count: bound }
                 },
-                _ -> res
+                _ -> outcome
             }
         }
     }
@@ -272,17 +272,17 @@ machine edge_less(
 
 machine imports_sorted_loop(
     rows: @[|selected|::SourceImportBinding],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match rows.length <= 1 || idx >= rows.length - 1 {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match rows.length <= 1 || index >= rows.length - 1 {
         true -> true,
         false ->
-            match rows[idx].importer_source_id > rows[idx + 1].importer_source_id || (rows[idx].importer_source_id == rows[idx + 1].importer_source_id
-                    && rows[idx].import_ordinal > rows[idx + 1].import_ordinal) {
+            match rows[index].importer_source_id > rows[index + 1].importer_source_id || (rows[index].importer_source_id == rows[index + 1].importer_source_id
+                    && rows[index].import_ordinal > rows[index + 1].import_ordinal) {
                 true -> false,
-                false -> imports_sorted_loop(rows, idx + 1)
+                false -> imports_sorted_loop(rows, index + 1)
             }
     }
 }

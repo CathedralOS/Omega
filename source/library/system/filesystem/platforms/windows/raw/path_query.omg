@@ -135,17 +135,17 @@ machine windows_encode_canonical_direct(
 
     machine measure_utf8_len(
         units: @[u16],
-        pos: u64,
+        position: u64,
         total: u64,
         fuel: u64
     ) -> i64
         requires total <= 1048580
         terminates by fuel {
         transition {
-            pos == units.length -> total as i64,
-            pos < units.length && fuel > 0 && total <= 1048576 -> {
-                let first: u32 = units[pos] as u32;
-                let next: u64 = pos + 1;
+            position == units.length -> total as i64,
+            position < units.length && fuel > 0 && total <= 1048576 -> {
+                let first: u32 = units[position] as u32;
+                let next: u64 = position + 1;
                 transition {
                     first == 0 -> (-1),
                     first < 128 -> measure_utf8_len(units, next, total + 1, fuel - 1),

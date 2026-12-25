@@ -343,16 +343,16 @@ machine count_decimal_digits_loop(
 }
 
 machine write_decimal_rev_loop(
-    buf: @mutable [u8; 20],
-    pos: u64,
-    val: u64
+    buffer: @mutable [u8; 20],
+    position: u64,
+    value: u64
 )
-    requires pos < 20u64
-    terminates by pos {
-    buf[pos] = ((val % 10u64) as u8) + ASCII_ZERO;
-    transition pos > 0u64 {
+    requires position < 20u64
+    terminates by position {
+    buffer[position] = ((value % 10u64) as u8) + ASCII_ZERO;
+    transition position > 0u64 {
         false -> {},
-        true -> write_decimal_rev_loop(buf, pos - 1u64, val / 10u64)
+        true -> write_decimal_rev_loop(buffer, position - 1u64, value / 10u64)
     }
 }
 
@@ -365,9 +365,9 @@ machine append_u64_decimal(
     requires cursor.pos <= output.length
     ensures result.pos <= output.length {
     let digits: u64 = count_decimal_digits_loop(value, 1u64);
-    mutable buf: [u8; 20] = zero_value::<[u8; 20]>();
-    write_decimal_rev_loop(@mutable buf, digits - 1u64, value);
-    append_slice(output, cursor, @buf[0u64..digits], max_bytes)
+    mutable buffer: [u8; 20] = zero_value::<[u8; 20]>();
+    write_decimal_rev_loop(@mutable buffer, digits - 1u64, value);
+    append_slice(output, cursor, @buffer[0u64..digits], max_bytes)
 }
 
 machine append_row_str(
@@ -837,21 +837,21 @@ machine find_space_loop(
 machine parse_u64_loop(
     digits: @[u8],
     digit_index: u64,
-    acc: u64
+    accumulator: u64
 ) -> U64ParseResult
     requires digit_index <= digits.length
     terminates by digits.length - digit_index {
     transition digit_index < digits.length {
-        false -> U64ParseResult { ok: true, value: acc },
+        false -> U64ParseResult { ok: true, value: accumulator },
         true -> {
-            let b: u8 = digits[digit_index];
-            transition b >= ASCII_ZERO && b <= ASCII_NINE {
+            let byte: u8 = digits[digit_index];
+            transition byte >= ASCII_ZERO && byte <= ASCII_NINE {
                 false -> U64ParseResult { ok: false, value: 0u64 },
                 true -> {
-                    let digit: u64 = (b - ASCII_ZERO) as u64;
-                    transition acc < U64_MAX_DIV_10 || (acc == U64_MAX_DIV_10 && digit <= U64_MAX_MOD_10) {
+                    let digit: u64 = (byte - ASCII_ZERO) as u64;
+                    transition accumulator < U64_MAX_DIV_10 || (accumulator == U64_MAX_DIV_10 && digit <= U64_MAX_MOD_10) {
                         false -> U64ParseResult { ok: false, value: 0u64 },
-                        true -> parse_u64_loop(digits, digit_index + 1u64, (acc * 10u64) + digit)
+                        true -> parse_u64_loop(digits, digit_index + 1u64, (accumulator * 10u64) + digit)
                     }
                 }
             }
@@ -947,8 +947,8 @@ machine read_framed_section(
                 next_offset: offset
             },
         true -> {
-            let val: @[u8] = field_value_slice(text, offset, line.line_end, label.length);
-            let parsed_len: U64ParseResult = parse_canonical_u64(val);
+            let item_value: @[u8] = field_value_slice(text, offset, line.line_end, label.length);
+            let parsed_len: U64ParseResult = parse_canonical_u64(item_value);
             transition parsed_len.ok && parsed_len.value <= max_section_bytes && parsed_len.value <= text.length - line.next_offset {
                 false -> SectionReadResult {
                         ok: false,
@@ -1846,7 +1846,7 @@ public machine verify_recovered_target_source_section(
 ) -> LockSourceVerifyResult
     ensures result.pool_used <= pool_out.length {
     mutable no_catalogs: [|scw|::WireCatalogDependency; 0] = [];
-    let res: LockSourceCatalogVerifyResult = verify_recovered_target_source_with_catalog(
+    let outcome: LockSourceCatalogVerifyResult = verify_recovered_target_source_with_catalog(
         lock_text,
         target_record,
         source_limits,
@@ -1857,13 +1857,13 @@ public machine verify_recovered_target_source_section(
         @mutable no_catalogs[..],
         pool_out
     );
-    transition res.status != LOCK_WIRE_OK {
-        true -> source_verify_err(res.status, res.detail_code),
+    transition outcome.status != LOCK_WIRE_OK {
+        true -> source_verify_err(outcome.status, outcome.detail_code),
         false -> LockSourceVerifyResult {
                 status: LOCK_WIRE_OK,
                 detail_code: 0u64,
-                header: res.header,
-                pool_used: res.pool_used
+                header: outcome.header,
+                pool_used: outcome.pool_used
             }
     }
 }
@@ -1894,13 +1894,13 @@ machine verify_targets_same_source_graph_loop(
     transition target_index < target_count {
         false -> LOCK_WIRE_OK,
         true -> {
-            let rec: LockTargetWireRecord = targets[target_index];
-            let off: u64 = rec.source_offset;
-            let len: u64 = rec.source_length;
-            transition off <= lock_text.length && len <= lock_text.length - off {
+            let record: LockTargetWireRecord = targets[target_index];
+            let offset: u64 = record.source_offset;
+            let byte_length: u64 = record.source_length;
+            transition offset <= lock_text.length && byte_length <= lock_text.length - offset {
                 false -> LOCK_WIRE_ERR_INVALID_FRAMING,
                 true -> {
-                    let cur_source: @[u8] = slice_span(lock_text, off, len);
+                    let cur_source: @[u8] = slice_span(lock_text, offset, byte_length);
                     transition |scw|::canonical_same_source_graph(first_source, cur_source) {
                         false -> LOCK_WIRE_ERR_SOURCE_GRAPH_MISMATCH,
                         true -> verify_targets_same_source_graph_loop(lock_text, first_source, targets, target_index + 1u64, target_count)

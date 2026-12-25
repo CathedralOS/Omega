@@ -9,15 +9,15 @@ use review_evidence_membership_and_acceptance.omg as ma;
 
 public machine membership_contains_requirement_id(
     sorted_reqs: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64
 ) -> bool8
-    requires len <= sorted_reqs.length {
-    |du|::contains_requirement_id(sorted_reqs, len, target)
+    requires byte_length <= sorted_reqs.length {
+    |du|::contains_requirement_id(sorted_reqs, byte_length, target)
 }
 
 public machine membership_parse_canonical_u32_ordinal(
-    buf: @[u8]
+    buffer: @[u8]
 ) -> bool8 {
-    |ma|::parse_canonical_u32_ordinal(buf)
+    |ma|::parse_canonical_u32_ordinal(buffer)
 }

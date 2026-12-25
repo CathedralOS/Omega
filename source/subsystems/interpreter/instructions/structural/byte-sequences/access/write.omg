@@ -19,22 +19,22 @@ public machine write_width_for_bits(
 }
 
 machine write_le_lanes_slice_loop(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     byte_index: u64,
     width: u64,
     lane: u64,
     remaining_value: u64
 )
-    requires byte_index <= buf.length
-    requires width <= buf.length - byte_index
+    requires byte_index <= buffer.length
+    requires width <= buffer.length - byte_index
     requires lane <= width
     terminates by width - lane {
     transition (lane >= width) {
         true -> {},
         false -> {
             let low_byte: u8 = (remaining_value & 255u64) as u8;
-            buf[byte_index + lane] = low_byte;
-            write_le_lanes_slice_loop(buf, byte_index, width, lane + 1u64, remaining_value >> 8u64)
+            buffer[byte_index + lane] = low_byte;
+            write_le_lanes_slice_loop(buffer, byte_index, width, lane + 1u64, remaining_value >> 8u64)
         }
     }
 }
@@ -50,18 +50,18 @@ public machine byte_access_in_bounds(
 // Unbounded slice version of `encode_le_lanes`: writes 1..=8 little-endian bytes at any valid
 // offset inside caller-owned `buf` without fixed 8-byte limits or by-value array copies.
 public machine encode_le_lanes_into(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     byte_index: u64,
     width: u64,
     raw_value: u64
 ) -> bool8 {
-    transition (width == 0u64 || width > 8u64 || byte_index > buf.length) {
+    transition (width == 0u64 || width > 8u64 || byte_index > buffer.length) {
         true -> false,
         false -> {
-            transition (width > buf.length - byte_index) {
+            transition (width > buffer.length - byte_index) {
                 true -> false,
                 false -> {
-                    write_le_lanes_slice_loop(buf, byte_index, width, 0u64, raw_value);
+                    write_le_lanes_slice_loop(buffer, byte_index, width, 0u64, raw_value);
                     true
                 }
             }
@@ -71,16 +71,16 @@ public machine encode_le_lanes_into(
 
 // Unbounded slice version of `execute_byte_sequence_write` length/bounds check and little-endian store.
 public machine apply_le_byte_write_into(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     current_length: u64,
     claimed_length: u64,
     byte_index: u64,
     width: u64,
     raw_value: u64
 ) -> bool8 {
-    transition (current_length > buf.length || claimed_length != current_length || !byte_access_in_bounds(width, byte_index, current_length)) {
+    transition (current_length > buffer.length || claimed_length != current_length || !byte_access_in_bounds(width, byte_index, current_length)) {
         true -> false,
-        false -> encode_le_lanes_into(buf, byte_index, width, raw_value)
+        false -> encode_le_lanes_into(buffer, byte_index, width, raw_value)
     }
 }
 

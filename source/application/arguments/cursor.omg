@@ -120,16 +120,16 @@ public machine next_argument(
 
 public machine take_option_value(
     args: @mutable Arguments,
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> |argv|::ArgumentRead
     reaches |process|::ProcessArguments {
-    let raw: |argv|::ArgumentRead = next_value(args, dst);
+    let raw: |argv|::ArgumentRead = next_value(args, destination);
     transition raw {
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= dst.length {
+            transition length <= destination.length {
                 false -> |argv|::ArgumentRead::Error,
                 true ->
-                    match |policies|::take_value_admissible(@dst[0..length]) {
+                    match |policies|::take_value_admissible(@destination[0..length]) {
                         true -> |argv|::ArgumentRead::Ok { length: length },
                         false -> |argv|::ArgumentRead::End
                     }
@@ -177,17 +177,17 @@ public machine unknown_option(
 }
 
 public machine copy_bytes_loop(
-    src: @[u8],
-    dst: @mutable [u8],
-    idx: u64
+    source: @[u8],
+    destination: @mutable [u8],
+    index: u64
 )
-    requires src.length <= dst.length, idx <= src.length
-    terminates by src.length - idx {
-    transition idx >= src.length {
+    requires source.length <= destination.length, index <= source.length
+    terminates by source.length - index {
+    transition index >= source.length {
         true -> {},
         false -> {
-            dst[idx] = src[idx];
-            copy_bytes_loop(src, dst, idx + 1u64)
+            destination[index] = source[index];
+            copy_bytes_loop(source, destination, index + 1u64)
         }
     }
 }

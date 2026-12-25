@@ -649,23 +649,23 @@ machine find_free_darwin_fd_loop(
     slots: @[DarwinDescriptorSlot],
     modeled_standard_mask: u8,
     active_length: u64,
-    idx: u64
+    index: u64
 ) -> u64
     requires active_length <= slots.length
-    requires idx <= slots.length
+    requires index <= slots.length
     ensures result <= slots.length
-    terminates by slots.length - idx {
-    match idx >= slots.length || idx > 2147483647u64 {
+    terminates by slots.length - index {
+    match index >= slots.length || index > 2147483647u64 {
         true -> slots.length,
         false -> {
-            let is_std: bool8 = idx <= 2u64 && |mhf|::is_modeled_standard_descriptor(modeled_standard_mask, idx);
-            let slot_is_free: bool8 = match idx < active_length {
-                true -> slots[idx].state == DARWIN_FD_SLOT_FREE,
+            let is_std: bool8 = index <= 2u64 && |mhf|::is_modeled_standard_descriptor(modeled_standard_mask, index);
+            let slot_is_free: bool8 = match index < active_length {
+                true -> slots[index].state == DARWIN_FD_SLOT_FREE,
                 false -> true
             };
             match !is_std && slot_is_free {
-                true -> idx,
-                false -> find_free_darwin_fd_loop(slots, modeled_standard_mask, active_length, idx + 1u64)
+                true -> index,
+                false -> find_free_darwin_fd_loop(slots, modeled_standard_mask, active_length, index + 1u64)
             }
         }
     }
@@ -673,21 +673,21 @@ machine find_free_darwin_fd_loop(
 
 machine init_darwin_free_gap_loop(
     slots: @mutable [DarwinDescriptorSlot],
-    idx: u64,
+    index: u64,
     end_idx: u64
 )
     requires end_idx <= slots.length
-    requires idx <= end_idx
-    terminates by end_idx - idx {
-    match idx >= end_idx {
+    requires index <= end_idx
+    terminates by end_idx - index {
+    match index >= end_idx {
         true -> {},
         false -> {
-            slots[idx] = DarwinDescriptorSlot {
+            slots[index] = DarwinDescriptorSlot {
                 state: DARWIN_FD_SLOT_FREE,
                 native_fd: -1i32,
                 is_read_write: false
             };
-            init_darwin_free_gap_loop(slots, idx + 1u64, end_idx)
+            init_darwin_free_gap_loop(slots, index + 1u64, end_idx)
         }
     }
 }
@@ -834,12 +834,12 @@ public machine close_darwin_guest_descriptor(
                                                 native_fd: -1i32,
                                                 is_read_write: false
                                             };
-                                            let err: i32 = match os_close_errno > 0i32 {
+                                            let error: i32 = match os_close_errno > 0i32 {
                                                 true -> os_close_errno,
                                                 false -> DARWIN_EIO
                                             };
                                             DarwinDescriptorCloseResult {
-                                                errno: err,
+                                                errno: error,
                                                 closed_modeled_standard: false,
                                                 table_state: table_state
                                             }
@@ -872,22 +872,22 @@ public machine classify_darwin_entry_path(
 }
 
 machine copy_bytes_at_loop(
-    src: @[u8],
+    source: @[u8],
     src_len: u64,
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_offset: u64,
-    idx: u64
+    index: u64
 )
-    requires src_len <= src.length
-    requires dst.length >= dst_offset
-    requires src_len <= dst.length - dst_offset
-    requires idx <= src_len
-    terminates by src_len - idx {
-    match idx >= src_len {
+    requires src_len <= source.length
+    requires destination.length >= dst_offset
+    requires src_len <= destination.length - dst_offset
+    requires index <= src_len
+    terminates by src_len - index {
+    match index >= src_len {
         true -> {},
         false -> {
-            dst[dst_offset + idx] = src[idx];
-            copy_bytes_at_loop(src, src_len, dst, dst_offset, idx + 1u64)
+            destination[dst_offset + index] = source[index];
+            copy_bytes_at_loop(source, src_len, destination, dst_offset, index + 1u64)
         }
     }
 }
@@ -913,16 +913,16 @@ public machine build_darwin_relative_cwd_path(
 
 machine bytes_contain_slash_loop(
     bytes: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= bytes.length
-    terminates by bytes.length - idx {
-    match idx >= bytes.length {
+    requires index <= bytes.length
+    terminates by bytes.length - index {
+    match index >= bytes.length {
         true -> false,
         false ->
-            match bytes[idx] == 47u8 || bytes[idx] == 0u8 {
+            match bytes[index] == 47u8 || bytes[index] == 0u8 {
                 true -> true,
-                false -> bytes_contain_slash_loop(bytes, idx + 1u64)
+                false -> bytes_contain_slash_loop(bytes, index + 1u64)
             }
     }
 }

@@ -90,16 +90,16 @@ machine find_cell_row_loop(
     rows: @[CellRow],
     count: u64,
     key: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition (idx >= count || idx >= rows.length) {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition (index >= count || index >= rows.length) {
         true -> count,
         false -> {
-            transition (rows[idx].key == key) {
-                true -> idx,
-                false -> find_cell_row_loop(rows, count, key, idx + 1u64)
+            transition (rows[index].key == key) {
+                true -> index,
+                false -> find_cell_row_loop(rows, count, key, index + 1u64)
             }
         }
     }
@@ -110,17 +110,17 @@ machine check_original_residents_covered_loop(
     orig_count: u64,
     incoming: @[CellRow],
     inc_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= original.length
-    terminates by original.length - idx {
-    transition (idx >= orig_count || idx >= original.length) {
+    requires index <= original.length
+    terminates by original.length - index {
+    transition (index >= orig_count || index >= original.length) {
         true -> true,
         false -> {
-            let row: CellRow = original[idx];
+            let row: CellRow = original[index];
             transition (row.cell.kind == CELL_RESIDENT && find_cell_row_loop(incoming, inc_count, row.key, 0u64) >= inc_count) {
                 true -> false,
-                false -> check_original_residents_covered_loop(original, orig_count, incoming, inc_count, idx + 1u64)
+                false -> check_original_residents_covered_loop(original, orig_count, incoming, inc_count, index + 1u64)
             }
         }
     }
@@ -131,30 +131,30 @@ machine count_resident_writes_loop(
     orig_count: u64,
     incoming: @[CellRow],
     inc_count: u64,
-    idx: u64,
+    index: u64,
     writes: u64
 ) -> ReplacementPreflight
-    requires idx <= incoming.length
-    requires writes <= idx
-    terminates by incoming.length - idx {
-    transition (idx >= inc_count || idx >= incoming.length) {
+    requires index <= incoming.length
+    requires writes <= index
+    terminates by incoming.length - index {
+    transition (index >= inc_count || index >= incoming.length) {
         true -> ReplacementPreflight { status: REPLACE_OK, write_count: writes },
         false -> {
-            let inc: CellRow = incoming[idx];
-            let pos: u64 = find_cell_row_loop(original, orig_count, inc.key, 0u64);
-            transition (pos >= orig_count || pos >= original.length) {
-                true -> count_resident_writes_loop(original, orig_count, incoming, inc_count, idx + 1u64, writes),
+            let inc: CellRow = incoming[index];
+            let position: u64 = find_cell_row_loop(original, orig_count, inc.key, 0u64);
+            transition (position >= orig_count || position >= original.length) {
+                true -> count_resident_writes_loop(original, orig_count, incoming, inc_count, index + 1u64, writes),
                 false -> {
-                    let orig_cell: ScalarCellMeta = original[pos].cell;
+                    let orig_cell: ScalarCellMeta = original[position].cell;
                     transition (orig_cell.kind != CELL_RESIDENT) {
-                        true -> count_resident_writes_loop(original, orig_count, incoming, inc_count, idx + 1u64, writes),
+                        true -> count_resident_writes_loop(original, orig_count, incoming, inc_count, index + 1u64, writes),
                         false -> {
                             transition (inc.cell.kind == CELL_RESIDENT && inc.cell.backing_id == orig_cell.backing_id) {
-                                true -> count_resident_writes_loop(original, orig_count, incoming, inc_count, idx + 1u64, writes),
+                                true -> count_resident_writes_loop(original, orig_count, incoming, inc_count, index + 1u64, writes),
                                 false -> {
                                     transition (inc.cell.scalar_type != orig_cell.scalar_type) {
                                         true -> ReplacementPreflight { status: REPLACE_TYPE_MISMATCH, write_count: writes },
-                                        false -> count_resident_writes_loop(original, orig_count, incoming, inc_count, idx + 1u64, writes + 1u64)
+                                        false -> count_resident_writes_loop(original, orig_count, incoming, inc_count, index + 1u64, writes + 1u64)
                                     }
                                 }
                             }
@@ -230,10 +230,10 @@ public machine scalar_rows_insert_local(
         true -> ScalarRowsOpResult { status: ROWS_MALFORMED, state: state, index: 0u64 },
         false -> {
             let next_ver: u64 = state.version +% 1u64;
-            let pos: u64 = find_cell_row_loop(@rows[..], state.count, key, 0u64);
-            transition (pos < state.count && pos < rows.length) {
+            let position: u64 = find_cell_row_loop(@rows[..], state.count, key, 0u64);
+            transition (position < state.count && position < rows.length) {
                 true -> {
-                    let existing: ScalarCellMeta = rows[pos].cell;
+                    let existing: ScalarCellMeta = rows[position].cell;
                     transition (existing.kind == CELL_RESIDENT && existing.scalar_type != scalar_type) {
                         true ->
                             ScalarRowsOpResult {
@@ -243,10 +243,10 @@ public machine scalar_rows_insert_local(
                                     may_have_residents: state.may_have_residents,
                                     version: next_ver
                                 },
-                                index: pos
+                                index: position
                             },
                         false -> {
-                            rows[pos] = CellRow {
+                            rows[position] = CellRow {
                                 key: key,
                                 cell: ScalarCellMeta {
                                     kind: existing.kind,
@@ -262,7 +262,7 @@ public machine scalar_rows_insert_local(
                                     may_have_residents: state.may_have_residents,
                                     version: next_ver
                                 },
-                                index: pos
+                                index: position
                             }
                         }
                     }
@@ -271,8 +271,8 @@ public machine scalar_rows_insert_local(
                     transition (state.count >= rows.length) {
                         true -> ScalarRowsOpResult { status: ROWS_CAPACITY_EXCEEDED, state: state, index: 0u64 },
                         false -> {
-                            let idx: u64 = state.count;
-                            rows[idx] = CellRow {
+                            let entry_index: u64 = state.count;
+                            rows[entry_index] = CellRow {
                                 key: key,
                                 cell: ScalarCellMeta {
                                     kind: CELL_LOCAL,
@@ -288,7 +288,7 @@ public machine scalar_rows_insert_local(
                                     may_have_residents: state.may_have_residents,
                                     version: next_ver
                                 },
-                                index: idx
+                                index: entry_index
                             }
                         }
                     }
@@ -316,15 +316,15 @@ public machine scalar_rows_write_existing(
                 may_have_residents: state.may_have_residents,
                 version: next_ver
             };
-            let pos: u64 = find_cell_row_loop(@rows[..], state.count, key, 0u64);
-            transition (pos >= state.count || pos >= rows.length) {
+            let position: u64 = find_cell_row_loop(@rows[..], state.count, key, 0u64);
+            transition (position >= state.count || position >= rows.length) {
                 true -> ScalarRowsOpResult { status: ROWS_MISSING, state: bumped, index: 0u64 },
                 false -> {
-                    let existing: ScalarCellMeta = rows[pos].cell;
+                    let existing: ScalarCellMeta = rows[position].cell;
                     transition (existing.scalar_type != scalar_type) {
-                        true -> ScalarRowsOpResult { status: ROWS_TYPE_MISMATCH, state: bumped, index: pos },
+                        true -> ScalarRowsOpResult { status: ROWS_TYPE_MISMATCH, state: bumped, index: position },
                         false -> {
-                            rows[pos] = CellRow {
+                            rows[position] = CellRow {
                                 key: key,
                                 cell: ScalarCellMeta {
                                     kind: existing.kind,
@@ -333,7 +333,7 @@ public machine scalar_rows_write_existing(
                                     value: value
                                 }
                             };
-                            ScalarRowsOpResult { status: ROWS_OK, state: bumped, index: pos }
+                            ScalarRowsOpResult { status: ROWS_OK, state: bumped, index: position }
                         }
                     }
                 }
@@ -354,10 +354,10 @@ public machine scalar_rows_insert_cell(
         true -> ScalarRowsOpResult { status: ROWS_MALFORMED, state: state, index: 0u64 },
         false -> {
             let next_ver: u64 = state.version +% 1u64;
-            let pos: u64 = find_cell_row_loop(@rows[..], state.count, key, 0u64);
-            transition (pos < state.count && pos < rows.length) {
+            let position: u64 = find_cell_row_loop(@rows[..], state.count, key, 0u64);
+            transition (position < state.count && position < rows.length) {
                 true -> {
-                    let existing: ScalarCellMeta = rows[pos].cell;
+                    let existing: ScalarCellMeta = rows[position].cell;
                     transition (existing.kind == CELL_RESIDENT && cell.kind == CELL_LOCAL) {
                         true -> {
                             transition (existing.scalar_type != cell.scalar_type) {
@@ -369,10 +369,10 @@ public machine scalar_rows_insert_cell(
                                             may_have_residents: state.may_have_residents,
                                             version: next_ver
                                         },
-                                        index: pos
+                                        index: position
                                     },
                                 false -> {
-                                    rows[pos] = CellRow {
+                                    rows[position] = CellRow {
                                         key: key,
                                         cell: ScalarCellMeta {
                                             kind: CELL_RESIDENT,
@@ -388,13 +388,13 @@ public machine scalar_rows_insert_cell(
                                             may_have_residents: true,
                                             version: next_ver
                                         },
-                                        index: pos
+                                        index: position
                                     }
                                 }
                             }
                         },
                         false -> {
-                            rows[pos] = CellRow { key: key, cell: cell };
+                            rows[position] = CellRow { key: key, cell: cell };
                             ScalarRowsOpResult {
                                 status: ROWS_OK,
                                 state: ScalarRowsState {
@@ -402,7 +402,7 @@ public machine scalar_rows_insert_cell(
                                     may_have_residents: state.may_have_residents || cell.kind == CELL_RESIDENT,
                                     version: next_ver
                                 },
-                                index: pos
+                                index: position
                             }
                         }
                     }
@@ -411,8 +411,8 @@ public machine scalar_rows_insert_cell(
                     transition (state.count >= rows.length) {
                         true -> ScalarRowsOpResult { status: ROWS_CAPACITY_EXCEEDED, state: state, index: 0u64 },
                         false -> {
-                            let idx: u64 = state.count;
-                            rows[idx] = CellRow { key: key, cell: cell };
+                            let entry_index: u64 = state.count;
+                            rows[entry_index] = CellRow { key: key, cell: cell };
                             ScalarRowsOpResult {
                                 status: ROWS_OK,
                                 state: ScalarRowsState {
@@ -420,7 +420,7 @@ public machine scalar_rows_insert_cell(
                                     may_have_residents: state.may_have_residents || cell.kind == CELL_RESIDENT,
                                     version: next_ver
                                 },
-                                index: idx
+                                index: entry_index
                             }
                         }
                     }
@@ -441,8 +441,8 @@ public machine scalar_rows_get_mut_cell(
         true -> ScalarRowsLookupResult { found: false, index: 0u64, state: state },
         false -> {
             let next_ver: u64 = state.version +% 1u64;
-            let pos: u64 = find_cell_row_loop(rows, state.count, key, 0u64);
-            transition (pos >= state.count || pos >= rows.length) {
+            let position: u64 = find_cell_row_loop(rows, state.count, key, 0u64);
+            transition (position >= state.count || position >= rows.length) {
                 true ->
                     ScalarRowsLookupResult {
                         found: false,
@@ -456,7 +456,7 @@ public machine scalar_rows_get_mut_cell(
                 false ->
                     ScalarRowsLookupResult {
                         found: true,
-                        index: pos,
+                        index: position,
                         state: ScalarRowsState {
                             count: state.count,
                             may_have_residents: true,
@@ -493,33 +493,33 @@ data AppendLoopResult [copy] {
 }
 
 machine append_rows_loop(
-    dst: @mutable [CellRow],
+    destination: @mutable [CellRow],
     dst_count: u64,
-    src: @[CellRow],
+    source: @[CellRow],
     src_count: u64,
-    idx: u64
+    index: u64
 ) -> AppendLoopResult
-    requires dst_count <= dst.length
-    requires src_count <= src.length
-    requires idx <= src_count
-    ensures result.count <= dst.length
-    terminates by src_count - idx {
-    transition (idx >= src_count) {
+    requires dst_count <= destination.length
+    requires src_count <= source.length
+    requires index <= src_count
+    ensures result.count <= destination.length
+    terminates by src_count - index {
+    transition (index >= src_count) {
         true -> AppendLoopResult { ok: true, count: dst_count },
         false -> {
-            let item: CellRow = src[idx];
-            let pos: u64 = find_cell_row_loop(@dst[..], dst_count, item.key, 0u64);
-            transition (pos < dst_count && pos < dst.length) {
+            let item: CellRow = source[index];
+            let position: u64 = find_cell_row_loop(@destination[..], dst_count, item.key, 0u64);
+            transition (position < dst_count && position < destination.length) {
                 true -> {
-                    dst[pos] = item;
-                    append_rows_loop(dst, dst_count, src, src_count, idx + 1u64)
+                    destination[position] = item;
+                    append_rows_loop(destination, dst_count, source, src_count, index + 1u64)
                 },
                 false -> {
-                    transition (dst_count >= dst.length) {
+                    transition (dst_count >= destination.length) {
                         true -> AppendLoopResult { ok: false, count: dst_count },
                         false -> {
-                            dst[dst_count] = item;
-                            append_rows_loop(dst, dst_count + 1u64, src, src_count, idx + 1u64)
+                            destination[dst_count] = item;
+                            append_rows_loop(destination, dst_count + 1u64, source, src_count, index + 1u64)
                         }
                     }
                 }
@@ -529,28 +529,28 @@ machine append_rows_loop(
 }
 
 machine count_new_append_keys_loop(
-    dst: @[CellRow],
+    destination: @[CellRow],
     dst_count: u64,
-    src: @[CellRow],
+    source: @[CellRow],
     src_count: u64,
-    idx: u64,
+    index: u64,
     new_keys: u64
 ) -> u64
-    requires dst_count <= dst.length
-    requires src_count <= src.length
-    requires idx <= src_count
-    requires new_keys <= idx
+    requires dst_count <= destination.length
+    requires src_count <= source.length
+    requires index <= src_count
+    requires new_keys <= index
     ensures result <= src_count
-    terminates by src_count - idx {
-    transition (idx >= src_count) {
+    terminates by src_count - index {
+    transition (index >= src_count) {
         true -> new_keys,
         false -> {
-            let key: u64 = src[idx].key;
-            let in_dst: bool8 = find_cell_row_loop(dst, dst_count, key, 0u64) < dst_count;
-            let in_prev_src: bool8 = find_cell_row_loop(src, idx, key, 0u64) < idx;
+            let key: u64 = source[index].key;
+            let in_dst: bool8 = find_cell_row_loop(destination, dst_count, key, 0u64) < dst_count;
+            let in_prev_src: bool8 = find_cell_row_loop(source, index, key, 0u64) < index;
             transition (in_dst || in_prev_src) {
-                true -> count_new_append_keys_loop(dst, dst_count, src, src_count, idx + 1u64, new_keys),
-                false -> count_new_append_keys_loop(dst, dst_count, src, src_count, idx + 1u64, new_keys + 1u64)
+                true -> count_new_append_keys_loop(destination, dst_count, source, src_count, index + 1u64, new_keys),
+                false -> count_new_append_keys_loop(destination, dst_count, source, src_count, index + 1u64, new_keys + 1u64)
             }
         }
     }
@@ -559,26 +559,26 @@ machine count_new_append_keys_loop(
 // Mirrors `ScalarStorageRows::append`: propagates `may_have_residents` from
 // `src` into `dst` and clears `src`.
 public machine scalar_rows_append(
-    dst: @mutable [CellRow],
+    destination: @mutable [CellRow],
     dst_state: ScalarRowsState,
-    src: @[CellRow],
+    source: @[CellRow],
     src_state: ScalarRowsState
 ) -> ScalarRowsAppendResult {
-    transition (dst_state.count > dst.length || src_state.count > src.length) {
+    transition (dst_state.count > destination.length || src_state.count > source.length) {
         true -> ScalarRowsAppendResult { status: ROWS_MALFORMED, dst: dst_state, src: src_state },
         false -> {
             transition (src_state.count == 0u64) {
                 true -> ScalarRowsAppendResult { status: ROWS_OK, dst: dst_state, src: src_state },
                 false -> {
-                    let needed_new: u64 = count_new_append_keys_loop(@dst[..], dst_state.count, src, src_state.count, 0u64, 0u64);
-                    transition (needed_new > dst.length - dst_state.count) {
+                    let needed_new: u64 = count_new_append_keys_loop(@destination[..], dst_state.count, source, src_state.count, 0u64, 0u64);
+                    transition (needed_new > destination.length - dst_state.count) {
                         true -> ScalarRowsAppendResult {
                                 status: ROWS_CAPACITY_EXCEEDED,
                                 dst: dst_state,
                                 src: src_state
                             },
                         false -> {
-                            let merged: AppendLoopResult = append_rows_loop(dst, dst_state.count, src, src_state.count, 0u64);
+                            let merged: AppendLoopResult = append_rows_loop(destination, dst_state.count, source, src_state.count, 0u64);
                             transition (!merged.ok) {
                                 true -> ScalarRowsAppendResult {
                                         status: ROWS_CAPACITY_EXCEEDED,

@@ -176,12 +176,12 @@ asm machine vpmullw(
 
 // Lane-wise wrapping 16-bit signed multiply-add: acc[i] + a[i] * b[i].
 public machine mul_add(
-    acc: @|simd|::Lanes<i16, 8>,
-    a: @|simd|::Lanes<i16, 8>,
-    b: @|simd|::Lanes<i16, 8>
+    accumulator: @|simd|::Lanes<i16, 8>,
+    left: @|simd|::Lanes<i16, 8>,
+    right: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
-    vpmuladdw(@write values, a, b, acc);
+    vpmuladdw(@write values, left, right, accumulator);
     |simd|::Lanes { values: values }
 }
 
@@ -197,12 +197,12 @@ asm machine vpmuladdw(
 
 // Lane-wise wrapping 16-bit signed multiply-subtract: acc[i] - a[i] * b[i].
 public machine mul_sub(
-    acc: @|simd|::Lanes<i16, 8>,
-    a: @|simd|::Lanes<i16, 8>,
-    b: @|simd|::Lanes<i16, 8>
+    accumulator: @|simd|::Lanes<i16, 8>,
+    left: @|simd|::Lanes<i16, 8>,
+    right: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
     mutable values: [i16; 8];
-    vpmulsubw(@write values, a, b, acc);
+    vpmulsubw(@write values, left, right, accumulator);
     |simd|::Lanes { values: values }
 }
 
@@ -482,12 +482,12 @@ asm machine vpmovzxbw(
 
 // Zero-extend two 8-byte arrays and add lane-wise into 8 i16 lanes: (a[i] as i16) + (b[i] as i16).
 public machine widen_add_u8x8(
-    a: @[u8; 8],
-    b: @[u8; 8]
+    left_slice: @[u8; 8],
+    bytes: @[u8; 8]
 ) -> |simd|::Lanes<i16, 8>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
     mutable values: [i16; 8];
-    vuaddl_u8x8(@write values, a, b);
+    vuaddl_u8x8(@write values, left_slice, bytes);
     |simd|::Lanes { values: values }
 }
 
@@ -503,12 +503,12 @@ asm machine vuaddl_u8x8(
 
 // Zero-extend two 8-lane u8 vectors and add lane-wise into 8 i16 lanes: (a[i] as i16) + (b[i] as i16).
 public machine widen_add_u8x8_lanes(
-    a: @|simd|::Lanes<u8, 8>,
-    b: @|simd|::Lanes<u8, 8>
+    first_byte: @|simd|::Lanes<u8, 8>,
+    byte: @|simd|::Lanes<u8, 8>
 ) -> |simd|::Lanes<i16, 8>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
     mutable values: [i16; 8];
-    widen_add_u8x8_lanes_vuaddl_u8x8(@write values, a, b);
+    widen_add_u8x8_lanes_vuaddl_u8x8(@write values, first_byte, byte);
     |simd|::Lanes { values: values }
 }
 
@@ -524,12 +524,12 @@ asm machine widen_add_u8x8_lanes_vuaddl_u8x8(
 
 // Zero-extend the low 8 lanes of two u8x16 vectors and add lane-wise into 8 i16 lanes.
 public machine widen_add_low_u8x16(
-    a: @|simd|::Lanes<u8, 16>,
-    b: @|simd|::Lanes<u8, 16>
+    first_byte: @|simd|::Lanes<u8, 16>,
+    byte: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<i16, 8>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
     mutable values: [i16; 8];
-    vuaddl_low_u8x16(@write values, a, b);
+    vuaddl_low_u8x16(@write values, first_byte, byte);
     |simd|::Lanes { values: values }
 }
 
@@ -545,12 +545,12 @@ asm machine vuaddl_low_u8x16(
 
 // Zero-extend the high 8 lanes of two u8x16 vectors and add lane-wise into 8 i16 lanes.
 public machine widen_add_high_u8x16(
-    a: @|simd|::Lanes<u8, 16>,
-    b: @|simd|::Lanes<u8, 16>
+    first_byte: @|simd|::Lanes<u8, 16>,
+    byte: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<i16, 8>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
     mutable values: [i16; 8];
-    vuaddl_high_u8x16(@write values, a, b);
+    vuaddl_high_u8x16(@write values, first_byte, byte);
     |simd|::Lanes { values: values }
 }
 
@@ -808,9 +808,9 @@ asm machine vpunpckhdq(
 // --- Portable SIMD operations (std::simd parity) ---
 
 machine swap_i16(
-    v: i16
+    value: i16
 ) -> i16 {
-    let bits: u16 = |convert|::narrow_i16_to_u16_wrapping(v);
+    let bits: u16 = |convert|::narrow_i16_to_u16_wrapping(value);
     let swapped: u16 = ((bits & 255u16) << 8u16) | (bits >> 8u16);
     |convert|::narrow_u16_to_i16_wrapping(swapped)
 }
@@ -1005,11 +1005,11 @@ public machine cmp_ne(
 }
 
 public machine select(
-    m: @|mask|::Mask<u16, 8>,
+    member: @|mask|::Mask<u16, 8>,
     when_true: @|simd|::Lanes<i16, 8>,
     when_false: @|simd|::Lanes<i16, 8>
 ) -> |simd|::Lanes<i16, 8> {
-    |mask|::select_i16x8(m, when_true, when_false)
+    |mask|::select_i16x8(member, when_true, when_false)
 }
 
 public machine max(
@@ -1056,9 +1056,9 @@ machine pick_i16_shl(
         count: u64
     ) -> i16
         requires lane < 8u64 && count < 8u64 {
-        let idx: u64 = lane + count;
-        transition idx < 8u64 {
-            true -> (values[idx]),
+        let index: u64 = lane + count;
+        transition index < 8u64 {
+            true -> (values[index]),
             false -> (0i16)
         }
     }
@@ -1128,17 +1128,17 @@ public machine rotate_elements_left(
     input: @|simd|::Lanes<i16, 8>,
     count: u64
 ) -> |simd|::Lanes<i16, 8> {
-    let c: u64 = count & 7u64;
+    let third: u64 = count & 7u64;
     |simd|::Lanes {
         values: [
-            input.values[(0u64 + c) & 7u64],
-            input.values[(1u64 + c) & 7u64],
-            input.values[(2u64 + c) & 7u64],
-            input.values[(3u64 + c) & 7u64],
-            input.values[(4u64 + c) & 7u64],
-            input.values[(5u64 + c) & 7u64],
-            input.values[(6u64 + c) & 7u64],
-            input.values[(7u64 + c) & 7u64]
+            input.values[(0u64 + third) & 7u64],
+            input.values[(1u64 + third) & 7u64],
+            input.values[(2u64 + third) & 7u64],
+            input.values[(3u64 + third) & 7u64],
+            input.values[(4u64 + third) & 7u64],
+            input.values[(5u64 + third) & 7u64],
+            input.values[(6u64 + third) & 7u64],
+            input.values[(7u64 + third) & 7u64]
         ]
     }
 }
@@ -1147,17 +1147,17 @@ public machine rotate_elements_right(
     input: @|simd|::Lanes<i16, 8>,
     count: u64
 ) -> |simd|::Lanes<i16, 8> {
-    let c: u64 = 8u64 - (count & 7u64);
+    let third: u64 = 8u64 - (count & 7u64);
     |simd|::Lanes {
         values: [
-            input.values[(0u64 + c) & 7u64],
-            input.values[(1u64 + c) & 7u64],
-            input.values[(2u64 + c) & 7u64],
-            input.values[(3u64 + c) & 7u64],
-            input.values[(4u64 + c) & 7u64],
-            input.values[(5u64 + c) & 7u64],
-            input.values[(6u64 + c) & 7u64],
-            input.values[(7u64 + c) & 7u64]
+            input.values[(0u64 + third) & 7u64],
+            input.values[(1u64 + third) & 7u64],
+            input.values[(2u64 + third) & 7u64],
+            input.values[(3u64 + third) & 7u64],
+            input.values[(4u64 + third) & 7u64],
+            input.values[(5u64 + third) & 7u64],
+            input.values[(6u64 + third) & 7u64],
+            input.values[(7u64 + third) & 7u64]
         ]
     }
 }

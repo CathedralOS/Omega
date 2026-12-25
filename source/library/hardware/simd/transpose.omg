@@ -9,21 +9,21 @@ public machine transpose4x4(
     mutable cd: [i16; 8];
     mutable low: [i16; 8];
     mutable high: [i16; 8];
-    mutable r0: [i16; 8];
-    mutable r1: [i16; 8];
+    mutable first_value: [i16; 8];
+    mutable second_value: [i16; 8];
     mutable r2: [i16; 8];
     mutable r3: [i16; 8];
     vpunpcklwd(@write ab, @input.row0.values, @input.row1.values);
     vpunpcklwd(@write cd, @input.row2.values, @input.row3.values);
     vpunpckldq(@write low, @ab, @cd);
     vpunpckhdq(@write high, @ab, @cd);
-    vpunpcklqdq(@write r0, @low, @low);
-    vpunpckhqdq(@write r1, @low, @low);
+    vpunpcklqdq(@write first_value, @low, @low);
+    vpunpckhqdq(@write second_value, @low, @low);
     vpunpcklqdq(@write r2, @high, @high);
     vpunpckhqdq(@write r3, @high, @high);
     |simd|::Rows4x4 {
-        row0: |simd|::Lanes { values: r0 },
-        row1: |simd|::Lanes { values: r1 },
+        row0: |simd|::Lanes { values: first_value },
+        row1: |simd|::Lanes { values: second_value },
         row2: |simd|::Lanes { values: r2 },
         row3: |simd|::Lanes { values: r3 }
     }

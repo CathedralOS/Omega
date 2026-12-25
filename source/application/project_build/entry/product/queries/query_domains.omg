@@ -218,32 +218,32 @@ data Names {
 }
 
 machine compare(
-    a: @[u8],
-    b: @[u8],
-    i: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64
 ) -> u8
-    requires i <= a.length
-    requires i <= b.length
-    terminates by a.length - i {
+    requires index <= left_slice.length
+    requires index <= bytes.length
+    terminates by left_slice.length - index {
     transition {
-        i == a.length && i == b.length -> 1,
-        i == a.length -> 0,
-        i == b.length -> 2,
-        a[i] < b[i] -> 0,
-        a[i] > b[i] -> 2,
-        _ -> compare(a, b, i + 1)
+        index == left_slice.length && index == bytes.length -> 1,
+        index == left_slice.length -> 0,
+        index == bytes.length -> 2,
+        left_slice[index] < bytes[index] -> 0,
+        left_slice[index] > bytes[index] -> 2,
+        _ -> compare(left_slice, bytes, index + 1)
     }
 }
 
 machine order(
     bytes: @[u8],
-    a: |records|::ByteSpan,
-    b: |records|::ByteSpan
+    left: |records|::ByteSpan,
+    buffer: |records|::ByteSpan
 ) -> u8 {
     transition {
-        a.start > bytes.length || a.len > bytes.length - a.start -> 3,
-        b.start > bytes.length || b.len > bytes.length - b.start -> 3,
-        _ -> compare(@bytes[a.start..a.start + a.len], @bytes[b.start..b.start + b.len], 0)
+        left.start > bytes.length || left.len > bytes.length - left.start -> 3,
+        buffer.start > bytes.length || buffer.len > bytes.length - buffer.start -> 3,
+        _ -> compare(@bytes[left.start..left.start + left.len], @bytes[buffer.start..buffer.start + buffer.len], 0)
     }
 }
 

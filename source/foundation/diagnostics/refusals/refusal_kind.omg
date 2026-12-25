@@ -38,16 +38,16 @@ public machine refusal_kind_new(
 }
 
 public machine refusal_kind_eq(
-    a: RefusalKind,
-    b: RefusalKind
+    left: RefusalKind,
+    right: RefusalKind
 ) -> bool8 {
-    a.family == b.family && a.code == b.code
+    left.family == right.family && left.code == right.code
 }
 
 public machine refusal_kind_is_some(
-    k: RefusalKind
+    key: RefusalKind
 ) -> bool8 {
-    |rids|::is_valid_identity(k.family, k.code)
+    |rids|::is_valid_identity(key.family, key.code)
 }
 
 public const REFUSAL_LEX_OUTSIDE_LEXICAL_PROFILE: u16 = 1u16;

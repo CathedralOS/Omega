@@ -189,55 +189,55 @@ public machine zero_accounting(
 }
 
 machine sat_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
     reaches none {
-    match b > 18446744073709551615u64 - a {
+    match right > 18446744073709551615u64 - left {
         true -> 18446744073709551615u64,
-        false -> a + b
+        false -> left + right
     }
 }
 
 public machine merge_accounting(
-    a: SourceCompletionAccounting,
-    b: SourceCompletionAccounting
+    left: SourceCompletionAccounting,
+    right: SourceCompletionAccounting
 ) -> SourceCompletionAccounting
     reaches none {
     SourceCompletionAccounting {
-        receipt_count: sat_add_u64(a.receipt_count, b.receipt_count),
-        total_units: sat_add_u64(a.total_units, b.total_units),
-        carried_occurrences: sat_add_u64(a.carried_occurrences, b.carried_occurrences),
-        reused_source_occurrences: sat_add_u64(a.reused_source_occurrences, b.reused_source_occurrences),
-        bundled_store_hits: sat_add_u64(a.bundled_store_hits, b.bundled_store_hits),
-        fresh_compiled_occurrences: sat_add_u64(a.fresh_compiled_occurrences, b.fresh_compiled_occurrences)
+        receipt_count: sat_add_u64(left.receipt_count, right.receipt_count),
+        total_units: sat_add_u64(left.total_units, right.total_units),
+        carried_occurrences: sat_add_u64(left.carried_occurrences, right.carried_occurrences),
+        reused_source_occurrences: sat_add_u64(left.reused_source_occurrences, right.reused_source_occurrences),
+        bundled_store_hits: sat_add_u64(left.bundled_store_hits, right.bundled_store_hits),
+        fresh_compiled_occurrences: sat_add_u64(left.fresh_compiled_occurrences, right.fresh_compiled_occurrences)
     }
 }
 
 machine digest32_eq_loop(
-    a: @[u8; 32],
-    b: @[u8; 32],
-    idx: u64
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32],
+    index: u64
 ) -> bool8
-    requires idx <= 32u64
-    terminates by 32u64 - idx
+    requires index <= 32u64
+    terminates by 32u64 - index
     reaches none {
-    transition idx < 32u64 {
+    transition index < 32u64 {
         false -> true,
         true ->
-            match a[idx] == b[idx] {
-                true -> digest32_eq_loop(a, b, idx + 1u64),
+            match left_slice[index] == bytes[index] {
+                true -> digest32_eq_loop(left_slice, bytes, index + 1u64),
                 false -> false
             }
     }
 }
 
 machine digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8
     reaches none {
-    digest32_eq_loop(a, b, 0u64)
+    digest32_eq_loop(left_slice, bytes, 0u64)
 }
 
 machine cmp_pair(
@@ -361,8 +361,8 @@ machine contains_required_bsearch_loop(
         true -> false,
         false -> {
             let half: u64 = span / 2u64;
-            let rem: u64 = span - half;
-            match half < span && half <= instances.length - lo && rem >= 1u64 {
+            let remaining: u64 = span - half;
+            match half < span && half <= instances.length - lo && remaining >= 1u64 {
                 true -> {
                     let mid: u64 = lo + half;
                     let ord: i8 = cmp_pair(instances[mid].package_id, instances[mid].purpose, package_id, purpose);
@@ -372,7 +372,7 @@ machine contains_required_bsearch_loop(
                             match ord < 0i8 {
                                 true -> {
                                     let next_lo: u64 = mid + 1u64;
-                                    let next_span: u64 = rem - 1u64;
+                                    let next_span: u64 = remaining - 1u64;
                                     match next_lo <= instances.length && next_span <= instances.length - next_lo && next_span < span {
                                         true -> contains_required_bsearch_loop(instances, package_id, purpose, next_lo, next_span),
                                         false -> false
@@ -913,7 +913,7 @@ machine build_retained_state(
 }
 
 machine record_action_accounting(
-    acc: SourceCompletionAccounting,
+    accumulator: SourceCompletionAccounting,
     action: u8,
     obs: @OccurrenceCompileObservation
 ) -> SourceCompletionAccounting
@@ -931,31 +931,31 @@ machine record_action_accounting(
         false -> obs.completion_units
     };
     SourceCompletionAccounting {
-        receipt_count: sat_add_u64(acc.receipt_count, add_receipts),
-        total_units: sat_add_u64(acc.total_units, add_units),
+        receipt_count: sat_add_u64(accumulator.receipt_count, add_receipts),
+        total_units: sat_add_u64(accumulator.total_units, add_units),
         carried_occurrences: sat_add_u64(
-            acc.carried_occurrences,
+            accumulator.carried_occurrences,
             match is_carry {
                 true -> 1u64,
                 false -> 0u64
             }
         ),
         reused_source_occurrences: sat_add_u64(
-            acc.reused_source_occurrences,
+            accumulator.reused_source_occurrences,
             match is_reuse {
                 true -> 1u64,
                 false -> 0u64
             }
         ),
         bundled_store_hits: sat_add_u64(
-            acc.bundled_store_hits,
+            accumulator.bundled_store_hits,
             match is_store {
                 true -> 1u64,
                 false -> 0u64
             }
         ),
         fresh_compiled_occurrences: sat_add_u64(
-            acc.fresh_compiled_occurrences,
+            accumulator.fresh_compiled_occurrences,
             match is_fresh {
                 true -> 1u64,
                 false -> 0u64
@@ -1805,12 +1805,12 @@ public machine cand_build_activation_admitted_status(
     package_count: u64
 ) -> u8
     requires package_count <= masks.length {
-    let res: |cand_ros|::AdmitResult = |cand_ros|::check_build_activation_admitted(has_execution_profile, masks, package_count);
-    res.status
+    let outcome: |cand_ros|::AdmitResult = |cand_ros|::check_build_activation_admitted(has_execution_profile, masks, package_count);
+    outcome.status
 }
 
 public machine cand_compute_bundled_review_key(
-    h: @mutable |sha|::Sha256,
+    handle: @mutable |sha|::Sha256,
     inputs: @|brs|::ReviewKeyInputs,
     toolchain_root: @[u8],
     package_name: @[u8],
@@ -1818,11 +1818,11 @@ public machine cand_compute_bundled_review_key(
     checked_target_name: @[u8],
     execution_profile_name: @[u8]
 ) -> |brs|::ReviewKeyResult {
-    |brs|::compute_review_store_key(h, inputs, toolchain_root, package_name, directory, checked_target_name, execution_profile_name)
+    |brs|::compute_review_store_key(handle, inputs, toolchain_root, package_name, directory, checked_target_name, execution_profile_name)
 }
 
 public machine cand_encode_bundled_review_entry(
-    h: @mutable |sha|::Sha256,
+    handle: @mutable |sha|::Sha256,
     key: @[u8; 32],
     meta_bytes: @[u8],
     policy_canonical_bytes: @[u8],
@@ -1830,17 +1830,17 @@ public machine cand_encode_bundled_review_entry(
     recorded_policy_commitment: @[u8; 32],
     out: @mutable [u8]
 ) -> |brs|::ReviewEncodeResult {
-    |brs|::encode_verified_review_entry(h, key, meta_bytes, policy_canonical_bytes, recorded_policy_bytes, recorded_policy_commitment, out)
+    |brs|::encode_verified_review_entry(handle, key, meta_bytes, policy_canonical_bytes, recorded_policy_bytes, recorded_policy_commitment, out)
 }
 
 public machine cand_decode_bundled_review_entry(
-    h: @mutable |sha|::Sha256,
+    handle: @mutable |sha|::Sha256,
     expected_key: @[u8; 32],
     expected_policy_commitment: @[u8; 32],
     verify_policy_commitment: bool8,
     bytes: @[u8]
 ) -> |brs|::ReviewDecodeResult {
-    |brs|::decode_verified_review_entry(h, expected_key, expected_policy_commitment, verify_policy_commitment, bytes)
+    |brs|::decode_verified_review_entry(handle, expected_key, expected_policy_commitment, verify_policy_commitment, bytes)
 }
 
 public machine cand_verify_native_operation_authority(

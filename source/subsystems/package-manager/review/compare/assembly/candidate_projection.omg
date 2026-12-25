@@ -46,17 +46,17 @@ public data ProjectionOutcome [copy] {
 }
 
 machine review_lt(
-    a: CandidateReviewRow,
-    b: CandidateReviewRow
+    left: CandidateReviewRow,
+    right: CandidateReviewRow
 ) -> bool8 {
-    transition (a.key_id < b.key_id) {
+    transition (left.key_id < right.key_id) {
         true -> {
             true
         },
         false -> {
-            transition (a.key_id == b.key_id) {
+            transition (left.key_id == right.key_id) {
                 true -> {
-                    a.purpose < b.purpose
+                    left.purpose < right.purpose
                 },
                 false -> {
                     false
@@ -68,16 +68,16 @@ machine review_lt(
 
 machine reviews_already_sorted(
     reviews: @[CandidateReviewRow],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires count <= reviews.length && idx <= count
-    terminates by count - idx {
-    transition idx < count && idx > 0u64 {
+    requires count <= reviews.length && index <= count
+    terminates by count - index {
+    transition index < count && index > 0u64 {
         true ->
-            match review_lt(reviews[idx], reviews[idx - 1u64]) {
+            match review_lt(reviews[index], reviews[index - 1u64]) {
                 true -> false,
-                false -> reviews_already_sorted(reviews, idx + 1u64, count)
+                false -> reviews_already_sorted(reviews, index + 1u64, count)
             },
         false -> true
     }
@@ -85,16 +85,16 @@ machine reviews_already_sorted(
 
 machine custodies_already_sorted(
     custodies: @[CustodyRow],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> bool8
-    requires count <= custodies.length && idx <= count
-    terminates by count - idx {
-    transition idx < count && idx > 0u64 {
+    requires count <= custodies.length && index <= count
+    terminates by count - index {
+    transition index < count && index > 0u64 {
         true ->
-            match custodies[idx].key_id < custodies[idx - 1u64].key_id {
+            match custodies[index].key_id < custodies[index - 1u64].key_id {
                 true -> false,
-                false -> custodies_already_sorted(custodies, idx + 1u64, count)
+                false -> custodies_already_sorted(custodies, index + 1u64, count)
             },
         false -> true
     }
@@ -124,9 +124,9 @@ machine sift_down_reviews(
             };
             transition best > start && end - best < end - start && review_lt(reviews[start], reviews[best]) {
                 true -> {
-                    let tmp: CandidateReviewRow = reviews[start];
+                    let temporary: CandidateReviewRow = reviews[start];
                     reviews[start] = reviews[best];
-                    reviews[best] = tmp;
+                    reviews[best] = temporary;
                     sift_down_reviews(reviews, best, end)
                 },
                 false -> {}
@@ -138,15 +138,15 @@ machine sift_down_reviews(
 
 machine heapify_reviews(
     reviews: @mutable [CandidateReviewRow],
-    rem: u64,
+    remaining: u64,
     count: u64
 )
-    requires count <= reviews.length && rem <= count
-    terminates by rem {
-    transition rem > 0u64 {
+    requires count <= reviews.length && remaining <= count
+    terminates by remaining {
+    transition remaining > 0u64 {
         true -> {
-            sift_down_reviews(reviews, rem - 1u64, count);
-            heapify_reviews(reviews, rem - 1u64, count)
+            sift_down_reviews(reviews, remaining - 1u64, count);
+            heapify_reviews(reviews, remaining - 1u64, count)
         },
         false -> {}
     }
@@ -161,9 +161,9 @@ machine extract_reviews(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: CandidateReviewRow = reviews[0u64];
+            let temporary: CandidateReviewRow = reviews[0u64];
             reviews[0u64] = reviews[last];
-            reviews[last] = tmp;
+            reviews[last] = temporary;
             sift_down_reviews(reviews, 0u64, last);
             extract_reviews(reviews, last)
         },
@@ -195,9 +195,9 @@ machine sift_down_custodies(
             };
             transition best > start && end - best < end - start && custodies[start].key_id < custodies[best].key_id {
                 true -> {
-                    let tmp: CustodyRow = custodies[start];
+                    let temporary: CustodyRow = custodies[start];
                     custodies[start] = custodies[best];
-                    custodies[best] = tmp;
+                    custodies[best] = temporary;
                     sift_down_custodies(custodies, best, end)
                 },
                 false -> {}
@@ -209,15 +209,15 @@ machine sift_down_custodies(
 
 machine heapify_custodies(
     custodies: @mutable [CustodyRow],
-    rem: u64,
+    remaining: u64,
     count: u64
 )
-    requires count <= custodies.length && rem <= count
-    terminates by rem {
-    transition rem > 0u64 {
+    requires count <= custodies.length && remaining <= count
+    terminates by remaining {
+    transition remaining > 0u64 {
         true -> {
-            sift_down_custodies(custodies, rem - 1u64, count);
-            heapify_custodies(custodies, rem - 1u64, count)
+            sift_down_custodies(custodies, remaining - 1u64, count);
+            heapify_custodies(custodies, remaining - 1u64, count)
         },
         false -> {}
     }
@@ -232,9 +232,9 @@ machine extract_custodies(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: CustodyRow = custodies[0u64];
+            let temporary: CustodyRow = custodies[0u64];
             custodies[0u64] = custodies[last];
-            custodies[last] = tmp;
+            custodies[last] = temporary;
             sift_down_custodies(custodies, 0u64, last);
             extract_custodies(custodies, last)
         },
@@ -293,20 +293,20 @@ data CheckError [copy] {
 
 machine check_duplicates_loop(
     reviews: @[CandidateReviewRow],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> CheckError
-    requires count <= reviews.length && idx <= count
-    terminates by count - idx {
-    transition (idx < count && idx > 0u64) {
+    requires count <= reviews.length && index <= count
+    terminates by count - index {
+    transition (index < count && index > 0u64) {
         true -> {
-            let prev_key: u64 = reviews[idx - 1u64].key_id;
-            transition (prev_key == reviews[idx].key_id && reviews[idx - 1u64].purpose == reviews[idx].purpose) {
+            let prev_key: u64 = reviews[index - 1u64].key_id;
+            transition (prev_key == reviews[index].key_id && reviews[index - 1u64].purpose == reviews[index].purpose) {
                 true -> {
                     CheckError { status: ERR_DUPLICATE_REVIEW, key: prev_key }
                 },
                 false -> {
-                    check_duplicates_loop(reviews, idx + 1u64, count)
+                    check_duplicates_loop(reviews, index + 1u64, count)
                 }
             }
         },
@@ -318,21 +318,21 @@ machine check_duplicates_loop(
 
 machine check_duplicate_custodies_loop(
     custodies: @[CustodyRow],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> CheckError
-    requires count <= custodies.length && idx <= count
-    terminates by count - idx {
-    transition (idx < count && idx > 0u64) {
+    requires count <= custodies.length && index <= count
+    terminates by count - index {
+    transition (index < count && index > 0u64) {
         true -> {
-            let prev: CustodyRow = custodies[idx - 1u64];
-            let cur: CustodyRow = custodies[idx];
-            transition (prev.key_id == cur.key_id) {
+            let prev: CustodyRow = custodies[index - 1u64];
+            let current: CustodyRow = custodies[index];
+            transition (prev.key_id == current.key_id) {
                 true -> {
                     CheckError { status: ERR_DUPLICATE_REVIEW, key: prev.key_id }
                 },
                 false -> {
-                    check_duplicate_custodies_loop(custodies, idx + 1u64, count)
+                    check_duplicate_custodies_loop(custodies, index + 1u64, count)
                 }
             }
         },
@@ -344,40 +344,40 @@ machine check_duplicate_custodies_loop(
 
 machine check_reviews_loop(
     reviews: @[CandidateReviewRow],
-    idx: u64,
+    index: u64,
     count: u64,
     target_profile: u64,
     has_exec: bool8,
     exec_profile: u64
 ) -> CheckError
-    requires count <= reviews.length && idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
+    requires count <= reviews.length && index <= count
+    terminates by count - index {
+    transition (index < count) {
         true -> {
-            let r: CandidateReviewRow = reviews[idx];
-            transition (r.policy_owner_id != r.key_id) {
+            let row: CandidateReviewRow = reviews[index];
+            transition (row.policy_owner_id != row.key_id) {
                 true -> {
-                    CheckError { status: ERR_POLICY_OWNER_MISMATCH, key: r.key_id }
+                    CheckError { status: ERR_POLICY_OWNER_MISMATCH, key: row.key_id }
                 },
                 false -> {
-                    transition (!r.in_roster || (r.purpose != PURPOSE_PRODUCT && r.purpose != PURPOSE_BUILD)) {
+                    transition (!row.in_roster || (row.purpose != PURPOSE_PRODUCT && row.purpose != PURPOSE_BUILD)) {
                         true -> {
-                            CheckError { status: ERR_ROSTER_PURPOSE_MISMATCH, key: r.key_id }
+                            CheckError { status: ERR_ROSTER_PURPOSE_MISMATCH, key: row.key_id }
                         },
                         false -> {
-                            let target_ok: bool8 = check_review_target(r, target_profile, has_exec, exec_profile);
+                            let target_ok: bool8 = check_review_target(row, target_profile, has_exec, exec_profile);
                             transition (!target_ok) {
                                 true -> {
-                                    CheckError { status: ERR_TARGET_MISMATCH, key: r.key_id }
+                                    CheckError { status: ERR_TARGET_MISMATCH, key: row.key_id }
                                 },
                                 false -> {
-                                    let exec_ok: bool8 = r.has_exec_profile == has_exec && (!has_exec || r.exec_profile_id == exec_profile);
+                                    let exec_ok: bool8 = row.has_exec_profile == has_exec && (!has_exec || row.exec_profile_id == exec_profile);
                                     transition (!exec_ok) {
                                         true -> {
-                                            CheckError { status: ERR_EXEC_PROFILE_MISMATCH, key: r.key_id }
+                                            CheckError { status: ERR_EXEC_PROFILE_MISMATCH, key: row.key_id }
                                         },
                                         false -> {
-                                            check_reviews_loop(reviews, idx + 1u64, count, target_profile, has_exec, exec_profile)
+                                            check_reviews_loop(reviews, index + 1u64, count, target_profile, has_exec, exec_profile)
                                         }
                                     }
                                 }
@@ -394,24 +394,24 @@ machine check_reviews_loop(
 }
 
 machine check_review_target(
-    r: CandidateReviewRow,
+    row: CandidateReviewRow,
     target_profile: u64,
     has_exec: bool8,
     exec_profile: u64
 ) -> bool8 {
-    transition (r.policy_target_id != r.context_target_id) {
+    transition (row.policy_target_id != row.context_target_id) {
         true -> {
             false
         },
         false -> {
-            transition (r.purpose == PURPOSE_PRODUCT) {
+            transition (row.purpose == PURPOSE_PRODUCT) {
                 true -> {
-                    r.context_target_id == target_profile
+                    row.context_target_id == target_profile
                 },
                 false -> {
-                    transition (r.purpose == PURPOSE_BUILD) {
+                    transition (row.purpose == PURPOSE_BUILD) {
                         true -> {
-                            has_exec && r.context_target_id == exec_profile
+                            has_exec && row.context_target_id == exec_profile
                         },
                         false -> {
                             false
@@ -551,15 +551,15 @@ machine merge_custodies_and_reviews_loop(
     terminates by ccount - ci {
     transition (ci < ccount) {
         true -> {
-            let c: CustodyRow = custodies[ci];
-            let sk: SkipUnexpectedOutcome = skip_smaller_reviews_loop(reviews, ri, rcount, c.key_id, has_unexp, unexp_key, steps);
+            let count: CustodyRow = custodies[ci];
+            let sk: SkipUnexpectedOutcome = skip_smaller_reviews_loop(reviews, ri, rcount, count.key_id, has_unexp, unexp_key, steps);
             let start_ri: u64 = sk.ri;
-            let mt: MatchCustodyOutcome = match_equal_reviews_loop(reviews, start_ri, rcount, c.key_id, c.resolution_id, sk.steps);
+            let mt: MatchCustodyOutcome = match_equal_reviews_loop(reviews, start_ri, rcount, count.key_id, count.resolution_id, sk.steps);
             transition (mt.status != PROJ_OK) {
                 true -> {
                     ProjectionOutcome {
                         status: mt.status,
-                        offending_key: c.key_id,
+                        offending_key: count.key_id,
                         review_sorts: review_sorts,
                         custody_sorts: custody_sorts,
                         merge_steps: mt.steps
@@ -570,7 +570,7 @@ machine merge_custodies_and_reviews_loop(
                         true -> {
                             ProjectionOutcome {
                                 status: ERR_MISSING_REVIEW,
-                                offending_key: c.key_id,
+                                offending_key: count.key_id,
                                 review_sorts: review_sorts,
                                 custody_sorts: custody_sorts,
                                 merge_steps: mt.steps

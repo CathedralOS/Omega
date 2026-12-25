@@ -663,15 +663,15 @@ public data WasmHandleSlotResult [copy] {
 machine p1_bytes_equal_loop(
     left: @[u8],
     right: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
     requires left.length == right.length
-    requires idx <= left.length
-    terminates by left.length - idx {
-    match idx < left.length {
+    requires index <= left.length
+    terminates by left.length - index {
+    match index < left.length {
         true ->
-            match left[idx] == right[idx] {
-                true -> p1_bytes_equal_loop(left, right, idx + 1u64),
+            match left[index] == right[index] {
+                true -> p1_bytes_equal_loop(left, right, index + 1u64),
                 false -> false
             },
         false -> true
@@ -724,27 +724,27 @@ public machine select_wasi_preview1_operation(
 // Mirrors `WasmImportKind::synchronization`.
 public machine classify_wasm_import_synchronization(
     import_kind: u8,
-    op: u8
+    operation: u8
 ) -> u8 {
     match import_kind == WASM_IMPORT_KIND_WASI_P1 {
         true ->
-            match op == WASI_P1_OP_POLL_ONEOFF {
+            match operation == WASI_P1_OP_POLL_ONEOFF {
                 true -> WASM_SYNC_TIMER,
                 false ->
-                    match op == WASI_P1_OP_ARGS_SIZES_GET || op == WASI_P1_OP_ARGS_GET || op == WASI_P1_OP_CLOCK_TIME_GET {
+                    match operation == WASI_P1_OP_ARGS_SIZES_GET || operation == WASI_P1_OP_ARGS_GET || operation == WASI_P1_OP_CLOCK_TIME_GET {
                         true -> WASM_SYNC_LOCAL,
                         false -> WASM_SYNC_DESCRIPTOR
                     }
             },
         false ->
-            match op == |wp2|::WASI_P2_OP_POLLABLE_BLOCK {
+            match operation == |wp2|::WASI_P2_OP_POLLABLE_BLOCK {
                 true -> WASM_SYNC_TIMER,
                 false -> {
-                    let is_p2_local: bool8 = op == |wp2|::WASI_P2_OP_CABI_READ_U32 || op == |wp2|::WASI_P2_OP_CABI_COPY_BYTES || op == |wp2|::WASI_P2_OP_CLI_GET_STDOUT
-                        || op == |wp2|::WASI_P2_OP_CLI_GET_STDERR || op == |wp2|::WASI_P2_OP_CLI_GET_STDIN || op == |wp2|::WASI_P2_OP_CLI_GET_ARGUMENTS
-                        || op == |wp2|::WASI_P2_OP_STREAM_DROP_OUTPUT || op == |wp2|::WASI_P2_OP_STREAM_DROP_INPUT || op == |wp2|::WASI_P2_OP_ERROR_DROP
-                        || op == |wp2|::WASI_P2_OP_MONOTONIC_NOW || op == |wp2|::WASI_P2_OP_MONOTONIC_SUBSCRIBE_DURATION || op == |wp2|::WASI_P2_OP_WALL_NOW
-                        || op == |wp2|::WASI_P2_OP_POLLABLE_DROP;
+                    let is_p2_local: bool8 = operation == |wp2|::WASI_P2_OP_CABI_READ_U32 || operation == |wp2|::WASI_P2_OP_CABI_COPY_BYTES || operation == |wp2|::WASI_P2_OP_CLI_GET_STDOUT
+                        || operation == |wp2|::WASI_P2_OP_CLI_GET_STDERR || operation == |wp2|::WASI_P2_OP_CLI_GET_STDIN || operation == |wp2|::WASI_P2_OP_CLI_GET_ARGUMENTS
+                        || operation == |wp2|::WASI_P2_OP_STREAM_DROP_OUTPUT || operation == |wp2|::WASI_P2_OP_STREAM_DROP_INPUT || operation == |wp2|::WASI_P2_OP_ERROR_DROP
+                        || operation == |wp2|::WASI_P2_OP_MONOTONIC_NOW || operation == |wp2|::WASI_P2_OP_MONOTONIC_SUBSCRIBE_DURATION || operation == |wp2|::WASI_P2_OP_WALL_NOW
+                        || operation == |wp2|::WASI_P2_OP_POLLABLE_DROP;
                     match is_p2_local {
                         true -> WASM_SYNC_LOCAL,
                         false -> WASM_SYNC_DESCRIPTOR
@@ -894,32 +894,32 @@ public machine encode_wasi_p1_poll_event(
     output_buffer[10u64] = tag;
 
     machine zero_event_loop(
-        buf: @mutable [u8],
-        idx: u64
+        buffer: @mutable [u8],
+        index: u64
     )
-        requires idx <= buf.length
-        terminates by buf.length - idx {
-        transition idx < buf.length {
+        requires index <= buffer.length
+        terminates by buffer.length - index {
+        transition index < buffer.length {
             false -> {},
             true -> {
-                buf[idx] = 0u8;
-                zero_event_loop(buf, idx + 1u64)
+                buffer[index] = 0u8;
+                zero_event_loop(buffer, index + 1u64)
             }
         }
     }
 
     machine copy_userdata_loop(
-        src: @[u8],
-        dst: @mutable [u8],
-        idx: u64
+        source: @[u8],
+        destination: @mutable [u8],
+        index: u64
     )
-        requires src.length == 8u64 && dst.length >= 8u64 && idx <= 8u64
-        terminates by 8u64 - idx {
-        transition idx < 8u64 {
+        requires source.length == 8u64 && destination.length >= 8u64 && index <= 8u64
+        terminates by 8u64 - index {
+        transition index < 8u64 {
             false -> {},
             true -> {
-                dst[idx] = src[idx];
-                copy_userdata_loop(src, dst, idx + 1u64)
+                destination[index] = source[index];
+                copy_userdata_loop(source, destination, index + 1u64)
             }
         }
     }
@@ -1101,22 +1101,22 @@ machine collect_rel_path_segments_loop(
 }
 
 machine copy_segment_bytes_loop(
-    src: @[u8],
+    source: @[u8],
     src_start: u64,
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 )
-    requires idx <= len
-    requires src_start <= src.length && len <= src.length - src_start
-    requires dst_start <= dst.length && len <= dst.length - dst_start
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires index <= byte_length
+    requires src_start <= source.length && byte_length <= source.length - src_start
+    requires dst_start <= destination.length && byte_length <= destination.length - dst_start
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> {},
         false -> {
-            dst[dst_start + idx] = src[src_start + idx];
-            copy_segment_bytes_loop(src, src_start, dst, dst_start, len, idx + 1u64)
+            destination[dst_start + index] = source[src_start + index];
+            copy_segment_bytes_loop(source, src_start, destination, dst_start, byte_length, index + 1u64)
         }
     }
 }
@@ -1125,18 +1125,18 @@ machine emit_normalized_segments_loop(
     raw: @[u8],
     segments: @[PathSegmentSpan],
     count: u64,
-    idx: u64,
+    index: u64,
     out_buf: @mutable [u8],
     out_pos: u64
 ) -> WasiPathNormalizeResult
     requires count <= segments.length
-    requires idx <= count
+    requires index <= count
     requires out_pos <= out_buf.length
-    terminates by count - idx {
-    transition (idx >= count) {
+    terminates by count - index {
+    transition (index >= count) {
         true -> WasiPathNormalizeResult { errno: WASI_P1_ESUCCESS, length: out_pos },
         false -> {
-            let seg: PathSegmentSpan = segments[idx];
+            let seg: PathSegmentSpan = segments[index];
             let seg_start: u64 = seg.start;
             let seg_len: u64 = seg.len;
             transition (out_pos >= out_buf.length || seg_start > raw.length || seg_len > raw.length - seg_start) {
@@ -1148,7 +1148,7 @@ machine emit_normalized_segments_loop(
                         false -> WasiPathNormalizeResult { errno: WASI_P1_EFAULT, length: 0u64 },
                         true -> {
                             copy_segment_bytes_loop(raw, seg_start, out_buf, after_slash, seg_len, 0u64);
-                            emit_normalized_segments_loop(raw, segments, count, idx + 1u64, out_buf, after_slash + seg_len)
+                            emit_normalized_segments_loop(raw, segments, count, index + 1u64, out_buf, after_slash + seg_len)
                         }
                     }
                 }

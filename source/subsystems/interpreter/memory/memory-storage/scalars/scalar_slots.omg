@@ -56,10 +56,10 @@ public machine can_recycle_slab(
 
 public machine scalar_slot_get_dense(
     slots: @[SlotEntry],
-    idx: u64
+    index: u64
 ) -> SlotEntry {
-    transition (idx < slots.length) {
-        true -> slots[idx],
+    transition (index < slots.length) {
+        true -> slots[index],
         false -> SlotEntry { occupied: false, value: 0u64 }
     }
 }
@@ -67,13 +67,13 @@ public machine scalar_slot_get_dense(
 // Mirrors `ScalarSlots::set_dense` with cell-budget check.
 public machine scalar_slot_set_dense(
     slots: @mutable [SlotEntry],
-    idx: u64,
+    index: u64,
     value: u64,
     live_count: u64,
     leased_cells: u64,
     cell_limit: u64
 ) -> SlotInsertResult {
-    transition (idx >= slots.length) {
+    transition (index >= slots.length) {
         true -> SlotInsertResult {
                 status: SLOT_INVALID_KEY,
                 replaced: false,
@@ -82,14 +82,14 @@ public machine scalar_slot_set_dense(
                 leased_cells: leased_cells
             },
         false -> {
-            let cur: SlotEntry = slots[idx];
-            transition (cur.occupied) {
+            let current: SlotEntry = slots[index];
+            transition (current.occupied) {
                 true -> {
-                    slots[idx] = SlotEntry { occupied: true, value: value };
+                    slots[index] = SlotEntry { occupied: true, value: value };
                     SlotInsertResult {
                         status: SLOT_OK,
                         replaced: true,
-                        previous: cur.value,
+                        previous: current.value,
                         live_count: live_count,
                         leased_cells: leased_cells
                     }
@@ -105,7 +105,7 @@ public machine scalar_slot_set_dense(
                                 leased_cells: leased_cells
                             },
                         false -> {
-                            slots[idx] = SlotEntry { occupied: true, value: value };
+                            slots[index] = SlotEntry { occupied: true, value: value };
                             SlotInsertResult {
                                 status: SLOT_OK,
                                 replaced: false,
@@ -124,13 +124,13 @@ public machine scalar_slot_set_dense(
 // Mirrors `ScalarSlots::insert_vacant` on dense slots.
 public machine scalar_slot_insert_vacant_dense(
     slots: @mutable [SlotEntry],
-    idx: u64,
+    index: u64,
     value: u64,
     live_count: u64,
     leased_cells: u64,
     cell_limit: u64
 ) -> SlotInsertResult {
-    transition (idx >= slots.length) {
+    transition (index >= slots.length) {
         true -> SlotInsertResult {
                 status: SLOT_INVALID_KEY,
                 replaced: false,
@@ -139,7 +139,7 @@ public machine scalar_slot_insert_vacant_dense(
                 leased_cells: leased_cells
             },
         false -> {
-            transition (slots[idx].occupied) {
+            transition (slots[index].occupied) {
                 true -> SlotInsertResult {
                         status: SLOT_OCCUPIED,
                         replaced: false,
@@ -147,30 +147,30 @@ public machine scalar_slot_insert_vacant_dense(
                         live_count: live_count,
                         leased_cells: leased_cells
                     },
-                false -> scalar_slot_set_dense(slots, idx, value, live_count, leased_cells, cell_limit)
+                false -> scalar_slot_set_dense(slots, index, value, live_count, leased_cells, cell_limit)
             }
         }
     }
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (a <= b) {
-        true -> a,
-        false -> b
+    transition (left <= right) {
+        true -> left,
+        false -> right
     }
 }
 
 // Mirrors `ScalarSlots::remove` on dense slots with exact lease truncation.
 public machine scalar_slot_remove_dense(
     slots: @mutable [SlotEntry],
-    idx: u64,
+    index: u64,
     live_count: u64,
     leased_cells: u64
 ) -> SlotRemoveResult {
-    transition (idx >= slots.length || !slots[idx].occupied || live_count == 0u64) {
+    transition (index >= slots.length || !slots[index].occupied || live_count == 0u64) {
         true -> SlotRemoveResult {
                 removed: false,
                 previous: 0u64,
@@ -178,8 +178,8 @@ public machine scalar_slot_remove_dense(
                 leased_cells: leased_cells
             },
         false -> {
-            let prev: u64 = slots[idx].value;
-            slots[idx] = SlotEntry { occupied: false, value: 0u64 };
+            let prev: u64 = slots[index].value;
+            slots[index] = SlotEntry { occupied: false, value: 0u64 };
             let next_live: u64 = live_count - 1u64;
             let next_leased: u64 = min_u64(next_live, leased_cells);
             SlotRemoveResult {

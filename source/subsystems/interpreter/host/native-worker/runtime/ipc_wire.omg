@@ -76,52 +76,52 @@ public data ResponseFrameResult [copy] {
 }
 
 public machine is_power_of_two_u64(
-    x: u64
+    first_value: u64
 ) -> bool8 {
-    x != 0u64 && (x & (x - 1u64)) == 0u64
+    first_value != 0u64 && (first_value & (first_value - 1u64)) == 0u64
 }
 
 machine copy_slice_loop(
-    dst: @mutable [u8],
-    src: @[u8],
-    idx: u64
+    destination: @mutable [u8],
+    source: @[u8],
+    index: u64
 )
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length && idx < dst.length {
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index < source.length && index < destination.length {
         false -> {},
         true -> {
-            dst[idx] = src[idx];
-            copy_slice_loop(dst, src, idx + 1u64)
+            destination[index] = source[index];
+            copy_slice_loop(destination, source, index + 1u64)
         }
     }
 }
 
 machine copy_bytes_at(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_off: u64,
-    src: @[u8],
+    source: @[u8],
     _idx: u64
 ) {
-    transition src.length <= dst.length {
+    transition source.length <= destination.length {
         false -> {},
         true -> {
-            transition dst_off <= dst.length - src.length {
+            transition dst_off <= destination.length - source.length {
                 false -> {},
-                true -> copy_slice_loop(@mutable dst[dst_off..dst_off + src.length], src, 0u64)
+                true -> copy_slice_loop(@mutable destination[dst_off..dst_off + source.length], source, 0u64)
             }
         }
     }
 }
 
 public machine packet_new(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     tag: u8
 ) -> PacketWriter {
-    transition buf.length == 0u64 {
+    transition buffer.length == 0u64 {
         true -> PacketWriter { len: 0u64, err: WIRE_ERR_BUDGET },
         false -> {
-            buf[0u64] = tag;
+            buffer[0u64] = tag;
             PacketWriter { len: 1u64, err: WIRE_OK }
         }
     }
@@ -129,16 +129,16 @@ public machine packet_new(
 
 public machine packet_byte(
     writer: PacketWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     value: u8
 ) -> PacketWriter {
     transition writer.err != WIRE_OK {
         true -> writer,
         false -> {
-            transition writer.len < buf.length && writer.len < MAXIMUM_PACKET_BYTES {
+            transition writer.len < buffer.length && writer.len < MAXIMUM_PACKET_BYTES {
                 false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
                 true -> {
-                    buf[writer.len] = value;
+                    buffer[writer.len] = value;
                     PacketWriter { len: writer.len + 1u64, err: WIRE_OK }
                 }
             }
@@ -148,20 +148,20 @@ public machine packet_byte(
 
 public machine packet_number(
     writer: PacketWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     value: u64
 ) -> PacketWriter {
     transition writer.err != WIRE_OK {
         true -> writer,
         false -> {
-            transition writer.len <= MAXIMUM_PACKET_BYTES && writer.len <= buf.length {
+            transition writer.len <= MAXIMUM_PACKET_BYTES && writer.len <= buffer.length {
                 false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
                 true -> {
-                    transition 8u64 <= MAXIMUM_PACKET_BYTES - writer.len && 8u64 <= buf.length - writer.len {
+                    transition 8u64 <= MAXIMUM_PACKET_BYTES - writer.len && 8u64 <= buffer.length - writer.len {
                         false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
                         true -> {
                             let le: [u8; 8] = |cb|::u64_to_le_bytes(value);
-                            copy_bytes_at(buf, writer.len, @le[..], 0u64);
+                            copy_bytes_at(buffer, writer.len, @le[..], 0u64);
                             PacketWriter { len: writer.len + 8u64, err: WIRE_OK }
                         }
                     }
@@ -173,7 +173,7 @@ public machine packet_number(
 
 public machine packet_bytes(
     writer: PacketWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     value: @[u8]
 ) -> PacketWriter {
     transition writer.err != WIRE_OK {
@@ -189,14 +189,14 @@ public machine packet_bytes(
                                 false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
                                 true -> {
                                     let needed: u64 = 8u64 + value.length;
-                                    transition writer.len <= buf.length && needed <= buf.length - writer.len {
+                                    transition writer.len <= buffer.length && needed <= buffer.length - writer.len {
                                         false -> PacketWriter { len: writer.len, err: WIRE_ERR_BUDGET },
                                         true -> {
-                                            let w1: PacketWriter = packet_number(writer, buf, value.length);
+                                            let w1: PacketWriter = packet_number(writer, buffer, value.length);
                                             transition w1.err != WIRE_OK || w1.len > MAXIMUM_PACKET_BYTES || value.length > MAXIMUM_PACKET_BYTES - w1.len {
                                                 true -> w1,
                                                 false -> {
-                                                    copy_bytes_at(buf, w1.len, value, 0u64);
+                                                    copy_bytes_at(buffer, w1.len, value, 0u64);
                                                     PacketWriter { len: w1.len + value.length, err: WIRE_OK }
                                                 }
                                             }
@@ -213,9 +213,9 @@ public machine packet_bytes(
 }
 
 public machine cursor_new(
-    len: u64
+    length: u64
 ) -> PacketCursor {
-    PacketCursor { offset: 0u64, len: len }
+    PacketCursor { offset: 0u64, len: length }
 }
 
 public machine cursor_byte(
@@ -239,16 +239,25 @@ public machine cursor_number(
     transition cursor.len <= bytes.length && 8u64 <= cursor.len {
         false -> NumberReadResult { err: WIRE_ERR_TRUNCATED, value: 0u64, cursor: cursor },
         true -> {
-            let o: u64 = cursor.offset;
-            transition o <= cursor.len - 8u64 {
+            let outcome: u64 = cursor.offset;
+            transition outcome <= cursor.len - 8u64 {
                 false -> NumberReadResult { err: WIRE_ERR_TRUNCATED, value: 0u64, cursor: cursor },
                 true -> {
-                    let s: @[u8] = @bytes[o..o + 8u64];
-                    let v: u64 = |cb|::u64_from_le_bytes(s[0u64], s[1u64], s[2u64], s[3u64], s[4u64], s[5u64], s[6u64], s[7u64]);
+                    let slice: @[u8] = @bytes[outcome..outcome + 8u64];
+                    let entry_value: u64 = |cb|::u64_from_le_bytes(
+                        slice[0u64],
+                        slice[1u64],
+                        slice[2u64],
+                        slice[3u64],
+                        slice[4u64],
+                        slice[5u64],
+                        slice[6u64],
+                        slice[7u64]
+                    );
                     NumberReadResult {
                         err: WIRE_OK,
-                        value: v,
-                        cursor: PacketCursor { offset: o + 8u64, len: cursor.len }
+                        value: entry_value,
+                        cursor: PacketCursor { offset: outcome + 8u64, len: cursor.len }
                     }
                 }
             }
@@ -296,16 +305,16 @@ public machine cursor_finish(
 // Mirrors `wire.rs::Geometry::write`.
 public machine geometry_write(
     writer: PacketWriter,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     geom: Geometry
 ) -> PacketWriter {
-    let w1: PacketWriter = packet_number(writer, buf, geom.extent);
-    let w2: PacketWriter = packet_number(w1, buf, geom.alignment);
-    let w3: PacketWriter = packet_byte(w2, buf, geom.referent_kind);
+    let w1: PacketWriter = packet_number(writer, buffer, geom.extent);
+    let w2: PacketWriter = packet_number(w1, buffer, geom.alignment);
+    let w3: PacketWriter = packet_byte(w2, buffer, geom.referent_kind);
     transition geom.referent_kind == BORROW_FIXED {
         true -> {
-            let w4: PacketWriter = packet_number(w3, buf, geom.referent_extent);
-            packet_number(w4, buf, geom.referent_alignment)
+            let w4: PacketWriter = packet_number(w3, buffer, geom.referent_extent);
+            packet_number(w4, buffer, geom.referent_alignment)
         },
         false -> w3
     }

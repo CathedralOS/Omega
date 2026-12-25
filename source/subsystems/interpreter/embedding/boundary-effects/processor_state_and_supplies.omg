@@ -474,9 +474,9 @@ public machine processor_state_x86_64(
     ensures result.msr_count == 0u64
     ensures result.port_input_count == 0u64
     reaches none {
-    mutable env: ProcessorStateEnvironment = zero_value::<ProcessorStateEnvironment>();
-    env.target = TARGET_X86_64;
-    env
+    mutable environment: ProcessorStateEnvironment = zero_value::<ProcessorStateEnvironment>();
+    environment.target = TARGET_X86_64;
+    environment
 }
 
 public machine processor_state_aarch64(
@@ -485,23 +485,23 @@ public machine processor_state_aarch64(
     ensures result.msr_count == 0u64
     ensures result.port_input_count == 0u64
     reaches none {
-    mutable env: ProcessorStateEnvironment = zero_value::<ProcessorStateEnvironment>();
-    env.target = TARGET_AARCH64;
-    env
+    mutable environment: ProcessorStateEnvironment = zero_value::<ProcessorStateEnvironment>();
+    environment.target = TARGET_AARCH64;
+    environment
 }
 
 // Mirrors `TerminalProcessorStateEnvironment::with_cpu_features`.
 public machine processor_state_with_cpu_features(
-    env: @mutable ProcessorStateEnvironment,
+    environment: @mutable ProcessorStateEnvironment,
     feature_target: u8,
     feature_mask: u64
 ) -> u8
     reaches none {
-    match is_valid_processor_target(env.target) && env.target == feature_target {
+    match is_valid_processor_target(environment.target) && environment.target == feature_target {
         false -> STATE_ERR_TARGET_MISMATCH,
         true -> {
-            env.has_cpu_features = true;
-            env.cpu_feature_mask = feature_mask;
+            environment.has_cpu_features = true;
+            environment.cpu_feature_mask = feature_mask;
             STATE_OK
         }
     }
@@ -509,30 +509,30 @@ public machine processor_state_with_cpu_features(
 
 // Mirrors `TerminalProcessorStateEnvironment::runtime_cpu_supports`.
 public machine processor_state_runtime_cpu_supports(
-    env: @ProcessorStateEnvironment,
+    environment: @ProcessorStateEnvironment,
     feature_target: u8,
     feature_bit: u64
 ) -> CpuFeatureQueryResult
     reaches none {
-    match is_valid_processor_target(env.target) && env.target == feature_target && env.has_cpu_features {
+    match is_valid_processor_target(environment.target) && environment.target == feature_target && environment.has_cpu_features {
         false -> CpuFeatureQueryResult { known: false, supported: false },
         true -> CpuFeatureQueryResult {
                 known: true,
-                supported: (env.cpu_feature_mask & feature_bit) != 0u64
+                supported: (environment.cpu_feature_mask & feature_bit) != 0u64
             }
     }
 }
 
 // Mirrors `TerminalProcessorStateEnvironment::cpu_supports` combined with `TargetCpuFeaturePolicies`.
 public machine processor_state_cpu_supports(
-    env: @ProcessorStateEnvironment,
+    environment: @ProcessorStateEnvironment,
     policy_guaranteed_mask: u64,
     policy_disabled_mask: u64,
     feature_target: u8,
     feature_bit: u64
 ) -> CpuFeatureQueryResult
     reaches none {
-    match is_valid_processor_target(env.target) && env.target == feature_target {
+    match is_valid_processor_target(environment.target) && environment.target == feature_target {
         false -> CpuFeatureQueryResult { known: false, supported: false },
         true ->
             match (policy_disabled_mask & feature_bit) != 0u64 {
@@ -541,11 +541,11 @@ public machine processor_state_cpu_supports(
                     match (policy_guaranteed_mask & feature_bit) != 0u64 {
                         true -> CpuFeatureQueryResult { known: true, supported: true },
                         false ->
-                            match env.has_cpu_features {
+                            match environment.has_cpu_features {
                                 false -> CpuFeatureQueryResult { known: false, supported: false },
                                 true -> CpuFeatureQueryResult {
                                         known: true,
-                                        supported: (env.cpu_feature_mask & feature_bit) != 0u64
+                                        supported: (environment.cpu_feature_mask & feature_bit) != 0u64
                                     }
                             }
                     }
@@ -555,30 +555,30 @@ public machine processor_state_cpu_supports(
 
 // Mirrors `TerminalProcessorStateEnvironment::with_system_register`.
 public machine processor_state_with_system_register(
-    env: @mutable ProcessorStateEnvironment,
+    environment: @mutable ProcessorStateEnvironment,
     register_key: u32,
     register_target: u8,
     is_rflags: bool8,
     value: u64
 ) -> u8
     reaches none {
-    let guard: u8 = validate_processor_system_register_install(env.target, register_target, is_rflags);
+    let guard: u8 = validate_processor_system_register_install(environment.target, register_target, is_rflags);
     match guard != STATE_OK {
         true -> guard,
         false ->
-            match env.system_register_count <= PROCESSOR_REG_CAPACITY {
+            match environment.system_register_count <= PROCESSOR_REG_CAPACITY {
                 false -> STATE_ERR_TABLE_FULL,
                 true -> {
                     let inserted: SortedRegisterInsertResult = sorted_register_insert(
-                        @mutable env.system_registers[..],
-                        env.system_register_count,
+                        @mutable environment.system_registers[..],
+                        environment.system_register_count,
                         register_key,
                         value
                     );
                     match inserted.status != STATE_OK {
                         true -> inserted.status,
                         false -> {
-                            env.system_register_count = inserted.new_length;
+                            environment.system_register_count = inserted.new_length;
                             STATE_OK
                         }
                     }
@@ -589,16 +589,16 @@ public machine processor_state_with_system_register(
 
 // Mirrors `TerminalProcessorStateEnvironment::with_descriptor_tables`.
 public machine processor_state_with_descriptor_tables(
-    env: @mutable ProcessorStateEnvironment,
+    environment: @mutable ProcessorStateEnvironment,
     state: DescriptorTableState
 ) -> u8
     reaches none {
-    let guard: u8 = validate_x86_64_processor_feature(env.target);
+    let guard: u8 = validate_x86_64_processor_feature(environment.target);
     match guard != STATE_OK {
         true -> guard,
         false -> {
-            env.has_descriptor_tables = true;
-            env.descriptor_tables = state;
+            environment.has_descriptor_tables = true;
+            environment.descriptor_tables = state;
             STATE_OK
         }
     }
@@ -606,24 +606,29 @@ public machine processor_state_with_descriptor_tables(
 
 // Mirrors `TerminalProcessorStateEnvironment::with_model_specific_register`.
 public machine processor_state_with_model_specific_register(
-    env: @mutable ProcessorStateEnvironment,
+    environment: @mutable ProcessorStateEnvironment,
     index: u32,
     value: u64
 ) -> u8
     reaches none {
-    let guard: u8 = validate_x86_64_processor_feature(env.target);
+    let guard: u8 = validate_x86_64_processor_feature(environment.target);
     match guard != STATE_OK {
         true -> guard,
         false ->
-            match env.msr_count <= PROCESSOR_REG_CAPACITY {
+            match environment.msr_count <= PROCESSOR_REG_CAPACITY {
                 false -> STATE_ERR_TABLE_FULL,
                 true -> {
-                    let inserted: SortedRegisterInsertResult = sorted_register_insert(@mutable env.model_specific_registers[..], env.msr_count, index, value);
+                    let inserted: SortedRegisterInsertResult = sorted_register_insert(
+                        @mutable environment.model_specific_registers[..],
+                        environment.msr_count,
+                        index,
+                        value
+                    );
                     match inserted.status != STATE_OK {
                         true -> inserted.status,
                         false -> {
-                            env.has_msrs = true;
-                            env.msr_count = inserted.new_length;
+                            environment.has_msrs = true;
+                            environment.msr_count = inserted.new_length;
                             STATE_OK
                         }
                     }
@@ -634,29 +639,29 @@ public machine processor_state_with_model_specific_register(
 
 // Mirrors `TerminalProcessorStateEnvironment::with_port_input`.
 public machine processor_state_with_port_input(
-    env: @mutable ProcessorStateEnvironment,
+    environment: @mutable ProcessorStateEnvironment,
     port: u16,
     value: u8
 ) -> u8
     reaches none {
-    let guard: u8 = validate_x86_64_processor_feature(env.target);
+    let guard: u8 = validate_x86_64_processor_feature(environment.target);
     match guard != STATE_OK {
         true -> guard,
         false ->
-            match env.port_input_count <= PROCESSOR_REG_CAPACITY {
+            match environment.port_input_count <= PROCESSOR_REG_CAPACITY {
                 false -> STATE_ERR_TABLE_FULL,
                 true -> {
                     let inserted: SortedRegisterInsertResult = sorted_register_insert(
-                        @mutable env.port_inputs[..],
-                        env.port_input_count,
+                        @mutable environment.port_inputs[..],
+                        environment.port_input_count,
                         port as u32,
                         value as u64
                     );
                     match inserted.status != STATE_OK {
                         true -> inserted.status,
                         false -> {
-                            env.has_port_inputs = true;
-                            env.port_input_count = inserted.new_length;
+                            environment.has_port_inputs = true;
+                            environment.port_input_count = inserted.new_length;
                             STATE_OK
                         }
                     }
@@ -667,14 +672,14 @@ public machine processor_state_with_port_input(
 
 // Mirrors `TerminalProcessorStateEnvironment::with_interrupt_control`.
 public machine processor_state_with_interrupt_control(
-    env: @mutable ProcessorStateEnvironment
+    environment: @mutable ProcessorStateEnvironment
 ) -> u8
     reaches none {
-    let guard: u8 = validate_x86_64_processor_feature(env.target);
+    let guard: u8 = validate_x86_64_processor_feature(environment.target);
     match guard != STATE_OK {
         true -> guard,
         false -> {
-            env.interrupt_control = true;
+            environment.interrupt_control = true;
             STATE_OK
         }
     }
@@ -682,36 +687,36 @@ public machine processor_state_with_interrupt_control(
 
 // Mirrors `TerminalProcessorStateEnvironment::{system_register, model_specific_register, read_port_input}`.
 public machine processor_state_system_register(
-    env: @ProcessorStateEnvironment,
+    environment: @ProcessorStateEnvironment,
     register_key: u32
 ) -> SortedRegisterLookup
     reaches none {
-    match env.system_register_count <= PROCESSOR_REG_CAPACITY {
+    match environment.system_register_count <= PROCESSOR_REG_CAPACITY {
         false -> SortedRegisterLookup { found: false, register_value: 0u64 },
-        true -> sorted_register_get(@env.system_registers[..], env.system_register_count, register_key)
+        true -> sorted_register_get(@environment.system_registers[..], environment.system_register_count, register_key)
     }
 }
 
 public machine processor_state_model_specific_register(
-    env: @ProcessorStateEnvironment,
+    environment: @ProcessorStateEnvironment,
     index: u32
 ) -> SortedRegisterLookup
     reaches none {
-    match env.target == TARGET_X86_64 && env.has_msrs && env.msr_count <= PROCESSOR_REG_CAPACITY {
+    match environment.target == TARGET_X86_64 && environment.has_msrs && environment.msr_count <= PROCESSOR_REG_CAPACITY {
         false -> SortedRegisterLookup { found: false, register_value: 0u64 },
-        true -> sorted_register_get(@env.model_specific_registers[..], env.msr_count, index)
+        true -> sorted_register_get(@environment.model_specific_registers[..], environment.msr_count, index)
     }
 }
 
 public machine processor_state_read_port_input(
-    env: @ProcessorStateEnvironment,
+    environment: @ProcessorStateEnvironment,
     port: u16
 ) -> PortInputLookup
     reaches none {
-    match env.target == TARGET_X86_64 && env.has_port_inputs && env.port_input_count <= PROCESSOR_REG_CAPACITY {
+    match environment.target == TARGET_X86_64 && environment.has_port_inputs && environment.port_input_count <= PROCESSOR_REG_CAPACITY {
         false -> PortInputLookup { found: false, value: 0u8 },
         true -> {
-            let hit: SortedRegisterLookup = sorted_register_get(@env.port_inputs[..], env.port_input_count, port as u32);
+            let hit: SortedRegisterLookup = sorted_register_get(@environment.port_inputs[..], environment.port_input_count, port as u32);
             match hit.found {
                 false -> PortInputLookup { found: false, value: 0u8 },
                 true -> PortInputLookup { found: true, value: (hit.register_value & 255u64) as u8 }
@@ -722,48 +727,48 @@ public machine processor_state_read_port_input(
 
 // Mirrors `TerminalProcessorStateEnvironment::supports_*` predicates.
 public machine processor_state_supports_system_read(
-    env: @ProcessorStateEnvironment,
+    environment: @ProcessorStateEnvironment,
     register_key: u32
 ) -> bool8
     reaches none {
-    processor_state_system_register(env, register_key).found
+    processor_state_system_register(environment, register_key).found
 }
 
 public machine processor_state_supports_system_write(
-    env: @ProcessorStateEnvironment,
+    environment: @ProcessorStateEnvironment,
     register_key: u32,
     has_write_intrinsic: bool8
 ) -> bool8
     reaches none {
-    has_write_intrinsic && processor_state_system_register(env, register_key).found
+    has_write_intrinsic && processor_state_system_register(environment, register_key).found
 }
 
 public machine processor_state_supports_descriptor_tables(
-    env: @ProcessorStateEnvironment
+    environment: @ProcessorStateEnvironment
 ) -> bool8
     reaches none {
-    env.has_descriptor_tables
+    environment.has_descriptor_tables
 }
 
 public machine processor_state_supports_msrs(
-    env: @ProcessorStateEnvironment
+    environment: @ProcessorStateEnvironment
 ) -> bool8
     reaches none {
-    env.has_msrs
+    environment.has_msrs
 }
 
 public machine processor_state_supports_port_read(
-    env: @ProcessorStateEnvironment
+    environment: @ProcessorStateEnvironment
 ) -> bool8
     reaches none {
-    env.has_port_inputs
+    environment.has_port_inputs
 }
 
 public machine processor_state_supports_interrupt_control(
-    env: @ProcessorStateEnvironment
+    environment: @ProcessorStateEnvironment
 ) -> bool8
     reaches none {
-    env.interrupt_control
+    environment.interrupt_control
 }
 
 // In-place update for an existing sorted register key (never inserts unseeded keys).
@@ -775,11 +780,11 @@ machine sorted_register_update_existing(
 ) -> bool8
     requires active_length <= entries.length
     reaches none {
-    let pos: u64 = lower_bound_register_key(@entries[..], active_length, target_key, 0u64, active_length);
-    match pos < active_length && entries[pos].register_key == target_key {
+    let position: u64 = lower_bound_register_key(@entries[..], active_length, target_key, 0u64, active_length);
+    match position < active_length && entries[position].register_key == target_key {
         false -> false,
         true -> {
-            entries[pos].register_value = new_value;
+            entries[position].register_value = new_value;
             true
         }
     }
@@ -788,24 +793,29 @@ machine sorted_register_update_existing(
 // Mirrors `TerminalProcessorStateEnvironment::write_system_register`:
 // requires write intrinsic + seeded register, and clears `cpu_features` on CR0/CR4 writes.
 public machine processor_state_write_system_register(
-    env: @mutable ProcessorStateEnvironment,
+    environment: @mutable ProcessorStateEnvironment,
     register_key: u32,
     has_write_intrinsic: bool8,
     invalidates_cpu_features_cr0_or_cr4: bool8,
     value: u64
 ) -> bool8
     reaches none {
-    match is_valid_processor_target(env.target) && has_write_intrinsic && env.system_register_count <= PROCESSOR_REG_CAPACITY {
+    match is_valid_processor_target(environment.target) && has_write_intrinsic && environment.system_register_count <= PROCESSOR_REG_CAPACITY {
         false -> false,
         true -> {
-            let updated: bool8 = sorted_register_update_existing(@mutable env.system_registers[..], env.system_register_count, register_key, value);
+            let updated: bool8 = sorted_register_update_existing(
+                @mutable environment.system_registers[..],
+                environment.system_register_count,
+                register_key,
+                value
+            );
             match updated {
                 false -> false,
                 true -> {
                     match invalidates_cpu_features_cr0_or_cr4 {
                         true -> {
-                            env.has_cpu_features = false;
-                            env.cpu_feature_mask = 0u64;
+                            environment.has_cpu_features = false;
+                            environment.cpu_feature_mask = 0u64;
                         },
                         false -> {}
                     };
@@ -818,14 +828,14 @@ public machine processor_state_write_system_register(
 
 // Mirrors `TerminalProcessorStateEnvironment::write_model_specific_register`.
 public machine processor_state_write_model_specific_register(
-    env: @mutable ProcessorStateEnvironment,
+    environment: @mutable ProcessorStateEnvironment,
     index: u32,
     value: u64
 ) -> bool8
     reaches none {
-    match env.target == TARGET_X86_64 && env.has_msrs && env.msr_count <= PROCESSOR_REG_CAPACITY {
+    match environment.target == TARGET_X86_64 && environment.has_msrs && environment.msr_count <= PROCESSOR_REG_CAPACITY {
         false -> false,
-        true -> sorted_register_update_existing(@mutable env.model_specific_registers[..], env.msr_count, index, value)
+        true -> sorted_register_update_existing(@mutable environment.model_specific_registers[..], environment.msr_count, index, value)
     }
 }
 

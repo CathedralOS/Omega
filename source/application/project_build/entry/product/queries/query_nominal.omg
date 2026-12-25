@@ -53,13 +53,14 @@ public machine builtin_type(
             let at: u64 = (symbol as u64) -| 1;
             let atom: |builtin|::AtomResult = |builtin|::atom_from_ordinal(at -| (|symbols|::ROOT_SYMBOL as u64));
             mutable spelling: [u8; 32];
-            let n: u64 = |builtin|::atom_symbol_name(atom.atom, @mutable spelling[..]);
+            let total_count: u64 = |builtin|::atom_symbol_name(atom.atom, @mutable spelling[..]);
             transition {
                 symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || at >= |symbols|::MAX_SYMBOLS || at >= typed.sym_types.length -> empty,
                 product.symbol_kind[at] != |symbols|::KIND_BUILTIN_TYPE || product.symbol_parent[at] != |symbols|::ROOT_SYMBOL -> empty,
                 product.symbol_decl_index[at] != |symbols|::NO_ROOT_DECLARATION || typed.sym_types[at] != expected -> empty,
-                !atom.found || n == 0 || n > spelling.length || !|symbols|::name_equals(@product.names, product.symbol_name[at], @spelling[..n]) -> empty,
-                !qualified -> named(output, writer, @spelling[..n]),
+                !atom.found || total_count == 0 || total_count > spelling.length || !|symbols|::name_equals(@product.names, product.symbol_name[at], @spelling[..total_count]) ->
+                    empty,
+                !qualified -> named(output, writer, @spelling[..total_count]),
                 _ -> {
                     let length: u64 = |builtin|::atom_identity(atom.atom, @mutable spelling[..]);
                     mutable text: [u8; 96];
@@ -175,10 +176,10 @@ machine non_array_parameter(
     let kind: u8 = |typing|::type_kind(@typed.pool, expected);
     transition {
         kind != |typing|::TY_KIND_DATA -> {
-            let b: |records|::ByteSpan = builtin_type(reference, generation, qualified, tables, product, typed, expected, output, writer);
-            match b.len == 0 {
+            let buffer: |records|::ByteSpan = builtin_type(reference, generation, qualified, tables, product, typed, expected, output, writer);
+            match buffer.len == 0 {
                 true -> ParamResult { span: empty, err: 10u8 +| kind },
-                false -> ParamResult { span: b, err: 0u8 }
+                false -> ParamResult { span: buffer, err: 0u8 }
             }
         },
         !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) || file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT ->
@@ -201,16 +202,16 @@ machine non_array_parameter(
                 typed.sym_types[slot] != expected || |typing|::type_data_a(@typed.pool, expected) != symbol -> ParamResult { span: empty, err: 8u8 },
                 _ -> {
                     let id: u32 = filename(file, product, product.symbol_parent[slot]);
-                    let w: |records|::ByteSpan = write_name(
+                    let width: |records|::ByteSpan = write_name(
                         file,
                         |executed|::path(@product.names, id),
                         |executed|::path(@product.names, product.symbol_name[slot]),
                         output,
                         writer
                     );
-                    match w.len == 0 {
+                    match width.len == 0 {
                         true -> ParamResult { span: empty, err: 9u8 },
-                        false -> ParamResult { span: w, err: 0u8 }
+                        false -> ParamResult { span: width, err: 0u8 }
                     }
                 }
             }
@@ -352,39 +353,39 @@ machine fixed_array(
 
         machine fill_digits(
             remaining: u64,
-            buf: @mutable [u8],
+            buffer: @mutable [u8],
             count: u64
         ) -> u64
-            requires buf.length >= 20 && count <= 20
+            requires buffer.length >= 20 && count <= 20
             ensures result <= 20
             terminates by 20 - count {
             transition count == 20 {
                 true -> count,
                 false -> {
                     let digit: u8 = 48u8 +| ((remaining % 10u64) as u8);
-                    buf[count] = digit;
+                    buffer[count] = digit;
                     let next: u64 = remaining / 10u64;
                     transition next == 0u64 {
                         true -> count + 1,
-                        false -> fill_digits(next, buf, count + 1)
+                        false -> fill_digits(next, buffer, count + 1)
                     }
                 }
             }
         }
 
         machine write_reversed(
-            buf: @[u8],
+            buffer: @[u8],
             output: @mutable [u8],
             writer: @mutable |encoding|::Writer,
             left: u64
         )
-            requires left <= buf.length
+            requires left <= buffer.length
             terminates by left {
             transition left == 0 {
                 true -> {},
                 false -> {
-                    |encoding|::append(output, writer, @buf[left - 1..left]);
-                    write_reversed(buf, output, writer, left - 1)
+                    |encoding|::append(output, writer, @buffer[left - 1..left]);
+                    write_reversed(buffer, output, writer, left - 1)
                 }
             }
         }

@@ -37,9 +37,9 @@ public machine captured_tree_verify_parents_monotonic_stack_slice(
 }
 
 public machine captured_tree_parse_local_snapshot_metadata_slice(
-    buf: @[u8]
+    buffer: @[u8]
 ) -> |sm|::DecodedMeta {
-    |sm|::parse_local_snapshot_metadata_slice(buf)
+    |sm|::parse_local_snapshot_metadata_slice(buffer)
 }
 
 public machine captured_tree_build_sorted_slice(
@@ -54,49 +54,49 @@ public machine captured_tree_build_sorted_slice(
 public machine captured_tree_resolve_direct_index_slice_trusted(
     path_pool: @[u8],
     entries: @[|ct|::TreeSpanEntry],
-    len: u64,
+    length: u64,
     path: @[u8]
 ) -> u64 {
-    |ct|::tree_resolve_direct_index_slice_trusted(path_pool, entries, len, path)
+    |ct|::tree_resolve_direct_index_slice_trusted(path_pool, entries, length, path)
 }
 
 public machine captured_tree_read_to_string_cached_slice_trusted(
     path_pool: @[u8],
     entries: @[|ct|::TreeSpanEntry],
-    len: u64,
+    length: u64,
     payload_spans: @[|ct|::FilePayloadSpan],
     payload_bytes: @[u8],
     cache_header: @mutable |ct|::Utf8ViewCacheHeader,
     cache_states: @mutable [u8],
     path: @[u8]
 ) -> |ct|::CachedUtf8ReadOutcome {
-    |ct|::tree_read_to_string_cached_slice_trusted(path_pool, entries, len, payload_spans, payload_bytes, cache_header, cache_states, path)
+    |ct|::tree_read_to_string_cached_slice_trusted(path_pool, entries, length, payload_spans, payload_bytes, cache_header, cache_states, path)
 }
 
 public machine captured_tree_cmp_path_slice(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> u64 {
-    |ct|::cmp_path_slice(a, b)
+    |ct|::cmp_path_slice(left_slice, bytes)
 }
 
 public machine captured_tree_find_slice_trusted(
     path_pool: @[u8],
     entries: @[|ct|::TreeSpanEntry],
-    len: u64,
+    byte_length: u64,
     path: @[u8]
 ) -> u64
-    requires len <= entries.length {
-    |ct|::tree_find_slice_trusted(path_pool, entries, len, path)
+    requires byte_length <= entries.length {
+    |ct|::tree_find_slice_trusted(path_pool, entries, byte_length, path)
 }
 
 public machine captured_tree_find_slice(
     path_pool: @[u8],
     entries: @[|ct|::TreeSpanEntry],
-    len: u64,
+    length: u64,
     path: @[u8]
 ) -> u64 {
-    |ct|::tree_find_slice(path_pool, entries, len, path)
+    |ct|::tree_find_slice(path_pool, entries, length, path)
 }
 
 public machine captured_tree_insert_slice(
@@ -111,32 +111,32 @@ public machine captured_tree_insert_slice(
 public machine captured_tree_resolve_slice(
     path_pool: @[u8],
     entries: @[|ct|::TreeSpanEntry],
-    len: u64,
+    length: u64,
     path: @[u8]
 ) -> |ct|::SpanResolveResult {
-    |ct|::tree_resolve_slice(path_pool, entries, len, path)
+    |ct|::tree_resolve_slice(path_pool, entries, length, path)
 }
 
 public machine captured_tree_resolve_direct_index_slice(
     path_pool: @[u8],
     entries: @[|ct|::TreeSpanEntry],
-    len: u64,
+    length: u64,
     path: @[u8]
 ) -> u64 {
-    |ct|::tree_resolve_direct_index_slice(path_pool, entries, len, path)
+    |ct|::tree_resolve_direct_index_slice(path_pool, entries, length, path)
 }
 
 public machine captured_tree_read_to_string_cached_slice(
     path_pool: @[u8],
     entries: @[|ct|::TreeSpanEntry],
-    len: u64,
+    length: u64,
     payload_spans: @[|ct|::FilePayloadSpan],
     payload_bytes: @[u8],
     cache_header: @mutable |ct|::Utf8ViewCacheHeader,
     cache_states: @mutable [u8],
     path: @[u8]
 ) -> |ct|::CachedUtf8ReadOutcome {
-    |ct|::tree_read_to_string_cached_slice(path_pool, entries, len, payload_spans, payload_bytes, cache_header, cache_states, path)
+    |ct|::tree_read_to_string_cached_slice(path_pool, entries, length, payload_spans, payload_bytes, cache_header, cache_states, path)
 }
 
 public machine captured_tree_encode_local_snapshot_metadata_into(

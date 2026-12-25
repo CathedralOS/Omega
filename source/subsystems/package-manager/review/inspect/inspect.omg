@@ -31,12 +31,12 @@ public machine validate_inspection_report_inputs(
 
 public machine inspection_package_needs_disambiguation(
     pkgs: @[|rdr|::PackageSummary],
-    len: u64,
+    byte_length: u64,
     name_id: u64,
     owner_identity: u64
 ) -> bool8
-    requires len <= pkgs.length {
-    |rdr|::package_name_needs_disambiguation(pkgs, len, name_id, owner_identity)
+    requires byte_length <= pkgs.length {
+    |rdr|::package_name_needs_disambiguation(pkgs, byte_length, name_id, owner_identity)
 }
 
 public machine inspection_reviews_sorted_by_key(
@@ -84,7 +84,7 @@ public machine inspect_render_package_report(
 
 public machine inspect_render_critical_authority(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     dangers: @[|par|::DangerousCapabilityEntry],
     exposed_by_owners: @[|par|::NominalIdentityRef],
     slacks: @[|par|::SlackUseEntry],
@@ -92,12 +92,12 @@ public machine inspect_render_critical_authority(
     pool: @[u8]
 )
     reaches none {
-    |par|::render_critical_authority(out, buf, dangers, exposed_by_owners, slacks, display_entries, pool)
+    |par|::render_critical_authority(out, buffer, dangers, exposed_by_owners, slacks, display_entries, pool)
 }
 
 public machine inspect_render_native_execution(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     operations: @[|par|::NativeExecutionOperationRow],
     providers: @[|par|::SelectedProviderBindingRow],
     native_bindings: @[|par|::NativeBindingRow],
@@ -107,12 +107,12 @@ public machine inspect_render_native_execution(
     pool: @[u8]
 )
     reaches none {
-    |par|::render_native_execution(out, buf, operations, providers, native_bindings, call_paths, call_steps, display_entries, pool)
+    |par|::render_native_execution(out, buffer, operations, providers, native_bindings, call_paths, call_steps, display_entries, pool)
 }
 
 public machine inspect_render_unsafe_authority(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     enabled_atoms: @[|ren|::TextSpan],
     dependency_edges: @[|par|::UnsafeDependencyEdgeRow],
     atom_spans: @[|ren|::TextSpan],
@@ -124,12 +124,24 @@ public machine inspect_render_unsafe_authority(
     pool: @[u8]
 )
     reaches none {
-    |par|::render_unsafe_authority(out, buf, enabled_atoms, dependency_edges, atom_spans, findings, origins, admission_paths, call_steps, display_entries, pool)
+    |par|::render_unsafe_authority(
+        out,
+        buffer,
+        enabled_atoms,
+        dependency_edges,
+        atom_spans,
+        findings,
+        origins,
+        admission_paths,
+        call_steps,
+        display_entries,
+        pool
+    )
 }
 
 public machine inspect_render_domain(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     domain: @|psr|::DomainShapeRow,
     all_routes: @[|psr|::DomainEstablishmentRouteRow],
     all_plans: @[|psr|::DomainAccessPlanRow],
@@ -145,7 +157,7 @@ public machine inspect_render_domain(
     reaches none {
     |psr|::render_domain(
         out,
-        buf,
+        buffer,
         domain,
         all_routes,
         all_plans,
@@ -162,7 +174,7 @@ public machine inspect_render_domain(
 
 public machine inspect_render_service_method(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     method: @|psr|::ServiceMethodRow,
     all_services: @[|par|::ServiceIdentityRef],
     all_invocations: @[|psr|::SynchronousInvocationRef],
@@ -170,12 +182,12 @@ public machine inspect_render_service_method(
     pool: @[u8]
 )
     reaches none {
-    |psr|::render_service_method(out, buf, method, all_services, all_invocations, display_entries, pool)
+    |psr|::render_service_method(out, buffer, method, all_services, all_invocations, display_entries, pool)
 }
 
 public machine inspect_render_callable(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     callable: @|psr|::PolicyCallableRow,
     all_services: @[|par|::ServiceIdentityRef],
     all_invocations: @[|psr|::SynchronousInvocationRef],
@@ -186,12 +198,12 @@ public machine inspect_render_callable(
     pool: @[u8]
 )
     reaches none {
-    |psr|::render_callable(out, buf, callable, all_services, all_invocations, all_flows, all_installations, all_contracts, display_entries, pool)
+    |psr|::render_callable(out, buffer, callable, all_services, all_invocations, all_flows, all_installations, all_contracts, display_entries, pool)
 }
 
 public machine inspect_render_selected_providers(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     plans: @[|psr|::ProviderPlanRow],
     all_bindings: @[|psr|::ProviderPlanBindingRow],
     all_methods: @[|psr|::ServiceMethodRow],
@@ -205,7 +217,7 @@ public machine inspect_render_selected_providers(
     reaches none {
     |psr|::render_selected_providers(
         out,
-        buf,
+        buffer,
         plans,
         all_bindings,
         all_methods,
@@ -220,7 +232,7 @@ public machine inspect_render_selected_providers(
 
 public machine inspect_render_representation(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     declarations: @[|par|::NominalIdentityRef],
     candidates: @[|psr|::OpaqueCandidateRow],
     selections: @[|psr|::OpaqueSelectionRow],
@@ -229,17 +241,17 @@ public machine inspect_render_representation(
     pool: @[u8]
 )
     reaches none {
-    |psr|::render_representation(out, buf, declarations, candidates, selections, demands, display_entries, pool)
+    |psr|::render_representation(out, buffer, declarations, candidates, selections, demands, display_entries, pool)
 }
 
 public machine inspect_render_contracts(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     contract_debugs: @[|ren|::TextSpan],
     pool: @[u8]
 )
     reaches none {
-    |psr|::render_contracts(out, buf, contract_debugs, pool)
+    |psr|::render_contracts(out, buffer, contract_debugs, pool)
 }
 
 public machine inspect_contains_sorted_digest32(
@@ -252,7 +264,7 @@ public machine inspect_contains_sorted_digest32(
 
 public machine inspect_render_policy_baseline(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     header: @|pbr|::PolicyBaselineHeader,
     type_aliases: @[|pbr|::PublicTypeAliasRow],
     math_defs: @[|pbr|::MathematicalDefinitionRow],
@@ -303,7 +315,7 @@ public machine inspect_render_policy_baseline(
     reaches none {
     |pbr|::render_policy_baseline(
         out,
-        buf,
+        buffer,
         header,
         type_aliases,
         math_defs,
@@ -482,14 +494,14 @@ public machine inspect_verify_compiler_identity(
 // 2. policy_rendering.omg
 public machine inspect_render_reach_line(
     bo: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     label: @[u8],
     present: bool8,
     services: @[|ren|::TextSpan],
     absent: @[u8],
     pool: @[u8]
 ) -> u8 {
-    |pol|::render_reach_line(bo, buf, label, present, services, absent, pool)
+    |pol|::render_reach_line(bo, buffer, label, present, services, absent, pool)
 }
 
 // 3. restricted_build_grants.omg
@@ -505,12 +517,12 @@ public machine inspect_admits_across_deployments(
 
 // 4. source_report.omg
 public machine inspect_render_source_inspection(
-    w: @mutable |ren|::TextWriter,
+    writer: @mutable |ren|::TextWriter,
     out: @mutable [u8],
     summary: @|srep|::SourceInspectionSummary,
     pool: @[u8]
 ) -> u8 {
-    |srep|::render_source_inspection(w, out, summary, pool)
+    |srep|::render_source_inspection(writer, out, summary, pool)
 }
 
 // 5. source_request.omg

@@ -12,33 +12,33 @@ use numbers.omg as num;
 use quoted_bytes.omg as qb;
 
 public machine is_ident_start(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    |id|::is_ident_start(b)
+    |id|::is_ident_start(byte)
 }
 
 public machine identifier_end(
-    src: @[u8],
-    pos: u64
+    source: @[u8],
+    position: u64
 ) -> u64
-    requires pos <= src.length
-    ensures result >= pos, result <= src.length {
-    |id|::identifier_end(src, pos)
+    requires position <= source.length
+    ensures result >= position, result <= source.length {
+    |id|::identifier_end(source, position)
 }
 
 public machine prefix_radix(
-    p: u8
+    position: u8
 ) -> u64
     ensures result <= 16 {
-    |num|::prefix_radix(p)
+    |num|::prefix_radix(position)
 }
 
 public machine scan_number(
-    src: @[u8],
+    source: @[u8],
     start: u64
 ) -> |num|::NumericSpan
-    requires start < src.length {
-    |num|::scan_number(src, start)
+    requires start < source.length {
+    |num|::scan_number(source, start)
 }
 
 public machine scan_quoted_validate(

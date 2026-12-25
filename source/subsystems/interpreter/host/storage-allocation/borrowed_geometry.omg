@@ -47,17 +47,17 @@ public data ActiveCheckResult [copy] {
 }
 
 machine copy_segments_loop(
-    dst: @mutable [PathSegment],
-    src: @[PathSegment],
-    idx: u64
+    destination: @mutable [PathSegment],
+    source: @[PathSegment],
+    index: u64
 )
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length && idx < dst.length {
+    requires index <= source.length
+    terminates by source.length - index {
+    transition index < source.length && index < destination.length {
         false -> {},
         true -> {
-            dst[idx] = src[idx];
-            copy_segments_loop(dst, src, idx + 1u64)
+            destination[index] = source[index];
+            copy_segments_loop(destination, source, index + 1u64)
         }
     }
 }
@@ -90,24 +90,29 @@ machine has_duplicate_path_position(
 machine validate_dims(
     path: @[PathSegment],
     dims: @[StorageRepetition],
-    idx: u64
+    index: u64
 ) -> ValidateDimsResult
-    requires idx <= dims.length
-    terminates by dims.length - idx {
-    transition idx < dims.length {
+    requires index <= dims.length
+    terminates by dims.length - index {
+    transition index < dims.length {
         false -> ValidateDimsResult { err: GEOM_OK, has_zero_dim: false },
         true -> {
-            let dim: StorageRepetition = dims[idx];
+            let dim: StorageRepetition = dims[index];
             transition dim.length == 0u64 {
                 true -> ValidateDimsResult { err: GEOM_OK, has_zero_dim: true },
                 false -> {
                     transition dim.path_position < path.length {
                         false -> ValidateDimsResult { err: GEOM_ERR_INVALID_OPERANDS, has_zero_dim: false },
                         true -> {
-                            let cur: PathSegment = path[dim.path_position];
-                            transition cur.kind == SEG_FIXED_INDEX && cur.value == 0u64 && !has_duplicate_path_position(dims, idx, 0u64, dim.path_position) {
+                            let current: PathSegment = path[dim.path_position];
+                            transition current.kind == SEG_FIXED_INDEX && current.value == 0u64 && !has_duplicate_path_position(
+                                    dims,
+                                    index,
+                                    0u64,
+                                    dim.path_position
+                                ) {
                                 false -> ValidateDimsResult { err: GEOM_ERR_INVALID_OPERANDS, has_zero_dim: false },
-                                true -> validate_dims(path, dims, idx + 1u64)
+                                true -> validate_dims(path, dims, index + 1u64)
                             }
                         }
                     }
@@ -123,15 +128,15 @@ data OffsetCalcResult [copy] {
 }
 
 machine checked_add_offset(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> OffsetCalcResult {
-    transition a <= 1099511627775u64 {
+    transition left <= 1099511627775u64 {
         false -> OffsetCalcResult { err: GEOM_ERR_INVALID_OPERANDS, offset: 0u64 },
         true -> {
-            transition b <= 1099511627775u64 {
+            transition right <= 1099511627775u64 {
                 false -> OffsetCalcResult { err: GEOM_ERR_INVALID_OPERANDS, offset: 0u64 },
-                true -> OffsetCalcResult { err: GEOM_OK, offset: a + b }
+                true -> OffsetCalcResult { err: GEOM_OK, offset: left + right }
             }
         }
     }
@@ -141,24 +146,24 @@ machine compute_odometer_offset(
     base_offset: u64,
     dims: @[StorageRepetition],
     indices: @[u64],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> OffsetCalcResult
-    requires idx <= dims.length
-    terminates by dims.length - idx {
-    transition idx < dims.length && idx < indices.length {
-        false -> OffsetCalcResult { err: GEOM_OK, offset: acc },
+    requires index <= dims.length
+    terminates by dims.length - index {
+    transition index < dims.length && index < indices.length {
+        false -> OffsetCalcResult { err: GEOM_OK, offset: accumulator },
         true -> {
-            let elem: u64 = indices[idx];
-            let stride: u64 = dims[idx].byte_stride as u64;
+            let elem: u64 = indices[index];
+            let stride: u64 = dims[index].byte_stride as u64;
             transition elem <= 4294967295u64 && stride <= 4294967295u64 {
                 false -> OffsetCalcResult { err: GEOM_ERR_INVALID_OPERANDS, offset: 0u64 },
                 true -> {
                     let disp: u64 = elem * stride;
-                    let sum: OffsetCalcResult = checked_add_offset(acc, disp);
+                    let sum: OffsetCalcResult = checked_add_offset(accumulator, disp);
                     transition sum.err != GEOM_OK {
                         true -> sum,
-                        false -> compute_odometer_offset(base_offset, dims, indices, idx + 1u64, sum.offset)
+                        false -> compute_odometer_offset(base_offset, dims, indices, index + 1u64, sum.offset)
                     }
                 }
             }
@@ -169,15 +174,15 @@ machine compute_odometer_offset(
 machine zero_indices_loop(
     indices: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count && count <= indices.length
-    terminates by count - idx {
-    transition idx < count {
+    requires index <= count && count <= indices.length
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            indices[idx] = 0u64;
-            zero_indices_loop(indices, count, idx + 1u64)
+            indices[index] = 0u64;
+            zero_indices_loop(indices, count, index + 1u64)
         }
     }
 }
@@ -194,30 +199,30 @@ machine advance_odometer(
     transition dim_plus_one == 0u64 {
         true -> false,
         false -> {
-            let d: u64 = dim_plus_one - 1u64;
-            transition d < dims.length && d < indices.length {
+            let depth: u64 = dim_plus_one - 1u64;
+            transition depth < dims.length && depth < indices.length {
                 false -> false,
                 true -> {
-                    let dim: StorageRepetition = dims[d];
+                    let dim: StorageRepetition = dims[depth];
                     let ppos: u64 = dim.path_position;
-                    let cur: u64 = indices[d];
-                    transition cur < dim.length {
+                    let current: u64 = indices[depth];
+                    transition current < dim.length {
                         false -> false,
                         true -> {
                             transition ppos < path.length {
                                 false -> false,
                                 true -> {
-                                    let next_val: u64 = cur + 1u64;
+                                    let next_val: u64 = current + 1u64;
                                     transition next_val < dim.length {
                                         true -> {
-                                            indices[d] = next_val;
+                                            indices[depth] = next_val;
                                             path[ppos] = PathSegment { kind: SEG_FIXED_INDEX, value: next_val };
                                             true
                                         },
                                         false -> {
-                                            indices[d] = 0u64;
+                                            indices[depth] = 0u64;
                                             path[ppos] = PathSegment { kind: SEG_FIXED_INDEX, value: 0u64 };
-                                            advance_odometer(path, dims, indices, d)
+                                            advance_odometer(path, dims, indices, depth)
                                         }
                                     }
                                 }
@@ -283,19 +288,19 @@ machine odometer_expand_loop(
 machine restore_path_indices_loop(
     path: @mutable [PathSegment],
     dims: @[StorageRepetition],
-    idx: u64
+    index: u64
 )
-    requires idx <= dims.length
-    terminates by dims.length - idx {
-    transition idx < dims.length {
+    requires index <= dims.length
+    terminates by dims.length - index {
+    transition index < dims.length {
         false -> {},
         true -> {
-            let ppos: u64 = dims[idx].path_position;
+            let ppos: u64 = dims[index].path_position;
             transition ppos < path.length {
-                false -> restore_path_indices_loop(path, dims, idx + 1u64),
+                false -> restore_path_indices_loop(path, dims, index + 1u64),
                 true -> {
                     path[ppos] = PathSegment { kind: SEG_FIXED_INDEX, value: 0u64 };
-                    restore_path_indices_loop(path, dims, idx + 1u64)
+                    restore_path_indices_loop(path, dims, index + 1u64)
                 }
             }
         }
@@ -321,21 +326,21 @@ public machine expand_coordinates(
                 path_pool_len: 0u64
             },
         false -> {
-            let v: ValidateDimsResult = validate_dims(@path[..], dims, 0u64);
-            transition v.err != GEOM_OK {
-                true -> ExpandResult { err: v.err, cell_count: 0u64, path_pool_len: 0u64 },
+            let value: ValidateDimsResult = validate_dims(@path[..], dims, 0u64);
+            transition value.err != GEOM_OK {
+                true -> ExpandResult { err: value.err, cell_count: 0u64, path_pool_len: 0u64 },
                 false -> {
-                    transition v.has_zero_dim {
+                    transition value.has_zero_dim {
                         true -> ExpandResult { err: GEOM_OK, cell_count: 0u64, path_pool_len: 0u64 },
                         false -> {
                             zero_indices_loop(indices, dims.length, 0u64);
-                            let res: ExpandResult = odometer_expand_loop(path, byte_offset, dims, indices, out_cells, out_paths, 0u64, 0u64);
-                            transition res.err != GEOM_OK {
+                            let outcome: ExpandResult = odometer_expand_loop(path, byte_offset, dims, indices, out_cells, out_paths, 0u64, 0u64);
+                            transition outcome.err != GEOM_OK {
                                 true -> {
                                     restore_path_indices_loop(path, dims, 0u64);
-                                    res
+                                    outcome
                                 },
-                                false -> res
+                                false -> outcome
                             }
                         }
                     }
@@ -346,18 +351,18 @@ public machine expand_coordinates(
 }
 
 machine path_cmp_at(
-    a: @[PathSegment],
-    b: @[PathSegment],
-    idx: u64
+    left_slice: @[PathSegment],
+    bytes: @[PathSegment],
+    index: u64
 ) -> i8
-    requires idx <= a.length
-    terminates by a.length - idx {
-    transition idx < a.length && idx < b.length {
+    requires index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition index < left_slice.length && index < bytes.length {
         false -> {
-            transition a.length < b.length {
+            transition left_slice.length < bytes.length {
                 true -> -1i8,
                 false -> {
-                    transition a.length > b.length {
+                    transition left_slice.length > bytes.length {
                         true -> 1i8,
                         false -> 0i8
                     }
@@ -365,8 +370,8 @@ machine path_cmp_at(
             }
         },
         true -> {
-            let sa: PathSegment = a[idx];
-            let sb: PathSegment = b[idx];
+            let sa: PathSegment = left_slice[index];
+            let sb: PathSegment = bytes[index];
             transition sa.kind < sb.kind {
                 true -> -1i8,
                 false -> {
@@ -378,7 +383,7 @@ machine path_cmp_at(
                                 false -> {
                                     transition sa.value > sb.value {
                                         true -> 1i8,
-                                        false -> path_cmp_at(a, b, idx + 1u64)
+                                        false -> path_cmp_at(left_slice, bytes, index + 1u64)
                                     }
                                 }
                             }
@@ -409,9 +414,9 @@ machine find_discriminator_range(
                 false -> records.length,
                 true -> {
                     let mid: u64 = lo + half;
-                    let rec: DiscriminatorRecord = records[mid];
-                    let rstart: u64 = rec.path_start;
-                    let rlen: u64 = rec.path_len;
+                    let record: DiscriminatorRecord = records[mid];
+                    let rstart: u64 = record.path_start;
+                    let rlen: u64 = record.path_len;
                     transition rlen <= pool.length {
                         false -> records.length,
                         true -> {
@@ -492,18 +497,18 @@ machine check_active_from(
     path: @[PathSegment],
     records: @[DiscriminatorRecord],
     record_pool: @[PathSegment],
-    pos: u64
+    position: u64
 ) -> ActiveCheckResult
-    requires pos <= path.length
-    terminates by path.length - pos {
-    transition pos < path.length {
+    requires position <= path.length
+    terminates by path.length - position {
+    transition position < path.length {
         false -> ActiveCheckResult { err: GEOM_OK, active: true },
         true -> {
-            let seg: PathSegment = path[pos];
+            let seg: PathSegment = path[position];
             transition seg.kind != SEG_CASE {
-                true -> check_active_from(path, records, record_pool, pos + 1u64),
+                true -> check_active_from(path, records, record_pool, position + 1u64),
                 false -> {
-                    let found: u64 = find_discriminator_fast(records, record_pool, @path[0..pos]);
+                    let found: u64 = find_discriminator_fast(records, record_pool, @path[0..position]);
                     transition found >= records.length {
                         true -> ActiveCheckResult { err: GEOM_ERR_INVALID_OPERANDS, active: false },
                         false -> {
@@ -513,7 +518,7 @@ machine check_active_from(
                                 false -> {
                                     transition disc.active_case != seg.value {
                                         true -> ActiveCheckResult { err: GEOM_OK, active: false },
-                                        false -> check_active_from(path, records, record_pool, pos + 1u64)
+                                        false -> check_active_from(path, records, record_pool, position + 1u64)
                                     }
                                 }
                             }

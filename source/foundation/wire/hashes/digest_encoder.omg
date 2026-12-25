@@ -230,11 +230,11 @@ public machine dde_bool(
     enc: @mutable DomainDigestEncoder,
     value: bool8
 ) {
-    let b: u8 = match value {
+    let byte: u8 = match value {
         true -> 1u8,
         _ -> 0u8
     };
-    dde_byte(enc, b);
+    dde_byte(enc, byte);
 }
 
 public machine dde_content(
@@ -255,12 +255,12 @@ public machine content_identity(
 }
 
 machine hex_nibble(
-    n: u8
+    count: u8
 ) -> u8
-    requires n < 16u8 {
-    match n < 10u8 {
-        true -> 48u8 + n,
-        _ -> 87u8 + n
+    requires count < 16u8 {
+    match count < 10u8 {
+        true -> 48u8 + count,
+        _ -> 87u8 + count
     }
 }
 
@@ -282,23 +282,23 @@ public machine hex_encode(
     }
 
     machine encode_loop(
-        src: @[u8],
+        source: @[u8],
         byte_index: u64,
         out: @mutable [u8],
         output_pos: u64,
         last_pair_offset: u64
     )
-        requires byte_index <= src.length
+        requires byte_index <= source.length
         requires out.length >= 2u64
         requires last_pair_offset == out.length - 2u64
         requires output_pos <= out.length
-        terminates by src.length - byte_index {
-        transition byte_index < src.length && output_pos <= last_pair_offset {
+        terminates by source.length - byte_index {
+        transition byte_index < source.length && output_pos <= last_pair_offset {
             true -> {
-                let byte_value: u8 = src[byte_index];
+                let byte_value: u8 = source[byte_index];
                 out[output_pos] = hex_nibble((byte_value >> 4) & 15u8);
                 out[output_pos + 1u64] = hex_nibble(byte_value & 15u8);
-                encode_loop(src, byte_index + 1u64, out, output_pos + 2u64, last_pair_offset)
+                encode_loop(source, byte_index + 1u64, out, output_pos + 2u64, last_pair_offset)
             },
             _ -> {}
         }

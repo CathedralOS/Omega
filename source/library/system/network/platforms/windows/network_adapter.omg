@@ -25,13 +25,13 @@ data WinSockAddrBuf [copy] {
 }
 
 machine clamp_u64(
-    v: u64,
+    value: u64,
     hi: u64
 ) -> u64
     reaches none
-    ensures result <= v && result <= hi {
-    transition v <= hi {
-        true -> v,
+    ensures result <= value && result <= hi {
+    transition value <= hi {
+        true -> value,
         false -> hi
     }
 }
@@ -166,26 +166,26 @@ machine win_family_domain(
 }
 
 machine bytes_eq_lit(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> bool8
     reaches none {
-    transition a.length == b.length {
-        true -> walk(a, b, a.length),
+    transition left_slice.length == bytes.length {
+        true -> walk(left_slice, bytes, left_slice.length),
         false -> false
     }
 
     machine walk(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         remaining: u64
     ) -> bool8
-        requires a.length == b.length && remaining <= a.length
+        requires left_slice.length == bytes.length && remaining <= left_slice.length
         terminates by remaining {
         transition remaining > 0 {
             true ->
-                match a[remaining - 1] == b[remaining - 1] {
-                    true -> walk(a, b, remaining - 1),
+                match left_slice[remaining - 1] == bytes[remaining - 1] {
+                    true -> walk(left_slice, bytes, remaining - 1),
                     false -> false
                 },
             false -> true
@@ -199,55 +199,55 @@ data WinIpv4Parse [copy] {
 }
 
 machine parse_ipv4_literal(
-    s: @[u8]
+    slice: @[u8]
 ) -> WinIpv4Parse
     reaches none {
     mutable out: WinIpv4Parse;
-    match s.length > 0 && s.length <= 15 {
+    match slice.length > 0 && slice.length <= 15 {
         true -> {
-            out.ok = walk(s, 0, s.length, 0, 0, 0, @mutable out);
+            out.ok = walk(slice, 0, slice.length, 0, 0, 0, @mutable out);
         },
         false -> {}
     };
     out
 
     machine walk(
-        s: @[u8],
-        i: u64,
+        slice: @[u8],
+        index: u64,
         fuel: u64,
         slot: u64,
-        acc: u64,
+        accumulator: u64,
         digits: u64,
         out: @mutable WinIpv4Parse
     ) -> bool8
-        requires slot < 4 && acc <= 255
+        requires slot < 4 && accumulator <= 255
         terminates by fuel {
-        transition i < s.length && fuel > 0 {
+        transition index < slice.length && fuel > 0 {
             true -> {
-                let ch: u8 = s[i];
+                let ch: u8 = slice[index];
                 match ch >= 48 && ch <= 57 {
                     true -> {
-                        let d: u64 = (ch - 48) as u64;
-                        let next: u64 = acc * 10 + d;
+                        let depth: u64 = (ch - 48) as u64;
+                        let next: u64 = accumulator * 10 + depth;
                         match digits < 3 && next <= 255 {
-                            true -> walk(s, i + 1, fuel - 1, slot, next, digits + 1, out),
+                            true -> walk(slice, index + 1, fuel - 1, slot, next, digits + 1, out),
                             false -> false
                         }
                     },
                     false ->
                         match ch == 46 && digits > 0 && slot < 3 {
                             true -> {
-                                out.octets[slot] = acc as u8;
-                                walk(s, i + 1, fuel - 1, slot + 1, 0, 0, out)
+                                out.octets[slot] = accumulator as u8;
+                                walk(slice, index + 1, fuel - 1, slot + 1, 0, 0, out)
                             },
                             false -> false
                         }
                 }
             },
             false ->
-                match i == s.length && digits > 0 && slot == 3 {
+                match index == slice.length && digits > 0 && slot == 3 {
                     true -> {
-                        out.octets[3] = acc as u8;
+                        out.octets[3] = accumulator as u8;
                         true
                     },
                     false -> false
@@ -273,8 +273,9 @@ machine is_valid_hostname(
         terminates by remaining {
         transition remaining > 0 {
             true -> {
-                let b: u8 = host [remaining - 1];
-                let ok: bool8 = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 46 || b == 58;
+                let byte: u8 = host [remaining - 1];
+                let ok: bool8 = (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 45 || byte == 46
+                    || byte == 58;
                 match ok {
                     true -> walk(host, remaining - 1),
                     false -> false
@@ -288,9 +289,9 @@ machine is_valid_hostname(
 public machine socket_error(
 ) -> |net|::NetworkErrorKind
     reaches none {
-    let e: i32 = |raw_net|::WindowsNetworkHost::wsa_get_last_error();
-    transition e > 0 {
-        true -> |raw_net|::windows_wsa_error_to_kind(e),
+    let entry: i32 = |raw_net|::WindowsNetworkHost::wsa_get_last_error();
+    transition entry > 0 {
+        true -> |raw_net|::windows_wsa_error_to_kind(entry),
         false -> |net|::NetworkErrorKind::Other
     }
 }
@@ -428,10 +429,10 @@ public NetworkWindowsProvider satisfies |net|::NetworkService {
             reaches |authority|::NetworkSend {
             // Only streams may stage a prefix. A connected datagram uses the entire slice.
             let count: u64 = clamp_u64(bytes.length, 4096);
-            let n: i32 = blocks? |raw_net|::WindowsNetworkHost::send_raw(sock, @bytes[0..count], 0);
-            transition n >= 0 {
-                true -> |net|::TransferOutcome::Ok { count: n as u64 },
-                false -> |net|::TransferOutcome::Error { kind: wsa_err_from_i32(n) }
+            let total_count: i32 = blocks? |raw_net|::WindowsNetworkHost::send_raw(sock, @bytes[0..count], 0);
+            transition total_count >= 0 {
+                true -> |net|::TransferOutcome::Ok { count: total_count as u64 },
+                false -> |net|::TransferOutcome::Error { kind: wsa_err_from_i32(total_count) }
             }
         }
     }
@@ -456,10 +457,10 @@ public NetworkWindowsProvider satisfies |net|::NetworkService {
             requires want <= buffer.length
             blocks?
             reaches |authority|::NetworkReceive {
-            let n: i32 = blocks? |raw_net|::WindowsNetworkHost::recv_raw(sock, buffer, want, 0);
-            transition n >= 0 {
-                true -> |net|::TransferOutcome::Ok { count: n as u64 },
-                false -> |net|::TransferOutcome::Error { kind: wsa_err_from_i32(n) }
+            let total_count: i32 = blocks? |raw_net|::WindowsNetworkHost::recv_raw(sock, buffer, want, 0);
+            transition total_count >= 0 {
+                true -> |net|::TransferOutcome::Ok { count: total_count as u64 },
+                false -> |net|::TransferOutcome::Error { kind: wsa_err_from_i32(total_count) }
             }
         }
     }
@@ -618,10 +619,10 @@ public NetworkWindowsProvider satisfies |net|::NetworkService {
         ) -> |net|::TransferOutcome
             blocks?
             reaches |authority|::NetworkSend {
-            let n: i32 = blocks? |raw_net|::WindowsNetworkHost::send_raw(sock, bytes, 0);
-            transition n >= 0 && (n as u64) == bytes.length {
-                true -> |net|::TransferOutcome::Ok { count: n as u64 },
-                false -> |net|::TransferOutcome::Error { kind: wsa_err_from_i32(n) }
+            let total_count: i32 = blocks? |raw_net|::WindowsNetworkHost::send_raw(sock, bytes, 0);
+            transition total_count >= 0 && (total_count as u64) == bytes.length {
+                true -> |net|::TransferOutcome::Ok { count: total_count as u64 },
+                false -> |net|::TransferOutcome::Error { kind: wsa_err_from_i32(total_count) }
             }
         }
     }
@@ -653,10 +654,10 @@ public NetworkWindowsProvider satisfies |net|::NetworkService {
             requires sa.len <= 28
             blocks?
             reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend {
-            let n: i32 = blocks? |raw_net|::WindowsNetworkHost::sendto_raw(sock, bytes, 0, @sa.bytes[0..sa.len]);
-            transition n >= 0 {
-                true -> |net|::TransferOutcome::Ok { count: n as u64 },
-                false -> |net|::TransferOutcome::Error { kind: wsa_err_from_i32(n) }
+            let total_count: i32 = blocks? |raw_net|::WindowsNetworkHost::sendto_raw(sock, bytes, 0, @sa.bytes[0..sa.len]);
+            transition total_count >= 0 {
+                true -> |net|::TransferOutcome::Ok { count: total_count as u64 },
+                false -> |net|::TransferOutcome::Error { kind: wsa_err_from_i32(total_count) }
             }
         }
     }
@@ -682,10 +683,13 @@ public NetworkWindowsProvider satisfies |net|::NetworkService {
             blocks?
             reaches |authority|::NetworkReceive {
             mutable from_raw: [u8; 28];
-            let n: i32 = blocks? |raw_net|::WindowsNetworkHost::recvfrom_raw(sock, buffer, want, 0, @mutable from_raw[..]);
-            transition n >= 0 {
-                true -> |net|::DatagramReceiveOutcome::Ok { count: n as u64, peer: decode_win_sockaddr(@from_raw) },
-                false -> |net|::DatagramReceiveOutcome::Error { kind: wsa_err_from_i32(n) }
+            let total_count: i32 = blocks? |raw_net|::WindowsNetworkHost::recvfrom_raw(sock, buffer, want, 0, @mutable from_raw[..]);
+            transition total_count >= 0 {
+                true -> |net|::DatagramReceiveOutcome::Ok {
+                        count: total_count as u64,
+                        peer: decode_win_sockaddr(@from_raw)
+                    },
+                false -> |net|::DatagramReceiveOutcome::Error { kind: wsa_err_from_i32(total_count) }
             }
         }
     }

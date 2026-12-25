@@ -236,11 +236,11 @@ public machine should_stage_owned_value_arg(
 // Constructor Storage Slicing, Relocation, & Resident Custody (`storage.rs`)
 
 machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> PackedSliceOutcome {
-    match a <= |bsb|::BSB_U64_MAX - b {
-        true -> PackedSliceOutcome { status: RC_OK, start: a + b, count: 0u64 },
+    match left <= |bsb|::BSB_U64_MAX - right {
+        true -> PackedSliceOutcome { status: RC_OK, start: left + right, count: 0u64 },
         false -> PackedSliceOutcome { status: RC_ERR_MALFORMED, start: 0u64, count: 0u64 }
     }
 }
@@ -281,12 +281,12 @@ machine relocated_atom_at(
     dest: |sstor|::SegChain3,
     home: |sstor|::SegChain3,
     src_len: u32,
-    pos: u32
+    position: u32
 ) -> |sstor|::SegAtom
-    requires src_len <= 3u32 && pos <= 2u32 {
-    match pos < dest.len {
-        true -> |sstor|::seg_atom_at(dest, pos),
-        false -> |sstor|::seg_atom_at(home, src_len + (pos - dest.len))
+    requires src_len <= 3u32 && position <= 2u32 {
+    match position < dest.len {
+        true -> |sstor|::seg_atom_at(dest, position),
+        false -> |sstor|::seg_atom_at(home, src_len + (position - dest.len))
     }
 }
 
@@ -306,14 +306,14 @@ public machine relocate_storage_home(
                 false -> fail,
                 true -> {
                     let total: u32 = dest.seg.len + suffix_len;
-                    let a0: |sstor|::SegAtom = relocated_atom_at(dest.seg, home.seg, source.seg.len, 0u32);
-                    let a1: |sstor|::SegAtom = relocated_atom_at(dest.seg, home.seg, source.seg.len, 1u32);
+                    let first_arg: |sstor|::SegAtom = relocated_atom_at(dest.seg, home.seg, source.seg.len, 0u32);
+                    let second_arg: |sstor|::SegAtom = relocated_atom_at(dest.seg, home.seg, source.seg.len, 1u32);
                     let a2: |sstor|::SegAtom = relocated_atom_at(dest.seg, home.seg, source.seg.len, 2u32);
                     RelocateHomeOutcome {
                         ok: true,
                         home: |sstor|::RefHome {
                             opaque_identity: dest.opaque_identity,
-                            seg: |sstor|::SegChain3 { len: total, s0: a0, s1: a1, s2: a2 }
+                            seg: |sstor|::SegChain3 { len: total, s0: first_arg, s1: second_arg, s2: a2 }
                         }
                     }
                 }

@@ -67,20 +67,20 @@ machine slice_text_span(
 }
 
 machine copy_bytes_into_loop(
-    src: @[u8],
-    dst: @mutable [u8],
+    source: @[u8],
+    destination: @mutable [u8],
     dst_offset: u64,
     byte_index: u64
 )
-    requires dst_offset <= dst.length
-    requires src.length <= dst.length - dst_offset
-    requires byte_index <= src.length
-    terminates by src.length - byte_index {
-    transition byte_index < src.length {
+    requires dst_offset <= destination.length
+    requires source.length <= destination.length - dst_offset
+    requires byte_index <= source.length
+    terminates by source.length - byte_index {
+    transition byte_index < source.length {
         false -> {},
         true -> {
-            dst[dst_offset + byte_index] = src[byte_index];
-            copy_bytes_into_loop(src, dst, dst_offset, byte_index + 1u64)
+            destination[dst_offset + byte_index] = source[byte_index];
+            copy_bytes_into_loop(source, destination, dst_offset, byte_index + 1u64)
         }
     }
 }
@@ -141,18 +141,18 @@ machine encode_identity_prefix12(
 
 machine format_u64_digits_loop(
     remaining: u64,
-    buf: @mutable [u8; 20],
-    pos: u64
+    buffer: @mutable [u8; 20],
+    position: u64
 ) -> u64
-    requires pos <= 20u64
-    terminates by pos
+    requires position <= 20u64
+    terminates by position
     ensures result <= 20u64 {
-    transition remaining == 0u64 || pos == 0u64 {
-        true -> pos,
+    transition remaining == 0u64 || position == 0u64 {
+        true -> position,
         false -> {
             let digit: u8 = (remaining % 10u64) as u8;
-            buf[pos - 1u64] = 48u8 + digit;
-            format_u64_digits_loop(remaining / 10u64, buf, pos - 1u64)
+            buffer[position - 1u64] = 48u8 + digit;
+            format_u64_digits_loop(remaining / 10u64, buffer, position - 1u64)
         }
     }
 }

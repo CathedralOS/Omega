@@ -645,17 +645,17 @@ public machine slot_arena_validate_storage(
     machine scan_generations(
         generations: @[u32],
         fresh_generation: u32,
-        idx: u64,
+        index: u64,
         all_fresh: bool8
     ) -> u8
-        requires idx <= generations.length
-        terminates by generations.length - idx {
-        transition idx < generations.length {
+        requires index <= generations.length
+        terminates by generations.length - index {
+        transition index < generations.length {
             true -> {
-                let g: u32 = generations[idx];
-                match g == 0u32 {
+                let group: u32 = generations[index];
+                match group == 0u32 {
                     true -> 2u8,
-                    false -> scan_generations(generations, fresh_generation, idx + 1u64, all_fresh && g == fresh_generation)
+                    false -> scan_generations(generations, fresh_generation, index + 1u64, all_fresh && group == fresh_generation)
                 }
             },
             _ ->
@@ -668,16 +668,16 @@ public machine slot_arena_validate_storage(
 
     machine has_false(
         occupied: @[bool8],
-        idx: u64,
+        index: u64,
         end: u64
     ) -> bool8
-        requires idx <= end && end <= occupied.length
-        terminates by end - idx {
-        transition idx < end {
+        requires index <= end && end <= occupied.length
+        terminates by end - index {
+        transition index < end {
             true ->
-                match !occupied[idx] {
+                match !occupied[index] {
                     true -> true,
-                    false -> has_false(occupied, idx + 1u64, end)
+                    false -> has_false(occupied, index + 1u64, end)
                 },
             _ -> false
         }
@@ -685,18 +685,18 @@ public machine slot_arena_validate_storage(
 
     machine count_vacant(
         occupied: @[bool8],
-        idx: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires idx <= occupied.length && acc <= idx
-        terminates by occupied.length - idx {
-        transition idx < occupied.length {
+        requires index <= occupied.length && accumulator <= index
+        terminates by occupied.length - index {
+        transition index < occupied.length {
             true ->
-                match !occupied[idx] {
-                    true -> count_vacant(occupied, idx + 1u64, acc + 1u64),
-                    false -> count_vacant(occupied, idx + 1u64, acc)
+                match !occupied[index] {
+                    true -> count_vacant(occupied, index + 1u64, accumulator + 1u64),
+                    false -> count_vacant(occupied, index + 1u64, accumulator)
                 },
-            _ -> acc
+            _ -> accumulator
         }
     }
 
@@ -752,13 +752,13 @@ public machine slot_arena_validate_storage(
         occupied: @[bool8],
         free_indices: @[u32],
         seen_free: @mutable [u64; 4],
-        idx: u64
+        index: u64
     ) -> u8
-        requires item_count <= ARENA_MAX_SLOTS && occupied.length == item_count && idx <= free_indices.length
-        terminates by free_indices.length - idx {
-        transition idx < free_indices.length {
+        requires item_count <= ARENA_MAX_SLOTS && occupied.length == item_count && index <= free_indices.length
+        terminates by free_indices.length - index {
+        transition index < free_indices.length {
             true -> {
-                let raw: u32 = free_indices[idx];
+                let raw: u32 = free_indices[index];
                 match raw >= 1u32 && ((raw - 1u32) as u64) < item_count {
                     false -> SLOT_STORAGE_ERR_FREE_OUT_OF_RANGE,
                     true -> {
@@ -772,7 +772,7 @@ public machine slot_arena_validate_storage(
                                     true -> SLOT_STORAGE_ERR_FREE_DUP_OR_OCCUPIED,
                                     false -> {
                                         seen_free[word] = seen_free[word] | mask;
-                                        scan_free_bitset(item_count, occupied, free_indices, seen_free, idx + 1u64)
+                                        scan_free_bitset(item_count, occupied, free_indices, seen_free, index + 1u64)
                                     }
                                 }
                             }

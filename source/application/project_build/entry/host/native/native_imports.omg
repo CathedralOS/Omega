@@ -240,20 +240,20 @@ machine parts(
         |decoder|::IMPORT_WASM_IMPORT -> "name",
         _ -> "symbol"
     };
-    let a: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: start, len: widths.w0 };
-    let b: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: start +| widths.w0, len: widths.w1 };
-    let c: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: b.offset +| widths.w1, len: widths.w2 };
+    let left: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: start, len: widths.w0 };
+    let right: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: start +| widths.w0, len: widths.w1 };
+    let count: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: right.offset +| widths.w1, len: widths.w2 };
     let invalid: |decoder|::DecodedImportLocator = |decoder|::DecodedImportLocator { status: |decoder|::LOC_ERR_WIDTH_MISMATCH, .. };
     transition {
-        tag == 255 || !part(semantic, identities, records, vm, payload, first, bytes, a) -> invalid,
-        tag != |decoder|::IMPORT_PE_BY_ORDINAL && !part(semantic, identities, records, vm, payload, second, bytes, b) -> invalid,
-        tag == |decoder|::IMPORT_ELF_VERSIONED && !part(semantic, identities, records, vm, payload, "version", bytes, c) -> invalid,
+        tag == 255 || !part(semantic, identities, records, vm, payload, first, bytes, left) -> invalid,
+        tag != |decoder|::IMPORT_PE_BY_ORDINAL && !part(semantic, identities, records, vm, payload, second, bytes, right) -> invalid,
+        tag == |decoder|::IMPORT_ELF_VERSIONED && !part(semantic, identities, records, vm, payload, "version", bytes, count) -> invalid,
         _ -> {
             let number: u64 = match tag == |decoder|::IMPORT_PE_BY_ORDINAL {
                 true -> ordinal(semantic, identities, vm, payload),
                 false -> 0
             };
-            |decoder|::decode_native_locator(|decoder|::BINDING_DLL_IMPORT, tag, widths, false, number, bytes, a, b, c)
+            |decoder|::decode_native_locator(|decoder|::BINDING_DLL_IMPORT, tag, widths, false, number, bytes, left, right, count)
         }
     }
 }
@@ -322,20 +322,20 @@ machine export_parts(
         |decoder|::EXPORT_WASM_EXPORT -> "name",
         _ -> "symbol"
     };
-    let a: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: start, len: widths.w0 };
-    let b: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: start +| widths.w0, len: widths.w1 };
-    let c: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: b.offset +| widths.w1, len: widths.w2 };
+    let left: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: start, len: widths.w0 };
+    let right: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: start +| widths.w0, len: widths.w1 };
+    let count: |decoder|::LocatorSpan = |decoder|::LocatorSpan { offset: right.offset +| widths.w1, len: widths.w2 };
     let invalid: |decoder|::DecodedExportLocator = |decoder|::DecodedExportLocator { status: |decoder|::LOC_ERR_WIDTH_MISMATCH, .. };
     transition {
-        tag == 255 || !part(semantic, identities, records, vm, payload, sym_field, bytes, a) -> invalid,
-        tag == |decoder|::EXPORT_ELF_VERSIONED && !part(semantic, identities, records, vm, payload, "version", bytes, b) -> invalid,
-        tag != |decoder|::EXPORT_WASM_EXPORT && !part(semantic, identities, records, vm, payload, "section", bytes, c) -> invalid,
+        tag == 255 || !part(semantic, identities, records, vm, payload, sym_field, bytes, left) -> invalid,
+        tag == |decoder|::EXPORT_ELF_VERSIONED && !part(semantic, identities, records, vm, payload, "version", bytes, right) -> invalid,
+        tag != |decoder|::EXPORT_WASM_EXPORT && !part(semantic, identities, records, vm, payload, "section", bytes, count) -> invalid,
         _ -> {
             let number: u64 = match tag == |decoder|::EXPORT_PE_BY_ORDINAL {
                 true -> ordinal(semantic, identities, vm, payload),
                 false -> 0
             };
-            |decoder|::decode_foreign_export_locator(tag, widths, false, number, bytes, a, b, c)
+            |decoder|::decode_foreign_export_locator(tag, widths, false, number, bytes, left, right, count)
         }
     }
 }

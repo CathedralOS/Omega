@@ -40,24 +40,24 @@ public const SYMLINK_ERR_BAD_COMPONENT: u64 = 3u64;
 const U64_MAX: u64 = 18446744073709551615u64;
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
-    ensures result <= a && result <= b {
-    transition (a <= b) {
-        true -> a,
-        false -> b
+    ensures result <= left && result <= right {
+    transition (left <= right) {
+        true -> left,
+        false -> right
     }
 }
 
 machine to_ascii_upper(
-    b: u8
+    byte: u8
 ) -> u8 {
-    transition (b >= 97u8 && b <= 122u8) {
+    transition (byte >= 97u8 && byte <= 122u8) {
         true -> {
-            b - 32u8
+            byte - 32u8
         },
-        false -> b
+        false -> byte
     }
 }
 
@@ -65,21 +65,21 @@ machine cmp_prefix_slice_loop(
     left: @[u8],
     right: @[u8],
     common: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= common && common <= left.length && common <= right.length
-    terminates by common - idx {
-    transition (idx >= common) {
+    requires index <= common && common <= left.length && common <= right.length
+    terminates by common - index {
+    transition (index >= common) {
         true -> ORD_EQUAL,
         false -> {
-            let lb: u8 = left[idx];
-            let rb: u8 = right[idx];
+            let lb: u8 = left[index];
+            let rb: u8 = right[index];
             transition (lb < rb) {
                 true -> ORD_LESS,
                 false -> {
                     transition (lb > rb) {
                         true -> ORD_GREATER,
-                        false -> cmp_prefix_slice_loop(left, right, common, idx + 1u64)
+                        false -> cmp_prefix_slice_loop(left, right, common, index + 1u64)
                     }
                 }
             }
@@ -89,11 +89,11 @@ machine cmp_prefix_slice_loop(
 
 machine byte_at_or_sentinel_slice(
     name: @[u8],
-    pos: u64,
+    position: u64,
     is_tree: bool8
 ) -> u8 {
-    transition (pos < name.length) {
-        true -> name[pos],
+    transition (position < name.length) {
+        true -> name[position],
         false -> {
             transition (is_tree) {
                 true -> 47u8, // '/'
@@ -165,29 +165,29 @@ public machine classify_git_tree_mode(
 }
 
 machine is_forbidden_windows_byte(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b < 32u8 || b == 60u8 // '<'
-        || b == 62u8 // '>'
-        || b == 58u8 // ':'
-        || b == 34u8 // '"'
-        || b == 124u8 // '|'
-        || b == 63u8 // '?'
-        || b == 42u8 // '*'
+    byte < 32u8 || byte == 60u8 // '<'
+        || byte == 62u8 // '>'
+        || byte == 58u8 // ':'
+        || byte == 34u8 // '"'
+        || byte == 124u8 // '|'
+        || byte == 63u8 // '?'
+        || byte == 42u8 // '*'
 }
 
 machine has_forbidden_byte_slice_loop(
     bytes: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= bytes.length
-    terminates by bytes.length - idx {
-    transition (idx >= bytes.length) {
+    requires index <= bytes.length
+    terminates by bytes.length - index {
+    transition (index >= bytes.length) {
         true -> false,
         false -> {
-            transition (is_forbidden_windows_byte(bytes[idx])) {
+            transition (is_forbidden_windows_byte(bytes[index])) {
                 true -> true,
-                false -> has_forbidden_byte_slice_loop(bytes, idx + 1u64)
+                false -> has_forbidden_byte_slice_loop(bytes, index + 1u64)
             }
         }
     }
@@ -195,17 +195,17 @@ machine has_forbidden_byte_slice_loop(
 
 machine stem_len_slice_loop(
     bytes: @[u8],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= bytes.length
+    requires index <= bytes.length
     ensures result <= bytes.length
-    terminates by bytes.length - idx {
-    transition (idx >= bytes.length) {
-        true -> idx,
+    terminates by bytes.length - index {
+    transition (index >= bytes.length) {
+        true -> index,
         false -> {
-            transition (bytes[idx] == 46u8) {
-                true -> idx,
-                false -> stem_len_slice_loop(bytes, idx + 1u64)
+            transition (bytes[index] == 46u8) {
+                true -> index,
+                false -> stem_len_slice_loop(bytes, index + 1u64)
             }
         }
     }
@@ -285,23 +285,23 @@ public machine validate_portable_git_component_slice(
 
 machine symlink_depth_slice_loop(
     steps: @[u64],
-    idx: u64,
+    index: u64,
     depth: u64
 ) -> u64
-    requires idx <= steps.length
-    terminates by steps.length - idx {
-    transition (idx >= steps.length) {
+    requires index <= steps.length
+    terminates by steps.length - index {
+    transition (index >= steps.length) {
         true -> SYMLINK_OK,
         false -> {
-            let step: u64 = steps[idx];
+            let step: u64 = steps[index];
             transition (step == STEP_EMPTY_OR_DOT) {
-                true -> symlink_depth_slice_loop(steps, idx + 1u64, depth),
+                true -> symlink_depth_slice_loop(steps, index + 1u64, depth),
                 false -> {
                     transition (step == STEP_DOTDOT) {
                         true -> {
                             transition (depth == 0u64) {
                                 true -> SYMLINK_ERR_ESCAPES,
-                                false -> symlink_depth_slice_loop(steps, idx + 1u64, depth - 1u64)
+                                false -> symlink_depth_slice_loop(steps, index + 1u64, depth - 1u64)
                             }
                         },
                         false -> {
@@ -312,7 +312,7 @@ machine symlink_depth_slice_loop(
                                         true -> {
                                             transition (depth == U64_MAX) {
                                                 true -> SYMLINK_ERR_BAD_COMPONENT,
-                                                false -> symlink_depth_slice_loop(steps, idx + 1u64, depth + 1u64)
+                                                false -> symlink_depth_slice_loop(steps, index + 1u64, depth + 1u64)
                                             }
                                         },
                                         false -> SYMLINK_ERR_BAD_COMPONENT
@@ -343,9 +343,9 @@ public data GitDirectorySpanEntry [copy] {
 machine span_in_pool(
     pool: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8 {
-    start <= pool.length && len <= pool.length - start
+    start <= pool.length && byte_length <= pool.length - start
 }
 
 machine entries_in_git_tree_order_spans_loop(
@@ -415,23 +415,23 @@ public data FlatGitDirectoryHeader [copy] {
 
 machine hash_entry_name_slice_loop(
     name: @[u8],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= name.length
-    terminates by name.length - idx {
-    transition (idx >= name.length) {
+    requires index <= name.length
+    terminates by name.length - index {
+    transition (index >= name.length) {
         true -> {
-            let folded: u64 = acc ^ (acc >> 32u64);
+            let folded: u64 = accumulator ^ (accumulator >> 32u64);
             folded
         },
         false -> {
-            let b: u64 = name[idx] as u64;
-            let low59: u64 = acc & 576460752303423487u64;
+            let right: u64 = name[index] as u64;
+            let low59: u64 = accumulator & 576460752303423487u64;
             let shifted_l: u64 = low59 << 5u64;
-            let shifted_r: u64 = acc >> 2u64;
-            let mixed: u64 = shifted_l ^ shifted_r ^ b ^ 2654435769u64;
-            hash_entry_name_slice_loop(name, idx + 1u64, mixed)
+            let shifted_r: u64 = accumulator >> 2u64;
+            let mixed: u64 = shifted_l ^ shifted_r ^ right ^ 2654435769u64;
+            hash_entry_name_slice_loop(name, index + 1u64, mixed)
         }
     }
 }
@@ -474,10 +474,10 @@ machine probe_slot_wrap(
 ) -> u64
     requires start_slot < bucket_count && probe < bucket_count
     ensures result < bucket_count {
-    let rem: u64 = bucket_count - start_slot;
-    match probe < rem {
+    let remaining: u64 = bucket_count - start_slot;
+    match probe < remaining {
         true -> start_slot + probe,
-        false -> probe - rem
+        false -> probe - remaining
     }
 }
 
@@ -526,13 +526,13 @@ machine span_entry_matches_name(
     entry: GitDirectorySpanEntry,
     name: @[u8]
 ) -> bool8 {
-    let s: u64 = entry.name_start;
-    let l: u64 = entry.name_len;
-    transition (s <= name_pool.length && l <= name_pool.length - s && s <= U64_MAX - l) {
+    let slice: u64 = entry.name_start;
+    let left_bound: u64 = entry.name_len;
+    transition (slice <= name_pool.length && left_bound <= name_pool.length - slice && slice <= U64_MAX - left_bound) {
         false -> false,
         true -> {
-            let e: u64 = s + l;
-            entry_names_equal_slice(@name_pool[s..e], name)
+            let element: u64 = slice + left_bound;
+            entry_names_equal_slice(@name_pool[slice..element], name)
         }
     }
 }
@@ -543,27 +543,27 @@ machine flat_git_dir_slice_activate_loop(
     entry_hashes: @mutable [u64],
     buckets: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires buckets.length > 0u64 && idx <= count && count <= entries.length && count <= entry_hashes.length
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires buckets.length > 0u64 && index <= count && count <= entries.length && count <= entry_hashes.length
+    terminates by count - index {
+    transition (index >= count) {
         true -> {},
         false -> {
-            let existing: GitDirectorySpanEntry = entries[idx];
-            let s: u64 = existing.name_start;
-            let l: u64 = existing.name_len;
-            let h: u64 = match s <= name_pool.length && l <= name_pool.length - s && s <= U64_MAX - l {
+            let existing: GitDirectorySpanEntry = entries[index];
+            let slice: u64 = existing.name_start;
+            let left_bound: u64 = existing.name_len;
+            let handle: u64 = match slice <= name_pool.length && left_bound <= name_pool.length - slice && slice <= U64_MAX - left_bound {
                 true -> {
-                    let e: u64 = s + l;
-                    hash_git_entry_name_slice(@name_pool[s..e])
+                    let entry: u64 = slice + left_bound;
+                    hash_git_entry_name_slice(@name_pool[slice..entry])
                 },
                 false -> 0u64
             };
-            entry_hashes[idx] = h;
-            let start_slot: u64 = h % buckets.length;
-            let _placed: bool8 = insert_bucket_slice_loop(buckets, idx, start_slot, 0u64);
-            flat_git_dir_slice_activate_loop(name_pool, entries, entry_hashes, buckets, count, idx + 1u64)
+            entry_hashes[index] = handle;
+            let start_slot: u64 = handle % buckets.length;
+            let _placed: bool8 = insert_bucket_slice_loop(buckets, index, start_slot, 0u64);
+            flat_git_dir_slice_activate_loop(name_pool, entries, entry_hashes, buckets, count, index + 1u64)
         }
     }
 }
@@ -573,16 +573,16 @@ machine flat_git_dir_slice_lookup_linear_loop(
     entries: @[GitDirectorySpanEntry],
     name: @[u8],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= count && count <= entries.length
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires index <= count && count <= entries.length
+    terminates by count - index {
+    transition (index >= count) {
         true -> GIT_DIR_NOT_FOUND,
         false -> {
-            transition span_entry_matches_name(name_pool, entries[idx], name) {
-                true -> idx,
-                false -> flat_git_dir_slice_lookup_linear_loop(name_pool, entries, name, count, idx + 1u64)
+            transition span_entry_matches_name(name_pool, entries[index], name) {
+                true -> index,
+                false -> flat_git_dir_slice_lookup_linear_loop(name_pool, entries, name, count, index + 1u64)
             }
         }
     }
@@ -669,9 +669,9 @@ public machine flat_git_dir_slice_lookup(
                 false -> {
                     transition header.index_active && buckets.length > 0u64 {
                         true -> {
-                            let h: u64 = hash_git_entry_name_slice(name);
-                            let start_slot: u64 = h % buckets.length;
-                            flat_git_dir_slice_lookup_bucket_loop(name_pool, entries, entry_hashes, buckets, name, count, h, start_slot, 0u64)
+                            let handle: u64 = hash_git_entry_name_slice(name);
+                            let start_slot: u64 = handle % buckets.length;
+                            flat_git_dir_slice_lookup_bucket_loop(name_pool, entries, entry_hashes, buckets, name, count, handle, start_slot, 0u64)
                         },
                         false -> flat_git_dir_slice_lookup_linear_loop(name_pool, entries, name, count, 0u64)
                     }
@@ -685,16 +685,16 @@ machine all_span_entries_valid_loop(
     name_pool: @[u8],
     entries: @[GitDirectorySpanEntry],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= count && count <= entries.length
-    terminates by count - idx {
-    transition idx >= count {
+    requires index <= count && count <= entries.length
+    terminates by count - index {
+    transition index >= count {
         true -> true,
         false -> {
-            let existing: GitDirectorySpanEntry = entries[idx];
+            let existing: GitDirectorySpanEntry = entries[index];
             transition span_in_pool(name_pool, existing.name_start, existing.name_len) {
-                true -> all_span_entries_valid_loop(name_pool, entries, count, idx + 1u64),
+                true -> all_span_entries_valid_loop(name_pool, entries, count, index + 1u64),
                 false -> false
             }
         }
@@ -710,13 +710,13 @@ public machine flat_git_dir_slice_push_unique(
     entry: GitDirectorySpanEntry
 ) -> bool8 {
     let count: u64 = header.entry_count;
-    let s: u64 = entry.name_start;
-    let l: u64 = entry.name_len;
-    transition count >= entries.length || count >= entry_hashes.length || s > name_pool.length || l > name_pool.length - s || s > U64_MAX - l {
+    let slice: u64 = entry.name_start;
+    let left_bound: u64 = entry.name_len;
+    transition count >= entries.length || count >= entry_hashes.length || slice > name_pool.length || left_bound > name_pool.length - slice || slice > U64_MAX - left_bound {
         true -> false,
         false -> {
-            let e: u64 = s + l;
-            let entry_slice: @[u8] = @name_pool[s..e];
+            let element: u64 = slice + left_bound;
+            let entry_slice: @[u8] = @name_pool[slice..element];
             let existing: u64 = flat_git_dir_slice_lookup(header, name_pool, @entries[..], @entry_hashes[..], @buckets[..], entry_slice);
             transition existing != GIT_DIR_NOT_FOUND {
                 true -> false,
@@ -726,15 +726,15 @@ public machine flat_git_dir_slice_push_unique(
                     transition needs_buckets && buckets.length < next_count {
                         true -> false,
                         false -> {
-                            let h: u64 = hash_git_entry_name_slice(entry_slice);
+                            let handle: u64 = hash_git_entry_name_slice(entry_slice);
                             match header.index_active {
                                 true -> {
-                                    let start_slot: u64 = h % buckets.length;
+                                    let start_slot: u64 = handle % buckets.length;
                                     match insert_bucket_slice_loop(buckets, count, start_slot, 0u64) {
                                         false -> false,
                                         true -> {
                                             entries[count] = entry;
-                                            entry_hashes[count] = h;
+                                            entry_hashes[count] = handle;
                                             header.entry_count = next_count;
                                             true
                                         }
@@ -745,7 +745,7 @@ public machine flat_git_dir_slice_push_unique(
                                         true -> false,
                                         false -> {
                                             entries[count] = entry;
-                                            entry_hashes[count] = h;
+                                            entry_hashes[count] = handle;
                                             header.entry_count = next_count;
                                             match next_count > GIT_DIR_INDEX_THRESHOLD {
                                                 true -> {

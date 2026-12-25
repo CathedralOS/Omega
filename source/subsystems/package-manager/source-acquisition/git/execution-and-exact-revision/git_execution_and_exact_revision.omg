@@ -42,38 +42,38 @@ public data ExactFetchDecision [copy] {
 }
 
 machine scan_unix_canonical_slice_loop(
-    buf: @[u8],
-    pos: u64,
+    buffer: @[u8],
+    position: u64,
     seg_len: u64,
     dot_count: u64
 ) -> bool8
-    requires pos <= buf.length
-    requires seg_len <= pos
+    requires position <= buffer.length
+    requires seg_len <= position
     requires dot_count <= seg_len
-    terminates by buf.length - pos {
-    transition (pos >= buf.length) {
+    terminates by buffer.length - position {
+    transition (position >= buffer.length) {
         true -> {
             // Final segment must be non-empty and neither "." nor ".."
             seg_len > 0u64 && !((seg_len == 1u64 && dot_count == 1u64) || (seg_len == 2u64 && dot_count == 2u64))
         },
         false -> {
-            let b: u8 = buf[pos];
-            transition (b == 0u8) {
+            let byte: u8 = buffer[position];
+            transition (byte == 0u8) {
                 true -> false,
                 false -> {
-                    transition (b == 47u8) {
+                    transition (byte == 47u8) {
                         true -> {
                             let bad_seg: bool8 = seg_len == 0u64 || (seg_len == 1u64 && dot_count == 1u64) || (seg_len == 2u64 && dot_count == 2u64);
                             transition (bad_seg) {
                                 true -> false,
-                                false -> scan_unix_canonical_slice_loop(buf, pos + 1u64, 0u64, 0u64)
+                                false -> scan_unix_canonical_slice_loop(buffer, position + 1u64, 0u64, 0u64)
                             }
                         },
                         false -> {
                             let next_seg: u64 = seg_len + 1u64;
-                            transition (b == 46u8) {
-                                true -> scan_unix_canonical_slice_loop(buf, pos + 1u64, next_seg, dot_count + 1u64),
-                                false -> scan_unix_canonical_slice_loop(buf, pos + 1u64, next_seg, dot_count)
+                            transition (byte == 46u8) {
+                                true -> scan_unix_canonical_slice_loop(buffer, position + 1u64, next_seg, dot_count + 1u64),
+                                false -> scan_unix_canonical_slice_loop(buffer, position + 1u64, next_seg, dot_count)
                             }
                         }
                     }
@@ -84,21 +84,21 @@ machine scan_unix_canonical_slice_loop(
 }
 
 public machine is_lexically_canonical_unix_bytes_slice(
-    buf: @[u8]
+    buffer: @[u8]
 ) -> bool8 {
-    transition (buf.length == 0u64) {
+    transition (buffer.length == 0u64) {
         true -> true,
         false -> {
-            transition (buf.length == 1u64 && buf[0u64] == 47u8) {
+            transition (buffer.length == 1u64 && buffer[0u64] == 47u8) {
                 true -> true,
                 false -> {
-                    let last_idx: u64 = buf.length - 1u64;
-                    transition (buf[last_idx] == 47u8) {
+                    let last_idx: u64 = buffer.length - 1u64;
+                    transition (buffer[last_idx] == 47u8) {
                         true -> false,
                         false -> {
-                            transition (buf[0u64] == 47u8) {
-                                true -> scan_unix_canonical_slice_loop(buf, 1u64, 0u64, 0u64),
-                                false -> scan_unix_canonical_slice_loop(buf, 0u64, 0u64, 0u64)
+                            transition (buffer[0u64] == 47u8) {
+                                true -> scan_unix_canonical_slice_loop(buffer, 1u64, 0u64, 0u64),
+                                false -> scan_unix_canonical_slice_loop(buffer, 0u64, 0u64, 0u64)
                             }
                         }
                     }

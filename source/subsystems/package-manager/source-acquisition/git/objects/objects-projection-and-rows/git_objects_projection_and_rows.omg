@@ -56,16 +56,16 @@ machine is_valid_kind(
 const MAX_SLICE_MERGE_LEN: u64 = 4611686018427387903u64;
 
 machine is_strictly_ascending_slice_loop(
-    arr: @[u64],
-    idx: u64
+    array: @[u64],
+    index: u64
 ) -> bool8
-    requires idx >= 1u64 && idx <= arr.length
-    terminates by arr.length - idx {
-    transition (idx == arr.length) {
+    requires index >= 1u64 && index <= array.length
+    terminates by array.length - index {
+    transition (index == array.length) {
         true -> true,
         false -> {
-            transition (arr[idx - 1u64] < arr[idx]) {
-                true -> is_strictly_ascending_slice_loop(arr, idx + 1u64),
+            transition (array[index - 1u64] < array[index]) {
+                true -> is_strictly_ascending_slice_loop(array, index + 1u64),
                 false -> false
             }
         }
@@ -73,25 +73,25 @@ machine is_strictly_ascending_slice_loop(
 }
 
 machine is_strictly_ascending_slice(
-    arr: @[u64]
+    array: @[u64]
 ) -> bool8 {
-    transition (arr.length <= 1u64) {
+    transition (array.length <= 1u64) {
         true -> true,
-        false -> is_strictly_ascending_slice_loop(arr, 1u64)
+        false -> is_strictly_ascending_slice_loop(array, 1u64)
     }
 }
 
 machine all_member_kinds_valid_slice_loop(
     kinds: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= kinds.length
-    terminates by kinds.length - idx {
-    transition (idx == kinds.length) {
+    requires index <= kinds.length
+    terminates by kinds.length - index {
+    transition (index == kinds.length) {
         true -> true,
         false -> {
-            transition (is_valid_kind(kinds[idx])) {
-                true -> all_member_kinds_valid_slice_loop(kinds, idx + 1u64),
+            transition (is_valid_kind(kinds[index])) {
+                true -> all_member_kinds_valid_slice_loop(kinds, index + 1u64),
                 false -> false
             }
         }
@@ -132,22 +132,22 @@ public machine validate_source_entry_policy(
 
 machine filter_catalog_slice_loop(
     kinds: @[u64],
-    idx: u64,
+    index: u64,
     kept: u64
 ) -> u64
-    requires idx <= kinds.length
-    requires kept <= idx
-    terminates by kinds.length - idx {
-    transition (idx >= kinds.length) {
+    requires index <= kinds.length
+    requires kept <= index
+    terminates by kinds.length - index {
+    transition (index >= kinds.length) {
         true -> kept,
         false -> {
-            let kind: u64 = kinds[idx];
+            let kind: u64 = kinds[index];
             transition (!is_valid_kind(kind)) {
                 true -> CATALOG_ERR_INVALID_INPUT,
                 false -> {
                     transition (kind == KIND_GITLINK) {
-                        true -> filter_catalog_slice_loop(kinds, idx + 1u64, kept),
-                        false -> filter_catalog_slice_loop(kinds, idx + 1u64, kept + 1u64)
+                        true -> filter_catalog_slice_loop(kinds, index + 1u64, kept),
+                        false -> filter_catalog_slice_loop(kinds, index + 1u64, kept + 1u64)
                     }
                 }
             }
@@ -169,7 +169,7 @@ public machine filter_catalog_inventory_slice(
 // fail closed instead of silently dropping later rows (including submodules).
 machine project_member_slice_loop(
     entries: @[GraphRow],
-    idx: u64,
+    index: u64,
     member_prefix_id: u64,
     prefix_state: u64,
     max_depth: u64,
@@ -177,18 +177,18 @@ machine project_member_slice_loop(
     projected: u64,
     blobs: u64
 ) -> MemberProjectPlan
-    requires idx <= entries.length
-    requires projected <= idx
+    requires index <= entries.length
+    requires projected <= index
     requires blobs <= projected
-    terminates by entries.length - idx {
-    transition (idx >= entries.length) {
+    terminates by entries.length - index {
+    transition (index >= entries.length) {
         true -> MemberProjectPlan {
                 status: PROJ_OK,
                 projected_entries: projected,
                 projected_blobs: blobs
             },
         false -> {
-            let row: GraphRow = entries[idx];
+            let row: GraphRow = entries[index];
             let matches_prefix: bool8 = member_prefix_id == 0u64 || row.prefix_id == member_prefix_id;
             transition (!matches_prefix) {
                 true -> {
@@ -196,7 +196,7 @@ machine project_member_slice_loop(
                         true -> 2u64,
                         false -> prefix_state
                     };
-                    project_member_slice_loop(entries, idx + 1u64, member_prefix_id, next_state, max_depth, max_entries, projected, blobs)
+                    project_member_slice_loop(entries, index + 1u64, member_prefix_id, next_state, max_depth, max_entries, projected, blobs)
                 },
                 false -> {
                     transition (prefix_state == 2u64) {
@@ -243,7 +243,7 @@ machine project_member_slice_loop(
                                                             };
                                                             project_member_slice_loop(
                                                                 entries,
-                                                                idx + 1u64,
+                                                                index + 1u64,
                                                                 member_prefix_id,
                                                                 1u64,
                                                                 max_depth,

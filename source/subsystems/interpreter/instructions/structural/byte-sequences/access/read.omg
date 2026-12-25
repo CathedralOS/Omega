@@ -20,18 +20,18 @@ public data ByteGetResult [copy] {
 // Mirrors `TerminalByteRead::cells`.
 machine validate_cells_loop(
     cells: @[ScalarByteCell],
-    idx: u64,
+    index: u64,
     end: u64
 ) -> bool8
-    requires idx <= end
-    terminates by end - idx {
-    transition (idx >= end || idx >= cells.length) {
+    requires index <= end
+    terminates by end - index {
+    transition (index >= end || index >= cells.length) {
         true -> true,
         false -> {
-            let cell: ScalarByteCell = cells[idx];
+            let cell: ScalarByteCell = cells[index];
             transition (!cell.is_unsigned_u8 || cell.value > 255u64) {
                 true -> false,
-                false -> validate_cells_loop(cells, idx + 1u64, end)
+                false -> validate_cells_loop(cells, index + 1u64, end)
             }
         }
     }
@@ -53,35 +53,35 @@ public machine contiguous_bytes_equal_loop(
     left_start: u64,
     right: @[u8],
     right_start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> true,
         false -> {
-            transition (left_start > |st|::U64_MAX_VALUE - idx || right_start > |st|::U64_MAX_VALUE - idx) {
+            transition (left_start > |st|::U64_MAX_VALUE - index || right_start > |st|::U64_MAX_VALUE - index) {
                 true -> false,
                 false -> {
-                    let lp: u64 = left_start + idx;
-                    let rp: u64 = right_start + idx;
+                    let lp: u64 = left_start + index;
+                    let rp: u64 = right_start + index;
                     transition (lp >= left.length || rp >= right.length) {
                         true -> false,
                         false -> {
                             transition {
-                                len - idx >= 8u64 && left.length - lp >= 8u64 && right.length - rp >= 8u64 ->
+                                byte_length - index >= 8u64 && left.length - lp >= 8u64 && right.length - rp >= 8u64 ->
                                     match |byte_obs|::load_u64_le(left, lp) == |byte_obs|::load_u64_le(right, rp) {
-                                        true -> contiguous_bytes_equal_loop(left, left_start, right, right_start, len, idx + 8u64),
+                                        true -> contiguous_bytes_equal_loop(left, left_start, right, right_start, byte_length, index + 8u64),
                                         false -> false
                                     },
-                                len - idx >= 4u64 && left.length - lp >= 4u64 && right.length - rp >= 4u64 ->
+                                byte_length - index >= 4u64 && left.length - lp >= 4u64 && right.length - rp >= 4u64 ->
                                     match |byte_obs|::load_u32_le(left, lp) == |byte_obs|::load_u32_le(right, rp) {
-                                        true -> contiguous_bytes_equal_loop(left, left_start, right, right_start, len, idx + 4u64),
+                                        true -> contiguous_bytes_equal_loop(left, left_start, right, right_start, byte_length, index + 4u64),
                                         false -> false
                                     },
                                 left[lp] != right[rp] -> false,
-                                _ -> contiguous_bytes_equal_loop(left, left_start, right, right_start, len, idx + 1u64)
+                                _ -> contiguous_bytes_equal_loop(left, left_start, right, right_start, byte_length, index + 1u64)
                             }
                         }
                     }
@@ -97,26 +97,26 @@ public machine contiguous_equals_cells_loop(
     bytes_start: u64,
     cells: @[ScalarByteCell],
     cells_start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> true,
         false -> {
-            transition (bytes_start > |st|::U64_MAX_VALUE - idx || cells_start > |st|::U64_MAX_VALUE - idx) {
+            transition (bytes_start > |st|::U64_MAX_VALUE - index || cells_start > |st|::U64_MAX_VALUE - index) {
                 true -> false,
                 false -> {
-                    let bp: u64 = bytes_start + idx;
-                    let cp: u64 = cells_start + idx;
+                    let bp: u64 = bytes_start + index;
+                    let cp: u64 = cells_start + index;
                     transition (bp >= bytes.length || cp >= cells.length) {
                         true -> false,
                         false -> {
                             let cell: ScalarByteCell = cells[cp];
                             transition (!cell.is_unsigned_u8 || cell.value > 255u64 || (bytes[bp] as u64) != cell.value) {
                                 true -> false,
-                                false -> contiguous_equals_cells_loop(bytes, bytes_start, cells, cells_start, len, idx + 1u64)
+                                false -> contiguous_equals_cells_loop(bytes, bytes_start, cells, cells_start, byte_length, index + 1u64)
                             }
                         }
                     }
@@ -130,28 +130,28 @@ public machine contiguous_equals_cells_loop(
 machine copy_cells_loop(
     cells: @[ScalarByteCell],
     start: u64,
-    dst: @mutable [u8],
-    len: u64,
-    idx: u64
+    destination: @mutable [u8],
+    byte_length: u64,
+    index: u64
 ) -> u8
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> |st|::BS_OK,
         false -> {
-            transition (start > |st|::U64_MAX_VALUE - idx) {
+            transition (start > |st|::U64_MAX_VALUE - index) {
                 true -> |st|::BS_ERR_BOUNDS,
                 false -> {
-                    let cp: u64 = start + idx;
-                    transition (cp >= cells.length || idx >= dst.length) {
+                    let cp: u64 = start + index;
+                    transition (cp >= cells.length || index >= destination.length) {
                         true -> |st|::BS_ERR_BOUNDS,
                         false -> {
                             let cell: ScalarByteCell = cells[cp];
                             transition (!cell.is_unsigned_u8 || cell.value > 255u64) {
                                 true -> |st|::BS_ERR_MALFORMED,
                                 false -> {
-                                    dst[idx] = (cell.value % 256u64) as u8;
-                                    copy_cells_loop(cells, start, dst, len, idx + 1u64)
+                                    destination[index] = (cell.value % 256u64) as u8;
+                                    copy_cells_loop(cells, start, destination, byte_length, index + 1u64)
                                 }
                             }
                         }
@@ -165,15 +165,15 @@ machine copy_cells_loop(
 public machine copy_cells_to(
     cells: @[ScalarByteCell],
     start: u64,
-    len: u64,
-    dst: @mutable [u8]
+    byte_length: u64,
+    destination: @mutable [u8]
 ) -> u8 {
-    transition (dst.length != len || start > |st|::U64_MAX_VALUE - len || start + len > cells.length) {
+    transition (destination.length != byte_length || start > |st|::U64_MAX_VALUE - byte_length || start + byte_length > cells.length) {
         true -> |st|::BS_ERR_MALFORMED,
         false -> {
-            transition (!validate_cells_window(cells, start, start + len)) {
+            transition (!validate_cells_window(cells, start, start + byte_length)) {
                 true -> |st|::BS_ERR_MALFORMED,
-                false -> copy_cells_loop(cells, start, dst, len, 0u64)
+                false -> copy_cells_loop(cells, start, destination, byte_length, 0u64)
             }
         }
     }

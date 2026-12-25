@@ -81,11 +81,11 @@ machine shift_roster_right_loop(
 
 public machine roster_insert_handle(
     order: @mutable [|h|::Handle],
-    len: @mutable u64,
+    byte_length: @mutable u64,
     position: u64,
     handle: |h|::Handle
 ) -> u8 {
-    let current_len: u64 = $len;
+    let current_len: u64 = $byte_length;
     match position > current_len {
         true -> ROWS_ERR_OUT_OF_RANGE,
         false ->
@@ -94,7 +94,7 @@ public machine roster_insert_handle(
                 true -> {
                     shift_roster_right_loop(order, position, current_len);
                     order[position] = handle;
-                    $len = current_len + 1u64;
+                    $byte_length = current_len + 1u64;
                     ROWS_OK
                 }
             }
@@ -175,13 +175,13 @@ machine bsearch_roster_loop(
 public machine roster_binary_search(
     records: @[RowEntry],
     order: @[|h|::Handle],
-    len: u64,
+    byte_length: u64,
     key: u64
 ) -> SearchResult {
-    match len <= order.length {
+    match byte_length <= order.length {
         false -> SearchResult { found: false, index: 0u64 },
         true ->
-            match len == 0u64 {
+            match byte_length == 0u64 {
                 true -> SearchResult { found: false, index: 0u64 },
                 false -> {
                     let first_val: u64 = resolve_row_value(records, order[0u64]);
@@ -191,7 +191,7 @@ public machine roster_binary_search(
                             match first_val > key {
                                 true -> SearchResult { found: false, index: 0u64 },
                                 false -> {
-                                    let last_idx: u64 = len - 1u64;
+                                    let last_idx: u64 = byte_length - 1u64;
                                     match last_idx == 0u64 {
                                         true -> SearchResult { found: false, index: 1u64 },
                                         false -> {
@@ -200,7 +200,7 @@ public machine roster_binary_search(
                                                 true -> SearchResult { found: true, index: last_idx },
                                                 false ->
                                                     match last_val < key {
-                                                        true -> SearchResult { found: false, index: len },
+                                                        true -> SearchResult { found: false, index: byte_length },
                                                         false ->
                                                             match last_idx == 1u64 {
                                                                 true -> SearchResult { found: false, index: 1u64 },
@@ -255,24 +255,24 @@ machine partition_point_loop(
 public machine roster_partition_point(
     records: @[RowEntry],
     order: @[|h|::Handle],
-    len: u64,
+    byte_length: u64,
     threshold: u64
 ) -> u64 {
-    match len <= order.length {
+    match byte_length <= order.length {
         false -> 0u64,
         true ->
-            match len == 0u64 {
+            match byte_length == 0u64 {
                 true -> 0u64,
                 false ->
                     match resolve_row_value(records, order[0u64]) < threshold {
                         false -> 0u64,
                         true -> {
-                            let last_idx: u64 = len - 1u64;
+                            let last_idx: u64 = byte_length - 1u64;
                             match last_idx == 0u64 {
                                 true -> 1u64,
                                 false ->
                                     match resolve_row_value(records, order[last_idx]) < threshold {
-                                        true -> len,
+                                        true -> byte_length,
                                         false ->
                                             match last_idx == 1u64 || resolve_row_value(records, order[last_idx - 1u64]) < threshold {
                                                 true -> last_idx,
@@ -423,13 +423,13 @@ machine retire_tail_loop(
 public machine roster_nth_back(
     records: @[RowEntry],
     order: @[|h|::Handle],
-    len: u64,
+    byte_length: u64,
     skip_count: u64
 ) -> OptRowValue {
-    match len <= order.length && skip_count < len {
+    match byte_length <= order.length && skip_count < byte_length {
         true -> {
-            let idx: u64 = len - 1u64 - skip_count;
-            let row_handle: |h|::Handle = order[idx];
+            let index: u64 = byte_length - 1u64 - skip_count;
+            let row_handle: |h|::Handle = order[index];
             let raw_idx: u64 = row_handle.arena_index as u64;
             match raw_idx > 0u64 {
                 false -> OptRowValue { found: false, value: 0u64 },
@@ -450,16 +450,16 @@ public machine roster_nth_back(
 public machine roster_truncate(
     records: @mutable [RowEntry],
     order: @[|h|::Handle],
-    len: @mutable u64,
+    byte_length: @mutable u64,
     new_len: u64
 ) {
-    let current_len: u64 = $len;
+    let current_len: u64 = $byte_length;
     match new_len < current_len {
         true ->
             match current_len <= order.length {
                 true -> {
                     retire_tail_loop(records, order, current_len, new_len);
-                    $len = new_len;
+                    $byte_length = new_len;
                 },
                 false -> {}
             },
@@ -472,11 +472,11 @@ public machine roster_truncate(
 public machine roster_retain_excluding(
     records: @mutable [RowEntry],
     order: @mutable [|h|::Handle],
-    len: @mutable u64,
+    byte_length: @mutable u64,
     exclude_value: u64,
     removed_out: @mutable [|h|::Handle]
 ) -> RetainResult {
-    let current_len: u64 = $len;
+    let current_len: u64 = $byte_length;
     match current_len <= order.length {
         false -> RetainResult { kept_count: 0u64, removed_count: 0u64 },
         true -> {
@@ -490,7 +490,7 @@ public machine roster_retain_excluding(
                         false -> removed_out.length
                     };
                     retire_removed_loop(records, @removed_out[..], stored_removed, 0u64);
-                    $len = kept;
+                    $byte_length = kept;
                 },
                 false -> {}
             };

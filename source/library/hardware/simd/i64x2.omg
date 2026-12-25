@@ -8,38 +8,38 @@ use simd/u64x2.omg;
 // Portable 2-lane signed 64-bit SIMD operations.
 
 machine wrap_add_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> i64 {
-    let r: i64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping);
-    r as - |numeric_policy|::Wrapping
+    let range_value: i64 in |numeric_policy|::Wrapping = (left as + |numeric_policy|::Wrapping) + (right as + |numeric_policy|::Wrapping);
+    range_value as - |numeric_policy|::Wrapping
 }
 
 machine wrap_mul_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> i64 {
-    let r: i64 in |numeric_policy|::Wrapping = (a as + |numeric_policy|::Wrapping) * (b as + |numeric_policy|::Wrapping);
-    r as - |numeric_policy|::Wrapping
+    let range_value: i64 in |numeric_policy|::Wrapping = (left as + |numeric_policy|::Wrapping) * (right as + |numeric_policy|::Wrapping);
+    range_value as - |numeric_policy|::Wrapping
 }
 
 machine min_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> i64 {
-    transition a < b {
-        true -> (a),
-        false -> (b)
+    transition left < right {
+        true -> (left),
+        false -> (right)
     }
 }
 
 machine max_i64(
-    a: i64,
-    b: i64
+    left: i64,
+    right: i64
 ) -> i64 {
-    transition a > b {
-        true -> (a),
-        false -> (b)
+    transition left > right {
+        true -> (left),
+        false -> (right)
     }
 }
 
@@ -122,9 +122,9 @@ public machine wrapping_add(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
 ) -> |simd|::Lanes<i64, 2> {
-    let a: |simd|::Lanes<u64, 2> = to_u64x2(left);
-    let b: |simd|::Lanes<u64, 2> = to_u64x2(right);
-    let sum: |simd|::Lanes<u64, 2> = |u64x2|::wrapping_add(@a, @b);
+    let first: |simd|::Lanes<u64, 2> = to_u64x2(left);
+    let second: |simd|::Lanes<u64, 2> = to_u64x2(right);
+    let sum: |simd|::Lanes<u64, 2> = |u64x2|::wrapping_add(@first, @second);
     from_u64x2(@sum)
 }
 
@@ -132,9 +132,9 @@ public machine wrapping_sub(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
 ) -> |simd|::Lanes<i64, 2> {
-    let a: |simd|::Lanes<u64, 2> = to_u64x2(left);
-    let b: |simd|::Lanes<u64, 2> = to_u64x2(right);
-    let diff: |simd|::Lanes<u64, 2> = |u64x2|::wrapping_sub(@a, @b);
+    let first: |simd|::Lanes<u64, 2> = to_u64x2(left);
+    let second: |simd|::Lanes<u64, 2> = to_u64x2(right);
+    let diff: |simd|::Lanes<u64, 2> = |u64x2|::wrapping_sub(@first, @second);
     from_u64x2(@diff)
 }
 
@@ -189,9 +189,9 @@ public machine bit_and(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
 ) -> |simd|::Lanes<i64, 2> {
-    let l: |simd|::Lanes<u64, 2> = to_u64x2(left);
-    let r: |simd|::Lanes<u64, 2> = to_u64x2(right);
-    let out: |simd|::Lanes<u64, 2> = |u64x2|::bit_and(@l, @r);
+    let length: |simd|::Lanes<u64, 2> = to_u64x2(left);
+    let range_value: |simd|::Lanes<u64, 2> = to_u64x2(right);
+    let out: |simd|::Lanes<u64, 2> = |u64x2|::bit_and(@length, @range_value);
     from_u64x2(@out)
 }
 
@@ -199,9 +199,9 @@ public machine bit_or(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
 ) -> |simd|::Lanes<i64, 2> {
-    let l: |simd|::Lanes<u64, 2> = to_u64x2(left);
-    let r: |simd|::Lanes<u64, 2> = to_u64x2(right);
-    let out: |simd|::Lanes<u64, 2> = |u64x2|::bit_or(@l, @r);
+    let length: |simd|::Lanes<u64, 2> = to_u64x2(left);
+    let range_value: |simd|::Lanes<u64, 2> = to_u64x2(right);
+    let out: |simd|::Lanes<u64, 2> = |u64x2|::bit_or(@length, @range_value);
     from_u64x2(@out)
 }
 
@@ -209,9 +209,9 @@ public machine bit_xor(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
 ) -> |simd|::Lanes<i64, 2> {
-    let l: |simd|::Lanes<u64, 2> = to_u64x2(left);
-    let r: |simd|::Lanes<u64, 2> = to_u64x2(right);
-    let out: |simd|::Lanes<u64, 2> = |u64x2|::bit_xor(@l, @r);
+    let length: |simd|::Lanes<u64, 2> = to_u64x2(left);
+    let range_value: |simd|::Lanes<u64, 2> = to_u64x2(right);
+    let out: |simd|::Lanes<u64, 2> = |u64x2|::bit_xor(@length, @range_value);
     from_u64x2(@out)
 }
 
@@ -228,10 +228,10 @@ public machine cmp_eq(
     right: @|simd|::Lanes<i64, 2>
 ) -> |mask|::Mask<u64, 2>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_1) {
-    let l: |simd|::Lanes<u64, 2> = to_u64x2(left);
-    let r: |simd|::Lanes<u64, 2> = to_u64x2(right);
+    let length: |simd|::Lanes<u64, 2> = to_u64x2(left);
+    let range_value: |simd|::Lanes<u64, 2> = to_u64x2(right);
     mutable out: [u64; 2];
-    vpcmpeqq(@write out, @l, @r);
+    vpcmpeqq(@write out, @length, @range_value);
     |mask|::Mask { lanes: out }
 }
 
@@ -259,10 +259,10 @@ public machine cmp_gt(
     right: @|simd|::Lanes<i64, 2>
 ) -> |mask|::Mask<u64, 2>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Sse4_2) {
-    let l: |simd|::Lanes<u64, 2> = to_u64x2(left);
-    let r: |simd|::Lanes<u64, 2> = to_u64x2(right);
+    let length: |simd|::Lanes<u64, 2> = to_u64x2(left);
+    let range_value: |simd|::Lanes<u64, 2> = to_u64x2(right);
     mutable out: [u64; 2];
-    vpcmpgtq(@write out, @l, @r);
+    vpcmpgtq(@write out, @length, @range_value);
     |mask|::Mask { lanes: out }
 }
 
@@ -303,11 +303,11 @@ public machine cmp_le(
 }
 
 public machine select(
-    m: @|mask|::Mask<u64, 2>,
+    member: @|mask|::Mask<u64, 2>,
     when_true: @|simd|::Lanes<i64, 2>,
     when_false: @|simd|::Lanes<i64, 2>
 ) -> |simd|::Lanes<i64, 2> {
-    |mask|::select_i64x2(m, when_true, when_false)
+    |mask|::select_i64x2(member, when_true, when_false)
 }
 
 public machine min(

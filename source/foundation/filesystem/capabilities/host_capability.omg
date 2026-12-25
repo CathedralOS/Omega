@@ -526,8 +526,8 @@ machine has_windows_escape_byte(
     terminates by path_bytes.length - byte_index {
     transition byte_index < path_bytes.length {
         true -> {
-            let b: u8 = path_bytes[byte_index];
-            match b == 92u8 || b == 58u8 {
+            let byte: u8 = path_bytes[byte_index];
+            match byte == 92u8 || byte == 58u8 {
                 true -> true,
                 false -> has_windows_escape_byte(path_bytes, byte_index + 1u64)
             }

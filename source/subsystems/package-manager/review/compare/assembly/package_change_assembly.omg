@@ -33,21 +33,21 @@ public data PackageChangeSummary [copy] {
 machine snapshots_strictly_ascending(
     pkgs: @[PackageSnapshotRow],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= pkgs.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true ->
-            match idx > 0u64 {
+            match index > 0u64 {
                 true ->
-                    match pkgs[idx - 1u64].key_id < pkgs[idx].key_id {
+                    match pkgs[index - 1u64].key_id < pkgs[index].key_id {
                         false -> false,
-                        true -> snapshots_strictly_ascending(pkgs, count, idx + 1u64)
+                        true -> snapshots_strictly_ascending(pkgs, count, index + 1u64)
                     },
-                false -> snapshots_strictly_ascending(pkgs, count, idx + 1u64)
+                false -> snapshots_strictly_ascending(pkgs, count, index + 1u64)
             }
     }
 }
@@ -56,20 +56,20 @@ machine same_subject_rows_match(
     old_pkgs: @[PackageSnapshotRow],
     new_pkgs: @[PackageSnapshotRow],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= old_pkgs.length && count <= new_pkgs.length
-    requires idx <= count
-    terminates by count - idx {
-    match idx < count {
+    requires index <= count
+    terminates by count - index {
+    match index < count {
         false -> true,
         true -> {
-            let old_p: PackageSnapshotRow = old_pkgs[idx];
-            let new_p: PackageSnapshotRow = new_pkgs[idx];
+            let old_p: PackageSnapshotRow = old_pkgs[index];
+            let new_p: PackageSnapshotRow = new_pkgs[index];
             match old_p.key_id == new_p.key_id && old_p.resolution_id == new_p.resolution_id && old_p.path_hash == new_p.path_hash && old_p.nav_hash == new_p.nav_hash
                     && old_p.dep_proj_hash == new_p.dep_proj_hash {
                 false -> false,
-                true -> same_subject_rows_match(old_pkgs, new_pkgs, count, idx + 1u64)
+                true -> same_subject_rows_match(old_pkgs, new_pkgs, count, index + 1u64)
             }
         }
     }

@@ -179,18 +179,18 @@ machine count_unbound_loop(
     bound_imports: @[u64],
     bound_components: @[u64],
     index: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires index <= required_imports.length && acc <= index
+    requires index <= required_imports.length && accumulator <= index
     terminates by required_imports.length - index {
     match index < required_imports.length {
-        false -> acc,
+        false -> accumulator,
         true -> {
             let boundary: u64 = required_imports[index];
             let is_bound: bool8 = contains_sorted_boundary_id(bound_imports, boundary) || contains_sorted_boundary_id(bound_components, boundary);
             let next_acc: u64 = match is_bound {
-                true -> acc,
-                false -> acc + 1u64
+                true -> accumulator,
+                false -> accumulator + 1u64
             };
             count_unbound_loop(required_imports, bound_imports, bound_components, index + 1u64, next_acc)
         }
@@ -298,18 +298,18 @@ public machine validate_component_prepare(
     }
 
     machine check_instantiation(
-        s: ComponentPrepareSpec
+        slice: ComponentPrepareSpec
     ) -> u32 {
-        match !s.instantiation_ok {
+        match !slice.instantiation_ok {
             true -> CBIND_ERR_INSTANTIATION,
             false ->
-                match !s.required_imports_match_preflight {
+                match !slice.required_imports_match_preflight {
                     true -> CBIND_ERR_IMPORT_CLOSURE_CHANGED,
                     false ->
-                        match !s.has_live_execution {
+                        match !slice.has_live_execution {
                             true -> CBIND_ERR_LOST_EXECUTION,
                             false ->
-                                match !s.lent_inputs_established {
+                                match !slice.lent_inputs_established {
                                     true -> CBIND_ERR_LENT_CUSTODY,
                                     false -> CBIND_OK
                                 }

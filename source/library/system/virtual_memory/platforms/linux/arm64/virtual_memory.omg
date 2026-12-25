@@ -43,22 +43,22 @@ boundary trait LinuxArm64VirtualMemoryIo: |abi|::Calling<|byte_views|::LinuxArm6
 LinuxArm64VirtualMemorySyscalls satisfies |linux_vm|::VirtualMemoryIo {
     machine mmap(
         addr: u64,
-        len: u64,
+        length: u64,
         prot: u64,
         flags: u64,
         fd: i64,
         offset: u64
     ) -> i64
         reaches |vm|::OsPageMemory {
-        LinuxArm64VirtualMemoryIo::mmap(addr, len, prot, flags, fd, offset)
+        LinuxArm64VirtualMemoryIo::mmap(addr, length, prot, flags, fd, offset)
     }
 
     machine munmap(
         addr: u64,
-        len: u64
+        length: u64
     ) -> i64
         reaches |vm|::OsPageMemory {
-        LinuxArm64VirtualMemoryIo::munmap(addr, len)
+        LinuxArm64VirtualMemoryIo::munmap(addr, length)
     }
 }
 

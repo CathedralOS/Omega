@@ -110,22 +110,22 @@ public machine validate_boundary_realization(
 
         machine step(
             rows: @[ProviderRowKey],
-            idx: u64,
+            index: u64,
             end: u64
         ) -> bool8
-            requires idx <= end
+            requires index <= end
             requires end <= rows.length
-            terminates by end - idx {
-            transition idx < end {
+            terminates by end - index {
+            transition index < end {
                 false -> true,
                 true -> {
-                    let next: u64 = idx + 1u64;
+                    let next: u64 = index + 1u64;
                     match next < end {
                         false -> true,
                         true -> {
-                            let a: ProviderRowKey = rows[idx];
-                            let b: ProviderRowKey = rows[next];
-                            let strictly_less: bool8 = a.owner_id < b.owner_id || (a.owner_id == b.owner_id && a.path_id < b.path_id);
+                            let left: ProviderRowKey = rows[index];
+                            let right: ProviderRowKey = rows[next];
+                            let strictly_less: bool8 = left.owner_id < right.owner_id || (left.owner_id == right.owner_id && left.path_id < right.path_id);
                             match strictly_less {
                                 false -> false,
                                 true -> step(rows, next, end)
@@ -215,16 +215,16 @@ public machine validate_projected_returned_borrows(
     }
 
     machine check_strictly_ordered_ro(
-        src: @[u32],
+        source: @[u32],
         start: u64,
         count: u64
     ) -> u8
-        requires start <= src.length
-        requires count <= src.length - start {
-        step(src, start, start + count, false, 0u32, false)
+        requires start <= source.length
+        requires count <= source.length - start {
+        step(source, start, start + count, false, 0u32, false)
 
         machine step(
-            src: @[u32],
+            source: @[u32],
             src_idx: u64,
             src_end: u64,
             has_prev: bool8,
@@ -232,7 +232,7 @@ public machine validate_projected_returned_borrows(
             saw_empty: bool8
         ) -> u8
             requires src_idx <= src_end
-            requires src_end <= src.length
+            requires src_end <= source.length
             terminates by src_end - src_idx {
             transition src_idx < src_end {
                 false ->
@@ -241,10 +241,10 @@ public machine validate_projected_returned_borrows(
                         false -> 0u8
                     },
                 true -> {
-                    let val: u32 = src[src_idx];
-                    match has_prev && val <= prev {
+                    let value: u32 = source[src_idx];
+                    match has_prev && value <= prev {
                         true -> 2u8,
-                        false -> step(src, src_idx + 1u64, src_end, true, val, saw_empty || (val == 0u32))
+                        false -> step(source, src_idx + 1u64, src_end, true, value, saw_empty || (value == 0u32))
                     }
                 }
             }
@@ -260,22 +260,22 @@ public machine validate_projected_returned_borrows(
         scratch_len: u64,
         has_root: bool8,
         has_empty_proj: bool8,
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= origins.length
+        requires index <= origins.length
         requires scratch_len <= scratch_cap
-        terminates by origins.length - idx {
-        transition idx < origins.length {
+        terminates by origins.length - index {
+        transition index < origins.length {
             false ->
                 match scratch_len > 0u64 && has_root && has_empty_proj {
                     true -> 3u8,
                     false -> 0u8
                 },
             true -> {
-                let o: BorrowOriginEntry = origins[idx];
-                match o.kind == 0u8 {
+                let offset: BorrowOriginEntry = origins[index];
+                match offset.kind == 0u8 {
                     true ->
-                        match (o.param_index as u64) >= structural_param_count {
+                        match (offset.param_index as u64) >= structural_param_count {
                             true -> 1u8,
                             false ->
                                 precheck(
@@ -287,17 +287,18 @@ public machine validate_projected_returned_borrows(
                                     scratch_len,
                                     true,
                                     has_empty_proj,
-                                    idx + 1u64
+                                    index + 1u64
                                 )
                         },
                     false ->
-                        match o.kind != 1u8 || !has_return_type || o.result_count == 0u64 || o.first_result > result_path_ids.length || result_path_ids.length - o.first_result < o.result_count {
+                        match offset.kind != 1u8 || !has_return_type || offset.result_count == 0u64 || offset.first_result > result_path_ids.length
+                                || result_path_ids.length - offset.first_result < offset.result_count {
                             true -> 2u8,
                             false ->
-                                match scratch_cap - scratch_len < o.result_count {
+                                match scratch_cap - scratch_len < offset.result_count {
                                     true -> 5u8,
                                     false -> {
-                                        let res_flag: u8 = check_strictly_ordered_ro(result_path_ids, o.first_result, o.result_count);
+                                        let res_flag: u8 = check_strictly_ordered_ro(result_path_ids, offset.first_result, offset.result_count);
                                         match res_flag == 2u8 {
                                             true -> 2u8,
                                             false -> {
@@ -311,10 +312,10 @@ public machine validate_projected_returned_borrows(
                                                             structural_param_count,
                                                             has_return_type,
                                                             scratch_cap,
-                                                            scratch_len + o.result_count,
+                                                            scratch_len + offset.result_count,
                                                             has_root,
                                                             next_empty,
-                                                            idx + 1u64
+                                                            index + 1u64
                                                         )
                                                 }
                                             }
@@ -338,12 +339,12 @@ public machine validate_projected_returned_borrows(
         has_empty_proj: bool8,
         seen_proj: bool8,
         multi_proj: bool8,
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= origins.length
+        requires index <= origins.length
         requires scratch_len <= scratch.length
-        terminates by origins.length - idx {
-        transition idx < origins.length {
+        terminates by origins.length - index {
+        transition index < origins.length {
             false ->
                 match scratch_len == 0u64 {
                     true -> 0u8,
@@ -362,10 +363,10 @@ public machine validate_projected_returned_borrows(
                         }
                 },
             true -> {
-                let o: BorrowOriginEntry = origins[idx];
-                match o.kind == 0u8 {
+                let offset: BorrowOriginEntry = origins[index];
+                match offset.kind == 0u8 {
                     true ->
-                        match (o.param_index as u64) >= structural_param_count {
+                        match (offset.param_index as u64) >= structural_param_count {
                             true -> 1u8,
                             false ->
                                 walk(
@@ -379,20 +380,21 @@ public machine validate_projected_returned_borrows(
                                     has_empty_proj,
                                     seen_proj,
                                     multi_proj,
-                                    idx + 1u64
+                                    index + 1u64
                                 )
                         },
                     false ->
-                        match o.kind != 1u8 || !has_return_type || o.result_count == 0u64 || o.first_result > result_path_ids.length || result_path_ids.length - o.first_result < o.result_count {
+                        match offset.kind != 1u8 || !has_return_type || offset.result_count == 0u64 || offset.first_result > result_path_ids.length
+                                || result_path_ids.length - offset.first_result < offset.result_count {
                             true -> 2u8,
                             false ->
-                                match scratch.length - scratch_len < o.result_count {
+                                match scratch.length - scratch_len < offset.result_count {
                                     true -> 5u8,
                                     false -> {
                                         let res_flag: u8 = copy_and_check_strictly_ordered(
                                             result_path_ids,
-                                            o.first_result,
-                                            o.result_count,
+                                            offset.first_result,
+                                            offset.result_count,
                                             scratch,
                                             scratch_len
                                         );
@@ -410,12 +412,12 @@ public machine validate_projected_returned_borrows(
                                                             structural_param_count,
                                                             has_return_type,
                                                             scratch,
-                                                            scratch_len + o.result_count,
+                                                            scratch_len + offset.result_count,
                                                             has_root,
                                                             next_empty,
                                                             true,
                                                             multi_proj || seen_proj,
-                                                            idx + 1u64
+                                                            index + 1u64
                                                         )
                                                 }
                                             }
@@ -429,30 +431,30 @@ public machine validate_projected_returned_borrows(
     }
 
     machine copy_and_check_strictly_ordered(
-        src: @[u32],
+        source: @[u32],
         start: u64,
         count: u64,
-        dst: @mutable [u32],
+        destination: @mutable [u32],
         dst_start: u64
     ) -> u8
-        requires start <= src.length
-        requires count <= src.length - start
-        requires dst_start <= dst.length
-        requires count <= dst.length - dst_start {
-        step(src, start, start + count, dst, dst_start, false, 0u32, false)
+        requires start <= source.length
+        requires count <= source.length - start
+        requires dst_start <= destination.length
+        requires count <= destination.length - dst_start {
+        step(source, start, start + count, destination, dst_start, false, 0u32, false)
 
         machine step(
-            src: @[u32],
+            source: @[u32],
             src_idx: u64,
             src_end: u64,
-            dst: @mutable [u32],
+            destination: @mutable [u32],
             dst_idx: u64,
             has_prev: bool8,
             prev: u32,
             saw_empty: bool8
         ) -> u8
             requires src_idx <= src_end
-            requires src_end <= src.length
+            requires src_end <= source.length
             terminates by src_end - src_idx {
             transition src_idx < src_end {
                 false ->
@@ -461,15 +463,15 @@ public machine validate_projected_returned_borrows(
                         false -> 0u8
                     },
                 true ->
-                    match dst_idx < dst.length {
+                    match dst_idx < destination.length {
                         false -> 2u8,
                         true -> {
-                            let val: u32 = src[src_idx];
-                            match has_prev && val <= prev {
+                            let value: u32 = source[src_idx];
+                            match has_prev && value <= prev {
                                 true -> 2u8,
                                 false -> {
-                                    dst[dst_idx] = val;
-                                    step(src, src_idx + 1u64, src_end, dst, dst_idx + 1u64, true, val, saw_empty || (val == 0u32))
+                                    destination[dst_idx] = value;
+                                    step(source, src_idx + 1u64, src_end, destination, dst_idx + 1u64, true, value, saw_empty || (value == 0u32))
                                 }
                             }
                         }
@@ -479,57 +481,57 @@ public machine validate_projected_returned_borrows(
     }
 
     machine sort_and_check_unique(
-        buf: @mutable [u32],
-        len: u64
+        buffer: @mutable [u32],
+        byte_length: u64
     ) -> bool8
-        requires len <= buf.length {
-        match len <= 1u64 {
+        requires byte_length <= buffer.length {
+        match byte_length <= 1u64 {
             true -> true,
             false -> {
-                sort_pass(buf, len, 1u64);
-                check_unique(buf, len - 1u64)
+                sort_pass(buffer, byte_length, 1u64);
+                check_unique(buffer, byte_length - 1u64)
             }
         }
 
         machine sort_pass(
-            buf: @mutable [u32],
-            len: u64,
-            i: u64
+            buffer: @mutable [u32],
+            byte_length: u64,
+            index: u64
         )
-            requires len <= buf.length
-            requires i <= len
-            terminates by len - i {
-            transition i < len {
+            requires byte_length <= buffer.length
+            requires index <= byte_length
+            terminates by byte_length - index {
+            transition index < byte_length {
                 false -> {},
                 true -> {
-                    let key: u32 = buf[i];
-                    insert_down(buf, i, key);
-                    sort_pass(buf, len, i + 1u64)
+                    let key: u32 = buffer[index];
+                    insert_down(buffer, index, key);
+                    sort_pass(buffer, byte_length, index + 1u64)
                 }
             }
         }
 
         machine insert_down(
-            buf: @mutable [u32],
-            pos: u64,
+            buffer: @mutable [u32],
+            position: u64,
             key: u32
         )
-            requires pos < buf.length
-            terminates by pos {
-            transition pos > 0u64 {
+            requires position < buffer.length
+            terminates by position {
+            transition position > 0u64 {
                 false -> {
-                    buf[0u64] = key;
+                    buffer[0u64] = key;
                 },
                 true -> {
-                    let prev_i: u64 = pos - 1u64;
-                    let prev: u32 = buf[prev_i];
+                    let prev_i: u64 = position - 1u64;
+                    let prev: u32 = buffer[prev_i];
                     match prev > key {
                         true -> {
-                            buf[pos] = prev;
-                            insert_down(buf, prev_i, key)
+                            buffer[position] = prev;
+                            insert_down(buffer, prev_i, key)
                         },
                         false -> {
-                            buf[pos] = key;
+                            buffer[position] = key;
                         }
                     }
                 }
@@ -537,18 +539,18 @@ public machine validate_projected_returned_borrows(
         }
 
         machine check_unique(
-            buf: @[u32],
-            idx: u64
+            buffer: @[u32],
+            index: u64
         ) -> bool8
-            requires idx < buf.length
-            terminates by idx {
-            transition idx > 0u64 {
+            requires index < buffer.length
+            terminates by index {
+            transition index > 0u64 {
                 false -> true,
                 true -> {
-                    let prev: u64 = idx - 1u64;
-                    match buf[idx] == buf[prev] {
+                    let prev: u64 = index - 1u64;
+                    match buffer[index] == buffer[prev] {
                         true -> false,
-                        false -> check_unique(buf, prev)
+                        false -> check_unique(buffer, prev)
                     }
                 }
             }
@@ -583,15 +585,15 @@ public machine validate_data_members(
 
         machine step(
             values: @[u64],
-            idx: u64
+            index: u64
         ) -> bool8
-            requires idx < values.length
-            terminates by idx {
-            transition idx > 0u64 {
+            requires index < values.length
+            terminates by index {
+            transition index > 0u64 {
                 false -> true,
                 true -> {
-                    let prev: u64 = idx - 1u64;
-                    match values[prev] >= values[idx] {
+                    let prev: u64 = index - 1u64;
+                    match values[prev] >= values[index] {
                         true -> false,
                         false -> step(values, prev)
                     }
@@ -619,11 +621,11 @@ public machine validate_data_members(
                 false -> false,
                 true -> {
                     let mid: u64 = lo + (hi - lo) / 2u64;
-                    let cur: u64 = values[mid];
-                    match cur == needle {
+                    let current: u64 = values[mid];
+                    match current == needle {
                         true -> true,
                         false ->
-                            match cur < needle {
+                            match current < needle {
                                 true ->
                                     match mid < hi && hi - (mid + 1u64) < hi - lo {
                                         true -> search(values, mid + 1u64, hi, needle),
@@ -644,23 +646,23 @@ public machine validate_data_members(
     machine walk(
         members: @[DataMemberCoordinate],
         retired: @[u64],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= members.length
-        terminates by members.length - idx {
-        transition idx < members.length {
+        requires index <= members.length
+        terminates by members.length - index {
+        transition index < members.length {
             false -> 0u8,
             true -> {
-                let m: DataMemberCoordinate = members[idx];
-                match m.name_id == 0u32 {
+                let mask: DataMemberCoordinate = members[index];
+                match mask.name_id == 0u32 {
                     true -> 2u8,
                     false ->
-                        match has_prior_duplicate(members, m, idx) {
+                        match has_prior_duplicate(members, mask, index) {
                             true -> 3u8,
                             false ->
-                                match m.has_identity && binary_contains_u64(retired, m.identity) {
+                                match mask.has_identity && binary_contains_u64(retired, mask.identity) {
                                     true -> 4u8,
-                                    false -> walk(members, retired, idx + 1u64)
+                                    false -> walk(members, retired, index + 1u64)
                                 }
                         }
                 }
@@ -670,21 +672,21 @@ public machine validate_data_members(
 
     machine has_prior_duplicate(
         members: @[DataMemberCoordinate],
-        cur: DataMemberCoordinate,
-        len: u64
+        current: DataMemberCoordinate,
+        byte_length: u64
     ) -> bool8
-        requires len <= members.length
-        terminates by len {
-        transition len > 0u64 {
+        requires byte_length <= members.length
+        terminates by byte_length {
+        transition byte_length > 0u64 {
             false -> false,
             true -> {
-                let pos: u64 = len - 1u64;
-                let p: DataMemberCoordinate = members[pos];
-                let dup_name: bool8 = p.name_id == cur.name_id;
-                let dup_id: bool8 = cur.has_identity && p.has_identity && p.identity == cur.identity;
+                let position: u64 = byte_length - 1u64;
+                let pointer: DataMemberCoordinate = members[position];
+                let dup_name: bool8 = pointer.name_id == current.name_id;
+                let dup_id: bool8 = current.has_identity && pointer.has_identity && pointer.identity == current.identity;
                 match dup_name || dup_id {
                     true -> true,
-                    false -> has_prior_duplicate(members, cur, pos)
+                    false -> has_prior_duplicate(members, current, position)
                 }
             }
         }

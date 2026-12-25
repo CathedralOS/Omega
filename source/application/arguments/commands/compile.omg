@@ -147,11 +147,11 @@ machine build_arguments(
                                     let value_index: u64 = args.index;
                                     transition |cursor|::next_value(args, output) {
                                         |argv|::ArgumentRead::End -> missing_build_value(kind, false),
-                                        |argv|::ArgumentRead::Ok { length as n } -> {
-                                            transition n <= output.length {
+                                        |argv|::ArgumentRead::Ok { length as count } -> {
+                                            transition count <= output.length {
                                                 false -> |request|::Invocation::ReadError,
                                                 true -> {
-                                                    transition accept_build_value(kind, @output[..n], value_index, options, names, inputs) {
+                                                    transition accept_build_value(kind, @output[..count], value_index, options, names, inputs) {
                                                         BuildStep::Next -> blocks? build_arguments(args, output, names, inputs, options, false),
                                                         BuildStep::Stop { command } -> command,
                                                         _ -> |request|::Invocation::ReadError

@@ -146,16 +146,16 @@ public machine lookup_page_position(
 }
 
 machine zero_u32_loop(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     count: u64,
     entry_index: u64
 )
-    requires entry_index <= count && count <= buf.length
+    requires entry_index <= count && count <= buffer.length
     terminates by count - entry_index {
     match entry_index < count {
         true -> {
-            buf[entry_index] = 0u32;
-            zero_u32_loop(buf, count, entry_index + 1u64)
+            buffer[entry_index] = 0u32;
+            zero_u32_loop(buffer, count, entry_index + 1u64)
         },
         false -> {}
     }
@@ -342,16 +342,16 @@ machine shift_pages_right(
 }
 
 machine zero_u32_range(
-    buf: @mutable [u32],
+    buffer: @mutable [u32],
     start: u64,
     end: u64
 )
-    requires start <= end && end <= buf.length
+    requires start <= end && end <= buffer.length
     terminates by end - start {
     match start < end {
         true -> {
-            buf[start] = 0u32;
-            zero_u32_range(buf, start + 1u64, end)
+            buffer[start] = 0u32;
+            zero_u32_range(buffer, start + 1u64, end)
         },
         false -> {}
     }

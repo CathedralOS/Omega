@@ -55,12 +55,12 @@ data WideArgScan {
 
 machine put_utf8_byte(
     output: @mutable [u8],
-    pos: u64,
+    position: u64,
     byte: u32
 ) {
-    transition pos < output.length {
+    transition position < output.length {
         true -> {
-            output[pos] = |numeric|::narrow_u32_to_u8_wrapping(byte);
+            output[position] = |numeric|::narrow_u32_to_u8_wrapping(byte);
         },
         false -> {}
     }
@@ -71,31 +71,31 @@ machine emit_scalar(
     scan: @mutable WideArgScan,
     point: u32
 ) {
-    let pos: u64 = scan.written;
-    transition pos <= 18446744073709551611u64 {
+    let position: u64 = scan.written;
+    transition position <= 18446744073709551611u64 {
         true -> {
             transition {
                 point < 128 -> {
-                    put_utf8_byte(output, pos, point);
-                    scan.written = pos + 1;
+                    put_utf8_byte(output, position, point);
+                    scan.written = position + 1;
                 },
                 point < 2048 -> {
-                    put_utf8_byte(output, pos, 192 + point / 64);
-                    put_utf8_byte(output, pos + 1, 128 + point % 64);
-                    scan.written = pos + 2;
+                    put_utf8_byte(output, position, 192 + point / 64);
+                    put_utf8_byte(output, position + 1, 128 + point % 64);
+                    scan.written = position + 2;
                 },
                 point < 65536 -> {
-                    put_utf8_byte(output, pos, 224 + point / 4096);
-                    put_utf8_byte(output, pos + 1, 128 + (point / 64) % 64);
-                    put_utf8_byte(output, pos + 2, 128 + point % 64);
-                    scan.written = pos + 3;
+                    put_utf8_byte(output, position, 224 + point / 4096);
+                    put_utf8_byte(output, position + 1, 128 + (point / 64) % 64);
+                    put_utf8_byte(output, position + 2, 128 + point % 64);
+                    scan.written = position + 3;
                 },
                 _ -> {
-                    put_utf8_byte(output, pos, 240 + point / 262144);
-                    put_utf8_byte(output, pos + 1, 128 + (point / 4096) % 64);
-                    put_utf8_byte(output, pos + 2, 128 + (point / 64) % 64);
-                    put_utf8_byte(output, pos + 3, 128 + point % 64);
-                    scan.written = pos + 4;
+                    put_utf8_byte(output, position, 240 + point / 262144);
+                    put_utf8_byte(output, position + 1, 128 + (point / 4096) % 64);
+                    put_utf8_byte(output, position + 2, 128 + (point / 64) % 64);
+                    put_utf8_byte(output, position + 3, 128 + point % 64);
+                    scan.written = position + 4;
                 }
             }
         },
@@ -316,10 +316,10 @@ machine read_streamed(
                 let copied: u64 = WindowsWideCommandLine::copy(@mutable chunk, address + byte_offset, 2048);
                 transition copied != 0 {
                     true -> {
-                        let len: u64 = terminator(@chunk[..], 0, 2048);
-                        let reached_nul: bool8 = len < 2047;
-                        let step_len: u64 = match len <= 2047 {
-                            true -> len,
+                        let byte_length: u64 = terminator(@chunk[..], 0, 2048);
+                        let reached_nul: bool8 = byte_length < 2047;
+                        let step_len: u64 = match byte_length <= 2047 {
+                            true -> byte_length,
                             false -> 2047
                         };
                         transition offset_units + step_len >= 32768 {
@@ -348,15 +348,15 @@ machine read_streamed(
         chunk: @[u16],
         output: @mutable [u8],
         scan: @mutable WideArgScan,
-        pos: u64,
+        position: u64,
         remaining: u64
     )
-        requires chunk.length <= 2048 && pos <= chunk.length && remaining <= chunk.length && pos + remaining <= chunk.length
+        requires chunk.length <= 2048 && position <= chunk.length && remaining <= chunk.length && position + remaining <= chunk.length
         terminates by remaining {
-        transition pos < chunk.length && remaining > 0 && (scan.phase == 0 || scan.phase == 1) {
+        transition position < chunk.length && remaining > 0 && (scan.phase == 0 || scan.phase == 1) {
             true -> {
-                feed_unit(output, scan, chunk[pos]);
-                consume_chunk(chunk, output, scan, pos + 1, remaining - 1)
+                feed_unit(output, scan, chunk[position]);
+                consume_chunk(chunk, output, scan, position + 1, remaining - 1)
             },
             false -> {}
         }
@@ -389,9 +389,9 @@ machine read_streamed(
 
     machine complete_ok(
         written: u64,
-        cap: u64
+        capacity: u64
     ) -> |arguments|::ArgumentRead {
-        transition written <= cap {
+        transition written <= capacity {
             true -> |arguments|::ArgumentRead::Ok { length: written },
             false -> |arguments|::ArgumentRead::InsufficientStorage { required: written }
         }
@@ -562,17 +562,17 @@ machine read_named_large<const NameCap: u64>(
 
 machine terminator(
     line: @[u16],
-    pos: u64,
+    position: u64,
     remaining: u64
 ) -> u64
     terminates by remaining {
-    transition pos < line.length && remaining > 0 {
+    transition position < line.length && remaining > 0 {
         true -> {
-            transition line[pos] == 0 {
-                true -> pos,
-                false -> terminator(line, pos + 1, remaining - 1)
+            transition line[position] == 0 {
+                true -> position,
+                false -> terminator(line, position + 1, remaining - 1)
             }
         },
-        false -> pos
+        false -> position
     }
 }

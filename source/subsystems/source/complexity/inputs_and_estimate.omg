@@ -128,19 +128,19 @@ public machine number_new(
 }
 
 public machine number_mark_header(
-    num: NumberFact,
+    number: NumberFact,
     value_id: u64
 ) -> NumberFact {
     NumberFact {
         present: true,
-        bound: num.bound,
+        bound: number.bound,
         has_literal: false,
         literal: 0u64,
         has_transfer: true,
         transfer_origin: value_id,
         transfer_step: 0i8,
-        has_successor: num.has_successor,
-        successor_serial: num.successor_serial
+        has_successor: number.has_successor,
+        successor_serial: number.successor_serial
     }
 }
 
@@ -160,7 +160,7 @@ public machine traversal_none(
 
 machine scan_maximum_clauses(
     clauses: @[RequiresClause],
-    idx: u64,
+    index: u64,
     count: u64,
     target_id: u64,
     has_max: bool8,
@@ -168,9 +168,9 @@ machine scan_maximum_clauses(
     fuel: |wa|::FuelState
 ) -> MaximumOutcome
     requires count <= clauses.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> MaximumOutcome {
                 status: |wa|::STATUS_OK,
                 has_maximum: has_max,
@@ -178,7 +178,7 @@ machine scan_maximum_clauses(
                 fuel: fuel
             },
         false -> {
-            let clause: RequiresClause = clauses[idx];
+            let clause: RequiresClause = clauses[index];
             let has_limit: bool8 = clause.subject_id == target_id && clause.has_literal && (clause.kind == CLAUSE_LE || clause.kind == CLAUSE_EQ_LEFT
                 || clause.kind == CLAUSE_EQ_RIGHT || (clause.kind == CLAUSE_LT && clause.upper_literal > 0u64));
             let limit_val: u64 = match clause.kind == CLAUSE_LT && clause.upper_literal > 0u64 {
@@ -194,7 +194,7 @@ machine scan_maximum_clauses(
                         _ -> cur_max
                     }
             };
-            scan_maximum_clauses(clauses, idx + 1u64, count, target_id, next_has, next_max, fuel)
+            scan_maximum_clauses(clauses, index + 1u64, count, target_id, next_has, next_max, fuel)
         }
     }
 }
@@ -269,29 +269,29 @@ public machine facts_is_literal(
     value_id: u64,
     expected: u64
 ) -> bool8 {
-    let f: NumberFact = facts_get(facts, value_id);
-    f.present && !f.has_transfer && f.has_literal && f.literal == expected
+    let field_value: NumberFact = facts_get(facts, value_id);
+    field_value.present && !field_value.has_transfer && field_value.has_literal && field_value.literal == expected
 }
 
 // Mirrors `inputs.rs::Facts::observe`.
 public machine facts_observe_op(
     facts: @[NumberFact],
-    op: BlockOp,
+    operation: BlockOp,
     lengths: @[|ls|::SlotLengthEntry],
     lengths_count: u64,
     active: TraversalSpec
 ) -> NumberFact
     requires lengths_count <= lengths.length {
-    transition !op.has_unsigned_result {
+    transition !operation.has_unsigned_result {
         true -> fact_absent(),
         false -> {
-            transition op.kind == OP_INT_CONST {
+            transition operation.kind == OP_INT_CONST {
                 true ->
                     NumberFact {
                         present: true,
-                        bound: |wa|::bound_units(op.const_value),
+                        bound: |wa|::bound_units(operation.const_value),
                         has_literal: true,
-                        literal: op.const_value,
+                        literal: operation.const_value,
                         has_transfer: false,
                         transfer_origin: 0u64,
                         transfer_step: 0i8,
@@ -299,35 +299,41 @@ public machine facts_observe_op(
                         successor_serial: 0u64
                     },
                 false -> {
-                    transition op.kind == OP_SEQ_LEN {
+                    transition operation.kind == OP_SEQ_LEN {
                         true -> {
-                            let exact: |ls|::LengthLookup = |ls|::lengths_argument(lengths, lengths_count, op.seq_slot_id, op.seq_path_empty, op.seq_access);
+                            let exact: |ls|::LengthLookup = |ls|::lengths_argument(
+                                lengths,
+                                lengths_count,
+                                operation.seq_slot_id,
+                                operation.seq_path_empty,
+                                operation.seq_access
+                            );
                             transition exact.found {
                                 true -> number_new(|wa|::bound_units(exact.length)),
                                 false -> {
-                                    transition op.seq_path_empty && op.seq_shape == SEQ_SHAPE_FIXED_ARRAY {
-                                        true -> number_new(|wa|::bound_units(op.seq_capacity)),
+                                    transition operation.seq_path_empty && operation.seq_shape == SEQ_SHAPE_FIXED_ARRAY {
+                                        true -> number_new(|wa|::bound_units(operation.seq_capacity)),
                                         false -> {
-                                            let has_cap: bool8 = op.seq_path_empty && op.seq_shape == SEQ_SHAPE_BOUNDED_CAPACITY;
-                                            let cap: u64 = match has_cap {
-                                                true -> op.seq_capacity,
+                                            let has_cap: bool8 = operation.seq_path_empty && operation.seq_shape == SEQ_SHAPE_BOUNDED_CAPACITY;
+                                            let capacity: u64 = match has_cap {
+                                                true -> operation.seq_capacity,
                                                 _ -> 0u64
                                             };
-                                            number_new(|wa|::bound_input(16u64, op.op_id ^ 73856093u64, has_cap, cap))
+                                            number_new(|wa|::bound_input(16u64, operation.op_id ^ 73856093u64, has_cap, capacity))
                                         }
                                     }
                                 }
                             }
                         },
                         false -> {
-                            transition (op.kind == OP_EXACT_SUB || op.kind == OP_EXACT_ADD) && facts_is_literal(facts, op.right_id, 1u64) {
+                            transition (operation.kind == OP_EXACT_SUB || operation.kind == OP_EXACT_ADD) && facts_is_literal(facts, operation.right_id, 1u64) {
                                 false -> fact_absent(),
                                 true -> {
-                                    let left_fact: NumberFact = facts_get(facts, op.left_id);
+                                    let left_fact: NumberFact = facts_get(facts, operation.left_id);
                                     transition !left_fact.present {
                                         true -> fact_absent(),
                                         false -> {
-                                            let is_dec: bool8 = op.kind == OP_EXACT_SUB;
+                                            let is_dec: bool8 = operation.kind == OP_EXACT_SUB;
                                             let has_transfer: bool8 = left_fact.has_transfer && left_fact.transfer_step == 0i8;
                                             let step: i8 = match is_dec {
                                                 true -> -1i8,
@@ -384,19 +390,19 @@ public machine facts_observe_op(
 
 machine is_unsigned_param(
     params: @[HeaderParam],
-    idx: u64,
+    index: u64,
     count: u64,
     target_id: u64
 ) -> bool8
     requires count <= params.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> false,
         false -> {
-            transition params[idx].value_id == target_id && params[idx].is_unsigned {
+            transition params[index].value_id == target_id && params[index].is_unsigned {
                 true -> true,
-                false -> is_unsigned_param(params, idx + 1u64, count, target_id)
+                false -> is_unsigned_param(params, index + 1u64, count, target_id)
             }
         }
     }
@@ -404,20 +410,20 @@ machine is_unsigned_param(
 
 machine find_guard_op(
     ops: @[BlockOp],
-    idx: u64,
+    index: u64,
     count: u64,
     cond_id: u64
 ) -> u64
     requires count <= ops.length
-    requires idx <= count
+    requires index <= count
     ensures result <= count
-    terminates by count - idx {
-    transition idx == count {
+    terminates by count - index {
+    transition index == count {
         true -> count,
         false -> {
-            transition ops[idx].result_id == cond_id && (ops[idx].kind == OP_INT_LT || ops[idx].kind == OP_INT_EQ) {
-                true -> idx,
-                false -> find_guard_op(ops, idx + 1u64, count, cond_id)
+            transition ops[index].result_id == cond_id && (ops[index].kind == OP_INT_LT || ops[index].kind == OP_INT_EQ) {
+                true -> index,
+                false -> find_guard_op(ops, index + 1u64, count, cond_id)
             }
         }
     }
@@ -499,28 +505,28 @@ public machine recognize_traversal(
 machine check_transfer_step(
     traversal: TraversalSpec,
     params: @[HeaderParam],
-    idx: u64,
+    index: u64,
     param_count: u64,
     facts: @[NumberFact]
 ) -> u8
     requires param_count <= params.length
-    requires idx <= param_count
-    terminates by param_count - idx {
-    transition idx == param_count {
+    requires index <= param_count
+    terminates by param_count - index {
+    transition index == param_count {
         true -> |wa|::STATUS_OK,
         false -> {
-            let p: HeaderParam = params[idx];
-            transition !p.is_unsigned {
-                true -> check_transfer_step(traversal, params, idx + 1u64, param_count, facts),
+            let parameter: HeaderParam = params[index];
+            transition !parameter.is_unsigned {
+                true -> check_transfer_step(traversal, params, index + 1u64, param_count, facts),
                 false -> {
-                    let expected_step: i8 = match p.value_id == traversal.counter {
+                    let expected_step: i8 = match parameter.value_id == traversal.counter {
                         true -> traversal.step,
                         _ -> 0i8
                     };
-                    let f: NumberFact = facts_get(facts, p.value_id);
-                    transition !f.present || !f.has_transfer || f.transfer_origin != p.value_id || f.transfer_step != expected_step {
+                    let field_value: NumberFact = facts_get(facts, parameter.value_id);
+                    transition !field_value.present || !field_value.has_transfer || field_value.transfer_origin != parameter.value_id || field_value.transfer_step != expected_step {
                         true -> |wa|::STATUS_UNSUPPORTED,
-                        false -> check_transfer_step(traversal, params, idx + 1u64, param_count, facts)
+                        false -> check_transfer_step(traversal, params, index + 1u64, param_count, facts)
                     }
                 }
             }
@@ -546,20 +552,20 @@ data ConstLookup [copy] {
 
 machine find_block_const(
     ops: @[BlockOp],
-    idx: u64,
+    index: u64,
     count: u64,
     target_id: u64
 ) -> ConstLookup
     requires count <= ops.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> ConstLookup { found: false, value: 0u64 },
         false -> {
-            let op: BlockOp = ops[idx];
-            transition op.kind == OP_INT_CONST && op.has_unsigned_result && op.result_id == target_id {
-                true -> ConstLookup { found: true, value: op.const_value },
-                false -> find_block_const(ops, idx + 1u64, count, target_id)
+            let operation: BlockOp = ops[index];
+            transition operation.kind == OP_INT_CONST && operation.has_unsigned_result && operation.result_id == target_id {
+                true -> ConstLookup { found: true, value: operation.const_value },
+                false -> find_block_const(ops, index + 1u64, count, target_id)
             }
         }
     }
@@ -567,19 +573,19 @@ machine find_block_const(
 
 machine slice_contains_u64(
     items: @[u64],
-    idx: u64,
+    index: u64,
     count: u64,
     target: u64
 ) -> bool8
     requires count <= items.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> false,
         false -> {
-            transition items[idx] == target {
+            transition items[index] == target {
                 true -> true,
-                false -> slice_contains_u64(items, idx + 1u64, count, target)
+                false -> slice_contains_u64(items, index + 1u64, count, target)
             }
         }
     }
@@ -588,20 +594,20 @@ machine slice_contains_u64(
 machine find_mapped_param(
     jump_args: @[u64],
     dest_params: @[u64],
-    idx: u64,
+    index: u64,
     count: u64,
     target_arg: u64
 ) -> ConstLookup
     requires count <= jump_args.length
     requires count <= dest_params.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> ConstLookup { found: false, value: 0u64 },
         false -> {
-            transition jump_args[idx] == target_arg {
-                true -> ConstLookup { found: true, value: dest_params[idx] },
-                false -> find_mapped_param(jump_args, dest_params, idx + 1u64, count, target_arg)
+            transition jump_args[index] == target_arg {
+                true -> ConstLookup { found: true, value: dest_params[index] },
+                false -> find_mapped_param(jump_args, dest_params, index + 1u64, count, target_arg)
             }
         }
     }
@@ -609,26 +615,26 @@ machine find_mapped_param(
 
 machine find_lt_limit_for_counter(
     guard_ops: @[BlockOp],
-    idx: u64,
+    index: u64,
     count: u64,
     counter_id: u64
 ) -> ConstLookup
     requires count <= guard_ops.length
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> ConstLookup { found: false, value: 0u64 },
         false -> {
-            let op: BlockOp = guard_ops[idx];
-            transition op.kind == OP_INT_LT && op.left_id == counter_id {
+            let operation: BlockOp = guard_ops[index];
+            transition operation.kind == OP_INT_LT && operation.left_id == counter_id {
                 true -> {
-                    let c: ConstLookup = find_block_const(guard_ops, 0u64, count, op.right_id);
-                    transition c.found {
-                        true -> c,
-                        false -> find_lt_limit_for_counter(guard_ops, idx + 1u64, count, counter_id)
+                    let third: ConstLookup = find_block_const(guard_ops, 0u64, count, operation.right_id);
+                    transition third.found {
+                        true -> third,
+                        false -> find_lt_limit_for_counter(guard_ops, index + 1u64, count, counter_id)
                     }
                 },
-                false -> find_lt_limit_for_counter(guard_ops, idx + 1u64, count, counter_id)
+                false -> find_lt_limit_for_counter(guard_ops, index + 1u64, count, counter_id)
             }
         }
     }
@@ -636,7 +642,7 @@ machine find_lt_limit_for_counter(
 
 machine scan_jump_adds(
     jump_ops: @[BlockOp],
-    idx: u64,
+    index: u64,
     jump_op_count: u64,
     jump_args: @[u64],
     dest_params: @[u64],
@@ -646,12 +652,12 @@ machine scan_jump_adds(
     fuel: |wa|::FuelState
 ) -> NestedEstimateOutcome
     requires jump_op_count <= jump_ops.length
-    requires idx <= jump_op_count
+    requires index <= jump_op_count
     requires param_count <= jump_args.length
     requires param_count <= dest_params.length
     requires guard_op_count <= guard_ops.length
-    terminates by jump_op_count - idx {
-    transition idx == jump_op_count {
+    terminates by jump_op_count - index {
+    transition index == jump_op_count {
         true -> NestedEstimateOutcome {
                 status: |wa|::STATUS_OK,
                 found: false,
@@ -660,9 +666,9 @@ machine scan_jump_adds(
                 fuel: fuel
             },
         false -> {
-            let op: BlockOp = jump_ops[idx];
-            transition op.kind != OP_EXACT_ADD || !op.has_unsigned_result {
-                true -> scan_jump_adds(jump_ops, idx + 1u64, jump_op_count, jump_args, dest_params, param_count, guard_ops, guard_op_count, fuel),
+            let operation: BlockOp = jump_ops[index];
+            transition operation.kind != OP_EXACT_ADD || !operation.has_unsigned_result {
+                true -> scan_jump_adds(jump_ops, index + 1u64, jump_op_count, jump_args, dest_params, param_count, guard_ops, guard_op_count, fuel),
                 false -> {
                     let paid1: |wa|::FuelOutcome = |wa|::fuel_pay(fuel, jump_op_count);
                     let paid: |wa|::FuelOutcome = match paid1.status == |wa|::STATUS_OK {
@@ -678,14 +684,14 @@ machine scan_jump_adds(
                                 fuel: fuel
                             },
                         false -> {
-                            let rhs_const: ConstLookup = find_block_const(jump_ops, 0u64, jump_op_count, op.right_id);
-                            let left_passed: bool8 = slice_contains_u64(jump_args, 0u64, param_count, op.left_id);
-                            let inner: ConstLookup = find_mapped_param(jump_args, dest_params, 0u64, param_count, op.result_id);
+                            let rhs_const: ConstLookup = find_block_const(jump_ops, 0u64, jump_op_count, operation.right_id);
+                            let left_passed: bool8 = slice_contains_u64(jump_args, 0u64, param_count, operation.left_id);
+                            let inner: ConstLookup = find_mapped_param(jump_args, dest_params, 0u64, param_count, operation.result_id);
                             transition !(rhs_const.found && rhs_const.value == 1u64 && left_passed && inner.found) {
                                 true ->
                                     scan_jump_adds(
                                         jump_ops,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         jump_op_count,
                                         jump_args,
                                         dest_params,
@@ -695,7 +701,7 @@ machine scan_jump_adds(
                                         paid.fuel
                                     ),
                                 false -> {
-                                    let lim_outer: ConstLookup = find_lt_limit_for_counter(guard_ops, 0u64, guard_op_count, op.left_id);
+                                    let lim_outer: ConstLookup = find_lt_limit_for_counter(guard_ops, 0u64, guard_op_count, operation.left_id);
                                     let lim_inner: ConstLookup = find_lt_limit_for_counter(guard_ops, 0u64, guard_op_count, inner.value);
                                     transition lim_outer.found && lim_inner.found && lim_outer.value == lim_inner.value {
                                         true -> {
@@ -722,7 +728,7 @@ machine scan_jump_adds(
                                         false ->
                                             scan_jump_adds(
                                                 jump_ops,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 jump_op_count,
                                                 jump_args,
                                                 dest_params,

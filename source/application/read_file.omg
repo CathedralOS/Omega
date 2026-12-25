@@ -45,17 +45,17 @@ public machine release(
 }
 
 machine copy_prefix(
-    dst: @mutable [u8],
-    src: @[u8],
-    pos: u64
+    destination: @mutable [u8],
+    source: @[u8],
+    position: u64
 )
-    requires src.length <= dst.length
-    requires pos <= src.length
-    terminates by src.length - pos {
-    transition pos < src.length {
+    requires source.length <= destination.length
+    requires position <= source.length
+    terminates by source.length - position {
+    transition position < source.length {
         true -> {
-            dst[pos] = src[pos];
-            copy_prefix(dst, src, pos + 1)
+            destination[position] = source[position];
+            copy_prefix(destination, source, position + 1)
         },
         false -> {}
     }
@@ -96,36 +96,36 @@ public machine read_chunk(
 machine fill(
     file: |fs|::File,
     output: @mutable [u8],
-    pos: u64,
+    position: u64,
     stop: u64
 ) -> |fs|::IoResult
     reaches |auth|::FilesystemContentRead
     blocks?
     terminates? {
     transition {
-        pos > output.length -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
-        pos == output.length || pos >= stop -> |fs|::IoResult::Ok { count: pos },
+        position > output.length -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
+        position == output.length || position >= stop -> |fs|::IoResult::Ok { count: position },
         _ -> {
             let available: u64 = match output.length <= stop {
-                true -> output.length - pos,
-                false -> stop - pos
+                true -> output.length - position,
+                false -> stop - position
             };
             let left: u64 = match available <= 65536 {
                 true -> available,
                 false -> 65536
             };
-            let next: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable output[pos..output.length], left);
+            let next: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable output[position..output.length], left);
             transition next {
                 |fs|::IoResult::Error { kind } -> {
                     transition kind {
-                        |fs|::ErrorKind::Interrupted -> blocks? fill(file, output, pos, stop),
+                        |fs|::ErrorKind::Interrupted -> blocks? fill(file, output, position, stop),
                         _ -> |fs|::IoResult::Error { kind: kind }
                     }
                 },
                 |fs|::IoResult::Ok { count } -> {
                     transition {
-                        count == 0 -> |fs|::IoResult::Ok { count: pos },
-                        count <= left && count <= output.length - pos -> blocks? fill(file, output, pos + count, stop),
+                        count == 0 -> |fs|::IoResult::Ok { count: position },
+                        count <= left && count <= output.length - position -> blocks? fill(file, output, position + count, stop),
                         _ -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput }
                     }
                 }
@@ -135,13 +135,13 @@ machine fill(
 }
 
 machine transfer(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     old: @Buffer
 ) -> bool8 {
-    let src: @[u8] = as_slice(old);
-    transition src.length < dst.length {
+    let source: @[u8] = as_slice(old);
+    transition source.length < destination.length {
         true -> {
-            copy_prefix(dst, src, 0);
+            copy_prefix(destination, source, 0);
             (true)
         },
         false -> false

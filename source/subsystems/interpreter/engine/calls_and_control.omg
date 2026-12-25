@@ -45,8 +45,8 @@ machine stage_request(
 ) -> |eng|::OpOutcome
     reaches |vmem|::OsPageMemory
     requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
-    mutable r: |wire|::WireReader = |wire|::WireReader { offset: site.payload_start };
-    let boundary: |wire|::ReadU64Result = |wire|::read_id(@mutable r, semantic);
+    mutable reader: |wire|::WireReader = |wire|::WireReader { offset: site.payload_start };
+    let boundary: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
     let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
     let key: |requests|::Site = |requests|::Site {
         machine_id: frames_ro[fidx].machine_id,
@@ -87,10 +87,10 @@ machine stage_request(
                             transition charged.kind != 0 {
                                 true -> charged,
                                 false -> {
-                                    let args: CallCounts = evaluate_boundary_arguments(@mutable r, semantic, stypes, vm);
+                                    let args: CallCounts = evaluate_boundary_arguments(@mutable reader, semantic, stypes, vm);
                                     transition {
                                         !args.ok || args.scalars != row.scalar_parameter_count || args.structural != row.structural_parameter_count -> refused,
-                                        !|requests|::zero_count(@mutable r, semantic) || !|requests|::zero_count(@mutable r, semantic) || r.offset != site.payload_end ->
+                                        !|requests|::zero_count(@mutable reader, semantic) || !|requests|::zero_count(@mutable reader, semantic) || reader.offset != site.payload_end ->
                                             refused,
                                         _ -> {
                                             let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
@@ -130,18 +130,18 @@ machine stage_request(
 // The ordinary boundary handler and the source host observe precisely the
 // same values, including reborrows and selected structural paths.
 machine evaluate_boundary_arguments(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState
 ) -> CallCounts {
-    let scnt: |wire|::ReadU32Result = |wire|::read_u32(r, semantic);
-    let sc_ok: bool8 = scnt.status == |codec|::CODEC_OK && |paths|::eval_scalar_ids_loop(r, semantic, vm, 0u64, scnt.value as u64);
+    let scnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+    let sc_ok: bool8 = scnt.status == |codec|::CODEC_OK && |paths|::eval_scalar_ids_loop(reader, semantic, vm, 0u64, scnt.value as u64);
     let stcnt: |wire|::ReadU32Result = match sc_ok {
-        true -> |wire|::read_u32(r, semantic),
+        true -> |wire|::read_u32(reader, semantic),
         false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
     };
-    let st_ok: bool8 = stcnt.status == |codec|::CODEC_OK && |paths|::eval_structural_arguments_loop(r, semantic, stypes, vm, 0u64, stcnt.value as u64);
+    let st_ok: bool8 = stcnt.status == |codec|::CODEC_OK && |paths|::eval_structural_arguments_loop(reader, semantic, stypes, vm, 0u64, stcnt.value as u64);
     CallCounts {
         ok: st_ok,
         scalars: scnt.value as u64,
@@ -192,7 +192,7 @@ machine charge_successor(
 }
 
 machine exec_successor_edge(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
@@ -200,7 +200,7 @@ machine exec_successor_edge(
     vm: @mutable |st|::InterpreterState,
     kind: u8
 ) -> |eng|::OpOutcome {
-    let edge_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+    let edge_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     transition edge_id.status != |codec|::CODEC_OK {
         true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 110u8 }),
         false -> {
@@ -208,26 +208,26 @@ machine exec_successor_edge(
             transition charged.kind != 0u8 {
                 true -> charged,
                 false -> {
-                    let target: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+                    let target: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
                     let scnt: |wire|::ReadU32Result = match target.status == |codec|::CODEC_OK {
-                        true -> |wire|::read_u32(r, semantic),
+                        true -> |wire|::read_u32(reader, semantic),
                         false -> |wire|::ReadU32Result { status: target.status, value: 0u32 }
                     };
-                    let sc_ok: bool8 = scnt.status == |codec|::CODEC_OK && |paths|::eval_scalar_ids_loop(r, semantic, vm, 0u64, scnt.value as u64);
+                    let sc_ok: bool8 = scnt.status == |codec|::CODEC_OK && |paths|::eval_scalar_ids_loop(reader, semantic, vm, 0u64, scnt.value as u64);
                     let s1: u8 = match sc_ok {
-                        true -> |machine_body|::skip_scalar_terms(r, semantic),
+                        true -> |machine_body|::skip_scalar_terms(reader, semantic),
                         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
                     };
                     let s2: u8 = match s1 == |codec|::CODEC_OK {
-                        true -> |machine_body|::skip_proof_terms(r, semantic),
+                        true -> |machine_body|::skip_proof_terms(reader, semantic),
                         false -> s1
                     };
                     let stcnt: |wire|::ReadU32Result = match s2 == |codec|::CODEC_OK {
-                        true -> |wire|::read_u32(r, semantic),
+                        true -> |wire|::read_u32(reader, semantic),
                         false -> |wire|::ReadU32Result { status: s2, value: 0u32 }
                     };
                     let st_ok: bool8 = stcnt.status == |codec|::CODEC_OK && |paths|::eval_structural_arguments_loop(
-                        r,
+                        reader,
                         semantic,
                         stypes,
                         vm,
@@ -235,7 +235,7 @@ machine exec_successor_edge(
                         stcnt.value as u64
                     );
                     let clean_cnt: |wire|::ReadU64Result = match st_ok {
-                        true -> |wire|::read_bounded_count(r, semantic, 9u64),
+                        true -> |wire|::read_bounded_count(reader, semantic, 9u64),
                         false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
                     };
                     transition clean_cnt.status == |codec|::CODEC_OK {
@@ -256,7 +256,7 @@ machine exec_successor_edge(
                                         target.value,
                                         scnt.value as u64,
                                         stcnt.value as u64,
-                                        r.offset,
+                                        reader.offset,
                                         clean_cnt.value
                                     )
                             }
@@ -268,23 +268,23 @@ machine exec_successor_edge(
 }
 
 machine eval_case_field_payloads_loop(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     vm: @mutable |st|::InterpreterState,
     root_id: u64,
     base_path: |st|::PathKey,
     owner_type: u64,
     active_case: u64,
-    idx: u64,
+    index: u64,
     total: u64
 ) -> bool8
-    requires idx <= total
-    terminates by total - idx {
-    transition idx >= total {
+    requires index <= total
+    terminates by total - index {
+    transition index >= total {
         true -> true,
         false -> {
-            let fid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
-            transition fid.status == |codec|::CODEC_OK && |dyn|::ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, idx + 1u64) {
+            let fid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+            transition fid.status == |codec|::CODEC_OK && |dyn|::ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, index + 1u64) {
                 false -> false,
                 true -> {
                     let ident: u64 = |struct_ops|::resolve_case_field_identity(vm, owner_type, active_case, fid.value);
@@ -294,11 +294,11 @@ machine eval_case_field_payloads_loop(
                         false -> false,
                         true -> {
                             let tmp_sc: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable vm.tmp_scalars);
-                            transition idx < tmp_sc.length {
+                            transition index < tmp_sc.length {
                                 false -> false,
                                 true -> {
-                                    tmp_sc[idx] = cell.val;
-                                    eval_case_field_payloads_loop(r, semantic, vm, root_id, base_path, owner_type, active_case, idx + 1u64, total)
+                                    tmp_sc[index] = cell.val;
+                                    eval_case_field_payloads_loop(reader, semantic, vm, root_id, base_path, owner_type, active_case, index + 1u64, total)
                                 }
                             }
                         }
@@ -310,7 +310,7 @@ machine eval_case_field_payloads_loop(
 }
 
 machine finish_structural_case_arm(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
@@ -327,9 +327,9 @@ machine finish_structural_case_arm(
     transition charged.kind != 0u8 {
         true -> charged,
         false -> {
-            let fcnt: |wire|::ReadU32Result = |wire|::read_u32(r, semantic);
+            let fcnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
             let f_ok: bool8 = fcnt.status == |codec|::CODEC_OK && eval_case_field_payloads_loop(
-                r,
+                reader,
                 semantic,
                 vm,
                 root_id,
@@ -340,12 +340,19 @@ machine finish_structural_case_arm(
                 fcnt.value as u64
             );
             let stcnt: |wire|::ReadU32Result = match f_ok {
-                true -> |wire|::read_u32(r, semantic),
+                true -> |wire|::read_u32(reader, semantic),
                 false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
             };
-            let st_ok: bool8 = stcnt.status == |codec|::CODEC_OK && |paths|::eval_structural_arguments_loop(r, semantic, stypes, vm, 0u64, stcnt.value as u64);
+            let st_ok: bool8 = stcnt.status == |codec|::CODEC_OK && |paths|::eval_structural_arguments_loop(
+                reader,
+                semantic,
+                stypes,
+                vm,
+                0u64,
+                stcnt.value as u64
+            );
             let clean_cnt: |wire|::ReadU64Result = match st_ok {
-                true -> |wire|::read_bounded_count(r, semantic, 9u64),
+                true -> |wire|::read_bounded_count(reader, semantic, 9u64),
                 false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
             };
             transition clean_cnt.status == |codec|::CODEC_OK {
@@ -366,7 +373,7 @@ machine finish_structural_case_arm(
                                 target_block,
                                 fcnt.value as u64,
                                 stcnt.value as u64,
-                                r.offset,
+                                reader.offset,
                                 clean_cnt.value
                             )
                     }
@@ -376,7 +383,7 @@ machine finish_structural_case_arm(
 }
 
 machine exec_structural_case_arms(
-    r: @mutable |wire|::WireReader,
+    reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
@@ -392,13 +399,13 @@ machine exec_structural_case_arms(
     transition remaining == 0u64 {
         true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 115u8 }),
         false -> {
-            let edge_id: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
+            let edge_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
             let target: |wire|::ReadU64Result = match edge_id.status == |codec|::CODEC_OK {
-                true -> |wire|::read_id(r, semantic),
+                true -> |wire|::read_id(reader, semantic),
                 false -> |wire|::ReadU64Result { status: edge_id.status, value: 0u64 }
             };
             let cid: |wire|::ReadU64Result = match target.status == |codec|::CODEC_OK {
-                true -> |wire|::read_id(r, semantic),
+                true -> |wire|::read_id(reader, semantic),
                 false -> |wire|::ReadU64Result { status: target.status, value: 0u64 }
             };
             match cid.status != |codec|::CODEC_OK {
@@ -407,7 +414,7 @@ machine exec_structural_case_arms(
                     match cid.value == active_case {
                         true ->
                             finish_structural_case_arm(
-                                r,
+                                reader,
                                 semantic,
                                 summary,
                                 tables,
@@ -421,20 +428,20 @@ machine exec_structural_case_arms(
                                 target.value
                             ),
                         false -> {
-                            let s0: u8 = |machine_body|::skip_counted_ids(r, semantic);
+                            let s0: u8 = |machine_body|::skip_counted_ids(reader, semantic);
                             let s1: u8 = match s0 == |codec|::CODEC_OK {
-                                true -> |machine_body|::skip_structural_arguments_pub(r, semantic),
+                                true -> |machine_body|::skip_structural_arguments_pub(reader, semantic),
                                 false -> s0
                             };
                             let s2: u8 = match s1 == |codec|::CODEC_OK {
-                                true -> |machine_body|::skip_cleanup_actions_pub(r, semantic),
+                                true -> |machine_body|::skip_cleanup_actions_pub(reader, semantic),
                                 false -> s1
                             };
                             match s2 != |codec|::CODEC_OK {
                                 true -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 118u8 }),
                                 false ->
                                     exec_structural_case_arms(
-                                        r,
+                                        reader,
                                         semantic,
                                         summary,
                                         tables,

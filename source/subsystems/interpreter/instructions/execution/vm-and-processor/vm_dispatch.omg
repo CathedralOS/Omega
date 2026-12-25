@@ -85,24 +85,24 @@ public data BlockStructuralSummary [copy] {
 }
 
 machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (a > b) {
-        true -> a,
-        false -> b
+    transition (left > right) {
+        true -> left,
+        false -> right
     }
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
-    ensures result <= a
-    ensures result <= b {
-    transition (a < b) {
-        true -> a,
-        false -> b
+    ensures result <= left
+    ensures result <= right {
+    transition (left < right) {
+        true -> left,
+        false -> right
     }
 }
 
@@ -511,17 +511,17 @@ machine obligation_flow(
 }
 
 machine wrap_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    a +% b
+    left +% right
 }
 
 machine wrap_sub_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    a -% b
+    left -% right
 }
 
 data FastBinopOutcome [copy] {
@@ -617,21 +617,21 @@ public machine execute_fast_u64_binop_slice(
 }
 
 machine eval_cmp(
-    op: u64,
-    a: u64,
-    b: u64
+    operation: u64,
+    left: u64,
+    right: u64
 ) -> bool8 {
-    transition (op == CMP_EQ) {
+    transition (operation == CMP_EQ) {
         true -> {
-            a == b
+            left == right
         },
         false -> {
-            transition (op == CMP_LT) {
+            transition (operation == CMP_LT) {
                 true -> {
-                    a < b
+                    left < right
                 },
                 false -> {
-                    a <= b
+                    left <= right
                 }
             }
         }

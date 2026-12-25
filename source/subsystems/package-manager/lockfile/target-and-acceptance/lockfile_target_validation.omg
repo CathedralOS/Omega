@@ -56,20 +56,20 @@ public data PackageLockValidationResult [copy] {
 // otherwise defers MultipleBuildEntries until end of scan (preserving exact Rust error precedence).
 machine check_catalog_inputs_slice_loop(
     inputs: @[CatalogInputRow],
-    idx: u64,
+    index: u64,
     count: u64,
     has_prep: u64
 ) -> u64
-    requires count <= inputs.length && idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
+    requires count <= inputs.length && index <= count
+    terminates by count - index {
+    transition (index < count) {
         true -> {
-            let row: CatalogInputRow = inputs[idx];
+            let row: CatalogInputRow = inputs[index];
             transition (row.has_member != 1u64) {
                 true -> |oa|::ERR_WORKSPACE_ROOT_INPUT,
                 false -> {
                     let next_prep: u64 = has_prep | row.has_preparation;
-                    check_catalog_inputs_slice_loop(inputs, idx + 1u64, count, next_prep)
+                    check_catalog_inputs_slice_loop(inputs, index + 1u64, count, next_prep)
                 }
             }
         },
@@ -83,11 +83,11 @@ machine check_catalog_inputs_slice_loop(
 }
 
 machine sift_down_u64_slice(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     root: u64,
     end: u64
 )
-    requires root < end && end <= arr.length
+    requires root < end && end <= array.length
     terminates by end - root {
     let tail_count: u64 = end - root;
     transition tail_count > root + 1u64 {
@@ -97,19 +97,19 @@ machine sift_down_u64_slice(
             let best: u64 = match rem_after_left > 1u64 {
                 true -> {
                     let right: u64 = end - (rem_after_left - 1u64);
-                    match arr[left] < arr[right] {
+                    match array[left] < array[right] {
                         true -> right,
                         false -> left
                     }
                 },
                 false -> left
             };
-            transition best > root && end - best < end - root && arr[root] < arr[best] {
+            transition best > root && end - best < end - root && array[root] < array[best] {
                 true -> {
-                    let tmp: u64 = arr[root];
-                    arr[root] = arr[best];
-                    arr[best] = tmp;
-                    sift_down_u64_slice(arr, best, end)
+                    let temporary: u64 = array[root];
+                    array[root] = array[best];
+                    array[best] = temporary;
+                    sift_down_u64_slice(array, best, end)
                 },
                 false -> {}
             }
@@ -119,66 +119,66 @@ machine sift_down_u64_slice(
 }
 
 machine build_heap_u64_slice(
-    arr: @mutable [u64],
-    n: u64,
-    pos: u64
+    array: @mutable [u64],
+    count: u64,
+    position: u64
 )
-    requires n <= arr.length && pos <= n
-    terminates by pos {
-    transition (pos > 0u64) {
+    requires count <= array.length && position <= count
+    terminates by position {
+    transition (position > 0u64) {
         true -> {
-            sift_down_u64_slice(arr, pos - 1u64, n);
-            build_heap_u64_slice(arr, n, pos - 1u64)
+            sift_down_u64_slice(array, position - 1u64, count);
+            build_heap_u64_slice(array, count, position - 1u64)
         },
         false -> {}
     }
 }
 
 machine drain_heap_u64_slice(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     end: u64
 )
-    requires end <= arr.length
+    requires end <= array.length
     terminates by end {
     transition (end > 1u64) {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: u64 = arr[0u64];
-            arr[0u64] = arr[last];
-            arr[last] = tmp;
-            sift_down_u64_slice(arr, 0u64, last);
-            drain_heap_u64_slice(arr, last)
+            let temporary: u64 = array[0u64];
+            array[0u64] = array[last];
+            array[last] = temporary;
+            sift_down_u64_slice(array, 0u64, last);
+            drain_heap_u64_slice(array, last)
         },
         false -> {}
     }
 }
 
 machine sort_u64_slice(
-    arr: @mutable [u64],
+    array: @mutable [u64],
     count: u64
 )
-    requires count <= arr.length {
+    requires count <= array.length {
     transition (count > 1u64) {
         true -> {
-            build_heap_u64_slice(arr, count, count / 2u64);
-            drain_heap_u64_slice(arr, count)
+            build_heap_u64_slice(array, count, count / 2u64);
+            drain_heap_u64_slice(array, count)
         },
         false -> {}
     }
 }
 
 machine copy_u64_slice_loop(
-    src: @[u64],
-    dst: @mutable [u64],
-    idx: u64,
+    source: @[u64],
+    destination: @mutable [u64],
+    index: u64,
     count: u64
 )
-    requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
+    requires count <= source.length && count <= destination.length && index <= count
+    terminates by count - index {
+    transition (index < count) {
         true -> {
-            dst[idx] = src[idx];
-            copy_u64_slice_loop(src, dst, idx + 1u64, count)
+            destination[index] = source[index];
+            copy_u64_slice_loop(source, destination, index + 1u64, count)
         },
         false -> {}
     }
@@ -201,11 +201,11 @@ machine binary_search_u64_slice(
                 false -> 0u64,
                 true -> {
                     let mid: u64 = low_index + half_span;
-                    let val: u64 = sorted[mid];
-                    transition val == needle {
+                    let value: u64 = sorted[mid];
+                    transition value == needle {
                         true -> 1u64,
                         false -> {
-                            transition val < needle {
+                            transition value < needle {
                                 true -> {
                                     let next_low: u64 = mid + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
@@ -268,11 +268,11 @@ data BindingCheckOutcome [copy] {
 }
 
 machine bounded_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (a <= 1000000u64 && b <= 1000000u64) {
-        true -> a + b,
+    transition (left <= 1000000u64 && right <= 1000000u64) {
+        true -> left + right,
         false -> 1000000u64
     }
 }
@@ -280,24 +280,24 @@ machine bounded_add_u64(
 machine check_semantic_bindings_slice_loop(
     bindings: @[u64],
     offset: u64,
-    idx: u64,
+    index: u64,
     count: u64,
     sorted_pkg_ids: @[u64],
     pkg_count: u64,
     searches: u64
 ) -> BindingCheckOutcome
-    requires offset <= bindings.length && count <= bindings.length - offset && idx <= count && pkg_count <= sorted_pkg_ids.length
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires offset <= bindings.length && count <= bindings.length - offset && index <= count && pkg_count <= sorted_pkg_ids.length
+    terminates by count - index {
+    transition (index >= count) {
         true -> BindingCheckOutcome { status: |oa|::LOCK_OK, searches: searches },
         false -> {
-            let slot: u64 = offset + idx;
+            let slot: u64 = offset + index;
             let needle: u64 = bindings[slot];
             let found: u64 = contains_sorted_u64_slice(sorted_pkg_ids, pkg_count, needle);
             let next_searches: u64 = bounded_add_u64(searches, 1u64);
             transition (found == 0u64) {
                 true -> BindingCheckOutcome { status: |oa|::ERR_SOURCE_COVERAGE, searches: next_searches },
-                false -> check_semantic_bindings_slice_loop(bindings, offset, idx + 1u64, count, sorted_pkg_ids, pkg_count, next_searches)
+                false -> check_semantic_bindings_slice_loop(bindings, offset, index + 1u64, count, sorted_pkg_ids, pkg_count, next_searches)
             }
         }
     }
@@ -349,25 +349,25 @@ machine validate_occurrences_slice_loop(
     pkg_count: u64,
     sorted_pkg_ids: @mutable [u64],
     index_built: u64,
-    idx: u64,
+    index: u64,
     occ_count: u64,
     expected_has_exec: u64,
     expected_exec_id: u64,
     target_profile_id: u64,
     total_searches: u64
 ) -> LockTargetValidationResult
-    requires occ_count <= roster.length && occ_count <= occurrences.length && idx <= occ_count
+    requires occ_count <= roster.length && occ_count <= occurrences.length && index <= occ_count
     requires pkg_count <= source_pkg_ids.length && pkg_count <= sorted_pkg_ids.length
-    terminates by occ_count - idx {
-    transition (idx >= occ_count) {
+    terminates by occ_count - index {
+    transition (index >= occ_count) {
         true -> LockTargetValidationResult {
                 status: |oa|::LOCK_OK,
                 identity_index_builds: index_built,
                 binding_binary_searches: total_searches
             },
         false -> {
-            let slot: RosterSlot = roster[idx];
-            let occ: |oa|::PolicyOccurrenceInfo = occurrences[idx];
+            let slot: RosterSlot = roster[index];
+            let occ: |oa|::PolicyOccurrenceInfo = occurrences[index];
             transition (occ.acceptance_package_id != slot.package_identity || occ.context_purpose != slot.purpose) {
                 true ->
                     LockTargetValidationResult {
@@ -439,7 +439,7 @@ machine validate_occurrences_slice_loop(
                                                                 pkg_count,
                                                                 sorted_pkg_ids,
                                                                 built_now,
-                                                                idx + 1u64,
+                                                                index + 1u64,
                                                                 occ_count,
                                                                 expected_has_exec,
                                                                 expected_exec_id,
@@ -471,7 +471,7 @@ machine validate_occurrences_slice_loop(
                                                 pkg_count,
                                                 sorted_pkg_ids,
                                                 index_built,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 occ_count,
                                                 expected_has_exec,
                                                 expected_exec_id,
@@ -585,29 +585,29 @@ public machine validate_lock_target_with_scratch(
 
 machine select_u64(
     cond: bool8,
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
     transition (cond) {
-        true -> a,
-        false -> b
+        true -> left,
+        false -> right
     }
 }
 
 machine check_target_order_slice_loop(
     targets: @[LockTargetSummary],
-    idx: u64,
+    index: u64,
     count: u64
 ) -> u64
-    requires count <= targets.length && idx <= count
-    terminates by count - idx {
-    transition (idx < count && idx > 0u64) {
+    requires count <= targets.length && index <= count
+    terminates by count - index {
+    transition (index < count && index > 0u64) {
         true -> {
-            let prev_t: LockTargetSummary = targets[idx - 1u64];
-            let cur_t: LockTargetSummary = targets[idx];
+            let prev_t: LockTargetSummary = targets[index - 1u64];
+            let cur_t: LockTargetSummary = targets[index];
             transition (prev_t.target_identity >= cur_t.target_identity) {
                 true -> |oa|::ERR_TARGET_ORDER,
-                false -> check_target_order_slice_loop(targets, idx + 1u64, count)
+                false -> check_target_order_slice_loop(targets, index + 1u64, count)
             }
         },
         false -> |oa|::LOCK_OK
@@ -616,7 +616,7 @@ machine check_target_order_slice_loop(
 
 machine validate_targets_slice_loop(
     targets: @[LockTargetSummary],
-    idx: u64,
+    index: u64,
     count: u64,
     first_graph_hash: u64,
     per_target_reqs: u64,
@@ -627,12 +627,12 @@ machine validate_targets_slice_loop(
     acc_decs: u64,
     limits: PackageLockLimits
 ) -> PackageLockValidationResult
-    requires count <= targets.length && idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
+    requires count <= targets.length && index <= count
+    terminates by count - index {
+    transition (index < count) {
         true -> {
-            let t: LockTargetSummary = targets[idx];
-            transition (t.target_valid != 1u64) {
+            let target: LockTargetSummary = targets[index];
+            transition (target.target_valid != 1u64) {
                 true ->
                     PackageLockValidationResult {
                         status: |oa|::ERR_OCCURRENCE_COVERAGE,
@@ -643,7 +643,7 @@ machine validate_targets_slice_loop(
                         total_decisions: acc_decs
                     },
                 false -> {
-                    transition (idx > 0u64 && t.source_graph_hash != first_graph_hash) {
+                    transition (index > 0u64 && target.source_graph_hash != first_graph_hash) {
                         true ->
                             PackageLockValidationResult {
                                 status: |oa|::ERR_SOURCE_GRAPH_MISMATCH,
@@ -654,8 +654,8 @@ machine validate_targets_slice_loop(
                                 total_decisions: acc_decs
                             },
                         false -> {
-                            let next_checks: u64 = select_u64(idx > 0u64, bounded_add_u64(same_checks, 1u64), same_checks);
-                            let next_lookups: u64 = select_u64(idx == 0u64, t.pkg_count, proj_lookups);
+                            let next_checks: u64 = select_u64(index > 0u64, bounded_add_u64(same_checks, 1u64), same_checks);
+                            let next_lookups: u64 = select_u64(index == 0u64, target.pkg_count, proj_lookups);
                             let max_p: u64 = limits.maximum_packages;
                             let max_r: u64 = limits.maximum_dependency_requests;
                             let max_d: u64 = limits.maximum_decisions;
@@ -670,8 +670,8 @@ machine validate_targets_slice_loop(
                                         total_decisions: acc_decs
                                     },
                                 true -> {
-                                    let reqs_ok: bool8 = match idx == 0u64 {
-                                        true -> t.dep_request_count <= max_r && t.authored_request_sum <= max_r - t.dep_request_count,
+                                    let reqs_ok: bool8 = match index == 0u64 {
+                                        true -> target.dep_request_count <= max_r && target.authored_request_sum <= max_r - target.dep_request_count,
                                         false -> true
                                     };
                                     transition (reqs_ok) {
@@ -685,24 +685,24 @@ machine validate_targets_slice_loop(
                                                 total_decisions: acc_decs
                                             },
                                         true -> {
-                                            let t_reqs: u64 = match idx == 0u64 {
-                                                true -> t.dep_request_count + t.authored_request_sum,
+                                            let t_reqs: u64 = match index == 0u64 {
+                                                true -> target.dep_request_count + target.authored_request_sum,
                                                 false -> per_target_reqs
                                             };
-                                            transition (acc_pkgs <= max_p && t.pkg_count <= max_p - acc_pkgs && acc_reqs <= max_r && t_reqs <= max_r - acc_reqs
-                                                    && acc_decs <= max_d && t.decision_count <= max_d - acc_decs) {
+                                            transition (acc_pkgs <= max_p && target.pkg_count <= max_p - acc_pkgs && acc_reqs <= max_r && t_reqs <= max_r - acc_reqs
+                                                    && acc_decs <= max_d && target.decision_count <= max_d - acc_decs) {
                                                 true ->
                                                     validate_targets_slice_loop(
                                                         targets,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         count,
                                                         first_graph_hash,
                                                         t_reqs,
                                                         next_checks,
                                                         next_lookups,
-                                                        acc_pkgs + t.pkg_count,
+                                                        acc_pkgs + target.pkg_count,
                                                         acc_reqs + t_reqs,
-                                                        acc_decs + t.decision_count,
+                                                        acc_decs + target.decision_count,
                                                         limits
                                                     ),
                                                 false ->
@@ -802,11 +802,11 @@ machine lookup_target_bsearch_slice(
                 false -> LOCK_TARGET_NOT_FOUND,
                 true -> {
                     let mid: u64 = low_index + half_span;
-                    let t: LockTargetSummary = targets[mid];
-                    transition t.target_identity == needle_identity {
+                    let target: LockTargetSummary = targets[mid];
+                    transition target.target_identity == needle_identity {
                         true -> mid,
                         false -> {
-                            transition t.target_identity < needle_identity {
+                            transition target.target_identity < needle_identity {
                                 true -> {
                                     let next_low: u64 = mid + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;

@@ -32,18 +32,18 @@ machine prefix_matches_slice_loop(
     prefix: @[u64],
     full: @[u64],
     prefix_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires prefix_len <= prefix.length
     requires prefix_len <= full.length
-    requires idx <= prefix_len
-    terminates by prefix_len - idx {
-    transition (idx >= prefix_len) {
+    requires index <= prefix_len
+    terminates by prefix_len - index {
+    transition (index >= prefix_len) {
         true -> true,
         false -> {
-            transition (prefix[idx] == full[idx]) {
+            transition (prefix[index] == full[index]) {
                 false -> false,
-                true -> prefix_matches_slice_loop(prefix, full, prefix_len, idx + 1u64)
+                true -> prefix_matches_slice_loop(prefix, full, prefix_len, index + 1u64)
             }
         }
     }
@@ -86,22 +86,22 @@ machine find_containing_csr_loop(
     home_identity: u64,
     home_segments: @[u64],
     strict: bool8,
-    idx: u64,
+    index: u64,
     best: ContainingMatch
 ) -> ContainingMatch
     requires row_count <= rows.length
-    requires idx <= row_count
-    terminates by row_count - idx {
-    transition (idx >= row_count) {
+    requires index <= row_count
+    terminates by row_count - index {
+    transition (index >= row_count) {
         true -> best,
         false -> {
-            let row: InitRowHeader = rows[idx];
+            let row: InitRowHeader = rows[index];
             transition (row.path_offset > row_segments.length) {
-                true -> find_containing_csr_loop(rows, row_count, row_segments, home_identity, home_segments, strict, idx + 1u64, best),
+                true -> find_containing_csr_loop(rows, row_count, row_segments, home_identity, home_segments, strict, index + 1u64, best),
                 false -> {
                     let seg_tail: @[u64] = @row_segments[row.path_offset..row_segments.length];
                     transition (row.path_len > seg_tail.length) {
-                        true -> find_containing_csr_loop(rows, row_count, row_segments, home_identity, home_segments, strict, idx + 1u64, best),
+                        true -> find_containing_csr_loop(rows, row_count, row_segments, home_identity, home_segments, strict, index + 1u64, best),
                         false -> {
                             let matches: bool8 = is_prefix_of_slice(row.opaque_identity, @seg_tail[0u64..row.path_len], home_identity, home_segments, strict);
                             let better: bool8 = matches && (!best.found || row.path_len > best.prefix_len);
@@ -114,9 +114,9 @@ machine find_containing_csr_loop(
                                         initialized: row.initialized,
                                         value_kind: row.value_kind
                                     };
-                                    find_containing_csr_loop(rows, row_count, row_segments, home_identity, home_segments, strict, idx + 1u64, next_best)
+                                    find_containing_csr_loop(rows, row_count, row_segments, home_identity, home_segments, strict, index + 1u64, next_best)
                                 },
-                                false -> find_containing_csr_loop(rows, row_count, row_segments, home_identity, home_segments, strict, idx + 1u64, best)
+                                false -> find_containing_csr_loop(rows, row_count, row_segments, home_identity, home_segments, strict, index + 1u64, best)
                             }
                         }
                     }
@@ -157,8 +157,8 @@ public machine is_zeroed_element_csr(
     home_segments: @[u64]
 ) -> bool8
     requires row_count <= rows.length {
-    let m: ContainingMatch = find_containing_row_csr(rows, row_count, row_segments, home_identity, home_segments, false);
-    m.found && m.initialized && m.value_kind == VALUE_ZEROED_ELEMENTS
+    let mask: ContainingMatch = find_containing_row_csr(rows, row_count, row_segments, home_identity, home_segments, false);
+    mask.found && mask.initialized && mask.value_kind == VALUE_ZEROED_ELEMENTS
 }
 
 public data ZeroByteArrayResult [copy] {
@@ -292,16 +292,16 @@ machine fixed_array_indices_cover_extent_step(
 machine clear_bool_scratch_loop(
     seen: @mutable [bool8],
     count: u64,
-    idx: u64
+    index: u64
 )
     requires count <= seen.length
-    requires idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires index <= count
+    terminates by count - index {
+    transition (index >= count) {
         true -> {},
         false -> {
-            seen[idx] = false;
-            clear_bool_scratch_loop(seen, count, idx + 1u64)
+            seen[index] = false;
+            clear_bool_scratch_loop(seen, count, index + 1u64)
         }
     }
 }

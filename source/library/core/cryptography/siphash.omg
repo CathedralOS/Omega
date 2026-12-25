@@ -11,67 +11,67 @@ machine compress_tail(
 ) -> u64
     reaches none {
     let word: u64 = pending | (length <<% 56u64);
-    mutable a: u64 = s0;
-    mutable b: u64 = s1;
-    mutable c: u64 = s2;
-    mutable d: u64 = s3 ^ word;
-    a = a +% b;
-    c = c +% d;
-    b = ((b >> 51u64) | (b <<% 13u64)) ^ a;
-    d = ((d >> 48u64) | (d <<% 16u64)) ^ c;
-    a = ((a >> 32u64) | (a <<% 32u64)) +% d;
-    c = c +% b;
-    b = ((b >> 47u64) | (b <<% 17u64)) ^ c;
-    c = (c >> 32u64) | (c <<% 32u64);
-    d = ((d >> 43u64) | (d <<% 21u64)) ^ a;
-    a = a +% b;
-    c = c +% d;
-    b = ((b >> 51u64) | (b <<% 13u64)) ^ a;
-    d = ((d >> 48u64) | (d <<% 16u64)) ^ c;
-    a = ((a >> 32u64) | (a <<% 32u64)) +% d;
-    c = c +% b;
-    b = ((b >> 47u64) | (b <<% 17u64)) ^ c;
-    c = (c >> 32u64) | (c <<% 32u64);
-    d = ((d >> 43u64) | (d <<% 21u64)) ^ a;
-    a = a ^ word;
-    c = c ^ 255u64;
-    a = a +% b;
-    c = c +% d;
-    b = ((b >> 51u64) | (b <<% 13u64)) ^ a;
-    d = ((d >> 48u64) | (d <<% 16u64)) ^ c;
-    a = ((a >> 32u64) | (a <<% 32u64)) +% d;
-    c = c +% b;
-    b = ((b >> 47u64) | (b <<% 17u64)) ^ c;
-    c = (c >> 32u64) | (c <<% 32u64);
-    d = ((d >> 43u64) | (d <<% 21u64)) ^ a;
-    a = a +% b;
-    c = c +% d;
-    b = ((b >> 51u64) | (b <<% 13u64)) ^ a;
-    d = ((d >> 48u64) | (d <<% 16u64)) ^ c;
-    a = ((a >> 32u64) | (a <<% 32u64)) +% d;
-    c = c +% b;
-    b = ((b >> 47u64) | (b <<% 17u64)) ^ c;
-    c = (c >> 32u64) | (c <<% 32u64);
-    d = ((d >> 43u64) | (d <<% 21u64)) ^ a;
-    a = a +% b;
-    c = c +% d;
-    b = ((b >> 51u64) | (b <<% 13u64)) ^ a;
-    d = ((d >> 48u64) | (d <<% 16u64)) ^ c;
-    a = ((a >> 32u64) | (a <<% 32u64)) +% d;
-    c = c +% b;
-    b = ((b >> 47u64) | (b <<% 17u64)) ^ c;
-    c = (c >> 32u64) | (c <<% 32u64);
-    d = ((d >> 43u64) | (d <<% 21u64)) ^ a;
-    a = a +% b;
-    c = c +% d;
-    b = ((b >> 51u64) | (b <<% 13u64)) ^ a;
-    d = ((d >> 48u64) | (d <<% 16u64)) ^ c;
-    a = ((a >> 32u64) | (a <<% 32u64)) +% d;
-    c = c +% b;
-    b = ((b >> 47u64) | (b <<% 17u64)) ^ c;
-    c = (c >> 32u64) | (c <<% 32u64);
-    d = ((d >> 43u64) | (d <<% 21u64)) ^ a;
-    a ^ b ^ c ^ d
+    mutable left: u64 = s0;
+    mutable right: u64 = s1;
+    mutable count: u64 = s2;
+    mutable depth: u64 = s3 ^ word;
+    left = left +% right;
+    count = count +% depth;
+    right = ((right >> 51u64) | (right <<% 13u64)) ^ left;
+    depth = ((depth >> 48u64) | (depth <<% 16u64)) ^ count;
+    left = ((left >> 32u64) | (left <<% 32u64)) +% depth;
+    count = count +% right;
+    right = ((right >> 47u64) | (right <<% 17u64)) ^ count;
+    count = (count >> 32u64) | (count <<% 32u64);
+    depth = ((depth >> 43u64) | (depth <<% 21u64)) ^ left;
+    left = left +% right;
+    count = count +% depth;
+    right = ((right >> 51u64) | (right <<% 13u64)) ^ left;
+    depth = ((depth >> 48u64) | (depth <<% 16u64)) ^ count;
+    left = ((left >> 32u64) | (left <<% 32u64)) +% depth;
+    count = count +% right;
+    right = ((right >> 47u64) | (right <<% 17u64)) ^ count;
+    count = (count >> 32u64) | (count <<% 32u64);
+    depth = ((depth >> 43u64) | (depth <<% 21u64)) ^ left;
+    left = left ^ word;
+    count = count ^ 255u64;
+    left = left +% right;
+    count = count +% depth;
+    right = ((right >> 51u64) | (right <<% 13u64)) ^ left;
+    depth = ((depth >> 48u64) | (depth <<% 16u64)) ^ count;
+    left = ((left >> 32u64) | (left <<% 32u64)) +% depth;
+    count = count +% right;
+    right = ((right >> 47u64) | (right <<% 17u64)) ^ count;
+    count = (count >> 32u64) | (count <<% 32u64);
+    depth = ((depth >> 43u64) | (depth <<% 21u64)) ^ left;
+    left = left +% right;
+    count = count +% depth;
+    right = ((right >> 51u64) | (right <<% 13u64)) ^ left;
+    depth = ((depth >> 48u64) | (depth <<% 16u64)) ^ count;
+    left = ((left >> 32u64) | (left <<% 32u64)) +% depth;
+    count = count +% right;
+    right = ((right >> 47u64) | (right <<% 17u64)) ^ count;
+    count = (count >> 32u64) | (count <<% 32u64);
+    depth = ((depth >> 43u64) | (depth <<% 21u64)) ^ left;
+    left = left +% right;
+    count = count +% depth;
+    right = ((right >> 51u64) | (right <<% 13u64)) ^ left;
+    depth = ((depth >> 48u64) | (depth <<% 16u64)) ^ count;
+    left = ((left >> 32u64) | (left <<% 32u64)) +% depth;
+    count = count +% right;
+    right = ((right >> 47u64) | (right <<% 17u64)) ^ count;
+    count = (count >> 32u64) | (count <<% 32u64);
+    depth = ((depth >> 43u64) | (depth <<% 21u64)) ^ left;
+    left = left +% right;
+    count = count +% depth;
+    right = ((right >> 51u64) | (right <<% 13u64)) ^ left;
+    depth = ((depth >> 48u64) | (depth <<% 16u64)) ^ count;
+    left = ((left >> 32u64) | (left <<% 32u64)) +% depth;
+    count = count +% right;
+    right = ((right >> 47u64) | (right <<% 17u64)) ^ count;
+    count = (count >> 32u64) | (count <<% 32u64);
+    depth = ((depth >> 43u64) | (depth <<% 21u64)) ^ left;
+    left ^ right ^ count ^ depth
 }
 
 machine absorb_tail(
@@ -79,10 +79,10 @@ machine absorb_tail(
     index: u64,
     shift: u64,
     pending: u64,
-    a: u64,
-    b: u64,
-    c: u64,
-    d: u64
+    left: u64,
+    right: u64,
+    count: u64,
+    depth: u64
 ) -> u64
     requires index <= bytes.length && shift <= 56u64
     reaches none
@@ -91,9 +91,9 @@ machine absorb_tail(
         true -> {
             let next_pending: u64 = pending | ((bytes[index] as u64) <<% shift);
             let next_shift: u64 = (shift +% 8u64) & 56u64;
-            absorb_tail(bytes, index + 1u64, next_shift, next_pending, a, b, c, d)
+            absorb_tail(bytes, index + 1u64, next_shift, next_pending, left, right, count, depth)
         },
-        false -> compress_tail(a, b, c, d, pending, bytes.length)
+        false -> compress_tail(left, right, count, depth, pending, bytes.length)
     }
 }
 
@@ -111,29 +111,29 @@ machine absorb_words(
     transition bytes.length - index >= 8u64 {
         true -> {
             let word: u64 = |byte_obs|::load_u64_le(bytes, index);
-            mutable a: u64 = s0;
-            mutable b: u64 = s1;
-            mutable c: u64 = s2;
-            mutable d: u64 = s3 ^ word;
-            a = a +% b;
-            c = c +% d;
-            b = ((b >> 51u64) | (b <<% 13u64)) ^ a;
-            d = ((d >> 48u64) | (d <<% 16u64)) ^ c;
-            a = ((a >> 32u64) | (a <<% 32u64)) +% d;
-            c = c +% b;
-            b = ((b >> 47u64) | (b <<% 17u64)) ^ c;
-            c = (c >> 32u64) | (c <<% 32u64);
-            d = ((d >> 43u64) | (d <<% 21u64)) ^ a;
-            a = a +% b;
-            c = c +% d;
-            b = ((b >> 51u64) | (b <<% 13u64)) ^ a;
-            d = ((d >> 48u64) | (d <<% 16u64)) ^ c;
-            a = ((a >> 32u64) | (a <<% 32u64)) +% d;
-            c = c +% b;
-            b = ((b >> 47u64) | (b <<% 17u64)) ^ c;
-            c = (c >> 32u64) | (c <<% 32u64);
-            d = ((d >> 43u64) | (d <<% 21u64)) ^ a;
-            absorb_words(bytes, index + 8u64, a ^ word, b, c, d)
+            mutable left: u64 = s0;
+            mutable right: u64 = s1;
+            mutable count: u64 = s2;
+            mutable depth: u64 = s3 ^ word;
+            left = left +% right;
+            count = count +% depth;
+            right = ((right >> 51u64) | (right <<% 13u64)) ^ left;
+            depth = ((depth >> 48u64) | (depth <<% 16u64)) ^ count;
+            left = ((left >> 32u64) | (left <<% 32u64)) +% depth;
+            count = count +% right;
+            right = ((right >> 47u64) | (right <<% 17u64)) ^ count;
+            count = (count >> 32u64) | (count <<% 32u64);
+            depth = ((depth >> 43u64) | (depth <<% 21u64)) ^ left;
+            left = left +% right;
+            count = count +% depth;
+            right = ((right >> 51u64) | (right <<% 13u64)) ^ left;
+            depth = ((depth >> 48u64) | (depth <<% 16u64)) ^ count;
+            left = ((left >> 32u64) | (left <<% 32u64)) +% depth;
+            count = count +% right;
+            right = ((right >> 47u64) | (right <<% 17u64)) ^ count;
+            count = (count >> 32u64) | (count <<% 32u64);
+            depth = ((depth >> 43u64) | (depth <<% 21u64)) ^ left;
+            absorb_words(bytes, index + 8u64, left ^ word, right, count, depth)
         },
         false -> absorb_tail(bytes, index, 0u64, 0u64, s0, s1, s2, s3)
     }

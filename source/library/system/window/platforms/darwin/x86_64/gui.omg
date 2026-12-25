@@ -164,28 +164,28 @@ public MacosX86ObjectiveC satisfies |gui|::ObjectiveC {
     machine send_rect(
         recv: u64,
         sel: u64,
-        x: f64,
-        y: f64,
-        w: f64,
-        h: f64,
-        a: u64,
-        b: u64,
-        c: u64
+        first_value: f64,
+        second_value: f64,
+        width: f64,
+        handle: f64,
+        left: u64,
+        right: u64,
+        count: u64
     ) -> u64
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-        let rect: CocoaRect = CocoaRect { x: x, y: y, w: w, h: h };
-        MacosX86ObjectiveCRectIo::send_rect(recv, sel, rect, a, b, c)
+        let rect: CocoaRect = CocoaRect { x: first_value, y: second_value, w: width, h: handle };
+        MacosX86ObjectiveCRectIo::send_rect(recv, sel, rect, left, right, count)
     }
 
     machine send_image_size(
         recv: u64,
         sel: u64,
         image: u64,
-        w: f64,
-        h: f64
+        width: f64,
+        handle: f64
     ) -> u64
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-        MacosX86ObjectiveCIo::send_image_size(recv, sel, image, w, h)
+        MacosX86ObjectiveCIo::send_image_size(recv, sel, image, width, handle)
     }
 
     machine send_string<const Count: u64>(
@@ -213,13 +213,13 @@ public MacosX86ObjectiveC satisfies |gui|::ObjectiveC {
     machine send_scalar4(
         recv: u64,
         sel: u64,
-        a: u64,
-        b: u64,
-        c: u64,
-        d: u64
+        left: u64,
+        right: u64,
+        count: u64,
+        depth: u64
     ) -> u64
         reaches |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-        MacosX86ObjectiveCIo::send_scalar4(recv, sel, a, b, c, d)
+        MacosX86ObjectiveCIo::send_scalar4(recv, sel, left, right, count, depth)
     }
 
     machine pool_push(

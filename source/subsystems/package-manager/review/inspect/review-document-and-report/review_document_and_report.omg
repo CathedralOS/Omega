@@ -48,19 +48,19 @@ public data RecoveryResult [copy] {
 }
 
 machine eq_bytes_loop(
-    a: @[u8],
+    left_slice: @[u8],
     sa: u64,
-    b: @[u8],
+    bytes: @[u8],
     sb: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires sa <= a.length, len <= a.length - sa, sb <= b.length, len <= b.length - sb, idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires sa <= left_slice.length, byte_length <= left_slice.length - sa, sb <= bytes.length, byte_length <= bytes.length - sb, index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            match a[sa + idx] == b[sb + idx] {
-                true -> eq_bytes_loop(a, sa, b, sb, len, idx + 1u64),
+            match left_slice[sa + index] == bytes[sb + index] {
+                true -> eq_bytes_loop(left_slice, sa, bytes, sb, byte_length, index + 1u64),
                 false -> false
             }
         },
@@ -69,60 +69,60 @@ machine eq_bytes_loop(
 }
 
 machine span_starts_with(
-    buf: @[u8],
-    s: u64,
-    l: u64,
+    buffer: @[u8],
+    slice: u64,
+    left_bound: u64,
     prefix: @[u8]
 ) -> bool8
-    requires s <= buf.length, l <= buf.length - s {
-    transition prefix.length <= l && prefix.length <= buf.length - s {
-        true -> eq_bytes_loop(buf, s, prefix, 0u64, prefix.length, 0u64),
+    requires slice <= buffer.length, left_bound <= buffer.length - slice {
+    transition prefix.length <= left_bound && prefix.length <= buffer.length - slice {
+        true -> eq_bytes_loop(buffer, slice, prefix, 0u64, prefix.length, 0u64),
         false -> false
     }
 }
 
 machine span_ends_with(
-    buf: @[u8],
-    s: u64,
-    l: u64,
+    buffer: @[u8],
+    slice: u64,
+    left_bound: u64,
     suffix: @[u8]
 ) -> bool8
-    requires s <= buf.length, l <= buf.length - s {
-    transition suffix.length <= l {
+    requires slice <= buffer.length, left_bound <= buffer.length - slice {
+    transition suffix.length <= left_bound {
         true -> {
-            let off: u64 = l - suffix.length;
-            eq_bytes_loop(buf, s + off, suffix, 0u64, suffix.length, 0u64)
+            let offset: u64 = left_bound - suffix.length;
+            eq_bytes_loop(buffer, slice + offset, suffix, 0u64, suffix.length, 0u64)
         },
         false -> false
     }
 }
 
 machine span_eq_span(
-    a: @[u8],
+    left_slice: @[u8],
     sa: u64,
     la: u64,
-    b: @[u8],
+    bytes: @[u8],
     sb: u64,
     lb: u64
 ) -> bool8
-    requires sa <= a.length, la <= a.length - sa, sb <= b.length, lb <= b.length - sb {
+    requires sa <= left_slice.length, la <= left_slice.length - sa, sb <= bytes.length, lb <= bytes.length - sb {
     transition la == lb {
-        true -> eq_bytes_loop(a, sa, b, sb, la, 0u64),
+        true -> eq_bytes_loop(left_slice, sa, bytes, sb, la, 0u64),
         false -> false
     }
 }
 
 machine contains_cr_loop(
-    buf: @[u8],
-    idx: u64
+    buffer: @[u8],
+    index: u64
 ) -> bool8
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            match buf[idx] == 13u8 {
+            match buffer[index] == 13u8 {
                 true -> true,
-                false -> contains_cr_loop(buf, idx + 1u64)
+                false -> contains_cr_loop(buffer, index + 1u64)
             }
         },
         false -> false
@@ -135,43 +135,43 @@ data SplitLinesResult [copy] {
 }
 
 machine split_lf_lines_slice_loop(
-    buf: @[u8],
-    idx: u64,
+    buffer: @[u8],
+    index: u64,
     start: u64,
     count: u64,
     out: @mutable [LineSpan]
 ) -> SplitLinesResult
-    requires idx <= buf.length, start <= idx, count <= out.length
+    requires index <= buffer.length, start <= index, count <= out.length
     ensures result.count <= out.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
-        false -> SplitLinesResult { ok: start == buf.length, count: count },
+    terminates by buffer.length - index {
+    transition index < buffer.length {
+        false -> SplitLinesResult { ok: start == buffer.length, count: count },
         true -> {
-            match buf[idx] == 10u8 {
+            match buffer[index] == 10u8 {
                 true -> {
                     transition count < out.length {
                         true -> {
-                            out[count] = LineSpan { start: start, len: idx - start };
-                            split_lf_lines_slice_loop(buf, idx + 1u64, idx + 1u64, count + 1u64, out)
+                            out[count] = LineSpan { start: start, len: index - start };
+                            split_lf_lines_slice_loop(buffer, index + 1u64, index + 1u64, count + 1u64, out)
                         },
                         false -> SplitLinesResult { ok: false, count: count }
                     }
                 },
-                false -> split_lf_lines_slice_loop(buf, idx + 1u64, start, count, out)
+                false -> split_lf_lines_slice_loop(buffer, index + 1u64, start, count, out)
             }
         }
     }
 }
 
 machine eq_prefix_checked(
-    a: @[u8],
+    left_slice: @[u8],
     sa: u64,
-    b: @[u8],
+    bytes: @[u8],
     sb: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8 {
-    transition sa <= a.length && len <= a.length - sa && sb <= b.length && len <= b.length - sb {
-        true -> eq_bytes_loop(a, sa, b, sb, len, 0u64),
+    transition sa <= left_slice.length && byte_length <= left_slice.length - sa && sb <= bytes.length && byte_length <= bytes.length - sb {
+        true -> eq_bytes_loop(left_slice, sa, bytes, sb, byte_length, 0u64),
         false -> false
     }
 }
@@ -183,17 +183,17 @@ machine recover_lines_slice_loop(
     edited: @[u8],
     edit_lines: @[LineSpan],
     edit_count: u64,
-    idx: u64,
+    index: u64,
     dec_idx: u64,
     dec_count: u64,
     has_unresolved: bool8,
     first_unresolved: u64,
     dispositions_out: @mutable [u8]
 ) -> RecoveryResult
-    requires tmpl_count <= tmpl_lines.length, edit_count <= edit_lines.length, idx <= tmpl_count, dec_idx <= idx, dec_count <= dispositions_out.length
+    requires tmpl_count <= tmpl_lines.length, edit_count <= edit_lines.length, index <= tmpl_count, dec_idx <= index, dec_count <= dispositions_out.length
     ensures result.decision_count <= dispositions_out.length
-    terminates by tmpl_count - idx {
-    transition idx < tmpl_count {
+    terminates by tmpl_count - index {
+    transition index < tmpl_count {
         false -> {
             transition edit_count != tmpl_count {
                 true -> RecoveryResult {
@@ -218,19 +218,19 @@ machine recover_lines_slice_loop(
             }
         },
         true -> {
-            transition idx < edit_count {
+            transition index < edit_count {
                 false -> RecoveryResult {
                         err: ERR_CHANGED_FINDINGS,
                         decision_count: 0,
                         first_unresolved_idx: 0
                     },
                 true -> {
-                    let tl: LineSpan = tmpl_lines[idx];
-                    let el: LineSpan = edit_lines[idx];
+                    let tl: LineSpan = tmpl_lines[index];
+                    let element: LineSpan = edit_lines[index];
                     let ts: u64 = tl.start;
                     let tlen: u64 = tl.len;
-                    let es: u64 = el.start;
-                    let elen: u64 = el.len;
+                    let es: u64 = element.start;
+                    let elen: u64 = element.len;
                     transition ts <= tmpl.length && tlen <= tmpl.length - ts && es <= edited.length && elen <= edited.length - es {
                         false -> RecoveryResult {
                                 err: ERR_CHANGED_FINDINGS,
@@ -265,7 +265,7 @@ machine recover_lines_slice_loop(
                                                         edited,
                                                         edit_lines,
                                                         edit_count,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         dec_idx,
                                                         dec_count,
                                                         has_unresolved,
@@ -305,7 +305,7 @@ machine recover_lines_slice_loop(
                                                                                 edited,
                                                                                 edit_lines,
                                                                                 edit_count,
-                                                                                idx + 1u64,
+                                                                                index + 1u64,
                                                                                 next_dec_idx,
                                                                                 dec_count + 1u64,
                                                                                 has_unresolved,
@@ -334,7 +334,7 @@ machine recover_lines_slice_loop(
                                                                                         edited,
                                                                                         edit_lines,
                                                                                         edit_count,
-                                                                                        idx + 1u64,
+                                                                                        index + 1u64,
                                                                                         next_dec_idx,
                                                                                         dec_count + 1u64,
                                                                                         has_unresolved,
@@ -364,7 +364,7 @@ machine recover_lines_slice_loop(
                                                                                         edited,
                                                                                         edit_lines,
                                                                                         edit_count,
-                                                                                        idx + 1u64,
+                                                                                        index + 1u64,
                                                                                         next_dec_idx,
                                                                                         dec_count,
                                                                                         true,
@@ -514,19 +514,19 @@ public data PackageSummary [copy] {
 // emit `[digest]::` iff another package in the closure shares `name_id` with a different `identity_id`.
 machine package_name_needs_disambiguation_loop(
     pkgs: @[PackageSummary],
-    len: u64,
+    byte_length: u64,
     name_id: u64,
     owner_identity: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= pkgs.length, idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= pkgs.length, index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            let p: PackageSummary = pkgs[idx];
-            match p.name_id == name_id && p.identity_id != owner_identity {
+            let position: PackageSummary = pkgs[index];
+            match position.name_id == name_id && position.identity_id != owner_identity {
                 true -> true,
-                false -> package_name_needs_disambiguation_loop(pkgs, len, name_id, owner_identity, idx + 1u64)
+                false -> package_name_needs_disambiguation_loop(pkgs, byte_length, name_id, owner_identity, index + 1u64)
             }
         },
         false -> false
@@ -535,12 +535,12 @@ machine package_name_needs_disambiguation_loop(
 
 public machine package_name_needs_disambiguation(
     pkgs: @[PackageSummary],
-    len: u64,
+    byte_length: u64,
     name_id: u64,
     owner_identity: u64
 ) -> bool8
-    requires len <= pkgs.length {
-    package_name_needs_disambiguation_loop(pkgs, len, name_id, owner_identity, 0u64)
+    requires byte_length <= pkgs.length {
+    package_name_needs_disambiguation_loop(pkgs, byte_length, name_id, owner_identity, 0u64)
 }
 
 // =========================================================================

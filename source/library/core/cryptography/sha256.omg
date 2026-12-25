@@ -149,7 +149,7 @@ machine bswap32(
 }
 
 machine load_schedule_be(
-    w: @mutable [u64; 64],
+    width: @mutable [u64; 64],
     block: @[u8],
     slot: u64
 )
@@ -158,27 +158,27 @@ machine load_schedule_be(
     transition slot < 16u64 {
         true -> {
             let offset: u64 = slot * 4u64;
-            w[slot] = bswap32(|byte_obs|::load_u32_le(block, offset)) as u64;
-            load_schedule_be(w, block, slot + 1u64)
+            width[slot] = bswap32(|byte_obs|::load_u32_le(block, offset)) as u64;
+            load_schedule_be(width, block, slot + 1u64)
         },
         _ -> {}
     }
 }
 
 machine extend_schedule(
-    w: @mutable [u64; 64],
+    width: @mutable [u64; 64],
     slot: u64
 )
     requires slot >= 16u64 && slot <= 64u64
     terminates by 64u64 - slot {
     transition slot < 64u64 {
         true -> {
-            let x: u64 = w[slot - 15u64] & 0xffffffffu64;
-            let y: u64 = w[slot - 2u64] & 0xffffffffu64;
-            let s0: u64 = (x >> 7u64) ^ (x >> 18u64) ^ (x >> 3u64) ^ (x <<% 25u64) ^ (x <<% 14u64);
-            let s1: u64 = (y >> 17u64) ^ (y >> 19u64) ^ (y >> 10u64) ^ (y <<% 15u64) ^ (y <<% 13u64);
-            w[slot] = (w[slot - 16u64] +% s0 +% w[slot - 7u64] +% s1) & 0xffffffffu64;
-            extend_schedule(w, slot + 1u64)
+            let first_value: u64 = width[slot - 15u64] & 0xffffffffu64;
+            let second_value: u64 = width[slot - 2u64] & 0xffffffffu64;
+            let s0: u64 = (first_value >> 7u64) ^ (first_value >> 18u64) ^ (first_value >> 3u64) ^ (first_value <<% 25u64) ^ (first_value <<% 14u64);
+            let s1: u64 = (second_value >> 17u64) ^ (second_value >> 19u64) ^ (second_value >> 10u64) ^ (second_value <<% 15u64) ^ (second_value <<% 13u64);
+            width[slot] = (width[slot - 16u64] +% s0 +% width[slot - 7u64] +% s1) & 0xffffffffu64;
+            extend_schedule(width, slot + 1u64)
         },
         _ -> {}
     }
@@ -187,114 +187,114 @@ machine extend_schedule(
 // 8-way register-unrolled u64 SHA-256 rounds (masks only e and a once per round
 // before right-shifts to eliminate u32 Wrapping zero-extensions on 64-bit targets).
 machine sha256_rounds_fast(
-    v: @mutable [u64; 8],
-    w: @[u64; 64],
-    k: @[u64; 64],
-    i: u64
+    value: @mutable [u64; 8],
+    width: @[u64; 64],
+    key: @[u64; 64],
+    index: u64
 )
-    requires i <= 64u64
-    terminates by 64u64 - i {
-    transition i + 8u64 <= 64u64 {
+    requires index <= 64u64
+    terminates by 64u64 - index {
+    transition index + 8u64 <= 64u64 {
         true -> {
-            mutable a: u64 = v[0];
-            mutable b: u64 = v[1];
-            mutable c: u64 = v[2];
-            mutable d: u64 = v[3];
-            mutable e: u64 = v[4];
-            mutable f: u64 = v[5];
-            mutable g: u64 = v[6];
-            mutable hh: u64 = v[7];
+            mutable left: u64 = value[0];
+            mutable right: u64 = value[1];
+            mutable count: u64 = value[2];
+            mutable depth: u64 = value[3];
+            mutable entry: u64 = value[4];
+            mutable field_value: u64 = value[5];
+            mutable group: u64 = value[6];
+            mutable hh: u64 = value[7];
 
-            let em0: u64 = e & 0xffffffffu64;
-            let am0: u64 = a & 0xffffffffu64;
-            let t1_0: u64 = hh +% ((em0 >> 6u64) ^ (em0 >> 11u64) ^ (em0 >> 25u64) ^ (em0 <<% 26u64) ^ (em0 <<% 21u64) ^ (em0 <<% 7u64)) +% (g ^ (e & (f ^ g))) +% k[i] +% w[i];
-            d = d +% t1_0;
-            hh = t1_0 +% ((am0 >> 2u64) ^ (am0 >> 13u64) ^ (am0 >> 22u64) ^ (am0 <<% 30u64) ^ (am0 <<% 19u64) ^ (am0 <<% 10u64)) +% ((a & b) ^ (c & (a ^ b)));
+            let em0: u64 = entry & 0xffffffffu64;
+            let am0: u64 = left & 0xffffffffu64;
+            let t1_0: u64 = hh +% ((em0 >> 6u64) ^ (em0 >> 11u64) ^ (em0 >> 25u64) ^ (em0 <<% 26u64) ^ (em0 <<% 21u64) ^ (em0 <<% 7u64)) +% (group ^ (entry & (field_value ^ group))) +% key[index] +% width[index];
+            depth = depth +% t1_0;
+            hh = t1_0 +% ((am0 >> 2u64) ^ (am0 >> 13u64) ^ (am0 >> 22u64) ^ (am0 <<% 30u64) ^ (am0 <<% 19u64) ^ (am0 <<% 10u64)) +% ((left & right) ^ (count & (left ^ right)));
 
-            let em1: u64 = d & 0xffffffffu64;
+            let em1: u64 = depth & 0xffffffffu64;
             let am1: u64 = hh & 0xffffffffu64;
-            let t1_1: u64 = g +% ((em1 >> 6u64) ^ (em1 >> 11u64) ^ (em1 >> 25u64) ^ (em1 <<% 26u64) ^ (em1 <<% 21u64) ^ (em1 <<% 7u64)) +% (f ^ (d & (e ^ f))) +% k[i + 1u64] +% w[i + 1u64];
-            c = c +% t1_1;
-            g = t1_1 +% ((am1 >> 2u64) ^ (am1 >> 13u64) ^ (am1 >> 22u64) ^ (am1 <<% 30u64) ^ (am1 <<% 19u64) ^ (am1 <<% 10u64)) +% ((hh & a) ^ (b & (hh ^ a)));
+            let t1_1: u64 = group +% ((em1 >> 6u64) ^ (em1 >> 11u64) ^ (em1 >> 25u64) ^ (em1 <<% 26u64) ^ (em1 <<% 21u64) ^ (em1 <<% 7u64)) +% (field_value ^ (depth & (entry ^ field_value))) +% key[index + 1u64] +% width[index + 1u64];
+            count = count +% t1_1;
+            group = t1_1 +% ((am1 >> 2u64) ^ (am1 >> 13u64) ^ (am1 >> 22u64) ^ (am1 <<% 30u64) ^ (am1 <<% 19u64) ^ (am1 <<% 10u64)) +% ((hh & left) ^ (right & (hh ^ left)));
 
-            let em2: u64 = c & 0xffffffffu64;
-            let am2: u64 = g & 0xffffffffu64;
-            let t1_2: u64 = f +% ((em2 >> 6u64) ^ (em2 >> 11u64) ^ (em2 >> 25u64) ^ (em2 <<% 26u64) ^ (em2 <<% 21u64) ^ (em2 <<% 7u64)) +% (e ^ (c & (d ^ e))) +% k[i + 2u64] +% w[i + 2u64];
-            b = b +% t1_2;
-            f = t1_2 +% ((am2 >> 2u64) ^ (am2 >> 13u64) ^ (am2 >> 22u64) ^ (am2 <<% 30u64) ^ (am2 <<% 19u64) ^ (am2 <<% 10u64)) +% ((g & hh) ^ (a & (g ^ hh)));
+            let em2: u64 = count & 0xffffffffu64;
+            let am2: u64 = group & 0xffffffffu64;
+            let t1_2: u64 = field_value +% ((em2 >> 6u64) ^ (em2 >> 11u64) ^ (em2 >> 25u64) ^ (em2 <<% 26u64) ^ (em2 <<% 21u64) ^ (em2 <<% 7u64)) +% (entry ^ (count & (depth ^ entry))) +% key[index + 2u64] +% width[index + 2u64];
+            right = right +% t1_2;
+            field_value = t1_2 +% ((am2 >> 2u64) ^ (am2 >> 13u64) ^ (am2 >> 22u64) ^ (am2 <<% 30u64) ^ (am2 <<% 19u64) ^ (am2 <<% 10u64)) +% ((group & hh) ^ (left & (group ^ hh)));
 
-            let em3: u64 = b & 0xffffffffu64;
-            let am3: u64 = f & 0xffffffffu64;
-            let t1_3: u64 = e +% ((em3 >> 6u64) ^ (em3 >> 11u64) ^ (em3 >> 25u64) ^ (em3 <<% 26u64) ^ (em3 <<% 21u64) ^ (em3 <<% 7u64)) +% (d ^ (b & (c ^ d))) +% k[i + 3u64] +% w[i + 3u64];
-            a = a +% t1_3;
-            e = t1_3 +% ((am3 >> 2u64) ^ (am3 >> 13u64) ^ (am3 >> 22u64) ^ (am3 <<% 30u64) ^ (am3 <<% 19u64) ^ (am3 <<% 10u64)) +% ((f & g) ^ (hh & (f ^ g)));
+            let em3: u64 = right & 0xffffffffu64;
+            let am3: u64 = field_value & 0xffffffffu64;
+            let t1_3: u64 = entry +% ((em3 >> 6u64) ^ (em3 >> 11u64) ^ (em3 >> 25u64) ^ (em3 <<% 26u64) ^ (em3 <<% 21u64) ^ (em3 <<% 7u64)) +% (depth ^ (right & (count ^ depth))) +% key[index + 3u64] +% width[index + 3u64];
+            left = left +% t1_3;
+            entry = t1_3 +% ((am3 >> 2u64) ^ (am3 >> 13u64) ^ (am3 >> 22u64) ^ (am3 <<% 30u64) ^ (am3 <<% 19u64) ^ (am3 <<% 10u64)) +% ((field_value & group) ^ (hh & (field_value ^ group)));
 
-            let em4: u64 = a & 0xffffffffu64;
-            let am4: u64 = e & 0xffffffffu64;
-            let t1_4: u64 = d +% ((em4 >> 6u64) ^ (em4 >> 11u64) ^ (em4 >> 25u64) ^ (em4 <<% 26u64) ^ (em4 <<% 21u64) ^ (em4 <<% 7u64)) +% (c ^ (a & (b ^ c))) +% k[i + 4u64] +% w[i + 4u64];
+            let em4: u64 = left & 0xffffffffu64;
+            let am4: u64 = entry & 0xffffffffu64;
+            let t1_4: u64 = depth +% ((em4 >> 6u64) ^ (em4 >> 11u64) ^ (em4 >> 25u64) ^ (em4 <<% 26u64) ^ (em4 <<% 21u64) ^ (em4 <<% 7u64)) +% (count ^ (left & (right ^ count))) +% key[index + 4u64] +% width[index + 4u64];
             hh = hh +% t1_4;
-            d = t1_4 +% ((am4 >> 2u64) ^ (am4 >> 13u64) ^ (am4 >> 22u64) ^ (am4 <<% 30u64) ^ (am4 <<% 19u64) ^ (am4 <<% 10u64)) +% ((e & f) ^ (g & (e ^ f)));
+            depth = t1_4 +% ((am4 >> 2u64) ^ (am4 >> 13u64) ^ (am4 >> 22u64) ^ (am4 <<% 30u64) ^ (am4 <<% 19u64) ^ (am4 <<% 10u64)) +% ((entry & field_value) ^ (group & (entry ^ field_value)));
 
             let em5: u64 = hh & 0xffffffffu64;
-            let am5: u64 = d & 0xffffffffu64;
-            let t1_5: u64 = c +% ((em5 >> 6u64) ^ (em5 >> 11u64) ^ (em5 >> 25u64) ^ (em5 <<% 26u64) ^ (em5 <<% 21u64) ^ (em5 <<% 7u64)) +% (b ^ (hh & (a ^ b))) +% k[i + 5u64] +% w[i + 5u64];
-            g = g +% t1_5;
-            c = t1_5 +% ((am5 >> 2u64) ^ (am5 >> 13u64) ^ (am5 >> 22u64) ^ (am5 <<% 30u64) ^ (am5 <<% 19u64) ^ (am5 <<% 10u64)) +% ((d & e) ^ (f & (d ^ e)));
+            let am5: u64 = depth & 0xffffffffu64;
+            let t1_5: u64 = count +% ((em5 >> 6u64) ^ (em5 >> 11u64) ^ (em5 >> 25u64) ^ (em5 <<% 26u64) ^ (em5 <<% 21u64) ^ (em5 <<% 7u64)) +% (right ^ (hh & (left ^ right))) +% key[index + 5u64] +% width[index + 5u64];
+            group = group +% t1_5;
+            count = t1_5 +% ((am5 >> 2u64) ^ (am5 >> 13u64) ^ (am5 >> 22u64) ^ (am5 <<% 30u64) ^ (am5 <<% 19u64) ^ (am5 <<% 10u64)) +% ((depth & entry) ^ (field_value & (depth ^ entry)));
 
-            let em6: u64 = g & 0xffffffffu64;
-            let am6: u64 = c & 0xffffffffu64;
-            let t1_6: u64 = b +% ((em6 >> 6u64) ^ (em6 >> 11u64) ^ (em6 >> 25u64) ^ (em6 <<% 26u64) ^ (em6 <<% 21u64) ^ (em6 <<% 7u64)) +% (a ^ (g & (hh ^ a))) +% k[i + 6u64] +% w[i + 6u64];
-            f = f +% t1_6;
-            b = t1_6 +% ((am6 >> 2u64) ^ (am6 >> 13u64) ^ (am6 >> 22u64) ^ (am6 <<% 30u64) ^ (am6 <<% 19u64) ^ (am6 <<% 10u64)) +% ((c & d) ^ (e & (c ^ d)));
+            let em6: u64 = group & 0xffffffffu64;
+            let am6: u64 = count & 0xffffffffu64;
+            let t1_6: u64 = right +% ((em6 >> 6u64) ^ (em6 >> 11u64) ^ (em6 >> 25u64) ^ (em6 <<% 26u64) ^ (em6 <<% 21u64) ^ (em6 <<% 7u64)) +% (left ^ (group & (hh ^ left))) +% key[index + 6u64] +% width[index + 6u64];
+            field_value = field_value +% t1_6;
+            right = t1_6 +% ((am6 >> 2u64) ^ (am6 >> 13u64) ^ (am6 >> 22u64) ^ (am6 <<% 30u64) ^ (am6 <<% 19u64) ^ (am6 <<% 10u64)) +% ((count & depth) ^ (entry & (count ^ depth)));
 
-            let em7: u64 = f & 0xffffffffu64;
-            let am7: u64 = b & 0xffffffffu64;
-            let t1_7: u64 = a +% ((em7 >> 6u64) ^ (em7 >> 11u64) ^ (em7 >> 25u64) ^ (em7 <<% 26u64) ^ (em7 <<% 21u64) ^ (em7 <<% 7u64)) +% (hh ^ (f & (g ^ hh))) +% k[i + 7u64] +% w[i + 7u64];
-            e = e +% t1_7;
-            a = t1_7 +% ((am7 >> 2u64) ^ (am7 >> 13u64) ^ (am7 >> 22u64) ^ (am7 <<% 30u64) ^ (am7 <<% 19u64) ^ (am7 <<% 10u64)) +% ((b & c) ^ (d & (b ^ c)));
+            let em7: u64 = field_value & 0xffffffffu64;
+            let am7: u64 = right & 0xffffffffu64;
+            let t1_7: u64 = left +% ((em7 >> 6u64) ^ (em7 >> 11u64) ^ (em7 >> 25u64) ^ (em7 <<% 26u64) ^ (em7 <<% 21u64) ^ (em7 <<% 7u64)) +% (hh ^ (field_value & (group ^ hh))) +% key[index + 7u64] +% width[index + 7u64];
+            entry = entry +% t1_7;
+            left = t1_7 +% ((am7 >> 2u64) ^ (am7 >> 13u64) ^ (am7 >> 22u64) ^ (am7 <<% 30u64) ^ (am7 <<% 19u64) ^ (am7 <<% 10u64)) +% ((right & count) ^ (depth & (right ^ count)));
 
-            v[0] = a;
-            v[1] = b;
-            v[2] = c;
-            v[3] = d;
-            v[4] = e;
-            v[5] = f;
-            v[6] = g;
-            v[7] = hh;
-            sha256_rounds_fast(v, w, k, i + 8u64)
+            value[0] = left;
+            value[1] = right;
+            value[2] = count;
+            value[3] = depth;
+            value[4] = entry;
+            value[5] = field_value;
+            value[6] = group;
+            value[7] = hh;
+            sha256_rounds_fast(value, width, key, index + 8u64)
         },
         _ -> {}
     }
 }
 
 machine compress_block_slice(
-    h: @mutable [u32 in |numeric_policy|::Wrapping; 8],
+    handle: @mutable [u32 in |numeric_policy|::Wrapping; 8],
     data: @[u8],
     base: u64
 )
     requires data.length <= 2305843009213693951u64 && base <= data.length && data.length - base >= 64u64 {
-    mutable w: [u64; 64];
-    load_schedule_be(@mutable w, @data [base..base + 64u64], 0u64);
-    extend_schedule(@mutable w, 16u64);
-    mutable v: [u64; 8] = [
-        (h[0] as - |numeric_policy|::Wrapping) as u64,
-        (h[1] as - |numeric_policy|::Wrapping) as u64,
-        (h[2] as - |numeric_policy|::Wrapping) as u64,
-        (h[3] as - |numeric_policy|::Wrapping) as u64,
-        (h[4] as - |numeric_policy|::Wrapping) as u64,
-        (h[5] as - |numeric_policy|::Wrapping) as u64,
-        (h[6] as - |numeric_policy|::Wrapping) as u64,
-        (h[7] as - |numeric_policy|::Wrapping) as u64
+    mutable width: [u64; 64];
+    load_schedule_be(@mutable width, @data [base..base + 64u64], 0u64);
+    extend_schedule(@mutable width, 16u64);
+    mutable value: [u64; 8] = [
+        (handle[0] as - |numeric_policy|::Wrapping) as u64,
+        (handle[1] as - |numeric_policy|::Wrapping) as u64,
+        (handle[2] as - |numeric_policy|::Wrapping) as u64,
+        (handle[3] as - |numeric_policy|::Wrapping) as u64,
+        (handle[4] as - |numeric_policy|::Wrapping) as u64,
+        (handle[5] as - |numeric_policy|::Wrapping) as u64,
+        (handle[6] as - |numeric_policy|::Wrapping) as u64,
+        (handle[7] as - |numeric_policy|::Wrapping) as u64
     ];
-    sha256_rounds_fast(@mutable v, @w, @SHA256_K, 0u64);
-    h[0] = h[0] + (((v[0] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-    h[1] = h[1] + (((v[1] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-    h[2] = h[2] + (((v[2] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-    h[3] = h[3] + (((v[3] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-    h[4] = h[4] + (((v[4] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-    h[5] = h[5] + (((v[5] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-    h[6] = h[6] + (((v[6] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
-    h[7] = h[7] + (((v[7] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+    sha256_rounds_fast(@mutable value, @width, @SHA256_K, 0u64);
+    handle[0] = handle[0] + (((value[0] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+    handle[1] = handle[1] + (((value[1] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+    handle[2] = handle[2] + (((value[2] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+    handle[3] = handle[3] + (((value[3] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+    handle[4] = handle[4] + (((value[4] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+    handle[5] = handle[5] + (((value[5] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+    handle[6] = handle[6] + (((value[6] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
+    handle[7] = handle[7] + (((value[7] & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
 }
 
 // Compress the staged `block`.
@@ -823,17 +823,17 @@ public machine digest_slice(
     machine stream_blocks(
         sha256: @mutable Sha256,
         data: @[u8],
-        pos: u64
+        position: u64
     ) -> u64
-        requires data.length <= 2305843009213693951u64 && pos <= data.length
+        requires data.length <= 2305843009213693951u64 && position <= data.length
         ensures result <= data.length && data.length - result < 64u64
-        terminates by data.length - pos {
-        transition data.length - pos >= 64u64 {
+        terminates by data.length - position {
+        transition data.length - position >= 64u64 {
             true -> {
-                compress_block_slice(@mutable sha256.h, data, pos);
-                stream_blocks(sha256, data, pos + 64u64)
+                compress_block_slice(@mutable sha256.h, data, position);
+                stream_blocks(sha256, data, position + 64u64)
             },
-            _ -> pos
+            _ -> position
         }
     }
 
@@ -841,15 +841,15 @@ public machine digest_slice(
         sha256: @mutable Sha256,
         data: @[u8],
         base: u64,
-        i: u64,
+        index: u64,
         tail_n: u64
     )
-        requires data.length <= 2305843009213693951u64 && base <= data.length && tail_n == data.length - base && tail_n < 64u64 && i <= tail_n
-        terminates by tail_n - i {
-        transition i < tail_n {
+        requires data.length <= 2305843009213693951u64 && base <= data.length && tail_n == data.length - base && tail_n < 64u64 && index <= tail_n
+        terminates by tail_n - index {
+        transition index < tail_n {
             true -> {
-                sha256.tail[i] = data [base + i];
-                copy_tail(sha256, data, base, i + 1u64, tail_n)
+                sha256.tail[index] = data [base + index];
+                copy_tail(sha256, data, base, index + 1u64, tail_n)
             },
             _ -> {}
         }
@@ -857,14 +857,14 @@ public machine digest_slice(
 
     machine zero_tail(
         sha256: @mutable Sha256,
-        i: u64
+        index: u64
     )
-        requires i <= 128u64
-        terminates by 128u64 - i {
-        transition i < 128u64 {
+        requires index <= 128u64
+        terminates by 128u64 - index {
+        transition index < 128u64 {
             true -> {
-                sha256.tail[i] = 0u8;
-                zero_tail(sha256, i + 1u64)
+                sha256.tail[index] = 0u8;
+                zero_tail(sha256, index + 1u64)
             },
             _ -> {}
         }
@@ -874,15 +874,15 @@ public machine digest_slice(
         sha256: @mutable Sha256,
         len_off: u64,
         bit_len: u64,
-        i: u64
+        index: u64
     )
-        requires len_off <= 120u64 && i <= 8u64
-        terminates by 8u64 - i {
-        transition i < 8u64 {
+        requires len_off <= 120u64 && index <= 8u64
+        terminates by 8u64 - index {
+        transition index < 8u64 {
             true -> {
-                let shift: u64 = (7u64 - i) * 8u64;
-                sha256.tail[len_off + i] = |convert|::narrow_u64_to_u8_wrapping(bit_len >> shift);
-                write_len_be(sha256, len_off, bit_len, i + 1u64)
+                let shift: u64 = (7u64 - index) * 8u64;
+                sha256.tail[len_off + index] = |convert|::narrow_u64_to_u8_wrapping(bit_len >> shift);
+                write_len_be(sha256, len_off, bit_len, index + 1u64)
             },
             _ -> {}
         }
@@ -891,14 +891,14 @@ public machine digest_slice(
     machine stage_tail_half(
         sha256: @mutable Sha256,
         offset: u64,
-        i: u64
+        index: u64
     )
-        requires offset <= 64u64 && i <= 64u64
-        terminates by 64u64 - i {
-        transition i < 64u64 {
+        requires offset <= 64u64 && index <= 64u64
+        terminates by 64u64 - index {
+        transition index < 64u64 {
             true -> {
-                sha256.block[i] = sha256.tail[offset + i];
-                stage_tail_half(sha256, offset, i + 1u64)
+                sha256.block[index] = sha256.tail[offset + index];
+                stage_tail_half(sha256, offset, index + 1u64)
             },
             _ -> {}
         }
@@ -906,19 +906,19 @@ public machine digest_slice(
 
     machine write_digest(
         sha256: @mutable Sha256,
-        i: u64
+        index: u64
     )
-        requires i <= 8u64
-        terminates by 8u64 - i {
-        transition i < 8u64 {
+        requires index <= 8u64
+        terminates by 8u64 - index {
+        transition index < 8u64 {
             true -> {
-                let word: u32 in |numeric_policy|::Wrapping = sha256.h[i];
-                let o: u64 = i * 4u64;
-                sha256.out32[o] = |convert|::narrow_u32_to_u8_wrapping((word >> 24) as - |numeric_policy|::Wrapping);
-                sha256.out32[o + 1u64] = |convert|::narrow_u32_to_u8_wrapping((word >> 16) as - |numeric_policy|::Wrapping);
-                sha256.out32[o + 2u64] = |convert|::narrow_u32_to_u8_wrapping((word >> 8) as - |numeric_policy|::Wrapping);
-                sha256.out32[o + 3u64] = |convert|::narrow_u32_to_u8_wrapping(word as - |numeric_policy|::Wrapping);
-                write_digest(sha256, i + 1u64)
+                let word: u32 in |numeric_policy|::Wrapping = sha256.h[index];
+                let offset: u64 = index * 4u64;
+                sha256.out32[offset] = |convert|::narrow_u32_to_u8_wrapping((word >> 24) as - |numeric_policy|::Wrapping);
+                sha256.out32[offset + 1u64] = |convert|::narrow_u32_to_u8_wrapping((word >> 16) as - |numeric_policy|::Wrapping);
+                sha256.out32[offset + 2u64] = |convert|::narrow_u32_to_u8_wrapping((word >> 8) as - |numeric_policy|::Wrapping);
+                sha256.out32[offset + 3u64] = |convert|::narrow_u32_to_u8_wrapping(word as - |numeric_policy|::Wrapping);
+                write_digest(sha256, index + 1u64)
             },
             _ -> {}
         }
@@ -926,15 +926,15 @@ public machine digest_slice(
 
     machine clear_refused(
         sha256: @mutable Sha256,
-        i: u64
+        index: u64
     )
-        requires i <= 32u64
-        terminates by 32u64 - i {
+        requires index <= 32u64
+        terminates by 32u64 - index {
         sha256.bad = true;
-        transition i < 32u64 {
+        transition index < 32u64 {
             true -> {
-                sha256.out32[i] = 0u8;
-                clear_refused(sha256, i + 1u64)
+                sha256.out32[index] = 0u8;
+                clear_refused(sha256, index + 1u64)
             },
             _ -> {}
         }

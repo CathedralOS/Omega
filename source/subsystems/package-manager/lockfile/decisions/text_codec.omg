@@ -564,21 +564,21 @@ machine parse_hex_digest(
 machine parse_canonical_u64_loop(
     digits: @[u8],
     digit_index: u64,
-    acc: u64
+    accumulator: u64
 ) -> |hd|::DecimalParseOutcome
     requires digit_index <= digits.length
     terminates by digits.length - digit_index {
     transition digit_index < digits.length {
-        false -> |hd|::DecimalParseOutcome { status: |hd|::DEC_OK, value: acc },
+        false -> |hd|::DecimalParseOutcome { status: |hd|::DEC_OK, value: accumulator },
         true -> {
-            let b: u8 = digits[digit_index];
-            transition b >= ASCII_ZERO && b <= ASCII_NINE {
+            let byte: u8 = digits[digit_index];
+            transition byte >= ASCII_ZERO && byte <= ASCII_NINE {
                 false -> |hd|::DecimalParseOutcome { status: |hd|::ERR_INVALID_FRAMING, value: 0u64 },
                 true -> {
-                    let digit: u64 = (b - ASCII_ZERO) as u64;
-                    transition acc < U64_MAX_DIV_10 || (acc == U64_MAX_DIV_10 && digit <= U64_MAX_MOD_10) {
+                    let digit: u64 = (byte - ASCII_ZERO) as u64;
+                    transition accumulator < U64_MAX_DIV_10 || (accumulator == U64_MAX_DIV_10 && digit <= U64_MAX_MOD_10) {
                         false -> |hd|::DecimalParseOutcome { status: |hd|::ERR_INVALID_FRAMING, value: 0u64 },
-                        true -> parse_canonical_u64_loop(digits, digit_index + 1u64, (acc * 10u64) + digit)
+                        true -> parse_canonical_u64_loop(digits, digit_index + 1u64, (accumulator * 10u64) + digit)
                     }
                 }
             }

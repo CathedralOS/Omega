@@ -207,22 +207,22 @@ public machine coord_slices_eq_loop(
     start_a: u64,
     pool_b: @[Coordinate],
     start_b: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> true,
         false -> {
-            transition (start_a >= pool_a.length || len > pool_a.length - start_a || start_b >= pool_b.length || len > pool_b.length - start_b) {
+            transition (start_a >= pool_a.length || byte_length > pool_a.length - start_a || start_b >= pool_b.length || byte_length > pool_b.length - start_b) {
                 true -> false,
                 false -> {
-                    let a: Coordinate = pool_a[start_a + idx];
-                    let b: Coordinate = pool_b[start_b + idx];
-                    transition (a.kind == b.kind && a.value == b.value) {
+                    let left: Coordinate = pool_a[start_a + index];
+                    let right: Coordinate = pool_b[start_b + index];
+                    transition (left.kind == right.kind && left.value == right.value) {
                         false -> false,
-                        true -> coord_slices_eq_loop(pool_a, start_a, pool_b, start_b, len, idx + 1u64)
+                        true -> coord_slices_eq_loop(pool_a, start_a, pool_b, start_b, byte_length, index + 1u64)
                     }
                 }
             }
@@ -232,33 +232,27 @@ public machine coord_slices_eq_loop(
 
 // Mirrors `ByteAddressRange::overlaps`.
 public machine byte_address_range_overlaps(
-    a: ByteAddressRange,
+    left: ByteAddressRange,
     pool_a: @[Coordinate],
-    b: ByteAddressRange,
+    right: ByteAddressRange,
     pool_b: @[Coordinate]
 ) -> bool8 {
-    a.namespace == b.namespace && a.root == b.root && a.path_len == b.path_len && a.start < b.end && b.start < a.end && coord_slices_eq_loop(
-        pool_a,
-        a.path_start,
-        pool_b,
-        b.path_start,
-        a.path_len,
-        0u64
-    )
+    left.namespace == right.namespace && left.root == right.root && left.path_len == right.path_len && left.start < right.end && right.start < left.end
+        && coord_slices_eq_loop(pool_a, left.path_start, pool_b, right.path_start, left.path_len, 0u64)
 }
 
 // Bit width of a positive u64 (`64 - value.leading_zeros()`).
 machine bit_width_loop(
-    v: u64,
-    acc: u64
+    value: u64,
+    accumulator: u64
 ) -> u64
-    requires acc <= 64u64
-    terminates by 64u64 - acc {
-    transition (v == 0u64) {
-        true -> acc,
+    requires accumulator <= 64u64
+    terminates by 64u64 - accumulator {
+    transition (value == 0u64) {
+        true -> accumulator,
         false -> {
-            transition (acc < 64u64) {
-                true -> bit_width_loop(v / 2u64, acc + 1u64),
+            transition (accumulator < 64u64) {
+                true -> bit_width_loop(value / 2u64, accumulator + 1u64),
                 false -> 64u64
             }
         }
@@ -289,16 +283,16 @@ public machine append_code(
     transition (value == 18446744073709551615u64) {
         true -> EncodeResult { ok: false, bits: 0u64 },
         false -> {
-            let v: u64 = value + 1u64;
-            let width: u64 = bit_width_loop(v, 0u64);
+            let entry_value: u64 = value + 1u64;
+            let width: u64 = bit_width_loop(entry_value, 0u64);
             transition (width == 0u64 || width > 32u64) {
                 true -> EncodeResult { ok: false, bits: 0u64 },
                 false -> {
                     let shift: u64 = width * 2u64 - 1u64;
                     let shifted: EncodeResult = shl_checked_loop(bits, shift);
-                    transition (!shifted.ok || shifted.bits > 18446744073709551615u64 - v) {
+                    transition (!shifted.ok || shifted.bits > 18446744073709551615u64 - entry_value) {
                         true -> EncodeResult { ok: false, bits: 0u64 },
-                        false -> EncodeResult { ok: true, bits: shifted.bits + v }
+                        false -> EncodeResult { ok: true, bits: shifted.bits + entry_value }
                     }
                 }
             }
@@ -308,24 +302,24 @@ public machine append_code(
 
 machine encode_path_loop(
     path: @[Coordinate],
-    len: u64,
-    idx: u64,
+    byte_length: u64,
+    index: u64,
     bits: u64
 ) -> EncodeResult
-    requires idx <= path.length
-    terminates by path.length - idx {
-    transition (idx >= len || idx >= path.length) {
+    requires index <= path.length
+    terminates by path.length - index {
+    transition (index >= byte_length || index >= path.length) {
         true -> EncodeResult { ok: true, bits: bits },
         false -> {
-            let c: Coordinate = path[idx];
-            let r1: EncodeResult = append_code(bits, c.kind);
-            transition (!r1.ok) {
-                true -> r1,
+            let count: Coordinate = path[index];
+            let second_value: EncodeResult = append_code(bits, count.kind);
+            transition (!second_value.ok) {
+                true -> second_value,
                 false -> {
-                    let r2: EncodeResult = append_code(r1.bits, c.value);
+                    let r2: EncodeResult = append_code(second_value.bits, count.value);
                     transition (!r2.ok) {
                         true -> r2,
-                        false -> encode_path_loop(path, len, idx + 1u64, r2.bits)
+                        false -> encode_path_loop(path, byte_length, index + 1u64, r2.bits)
                     }
                 }
             }
@@ -343,11 +337,11 @@ public machine encode_storage_address(
     transition (path_len > path.length) {
         true -> EncodeResult { ok: false, bits: 0u64 },
         false -> {
-            let r1: EncodeResult = append_code(1u64, namespace);
-            transition (!r1.ok) {
-                true -> r1,
+            let second_value: EncodeResult = append_code(1u64, namespace);
+            transition (!second_value.ok) {
+                true -> second_value,
                 false -> {
-                    let r2: EncodeResult = append_code(r1.bits, root);
+                    let r2: EncodeResult = append_code(second_value.bits, root);
                     transition (!r2.ok) {
                         true -> r2,
                         false -> {
@@ -452,22 +446,22 @@ public machine scalar_storage_address_byte_range(
 }
 
 machine copy_coords_loop(
-    src: @[Coordinate],
+    source: @[Coordinate],
     src_start: u64,
-    dst: @mutable [Coordinate],
+    destination: @mutable [Coordinate],
     dst_start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 )
-    requires idx <= len
-    requires src_start <= src.length && len <= src.length - src_start
-    requires dst_start <= dst.length && len <= dst.length - dst_start
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires index <= byte_length
+    requires src_start <= source.length && byte_length <= source.length - src_start
+    requires dst_start <= destination.length && byte_length <= destination.length - dst_start
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> {},
         false -> {
-            dst[dst_start + idx] = src[src_start + idx];
-            copy_coords_loop(src, src_start, dst, dst_start, len, idx + 1u64)
+            destination[dst_start + index] = source[src_start + index];
+            copy_coords_loop(source, src_start, destination, dst_start, byte_length, index + 1u64)
         }
     }
 }
@@ -522,30 +516,30 @@ machine push_path_coordinates_loop(
     seg_len: u64,
     out_coords: @mutable [Coordinate],
     out_start: u64,
-    idx: u64
+    index: u64
 ) -> PathCoordsResult
-    requires idx <= seg_len
+    requires index <= seg_len
     requires seg_start <= segments.length && seg_len <= segments.length - seg_start
     requires out_start <= out_coords.length && seg_len <= out_coords.length - out_start
-    terminates by seg_len - idx {
-    transition (idx >= seg_len) {
+    terminates by seg_len - index {
+    transition (index >= seg_len) {
         true -> PathCoordsResult { status: ADDR_STATUS_OK, written_len: seg_len },
         false -> {
-            let seg: PathSegmentInput = segments[seg_start + idx];
+            let seg: PathSegmentInput = segments[seg_start + index];
             match {
                 seg.kind == PATH_SEG_FIXED_INDEX -> {
-                    out_coords[out_start + idx] = Coordinate { kind: COORD_FIXED_INDEX, value: seg.value };
-                    push_path_coordinates_loop(segments, seg_start, seg_len, out_coords, out_start, idx + 1u64)
+                    out_coords[out_start + index] = Coordinate { kind: COORD_FIXED_INDEX, value: seg.value };
+                    push_path_coordinates_loop(segments, seg_start, seg_len, out_coords, out_start, index + 1u64)
                 },
                 seg.kind == PATH_SEG_FIELD -> {
-                    out_coords[out_start + idx] = Coordinate { kind: COORD_FIELD, value: seg.value };
-                    push_path_coordinates_loop(segments, seg_start, seg_len, out_coords, out_start, idx + 1u64)
+                    out_coords[out_start + index] = Coordinate { kind: COORD_FIELD, value: seg.value };
+                    push_path_coordinates_loop(segments, seg_start, seg_len, out_coords, out_start, index + 1u64)
                 },
                 seg.kind == PATH_SEG_CASE -> {
-                    out_coords[out_start + idx] = Coordinate { kind: COORD_CASE, value: seg.value };
-                    push_path_coordinates_loop(segments, seg_start, seg_len, out_coords, out_start, idx + 1u64)
+                    out_coords[out_start + index] = Coordinate { kind: COORD_CASE, value: seg.value };
+                    push_path_coordinates_loop(segments, seg_start, seg_len, out_coords, out_start, index + 1u64)
                 },
-                _ -> PathCoordsResult { status: ADDR_STATUS_MALFORMED, written_len: idx }
+                _ -> PathCoordsResult { status: ADDR_STATUS_MALFORMED, written_len: index }
             }
         }
     }

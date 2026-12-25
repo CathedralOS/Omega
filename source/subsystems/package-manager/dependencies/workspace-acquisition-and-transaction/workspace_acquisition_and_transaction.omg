@@ -61,16 +61,16 @@ public data ApplyPlan [copy] {
 
 machine project_member_scan_slice_loop(
     entries: @[CapturedTreeRow],
-    idx: u64,
+    index: u64,
     member_dir_id: u64,
     found_dir: bool8,
     projected_count: u64,
     member_bytes: u64,
     overflowed: bool8
 ) -> MemberProjectionResult
-    requires idx <= entries.length && projected_count <= idx
-    terminates by entries.length - idx {
-    transition (idx >= entries.length) {
+    requires index <= entries.length && projected_count <= index
+    terminates by entries.length - index {
+    transition (index >= entries.length) {
         true -> {
             transition (found_dir) {
                 false ->
@@ -104,7 +104,7 @@ machine project_member_scan_slice_loop(
             }
         },
         false -> {
-            let row: CapturedTreeRow = entries[idx];
+            let row: CapturedTreeRow = entries[index];
             transition (row.node_kind < NODE_DIR || row.node_kind > NODE_SYMLINK) {
                 true ->
                     MemberProjectionResult {
@@ -119,16 +119,24 @@ machine project_member_scan_slice_loop(
                     let next_found: bool8 = found_dir || is_dir_match;
                     let is_descendant: bool8 = row.parent_dir_id == member_dir_id && row.self_dir_id != member_dir_id;
                     transition (is_descendant) {
-                        false -> project_member_scan_slice_loop(entries, idx + 1u64, member_dir_id, next_found, projected_count, member_bytes, overflowed),
+                        false -> project_member_scan_slice_loop(entries, index + 1u64, member_dir_id, next_found, projected_count, member_bytes, overflowed),
                         true -> {
                             let add_bytes: u64 = transition_file_bytes(row.node_kind, row.byte_len);
                             transition (overflowed || member_bytes > U64_MAX_VALUE - add_bytes) {
                                 true ->
-                                    project_member_scan_slice_loop(entries, idx + 1u64, member_dir_id, next_found, projected_count + 1u64, U64_MAX_VALUE, true),
+                                    project_member_scan_slice_loop(
+                                        entries,
+                                        index + 1u64,
+                                        member_dir_id,
+                                        next_found,
+                                        projected_count + 1u64,
+                                        U64_MAX_VALUE,
+                                        true
+                                    ),
                                 false ->
                                     project_member_scan_slice_loop(
                                         entries,
-                                        idx + 1u64,
+                                        index + 1u64,
                                         member_dir_id,
                                         next_found,
                                         projected_count + 1u64,

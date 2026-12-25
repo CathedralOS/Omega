@@ -228,31 +228,31 @@ machine append_failure(
             let name: u64 = |text|::append_bytes(output, prefix, engine);
             let begin: u64 = |text|::append_bytes(output, name, " engine: ");
             let out: u64 = append_stream(output, begin, "stdout", report.stdout);
-            let err: u64 = match out > begin && !(report.stderr in Difference::Equal) {
+            let error: u64 = match out > begin && !(report.stderr in Difference::Equal) {
                 true -> separator(output, out),
                 false -> out
             };
-            let end: u64 = append_stream(output, err, "stderr", report.stderr);
-            let pos: u64 = match end > begin && !(report.termination in End::Returned) {
+            let end: u64 = append_stream(output, error, "stderr", report.stderr);
+            let position: u64 = match end > begin && !(report.termination in End::Returned) {
                 true -> separator(output, end),
                 false -> end
             };
             match report.termination {
-                End::Unverified -> |text|::append_bytes(output, pos, "exit 0 cannot distinguish a normal return from explicit process exit"),
-                End::Trapped -> |text|::append_bytes(output, pos, "crashed with Trap"),
-                End::Aborted -> |text|::append_bytes(output, pos, "crashed with Abort"),
+                End::Unverified -> |text|::append_bytes(output, position, "exit 0 cannot distinguish a normal return from explicit process exit"),
+                End::Trapped -> |text|::append_bytes(output, position, "crashed with Trap"),
+                End::Aborted -> |text|::append_bytes(output, position, "crashed with Abort"),
                 End::ProcessExit { code } -> {
-                    let end_code: u64 = append_status(output, pos, "exited the process with status ", code);
+                    let end_code: u64 = append_status(output, position, "exited the process with status ", code);
                     |text|::append_bytes(output, end_code, " instead of returning to the runner")
                 },
                 End::Exited { code } -> {
-                    let end_code: u64 = append_status(output, pos, "terminated with status ", code);
+                    let end_code: u64 = append_status(output, position, "terminated with status ", code);
                     |text|::append_bytes(output, end_code, " instead of returning normally")
                 },
-                End::WasmTrap -> |text|::append_bytes(output, pos, "terminated abnormally: wasm trap"),
-                End::Signaled { signal } -> append_status(output, pos, "terminated abnormally: signal ", signal),
-                End::Terminated -> |text|::append_bytes(output, pos, "terminated abnormally: terminated without an exit code"),
-                _ -> pos
+                End::WasmTrap -> |text|::append_bytes(output, position, "terminated abnormally: wasm trap"),
+                End::Signaled { signal } -> append_status(output, position, "terminated abnormally: signal ", signal),
+                End::Terminated -> |text|::append_bytes(output, position, "terminated abnormally: terminated without an exit code"),
+                _ -> position
             }
         }
     }
@@ -266,13 +266,13 @@ machine append_status(
 ) -> u64
     requires start <= output.length
     ensures result <= output.length {
-    let pos: u64 = |text|::append_bytes(output, start, label);
+    let position: u64 = |text|::append_bytes(output, start, label);
     transition code < 0i32 {
         true -> {
-            let digits: u64 = |text|::append_bytes(output, pos, "-");
+            let digits: u64 = |text|::append_bytes(output, position, "-");
             |text|::append_u64_decimal(output, digits, (-(code as i64)) as u64)
         },
-        false -> |text|::append_u64_decimal(output, pos, code as u64)
+        false -> |text|::append_u64_decimal(output, position, code as u64)
     }
 }
 
@@ -302,8 +302,8 @@ machine append_stream(
         Difference::At { offset, expected, observed } -> {
             let stream: u64 = |text|::append_bytes(output, start, name);
             let label: u64 = |text|::append_bytes(output, stream, " byte ");
-            let pos: u64 = |text|::append_u64_decimal(output, label, offset);
-            let wanted: u64 = |text|::append_bytes(output, pos, ": expected ");
+            let position: u64 = |text|::append_u64_decimal(output, label, offset);
+            let wanted: u64 = |text|::append_bytes(output, position, ": expected ");
             let value: u64 = append_byte(output, wanted, expected);
             let actual: u64 = |text|::append_bytes(output, value, ", observed ");
             append_byte(output, actual, observed)
@@ -332,11 +332,11 @@ machine append_byte(
     }
 
     machine digit(
-        n: u8
+        count: u8
     ) -> u8 {
-        match n < 10u8 {
-            true -> 48u8 +| n,
-            false -> 87u8 +| n
+        match count < 10u8 {
+            true -> 48u8 +| count,
+            false -> 87u8 +| count
         }
     }
 }

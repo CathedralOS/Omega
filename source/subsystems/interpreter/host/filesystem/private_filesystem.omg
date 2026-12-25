@@ -737,15 +737,15 @@ machine contains_nul(
 }
 
 machine put_u16_le(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u16
 )
     reaches none {
-    transition offset <= buf.length {
+    transition offset <= buffer.length {
         false -> {},
         true -> {
-            let window: @mutable [u8] = @mutable buf[offset..];
+            let window: @mutable [u8] = @mutable buffer[offset..];
             transition window.length >= 2u64 {
                 false -> {},
                 true -> {
@@ -758,15 +758,15 @@ machine put_u16_le(
 }
 
 machine put_u32_le(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u32
 )
     reaches none {
-    transition offset <= buf.length {
+    transition offset <= buffer.length {
         false -> {},
         true -> {
-            let window: @mutable [u8] = @mutable buf[offset..];
+            let window: @mutable [u8] = @mutable buffer[offset..];
             transition window.length >= 4u64 {
                 false -> {},
                 true -> {
@@ -781,15 +781,15 @@ machine put_u32_le(
 }
 
 machine put_u64_le(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u64
 )
     reaches none {
-    transition offset <= buf.length {
+    transition offset <= buffer.length {
         false -> {},
         true -> {
-            let window: @mutable [u8] = @mutable buf[offset..];
+            let window: @mutable [u8] = @mutable buffer[offset..];
             transition window.length >= 8u64 {
                 false -> {},
                 true -> {
@@ -808,14 +808,14 @@ machine put_u64_le(
 }
 
 machine get_i64_le(
-    buf: @[u8],
+    buffer: @[u8],
     offset: u64
 ) -> i64
     reaches none {
-    transition offset <= buf.length {
+    transition offset <= buffer.length {
         false -> 0i64,
         true -> {
-            let window: @[u8] = @buf[offset..];
+            let window: @[u8] = @buffer[offset..];
             transition window.length >= 8u64 {
                 false -> 0i64,
                 true -> {
@@ -1133,13 +1133,13 @@ machine release_node(
     match node_id != ROOT_NODE && node_id < nodes_view.length && nodes_view[node_id].kind != NODE_KIND_FREE {
         false -> {},
         true -> {
-            let n: Node = nodes_view[node_id];
-            match n.links == 0u64 && n.descriptions == 0u64 {
+            let count: Node = nodes_view[node_id];
+            match count.links == 0u64 && count.descriptions == 0u64 {
                 false -> {},
                 true -> {
-                    match n.kind == NODE_KIND_FILE || n.kind == NODE_KIND_SYMLINK {
+                    match count.kind == NODE_KIND_FILE || count.kind == NODE_KIND_SYMLINK {
                         true -> {
-                            fs.stored_bytes = fs.stored_bytes -| n.data_len;
+                            fs.stored_bytes = fs.stored_bytes -| count.data_len;
                         },
                         false -> {}
                     };
@@ -1230,9 +1230,9 @@ machine insert_node(
                     }
                 },
                 false -> {
-                    let idx: u64 = |db|::len::<Node>(@fs.nodes);
+                    let entry_index: u64 = |db|::len::<Node>(@fs.nodes);
                     match |db|::push_in_place::<Node>(@mutable fs.nodes, node) {
-                        true -> AllocSlot { ok: true, index: idx },
+                        true -> AllocSlot { ok: true, index: entry_index },
                         false -> AllocSlot { ok: false, index: NONE_INDEX }
                     }
                 }
@@ -1277,16 +1277,16 @@ machine find_dir_entry(
                 match curr < entries_view.length && entries_view[curr].in_use {
                     false -> AllocSlot { ok: false, index: NONE_INDEX },
                     true -> {
-                        let e: DirEntry = entries_view[curr];
-                        match e.name_offset <= names_view.length && e.name_len <= names_view.length - e.name_offset && name_start <= name_buf.length
+                        let entry: DirEntry = entries_view[curr];
+                        match entry.name_offset <= names_view.length && entry.name_len <= names_view.length - entry.name_offset && name_start <= name_buf.length
                                 && name_len <= name_buf.length - name_start {
                             false -> AllocSlot { ok: false, index: NONE_INDEX },
                             true -> {
-                                let ord: i8 = compare_bytes_loop(names_view, e.name_offset, e.name_len, name_buf, name_start, name_len, 0u64);
+                                let ord: i8 = compare_bytes_loop(names_view, entry.name_offset, entry.name_len, name_buf, name_start, name_len, 0u64);
                                 match ord {
-                                    0i8 -> AllocSlot { ok: true, index: e.node_id },
+                                    0i8 -> AllocSlot { ok: true, index: entry.node_id },
                                     1i8 -> AllocSlot { ok: false, index: NONE_INDEX },
-                                    _ -> scan(fs, e.next, name_buf, name_start, name_len, steps - 1u64)
+                                    _ -> scan(fs, entry.next, name_buf, name_start, name_len, steps - 1u64)
                                 }
                             }
                         }
@@ -1380,9 +1380,9 @@ machine link_entry(
                 }
             },
             false -> {
-                let idx: u64 = |db|::len::<DirEntry>(@fs.entries);
+                let entry_index: u64 = |db|::len::<DirEntry>(@fs.entries);
                 match |db|::push_in_place::<DirEntry>(@mutable fs.entries, entry) {
-                    true -> AllocSlot { ok: true, index: idx },
+                    true -> AllocSlot { ok: true, index: entry_index },
                     false -> AllocSlot { ok: false, index: NONE_INDEX }
                 }
             }
@@ -1567,10 +1567,10 @@ machine unlink_entry(
                 match curr < entries_view.length && entries_view[curr].in_use {
                     false -> head,
                     true -> {
-                        let e: DirEntry = entries_view[curr];
-                        match bytes_eq(names_view, e.name_offset, e.name_len, name_buf, name_start, name_len) {
+                        let entry: DirEntry = entries_view[curr];
+                        match bytes_eq(names_view, entry.name_offset, entry.name_len, name_buf, name_start, name_len) {
                             true -> {
-                                $removed_out = e.node_id;
+                                $removed_out = entry.node_id;
                                 let old_free: u64 = fs.free_entry_head;
                                 let entries_mut: @mutable [DirEntry] = |db|::as_mut_slice::<DirEntry>(@mutable fs.entries);
                                 match curr < entries_mut.length {
@@ -1581,11 +1581,11 @@ machine unlink_entry(
                                     false -> {}
                                 };
                                 match prev == NONE_INDEX {
-                                    true -> e.next,
+                                    true -> entry.next,
                                     false -> {
                                         match prev < entries_mut.length {
                                             true -> {
-                                                entries_mut[prev].next = e.next;
+                                                entries_mut[prev].next = entry.next;
                                             },
                                             false -> {}
                                         };
@@ -1593,7 +1593,7 @@ machine unlink_entry(
                                     }
                                 }
                             },
-                            false -> remove_link(fs, head, curr, e.next, name_buf, name_start, name_len, removed_out, steps - 1u64)
+                            false -> remove_link(fs, head, curr, entry.next, name_buf, name_start, name_len, removed_out, steps - 1u64)
                         }
                     }
                 }
@@ -1617,18 +1617,18 @@ machine resize_node(
     match node_id < nodes_view.length && nodes_view[node_id].kind == NODE_KIND_FILE {
         false -> EINVAL,
         true -> {
-            let n: Node = nodes_view[node_id];
+            let total_count: Node = nodes_view[node_id];
             match new_len > TMPFS_CAPACITY {
                 true -> EFBIG,
                 false -> {
-                    let base: u64 = stored -| n.data_len;
+                    let base: u64 = stored -| total_count.data_len;
                     match new_len <= U64_MAX - base {
                         false -> EFBIG,
                         true -> {
                             let grown: u64 = base +| new_len;
                             match grown > TMPFS_CAPACITY {
                                 true -> ENOSPC,
-                                false -> apply_resize(fs, node_id, n, new_len, grown)
+                                false -> apply_resize(fs, node_id, total_count, new_len, grown)
                             }
                         }
                     }
@@ -1640,18 +1640,18 @@ machine resize_node(
     machine apply_resize(
         fs: @mutable PrivateFilesystem,
         node_id: u64,
-        n: Node,
+        count: Node,
         new_len: u64,
         grown: u64
     ) -> i64
         reaches |vm|::OsPageMemory {
-        match new_len <= n.data_cap {
+        match new_len <= count.data_cap {
             true -> {
-                match new_len > n.data_len {
+                match new_len > count.data_len {
                     true -> {
                         let p_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable fs.payload);
-                        let start: u64 = n.data_offset +| n.data_len;
-                        let delta: u64 = new_len - n.data_len;
+                        let start: u64 = count.data_offset +| count.data_len;
+                        let delta: u64 = new_len - count.data_len;
                         match start <= p_mut.length && delta <= p_mut.length - start {
                             true -> {
                                 zero_bytes_loop(p_mut, start, delta, 0u64);
@@ -1661,12 +1661,12 @@ machine resize_node(
                     },
                     false -> {}
                 };
-                commit_resize_meta(fs, node_id, n.data_offset, new_len, n.data_cap, grown)
+                commit_resize_meta(fs, node_id, count.data_offset, new_len, count.data_cap, grown)
             },
             false -> {
                 let new_off: u64 = |db|::len::<u8>(@fs.payload);
-                let new_cap: u64 = match n.data_cap <= U64_MAX / 2u64 && n.data_cap * 2u64 >= new_len {
-                    true -> n.data_cap * 2u64,
+                let new_cap: u64 = match count.data_cap <= U64_MAX / 2u64 && count.data_cap * 2u64 >= new_len {
+                    true -> count.data_cap * 2u64,
                     false -> new_len
                 };
                 match new_off > U64_MAX - new_cap {
@@ -1676,10 +1676,10 @@ machine resize_node(
                             false -> ENOSPC,
                             true -> {
                                 let p_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable fs.payload);
-                                match n.data_len > 0u64 && n.data_offset <= p_mut.length && n.data_len <= p_mut.length - n.data_offset && new_off <= p_mut.length
-                                        && n.data_len <= p_mut.length - new_off {
+                                match count.data_len > 0u64 && count.data_offset <= p_mut.length && count.data_len <= p_mut.length - count.data_offset
+                                        && new_off <= p_mut.length && count.data_len <= p_mut.length - new_off {
                                     true -> {
-                                        copy_existing(p_mut, n.data_offset, new_off, n.data_len, 0u64);
+                                        copy_existing(p_mut, count.data_offset, new_off, count.data_len, 0u64);
                                     },
                                     false -> {}
                                 };
@@ -1692,23 +1692,23 @@ machine resize_node(
     }
 
     machine copy_existing(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         src_off: u64,
         dst_off: u64,
         count: u64,
         cursor: u64
     )
         requires cursor <= count
-        requires src_off <= buf.length && count <= buf.length - src_off
-        requires dst_off <= buf.length && count <= buf.length - dst_off
+        requires src_off <= buffer.length && count <= buffer.length - src_off
+        requires dst_off <= buffer.length && count <= buffer.length - dst_off
         reaches none
         terminates by count - cursor {
         transition cursor < count {
             false -> {},
             true -> {
-                let byte_val: u8 = buf[src_off + cursor];
-                buf[dst_off + cursor] = byte_val;
-                copy_existing(buf, src_off, dst_off, count, cursor + 1u64)
+                let byte_val: u8 = buffer[src_off + cursor];
+                buffer[dst_off + cursor] = byte_val;
+                copy_existing(buffer, src_off, dst_off, count, cursor + 1u64)
             }
         }
     }
@@ -1747,27 +1747,27 @@ machine resize_node(
 // ============================================================================
 
 machine is_dot(
-    buf: @[u8],
+    buffer: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
     reaches none {
-    len == 1u64 && start < buf.length && buf[start] == 46u8
+    byte_length == 1u64 && start < buffer.length && buffer[start] == 46u8
 }
 
 machine is_dotdot(
-    buf: @[u8],
+    buffer: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8
     reaches none {
-    transition len == 2u64 {
+    transition byte_length == 2u64 {
         false -> false,
         true -> {
-            transition start <= buf.length {
+            transition start <= buffer.length {
                 false -> false,
                 true -> {
-                    let tail: @[u8] = @buf[start..];
+                    let tail: @[u8] = @buffer[start..];
                     transition tail.length >= 2u64 {
                         false -> false,
                         true -> tail[0u64] == 46u8 && tail[1u64] == 46u8
@@ -1780,36 +1780,36 @@ machine is_dotdot(
 
 machine skip_slashes(
     path: @[u8],
-    pos: u64
+    position: u64
 ) -> u64
-    requires pos <= path.length
-    ensures result >= pos && result <= path.length
+    requires position <= path.length
+    ensures result >= position && result <= path.length
     reaches none
-    terminates by path.length - pos {
-    transition pos < path.length {
-        false -> pos,
+    terminates by path.length - position {
+    transition position < path.length {
+        false -> position,
         true ->
-            match path[pos] == 47u8 {
-                true -> skip_slashes(path, pos + 1u64),
-                false -> pos
+            match path[position] == 47u8 {
+                true -> skip_slashes(path, position + 1u64),
+                false -> position
             }
     }
 }
 
 machine scan_component_end(
     path: @[u8],
-    pos: u64
+    position: u64
 ) -> u64
-    requires pos <= path.length
-    ensures result >= pos && result <= path.length
+    requires position <= path.length
+    ensures result >= position && result <= path.length
     reaches none
-    terminates by path.length - pos {
-    transition pos < path.length {
-        false -> pos,
+    terminates by path.length - position {
+    transition position < path.length {
+        false -> position,
         true ->
-            match path[pos] == 47u8 {
-                true -> pos,
-                false -> scan_component_end(path, pos + 1u64)
+            match path[position] == 47u8 {
+                true -> position,
+                false -> scan_component_end(path, position + 1u64)
             }
     }
 }
@@ -1818,12 +1818,12 @@ machine decode_step_on_bytes(
     fs: @PrivateFilesystem,
     curr_dir: u64,
     bytes: @[u8],
-    pos: u64
+    position: u64
 ) -> FrameStep
-    requires pos < bytes.length
+    requires position < bytes.length
     reaches none {
-    let comp_end: u64 = scan_component_end(bytes, pos);
-    let comp_len: u64 = comp_end - pos;
+    let comp_end: u64 = scan_component_end(bytes, position);
+    let comp_len: u64 = comp_end - position;
     let after_slashes: u64 = skip_slashes(bytes, comp_end);
     let is_last: bool8 = after_slashes == bytes.length;
     match {
@@ -1831,8 +1831,8 @@ machine decode_step_on_bytes(
         !is_directory_node(fs, curr_dir) -> FrameStep { errno: ENOTDIR, .. },
         !permits(fs, curr_dir, 1u32) -> FrameStep { errno: EACCES, .. },
         _ -> {
-            let dot: bool8 = is_dot(bytes, pos, comp_len);
-            let dotdot: bool8 = is_dotdot(bytes, pos, comp_len);
+            let dot: bool8 = is_dot(bytes, position, comp_len);
+            let dotdot: bool8 = is_dotdot(bytes, position, comp_len);
             let next_lookup: AllocSlot = match {
                 dot -> AllocSlot { ok: true, index: curr_dir },
                 dotdot -> {
@@ -1842,11 +1842,11 @@ machine decode_step_on_bytes(
                         false -> AllocSlot { ok: false, index: NONE_INDEX }
                     }
                 },
-                _ -> find_dir_entry(fs, curr_dir, bytes, pos, comp_len)
+                _ -> find_dir_entry(fs, curr_dir, bytes, position, comp_len)
             };
             FrameStep {
                 errno: 0i64,
-                comp_start: pos,
+                comp_start: position,
                 comp_len: comp_len,
                 next_pos: after_slashes,
                 is_last: is_last,
@@ -2130,8 +2130,8 @@ machine walk_path(
                         match link_node < nodes_view.length {
                             false -> PathWalkResult { errno: ENOENT, .. },
                             true -> {
-                                let n: Node = nodes_view[link_node];
-                                walk_push_symlink_target(fs, path, curr_dir, frame, next_pos, is_last, n, frames, depth, fuel - 1u64)
+                                let count: Node = nodes_view[link_node];
+                                walk_push_symlink_target(fs, path, curr_dir, frame, next_pos, is_last, count, frames, depth, fuel - 1u64)
                             }
                         }
                     }
@@ -2147,7 +2147,7 @@ machine walk_path(
         frame: PendingFrame,
         next_pos: u64,
         is_last: bool8,
-        n: Node,
+        count: Node,
         frames: @mutable |db|::DynamicBuffer<PendingFrame>,
         depth: @mutable u64,
         fuel: u64
@@ -2155,7 +2155,7 @@ machine walk_path(
         reaches |vm|::OsPageMemory
         terminates by fuel {
         let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
-        match n.data_offset <= p_view.length && n.data_len <= p_view.length - n.data_offset {
+        match count.data_offset <= p_view.length && count.data_len <= p_view.length - count.data_offset {
             false -> PathWalkResult { errno: ENOENT, .. },
             true -> {
                 let cont_ok: bool8 = match is_last {
@@ -2176,7 +2176,7 @@ machine walk_path(
                 match !cont_ok {
                     true -> PathWalkResult { errno: ENOSPC, .. },
                     false -> {
-                        let target: @[u8] = @p_view[n.data_offset..n.data_offset + n.data_len];
+                        let target: @[u8] = @p_view[count.data_offset..count.data_offset + count.data_len];
                         let sub_dir: u64 = match target.length > 0u64 && target [0u64] == 47u8 {
                             true -> ROOT_NODE,
                             false -> curr_dir
@@ -2184,8 +2184,8 @@ machine walk_path(
                         let sub_trailing: bool8 = (is_last && frame.trailing_slash) || (target.length > 0u64 && target [target.length - 1u64] == 47u8);
                         let sub_frame: PendingFrame = PendingFrame {
                             from_payload: true,
-                            base_offset: n.data_offset,
-                            length: n.data_len,
+                            base_offset: count.data_offset,
+                            length: count.data_len,
                             pos: skip_slashes(target, 0u64),
                             trailing_slash: sub_trailing,
                             final_policy: FOLLOW_ALWAYS
@@ -2243,12 +2243,12 @@ machine existing_node(
         true -> FOLLOW_ALWAYS,
         false -> FOLLOW_TRAILING_SLASH
     };
-    let res: PathWalkResult = lookup(fs, at_fd, path, policy);
-    match res.errno != 0i64 {
-        true -> res,
+    let outcome: PathWalkResult = lookup(fs, at_fd, path, policy);
+    match outcome.errno != 0i64 {
+        true -> outcome,
         false ->
-            match res.found {
-                true -> res,
+            match outcome.found {
+                true -> outcome,
                 false -> PathWalkResult { errno: ENOENT, .. }
             }
     }
@@ -2256,21 +2256,21 @@ machine existing_node(
 
 machine creatable_check(
     fs: @PrivateFilesystem,
-    res: PathWalkResult
+    outcome: PathWalkResult
 ) -> i64
     reaches none {
-    match res.name_len == 0u64 {
+    match outcome.name_len == 0u64 {
         true ->
-            match res.found {
+            match outcome.found {
                 true -> EEXIST,
                 false -> ENOENT
             },
         false -> {
             let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-            match res.parent < nodes_view.length && nodes_view[res.parent].links != 0u64 {
+            match outcome.parent < nodes_view.length && nodes_view[outcome.parent].links != 0u64 {
                 false -> ENOENT,
                 true ->
-                    match permits(fs, res.parent, 2u32) && permits(fs, res.parent, 1u32) {
+                    match permits(fs, outcome.parent, 2u32) && permits(fs, outcome.parent, 1u32) {
                         true -> 0i64,
                         false -> EACCES
                     }
@@ -2298,10 +2298,10 @@ public machine realpath(
                     mutable current: u64 = ROOT_NODE;
                     mutable out_len: u64 = 0u64;
                     mutable depth: u64 = 0u64;
-                    let err: i64 = resolve_canon(fs, path, @mutable current, output, @mutable out_len, @mutable starts, @mutable depth);
+                    let error: i64 = resolve_canon(fs, path, @mutable current, output, @mutable out_len, @mutable starts, @mutable depth);
                     |db|::release::<u64>(move starts);
-                    match err != 0i64 {
-                        true -> RealpathOutcome { errno: err, length: 0u64 },
+                    match error != 0i64 {
+                        true -> RealpathOutcome { errno: error, length: 0u64 },
                         false ->
                             match out_len == 0u64 {
                                 true ->
@@ -2347,9 +2347,9 @@ public machine realpath(
                 };
                 let trailing_slash: bool8 = path[path.length - 1u64] == 47u8;
                 let first: u64 = skip_slashes(path, 0u64);
-                let err: i64 = canon_loop(fs, path, first, current, output, out_len, starts, depth, 167936u64);
-                match err != 0i64 {
-                    true -> err,
+                let error: i64 = canon_loop(fs, path, first, current, output, out_len, starts, depth, 167936u64);
+                match error != 0i64 {
+                    true -> error,
                     false ->
                         match trailing_slash && !is_directory_node(fs, $current) {
                             true -> ENOTDIR,
@@ -2363,7 +2363,7 @@ public machine realpath(
     machine canon_loop(
         fs: @PrivateFilesystem,
         path: @[u8],
-        pos: u64,
+        position: u64,
         current: @mutable u64,
         output: @mutable [u8],
         out_len: @mutable u64,
@@ -2371,7 +2371,7 @@ public machine realpath(
         depth: @mutable u64,
         fuel: u64
     ) -> i64
-        requires pos <= path.length
+        requires position <= path.length
         reaches |vm|::OsPageMemory
         terminates by fuel {
         match |db|::allocate::<PendingFrame>(16u64) {
@@ -2382,7 +2382,7 @@ public machine realpath(
                     from_payload: false,
                     base_offset: 0u64,
                     length: path.length,
-                    pos: pos,
+                    pos: position,
                     trailing_slash: false,
                     final_policy: FOLLOW_ALWAYS
                 };
@@ -2393,9 +2393,9 @@ public machine realpath(
                         ENOSPC
                     },
                     true -> {
-                        let err: i64 = canon_drive(fs, path, current, output, out_len, starts, @mutable frames, depth, fuel);
+                        let error: i64 = canon_drive(fs, path, current, output, out_len, starts, @mutable frames, depth, fuel);
                         |db|::release::<PendingFrame>(move frames);
-                        err
+                        error
                     }
                 }
             }
@@ -2511,7 +2511,7 @@ public machine realpath(
                             true -> canon_symlink(fs, path, nodes_view[step.node_id], current, output, out_len, starts, frames, depth, fuel - 1u64),
                             false -> {
                                 let abs_start: u64 = frame.base_offset +| step.comp_start;
-                                let err: i64 = match frame.from_payload {
+                                let error: i64 = match frame.from_payload {
                                     false ->
                                         match abs_start <= path.length && step.comp_len <= path.length - abs_start {
                                             true -> canon_append(path, abs_start, step.comp_len, step.node_id, current, output, out_len, starts),
@@ -2525,8 +2525,8 @@ public machine realpath(
                                         }
                                     }
                                 };
-                                match err != 0i64 {
-                                    true -> err,
+                                match error != 0i64 {
+                                    true -> error,
                                     false -> canon_drive(fs, path, current, output, out_len, starts, frames, depth, fuel - 1u64)
                                 }
                             }
@@ -2540,7 +2540,7 @@ public machine realpath(
     machine canon_symlink(
         fs: @PrivateFilesystem,
         path: @[u8],
-        n: Node,
+        count: Node,
         current: @mutable u64,
         output: @mutable [u8],
         out_len: @mutable u64,
@@ -2560,10 +2560,10 @@ public machine realpath(
                     true -> ELOOP,
                     false -> {
                         let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
-                        match n.data_offset <= p_view.length && n.data_len <= p_view.length - n.data_offset {
+                        match count.data_offset <= p_view.length && count.data_len <= p_view.length - count.data_offset {
                             false -> ENOENT,
                             true -> {
-                                let target_slice: @[u8] = @p_view[n.data_offset..n.data_offset + n.data_len];
+                                let target_slice: @[u8] = @p_view[count.data_offset..count.data_offset + count.data_len];
                                 let next_pos: u64 = match target_slice.length > 0u64 {
                                     false -> skip_slashes(target_slice, 0u64),
                                     true ->
@@ -2579,8 +2579,8 @@ public machine realpath(
                                 };
                                 let sub: PendingFrame = PendingFrame {
                                     from_payload: true,
-                                    base_offset: n.data_offset,
-                                    length: n.data_len,
+                                    base_offset: count.data_offset,
+                                    length: count.data_len,
                                     pos: next_pos,
                                     trailing_slash: false,
                                     final_policy: FOLLOW_ALWAYS
@@ -2667,19 +2667,19 @@ public machine openat(
                 false -> FOLLOW_NEVER
             };
             let require_dir: bool8 = (flags & directory_flag) != 0i64;
-            let res: PathWalkResult = lookup(fs, at_fd, path, policy);
-            match res.errno != 0i64 {
-                true -> 0i64 -% res.errno,
+            let outcome: PathWalkResult = lookup(fs, at_fd, path, policy);
+            match outcome.errno != 0i64 {
+                true -> 0i64 -% outcome.errno,
                 false ->
-                    match res.found {
+                    match outcome.found {
                         true ->
                             match exclusive {
                                 true -> 0i64 - EEXIST,
                                 false ->
                                     open_existing(
                                         fs,
-                                        res.node_id,
-                                        res.trailing_slash,
+                                        outcome.node_id,
+                                        outcome.trailing_slash,
                                         require_dir,
                                         readable,
                                         writable,
@@ -2691,7 +2691,7 @@ public machine openat(
                         false ->
                             match create {
                                 false -> 0i64 - ENOENT,
-                                true -> open_create(fs, res, path, require_dir, readable, writable, append, mode)
+                                true -> open_create(fs, outcome, path, require_dir, readable, writable, append, mode)
                             }
                     }
             }
@@ -2758,7 +2758,7 @@ public machine openat(
 
     machine open_create(
         fs: @mutable PrivateFilesystem,
-        res: PathWalkResult,
+        outcome: PathWalkResult,
         path: @[u8],
         require_dir: bool8,
         readable: bool8,
@@ -2768,17 +2768,17 @@ public machine openat(
     ) -> i64
         reaches |vm|::OsPageMemory {
         match {
-            res.trailing_slash -> 0i64 - EISDIR,
+            outcome.trailing_slash -> 0i64 - EISDIR,
             require_dir -> 0i64 - ENOTDIR,
             _ -> {
-                let c_err: i64 = creatable_check(fs, res);
+                let c_err: i64 = creatable_check(fs, outcome);
                 match c_err != 0i64 {
                     true -> 0i64 -% c_err,
                     false ->
                         match !has_free_guest_slot(fs) {
                             true -> 0i64 - EMFILE,
                             false -> {
-                                let l_err: i64 = can_link_entry(fs, res.parent, path, res.name_start, res.name_len);
+                                let l_err: i64 = can_link_entry(fs, outcome.parent, path, outcome.name_start, outcome.name_len);
                                 match l_err != 0i64 {
                                     true -> 0i64 -% l_err,
                                     false -> {
@@ -2790,7 +2790,7 @@ public machine openat(
                                             gid: 0u32,
                                             links: 1u64,
                                             descriptions: 0u64,
-                                            parent: res.parent,
+                                            parent: outcome.parent,
                                             first_entry: NONE_INDEX,
                                             entry_count: 0u64,
                                             data_offset: 0u64,
@@ -2806,7 +2806,7 @@ public machine openat(
                                             flock_head: NONE_INDEX
                                         };
                                         let alloc: AllocSlot = insert_node(fs, new_node);
-                                        finish_create_open(fs, alloc, res, path, readable, writable, append)
+                                        finish_create_open(fs, alloc, outcome, path, readable, writable, append)
                                     }
                                 }
                             }
@@ -2819,7 +2819,7 @@ public machine openat(
     machine finish_create_open(
         fs: @mutable PrivateFilesystem,
         alloc: AllocSlot,
-        res: PathWalkResult,
+        outcome: PathWalkResult,
         path: @[u8],
         readable: bool8,
         writable: bool8,
@@ -2829,10 +2829,10 @@ public machine openat(
         match !alloc.ok {
             true -> 0i64 - ENOSPC,
             false ->
-                match res.name_start <= path.length && res.name_len <= path.length - res.name_start {
+                match outcome.name_start <= path.length && outcome.name_len <= path.length - outcome.name_start {
                     false -> 0i64 - EINVAL,
                     true -> {
-                        let link_err: i64 = link_entry(fs, res.parent, path, res.name_start, res.name_len, alloc.index);
+                        let link_err: i64 = link_entry(fs, outcome.parent, path, outcome.name_start, outcome.name_len, alloc.index);
                         match link_err != 0i64 {
                             true -> 0i64 -% link_err,
                             false -> open_description(fs, alloc.index, readable, writable, append)
@@ -3023,18 +3023,18 @@ machine transfer_in(
                     match open.node_id < nodes_view.length && nodes_view[open.node_id].kind == NODE_KIND_FILE {
                         false -> 0i64 - EISDIR,
                         true -> {
-                            let n: Node = nodes_view[open.node_id];
-                            let start: u64 = match offset < n.data_len {
+                            let total_count: Node = nodes_view[open.node_id];
+                            let start: u64 = match offset < total_count.data_len {
                                 true -> offset,
-                                false -> n.data_len
+                                false -> total_count.data_len
                             };
-                            let avail: u64 = n.data_len - start;
+                            let avail: u64 = total_count.data_len - start;
                             let count: u64 = match avail <= output.length {
                                 true -> avail,
                                 false -> output.length
                             };
                             let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
-                            let abs_start: u64 = n.data_offset +| start;
+                            let abs_start: u64 = total_count.data_offset +| start;
                             match abs_start <= p_view.length && count <= p_view.length - abs_start && count <= output.length {
                                 false -> 0i64 - EINVAL,
                                 true -> {
@@ -3157,9 +3157,9 @@ machine transfer_out(
                 match node_id < nodes_view.length {
                     false -> 0i64 - EBADF,
                     true -> {
-                        let n: Node = nodes_view[node_id];
+                        let count: Node = nodes_view[node_id];
                         let p_mut: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable fs.payload);
-                        let abs_start: u64 = n.data_offset +| start;
+                        let abs_start: u64 = count.data_offset +| start;
                         match abs_start <= p_mut.length && input.length <= p_mut.length - abs_start {
                             false -> 0i64 - EINVAL,
                             true -> {
@@ -3208,16 +3208,16 @@ public machine mkdirat(
     mode: i64
 ) -> i64
     reaches |vm|::OsPageMemory {
-    let res: PathWalkResult = lookup(fs, at_fd, path, FOLLOW_NEVER);
+    let outcome: PathWalkResult = lookup(fs, at_fd, path, FOLLOW_NEVER);
     match {
-        res.errno != 0i64 -> 0i64 -% res.errno,
-        res.found -> 0i64 - EEXIST,
+        outcome.errno != 0i64 -> 0i64 -% outcome.errno,
+        outcome.found -> 0i64 - EEXIST,
         _ -> {
-            let c_err: i64 = creatable_check(fs, res);
+            let c_err: i64 = creatable_check(fs, outcome);
             match c_err != 0i64 {
                 true -> 0i64 -% c_err,
                 false -> {
-                    let l_err: i64 = can_link_entry(fs, res.parent, path, res.name_start, res.name_len);
+                    let l_err: i64 = can_link_entry(fs, outcome.parent, path, outcome.name_start, outcome.name_len);
                     match l_err != 0i64 {
                         true -> 0i64 -% l_err,
                         false -> {
@@ -3229,7 +3229,7 @@ public machine mkdirat(
                                 gid: 0u32,
                                 links: 1u64,
                                 descriptions: 0u64,
-                                parent: res.parent,
+                                parent: outcome.parent,
                                 first_entry: NONE_INDEX,
                                 entry_count: 0u64,
                                 data_offset: 0u64,
@@ -3247,7 +3247,7 @@ public machine mkdirat(
                             let alloc: AllocSlot = insert_node(fs, dir_node);
                             match !alloc.ok {
                                 true -> 0i64 - ENOSPC,
-                                false -> 0i64 -% link_entry(fs, res.parent, path, res.name_start, res.name_len, alloc.index)
+                                false -> 0i64 -% link_entry(fs, outcome.parent, path, outcome.name_start, outcome.name_len, alloc.index)
                             }
                         }
                     }
@@ -3267,32 +3267,32 @@ public machine unlinkat(
     match (flags & (~AT_REMOVEDIR)) != 0i64 {
         true -> 0i64 - EINVAL,
         false -> {
-            let res: PathWalkResult = lookup(fs, at_fd, path, FOLLOW_NEVER);
+            let outcome: PathWalkResult = lookup(fs, at_fd, path, FOLLOW_NEVER);
             match {
-                res.errno != 0i64 -> 0i64 -% res.errno,
-                !res.found -> 0i64 - ENOENT,
-                res.name_len == 0u64 ->
-                    0i64 - match res.node_id == ROOT_NODE {
+                outcome.errno != 0i64 -> 0i64 -% outcome.errno,
+                !outcome.found -> 0i64 - ENOENT,
+                outcome.name_len == 0u64 ->
+                    0i64 - match outcome.node_id == ROOT_NODE {
                         true -> EBUSY,
                         false -> EINVAL
                     },
-                _ -> finish_unlink(fs, res, path, (flags & AT_REMOVEDIR) != 0i64)
+                _ -> finish_unlink(fs, outcome, path, (flags & AT_REMOVEDIR) != 0i64)
             }
         }
     }
 
     machine finish_unlink(
         fs: @mutable PrivateFilesystem,
-        res: PathWalkResult,
+        outcome: PathWalkResult,
         path: @[u8],
         remove_dir: bool8
     ) -> i64
         reaches |vm|::OsPageMemory {
         let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-        match res.node_id < nodes_view.length {
+        match outcome.node_id < nodes_view.length {
             false -> 0i64 - EBADF,
             true -> {
-                let target: Node = nodes_view[res.node_id];
+                let target: Node = nodes_view[outcome.node_id];
                 let shape_err: i64 = match target.kind == NODE_KIND_DIRECTORY {
                     true ->
                         match {
@@ -3301,7 +3301,7 @@ public machine unlinkat(
                             _ -> 0i64
                         },
                     false ->
-                        match remove_dir || res.trailing_slash {
+                        match remove_dir || outcome.trailing_slash {
                             true -> ENOTDIR,
                             false -> 0i64
                         }
@@ -3309,26 +3309,26 @@ public machine unlinkat(
                 match shape_err != 0i64 {
                     true -> 0i64 - shape_err,
                     false -> {
-                        let c_err: i64 = creatable_check(fs, res);
+                        let c_err: i64 = creatable_check(fs, outcome);
                         match c_err != 0i64 {
                             true -> 0i64 -% c_err,
                             false -> {
-                                let removed: AllocSlot = unlink_entry(fs, res.parent, path, res.name_start, res.name_len);
+                                let removed: AllocSlot = unlink_entry(fs, outcome.parent, path, outcome.name_start, outcome.name_len);
                                 match !removed.ok {
                                     true -> 0i64 - ENOENT,
                                     false -> {
                                         let now_sec: i64 = fs.clock_sec;
                                         let now_nsec: i64 = fs.clock_nsec;
                                         let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
-                                        match res.node_id < nodes_mut.length {
+                                        match outcome.node_id < nodes_mut.length {
                                             true -> {
-                                                nodes_mut[res.node_id].links = nodes_mut[res.node_id].links -| 1u64;
-                                                nodes_mut[res.node_id].changed_sec = now_sec;
-                                                nodes_mut[res.node_id].changed_nsec = now_nsec;
+                                                nodes_mut[outcome.node_id].links = nodes_mut[outcome.node_id].links -| 1u64;
+                                                nodes_mut[outcome.node_id].changed_sec = now_sec;
+                                                nodes_mut[outcome.node_id].changed_nsec = now_nsec;
                                             },
                                             false -> {}
                                         };
-                                        release_node(fs, res.node_id);
+                                        release_node(fs, outcome.node_id);
                                         0i64
                                     }
                                 }
@@ -3349,35 +3349,35 @@ public machine renameat(
     to_path: @[u8]
 ) -> i64
     reaches |vm|::OsPageMemory {
-    let src: PathWalkResult = lookup(fs, from_at, from_path, FOLLOW_NEVER);
-    let dst: PathWalkResult = lookup(fs, to_at, to_path, FOLLOW_NEVER);
+    let source: PathWalkResult = lookup(fs, from_at, from_path, FOLLOW_NEVER);
+    let destination: PathWalkResult = lookup(fs, to_at, to_path, FOLLOW_NEVER);
     match {
-        src.errno != 0i64 -> 0i64 -% src.errno,
-        dst.errno != 0i64 -> 0i64 -% dst.errno,
-        !src.found -> 0i64 - ENOENT,
-        src.name_len == 0u64 || dst.name_len == 0u64 -> 0i64 - EBUSY,
-        _ -> check_rename(fs, src, from_path, dst, to_path)
+        source.errno != 0i64 -> 0i64 -% source.errno,
+        destination.errno != 0i64 -> 0i64 -% destination.errno,
+        !source.found -> 0i64 - ENOENT,
+        source.name_len == 0u64 || destination.name_len == 0u64 -> 0i64 - EBUSY,
+        _ -> check_rename(fs, source, from_path, destination, to_path)
     }
 
     machine check_rename(
         fs: @mutable PrivateFilesystem,
-        src: PathWalkResult,
+        source: PathWalkResult,
         from_path: @[u8],
-        dst: PathWalkResult,
+        destination: PathWalkResult,
         to_path: @[u8]
     ) -> i64
         reaches |vm|::OsPageMemory {
-        let sc_err: i64 = creatable_check(fs, src);
-        let dc_err: i64 = creatable_check(fs, dst);
-        let moving_dir: bool8 = is_directory_node(fs, src.node_id);
+        let sc_err: i64 = creatable_check(fs, source);
+        let dc_err: i64 = creatable_check(fs, destination);
+        let moving_dir: bool8 = is_directory_node(fs, source.node_id);
         match {
             sc_err != 0i64 -> 0i64 -% sc_err,
             dc_err != 0i64 -> 0i64 -% dc_err,
-            !moving_dir && (src.trailing_slash || dst.trailing_slash) -> 0i64 - ENOTDIR,
-            dst.trailing_slash && dst.found && !is_directory_node(fs, dst.node_id) -> 0i64 - ENOTDIR,
-            dst.found && dst.node_id == src.node_id -> 0i64,
-            moving_dir && is_ancestor(fs, src.node_id, dst.parent, |db|::len::<Node>(@fs.nodes)) -> 0i64 - EINVAL,
-            _ -> finish_rename(fs, src, from_path, dst, to_path, moving_dir)
+            !moving_dir && (source.trailing_slash || destination.trailing_slash) -> 0i64 - ENOTDIR,
+            destination.trailing_slash && destination.found && !is_directory_node(fs, destination.node_id) -> 0i64 - ENOTDIR,
+            destination.found && destination.node_id == source.node_id -> 0i64,
+            moving_dir && is_ancestor(fs, source.node_id, destination.parent, |db|::len::<Node>(@fs.nodes)) -> 0i64 - EINVAL,
+            _ -> finish_rename(fs, source, from_path, destination, to_path, moving_dir)
         }
     }
 
@@ -3412,56 +3412,56 @@ public machine renameat(
 
     machine finish_rename(
         fs: @mutable PrivateFilesystem,
-        src: PathWalkResult,
+        source: PathWalkResult,
         from_path: @[u8],
-        dst: PathWalkResult,
+        destination: PathWalkResult,
         to_path: @[u8],
         moving_dir: bool8
     ) -> i64
         reaches |vm|::OsPageMemory {
-        let cap_err: i64 = match !dst.found && dst.parent != src.parent {
-            true -> can_link_entry(fs, dst.parent, to_path, dst.name_start, dst.name_len),
+        let cap_err: i64 = match !destination.found && destination.parent != source.parent {
+            true -> can_link_entry(fs, destination.parent, to_path, destination.name_start, destination.name_len),
             false -> 0i64
         };
         match cap_err != 0i64 {
             true -> 0i64 -% cap_err,
             false -> {
-                let replace_err: i64 = match dst.found {
+                let replace_err: i64 = match destination.found {
                     false -> 0i64,
-                    true -> check_replace_target(fs, dst.node_id, moving_dir)
+                    true -> check_replace_target(fs, destination.node_id, moving_dir)
                 };
                 match replace_err != 0i64 {
                     true -> 0i64 -% replace_err,
                     false -> {
-                        match dst.found {
+                        match destination.found {
                             true -> {
-                                _ = unlink_entry(fs, dst.parent, to_path, dst.name_start, dst.name_len);
+                                _ = unlink_entry(fs, destination.parent, to_path, destination.name_start, destination.name_len);
                                 let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
-                                match dst.node_id < nodes_mut.length {
+                                match destination.node_id < nodes_mut.length {
                                     true -> {
-                                        nodes_mut[dst.node_id].links = nodes_mut[dst.node_id].links -| 1u64;
-                                        nodes_mut[dst.node_id].changed_sec = fs.clock_sec;
-                                        nodes_mut[dst.node_id].changed_nsec = fs.clock_nsec;
+                                        nodes_mut[destination.node_id].links = nodes_mut[destination.node_id].links -| 1u64;
+                                        nodes_mut[destination.node_id].changed_sec = fs.clock_sec;
+                                        nodes_mut[destination.node_id].changed_nsec = fs.clock_nsec;
                                     },
                                     false -> {}
                                 };
-                                release_node(fs, dst.node_id);
+                                release_node(fs, destination.node_id);
                             },
                             false -> {}
                         };
-                        _ = unlink_entry(fs, src.parent, from_path, src.name_start, src.name_len);
-                        let link_err: i64 = link_entry(fs, dst.parent, to_path, dst.name_start, dst.name_len, src.node_id);
+                        _ = unlink_entry(fs, source.parent, from_path, source.name_start, source.name_len);
+                        let link_err: i64 = link_entry(fs, destination.parent, to_path, destination.name_start, destination.name_len, source.node_id);
                         match link_err != 0i64 {
                             true -> 0i64 -% link_err,
                             false -> {
                                 let nodes_mut: @mutable [Node] = |db|::as_mut_slice::<Node>(@mutable fs.nodes);
-                                match src.node_id < nodes_mut.length {
+                                match source.node_id < nodes_mut.length {
                                     true -> {
-                                        nodes_mut[src.node_id].changed_sec = fs.clock_sec;
-                                        nodes_mut[src.node_id].changed_nsec = fs.clock_nsec;
+                                        nodes_mut[source.node_id].changed_sec = fs.clock_sec;
+                                        nodes_mut[source.node_id].changed_nsec = fs.clock_nsec;
                                         match moving_dir {
                                             true -> {
-                                                nodes_mut[src.node_id].parent = dst.parent;
+                                                nodes_mut[source.node_id].parent = destination.parent;
                                             },
                                             false -> {}
                                         };
@@ -3511,11 +3511,11 @@ public machine linkat(
     match (flags & (~AT_SYMLINK_FOLLOW)) != 0i64 {
         true -> 0i64 - EINVAL,
         false -> {
-            let src: PathWalkResult = existing_node(fs, from_at, from_path, (flags & AT_SYMLINK_FOLLOW) != 0i64);
+            let source: PathWalkResult = existing_node(fs, from_at, from_path, (flags & AT_SYMLINK_FOLLOW) != 0i64);
             match {
-                src.errno != 0i64 -> 0i64 -% src.errno,
-                is_directory_node(fs, src.node_id) -> 0i64 - EPERM,
-                _ -> finish_link(fs, src.node_id, to_at, to_path)
+                source.errno != 0i64 -> 0i64 -% source.errno,
+                is_directory_node(fs, source.node_id) -> 0i64 - EPERM,
+                _ -> finish_link(fs, source.node_id, to_at, to_path)
             }
         }
     }
@@ -3527,18 +3527,18 @@ public machine linkat(
         to_path: @[u8]
     ) -> i64
         reaches |vm|::OsPageMemory {
-        let dst: PathWalkResult = lookup(fs, to_at, to_path, FOLLOW_NEVER);
+        let destination: PathWalkResult = lookup(fs, to_at, to_path, FOLLOW_NEVER);
         match {
-            dst.errno != 0i64 -> 0i64 -% dst.errno,
-            dst.trailing_slash ->
+            destination.errno != 0i64 -> 0i64 -% destination.errno,
+            destination.trailing_slash ->
                 0i64 - match {
-                    dst.found && is_directory_node(fs, dst.node_id) -> EEXIST,
-                    dst.found -> ENOTDIR,
+                    destination.found && is_directory_node(fs, destination.node_id) -> EEXIST,
+                    destination.found -> ENOTDIR,
                     _ -> ENOENT
                 },
-            dst.found -> 0i64 - EEXIST,
+            destination.found -> 0i64 - EEXIST,
             _ -> {
-                let c_err: i64 = creatable_check(fs, dst);
+                let c_err: i64 = creatable_check(fs, destination);
                 match c_err != 0i64 {
                     true -> 0i64 -% c_err,
                     false -> {
@@ -3550,7 +3550,7 @@ public machine linkat(
                         match cur_links >= LINK_LIMIT {
                             true -> 0i64 - EMLINK,
                             false -> {
-                                let link_err: i64 = link_entry(fs, dst.parent, to_path, dst.name_start, dst.name_len, target_node);
+                                let link_err: i64 = link_entry(fs, destination.parent, to_path, destination.name_start, destination.name_len, target_node);
                                 match link_err != 0i64 {
                                     true -> 0i64 -% link_err,
                                     false -> {
@@ -3596,21 +3596,21 @@ public machine symlinkat(
         link_path: @[u8]
     ) -> i64
         reaches |vm|::OsPageMemory {
-        let dst: PathWalkResult = lookup(fs, at_fd, link_path, FOLLOW_NEVER);
+        let destination: PathWalkResult = lookup(fs, at_fd, link_path, FOLLOW_NEVER);
         match {
-            dst.errno != 0i64 -> 0i64 -% dst.errno,
-            dst.trailing_slash ->
+            destination.errno != 0i64 -> 0i64 -% destination.errno,
+            destination.trailing_slash ->
                 0i64 - match {
-                    dst.found && is_directory_node(fs, dst.node_id) -> EEXIST,
-                    dst.found -> ENOTDIR,
+                    destination.found && is_directory_node(fs, destination.node_id) -> EEXIST,
+                    destination.found -> ENOTDIR,
                     _ -> ENOENT
                 },
-            dst.found -> 0i64 - EEXIST,
+            destination.found -> 0i64 - EEXIST,
             _ -> {
-                let c_err: i64 = creatable_check(fs, dst);
+                let c_err: i64 = creatable_check(fs, destination);
                 match c_err != 0i64 {
                     true -> 0i64 -% c_err,
-                    false -> store_symlink(fs, target, dst, link_path)
+                    false -> store_symlink(fs, target, destination, link_path)
                 }
             }
         }
@@ -3619,11 +3619,11 @@ public machine symlinkat(
     machine store_symlink(
         fs: @mutable PrivateFilesystem,
         target: @[u8],
-        dst: PathWalkResult,
+        destination: PathWalkResult,
         link_path: @[u8]
     ) -> i64
         reaches |vm|::OsPageMemory {
-        let l_err: i64 = can_link_entry(fs, dst.parent, link_path, dst.name_start, dst.name_len);
+        let l_err: i64 = can_link_entry(fs, destination.parent, link_path, destination.name_start, destination.name_len);
         match {
             l_err != 0i64 -> 0i64 -% l_err,
             target.length > TMPFS_CAPACITY -| fs.stored_bytes -> 0i64 - ENOSPC,
@@ -3639,7 +3639,7 @@ public machine symlinkat(
                             gid: 0u32,
                             links: 1u64,
                             descriptions: 0u64,
-                            parent: dst.parent,
+                            parent: destination.parent,
                             first_entry: NONE_INDEX,
                             entry_count: 0u64,
                             data_offset: payload_off,
@@ -3658,7 +3658,7 @@ public machine symlinkat(
                         match !alloc.ok {
                             true -> 0i64 - ENOSPC,
                             false -> {
-                                let link_err: i64 = link_entry(fs, dst.parent, link_path, dst.name_start, dst.name_len, alloc.index);
+                                let link_err: i64 = link_entry(fs, destination.parent, link_path, destination.name_start, destination.name_len, alloc.index);
                                 match link_err != 0i64 {
                                     true -> 0i64 -% link_err,
                                     false -> {
@@ -3682,24 +3682,24 @@ public machine readlinkat(
     output: @mutable [u8]
 ) -> i64
     reaches |vm|::OsPageMemory {
-    let res: PathWalkResult = existing_node(fs, at_fd, path, false);
-    match res.errno != 0i64 {
-        true -> 0i64 -% res.errno,
+    let outcome: PathWalkResult = existing_node(fs, at_fd, path, false);
+    match outcome.errno != 0i64 {
+        true -> 0i64 -% outcome.errno,
         false -> {
             let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-            match res.node_id < nodes_view.length && nodes_view[res.node_id].kind == NODE_KIND_SYMLINK && output.length > 0u64 {
+            match outcome.node_id < nodes_view.length && nodes_view[outcome.node_id].kind == NODE_KIND_SYMLINK && output.length > 0u64 {
                 false -> 0i64 - EINVAL,
                 true -> {
-                    let n: Node = nodes_view[res.node_id];
+                    let total_count: Node = nodes_view[outcome.node_id];
                     let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
-                    let count: u64 = match n.data_len <= output.length {
-                        true -> n.data_len,
+                    let count: u64 = match total_count.data_len <= output.length {
+                        true -> total_count.data_len,
                         false -> output.length
                     };
-                    match n.data_offset <= p_view.length && count <= p_view.length - n.data_offset && count <= output.length {
+                    match total_count.data_offset <= p_view.length && count <= p_view.length - total_count.data_offset && count <= output.length {
                         false -> 0i64 - EINVAL,
                         true -> {
-                            copy_bytes_loop(output, 0u64, p_view, n.data_offset, count, 0u64);
+                            copy_bytes_loop(output, 0u64, p_view, total_count.data_offset, count, 0u64);
                             match count <= 9223372036854775807u64 {
                                 true -> count as i64,
                                 false -> 0i64 - EINVAL
@@ -3736,7 +3736,7 @@ public machine newfstatat(
     match (flags & (~(AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH))) != 0i64 {
         true -> 0i64 - EINVAL,
         false -> {
-            let res: PathWalkResult = match path.length == 0u64 && (flags & AT_EMPTY_PATH) != 0i64 {
+            let outcome: PathWalkResult = match path.length == 0u64 && (flags & AT_EMPTY_PATH) != 0i64 {
                 true -> {
                     let d_slot: AllocSlot = directory_operand_node(fs, at_fd);
                     match d_slot.ok {
@@ -3746,9 +3746,9 @@ public machine newfstatat(
                 },
                 false -> existing_node(fs, at_fd, path, (flags & AT_SYMLINK_NOFOLLOW) == 0i64)
             };
-            match res.errno != 0i64 {
-                true -> 0i64 -% res.errno,
-                false -> write_stat(fs, res.node_id, output)
+            match outcome.errno != 0i64 {
+                true -> 0i64 -% outcome.errno,
+                false -> write_stat(fs, outcome.node_id, output)
             }
         }
     }
@@ -3793,31 +3793,31 @@ machine write_stat(
         node_id >= nodes_view.length || nodes_view[node_id].kind == NODE_KIND_FREE -> 0i64 - EBADF,
         _ -> {
             zero_bytes_loop(output, 0u64, extent, 0u64);
-            let n: Node = nodes_view[node_id];
-            let kind_bits: u32 = match n.kind {
+            let count: Node = nodes_view[node_id];
+            let kind_bits: u32 = match count.kind {
                 1u8 -> S_IFREG,
                 2u8 -> S_IFDIR,
                 _ -> S_IFLNK
             };
-            let mode: u32 = kind_bits | n.permissions;
+            let mode: u32 = kind_bits | count.permissions;
             let inode: u64 = node_id +| 1u64;
-            let size: i64 = match n.kind == NODE_KIND_DIRECTORY {
-                true -> (u64_to_i64_clamp(n.entry_count) +% 2i64) *% DIRECTORY_ENTRY_SIZE,
-                false -> u64_to_i64_clamp(n.data_len)
+            let size: i64 = match count.kind == NODE_KIND_DIRECTORY {
+                true -> (u64_to_i64_clamp(count.entry_count) +% 2i64) *% DIRECTORY_ENTRY_SIZE,
+                false -> u64_to_i64_clamp(count.data_len)
             };
-            let links: u64 = match n.kind == NODE_KIND_DIRECTORY {
-                true -> 2u64 +| count_subdirectories(fs, n.first_entry, |db|::len::<DirEntry>(@fs.entries), 0u64),
-                false -> n.links
+            let links: u64 = match count.kind == NODE_KIND_DIRECTORY {
+                true -> 2u64 +| count_subdirectories(fs, count.first_entry, |db|::len::<DirEntry>(@fs.entries), 0u64),
+                false -> count.links
             };
-            let block_count: i64 = match n.kind == NODE_KIND_FILE {
-                true -> u64_to_i64_clamp(((n.data_len +| (PAGE_SIZE - 1u64)) / PAGE_SIZE) *| (PAGE_SIZE / 512u64)),
+            let block_count: i64 = match count.kind == NODE_KIND_FILE {
+                true -> u64_to_i64_clamp(((count.data_len +| (PAGE_SIZE - 1u64)) / PAGE_SIZE) *| (PAGE_SIZE / 512u64)),
                 false -> 0i64
             };
             match fs.abi {
                 1u8 ->
                     match output.length >= 128u64 {
                         true -> {
-                            write_stat_linux_arm64(output, inode, mode, links, n, size, block_count);
+                            write_stat_linux_arm64(output, inode, mode, links, count, size, block_count);
                             0i64
                         },
                         false -> 0i64 - EINVAL
@@ -3825,7 +3825,7 @@ machine write_stat(
                 2u8 ->
                     match output.length >= 144u64 {
                         true -> {
-                            write_stat_darwin_arm64(output, inode, mode, links, n, size, block_count);
+                            write_stat_darwin_arm64(output, inode, mode, links, count, size, block_count);
                             0i64
                         },
                         false -> 0i64 - EINVAL
@@ -3833,7 +3833,7 @@ machine write_stat(
                 _ ->
                     match output.length >= 144u64 {
                         true -> {
-                            write_stat_linux_x64(output, inode, mode, links, n, size, block_count);
+                            write_stat_linux_x64(output, inode, mode, links, count, size, block_count);
                             0i64
                         },
                         false -> 0i64 - EINVAL
@@ -3843,111 +3843,111 @@ machine write_stat(
     }
 
     machine write_stat_linux_arm64(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         inode: u64,
         mode: u32,
         links: u64,
-        n: Node,
+        count: Node,
         size: i64,
         block_count: i64
     )
-        requires buf.length >= 128u64
+        requires buffer.length >= 128u64
         reaches none {
-        put_u64_le(buf, 8u64, inode);
-        put_u32_le(buf, 16u64, mode);
+        put_u64_le(buffer, 8u64, inode);
+        put_u32_le(buffer, 16u64, mode);
         let links_u32: u32 = match links <= 4294967295u64 {
             true -> links as u32,
             false -> 4294967295u32
         };
-        put_u32_le(buf, 20u64, links_u32);
-        put_u32_le(buf, 24u64, n.uid);
-        put_u32_le(buf, 28u64, n.gid);
+        put_u32_le(buffer, 20u64, links_u32);
+        put_u32_le(buffer, 24u64, count.uid);
+        put_u32_le(buffer, 28u64, count.gid);
         let size_u64: u64 = match size >= 0i64 {
             true -> size as u64,
             false -> 0u64
         };
-        put_u64_le(buf, 48u64, size_u64);
-        put_u32_le(buf, 56u64, PAGE_SIZE as u32);
+        put_u64_le(buffer, 48u64, size_u64);
+        put_u32_le(buffer, 56u64, PAGE_SIZE as u32);
         let blocks_u64: u64 = match block_count >= 0i64 {
             true -> block_count as u64,
             false -> 0u64
         };
-        put_u64_le(buf, 64u64, blocks_u64);
-        put_u64_le(buf, 72u64, i64_bits(n.accessed_sec));
-        put_u64_le(buf, 80u64, i64_bits(n.accessed_nsec));
-        put_u64_le(buf, 88u64, i64_bits(n.modified_sec));
-        put_u64_le(buf, 96u64, i64_bits(n.modified_nsec));
-        put_u64_le(buf, 104u64, i64_bits(n.changed_sec));
-        put_u64_le(buf, 112u64, i64_bits(n.changed_nsec));
+        put_u64_le(buffer, 64u64, blocks_u64);
+        put_u64_le(buffer, 72u64, i64_bits(count.accessed_sec));
+        put_u64_le(buffer, 80u64, i64_bits(count.accessed_nsec));
+        put_u64_le(buffer, 88u64, i64_bits(count.modified_sec));
+        put_u64_le(buffer, 96u64, i64_bits(count.modified_nsec));
+        put_u64_le(buffer, 104u64, i64_bits(count.changed_sec));
+        put_u64_le(buffer, 112u64, i64_bits(count.changed_nsec));
     }
 
     machine write_stat_linux_x64(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         inode: u64,
         mode: u32,
         links: u64,
-        n: Node,
+        count: Node,
         size: i64,
         block_count: i64
     )
-        requires buf.length >= 144u64
+        requires buffer.length >= 144u64
         reaches none {
-        put_u64_le(buf, 8u64, inode);
-        put_u64_le(buf, 16u64, links);
-        put_u32_le(buf, 24u64, mode);
-        put_u32_le(buf, 28u64, n.uid);
-        put_u32_le(buf, 32u64, n.gid);
+        put_u64_le(buffer, 8u64, inode);
+        put_u64_le(buffer, 16u64, links);
+        put_u32_le(buffer, 24u64, mode);
+        put_u32_le(buffer, 28u64, count.uid);
+        put_u32_le(buffer, 32u64, count.gid);
         let size_u64: u64 = match size >= 0i64 {
             true -> size as u64,
             false -> 0u64
         };
-        put_u64_le(buf, 48u64, size_u64);
-        put_u64_le(buf, 56u64, PAGE_SIZE);
+        put_u64_le(buffer, 48u64, size_u64);
+        put_u64_le(buffer, 56u64, PAGE_SIZE);
         let blocks_u64: u64 = match block_count >= 0i64 {
             true -> block_count as u64,
             false -> 0u64
         };
-        put_u64_le(buf, 64u64, blocks_u64);
-        put_u64_le(buf, 72u64, i64_bits(n.accessed_sec));
-        put_u64_le(buf, 80u64, i64_bits(n.accessed_nsec));
-        put_u64_le(buf, 88u64, i64_bits(n.modified_sec));
-        put_u64_le(buf, 96u64, i64_bits(n.modified_nsec));
-        put_u64_le(buf, 104u64, i64_bits(n.changed_sec));
-        put_u64_le(buf, 112u64, i64_bits(n.changed_nsec));
+        put_u64_le(buffer, 64u64, blocks_u64);
+        put_u64_le(buffer, 72u64, i64_bits(count.accessed_sec));
+        put_u64_le(buffer, 80u64, i64_bits(count.accessed_nsec));
+        put_u64_le(buffer, 88u64, i64_bits(count.modified_sec));
+        put_u64_le(buffer, 96u64, i64_bits(count.modified_nsec));
+        put_u64_le(buffer, 104u64, i64_bits(count.changed_sec));
+        put_u64_le(buffer, 112u64, i64_bits(count.changed_nsec));
     }
 
     machine write_stat_darwin_arm64(
-        buf: @mutable [u8],
+        buffer: @mutable [u8],
         inode: u64,
         mode: u32,
         links: u64,
-        n: Node,
+        count: Node,
         size: i64,
         block_count: i64
     )
-        requires buf.length >= 144u64
+        requires buffer.length >= 144u64
         reaches none {
         let mode_u16: u16 = (mode & 65535u32) as u16;
         let links_u16: u16 = match links <= 65535u64 {
             true -> links as u16,
             false -> 65535u16
         };
-        put_u16_le(buf, 4u64, mode_u16);
-        put_u16_le(buf, 6u64, links_u16);
-        put_u64_le(buf, 8u64, inode);
-        put_u32_le(buf, 16u64, n.uid);
-        put_u32_le(buf, 20u64, n.gid);
-        put_u64_le(buf, 32u64, i64_bits(n.accessed_sec));
-        put_u64_le(buf, 40u64, i64_bits(n.accessed_nsec));
-        put_u64_le(buf, 48u64, i64_bits(n.modified_sec));
-        put_u64_le(buf, 56u64, i64_bits(n.modified_nsec));
-        put_u64_le(buf, 64u64, i64_bits(n.changed_sec));
-        put_u64_le(buf, 72u64, i64_bits(n.changed_nsec));
-        put_u64_le(buf, 80u64, i64_bits(n.changed_sec));
-        put_u64_le(buf, 88u64, i64_bits(n.changed_nsec));
-        put_u64_le(buf, 96u64, i64_bits(size));
-        put_u64_le(buf, 104u64, i64_bits(block_count));
-        put_u32_le(buf, 112u64, PAGE_SIZE as u32);
+        put_u16_le(buffer, 4u64, mode_u16);
+        put_u16_le(buffer, 6u64, links_u16);
+        put_u64_le(buffer, 8u64, inode);
+        put_u32_le(buffer, 16u64, count.uid);
+        put_u32_le(buffer, 20u64, count.gid);
+        put_u64_le(buffer, 32u64, i64_bits(count.accessed_sec));
+        put_u64_le(buffer, 40u64, i64_bits(count.accessed_nsec));
+        put_u64_le(buffer, 48u64, i64_bits(count.modified_sec));
+        put_u64_le(buffer, 56u64, i64_bits(count.modified_nsec));
+        put_u64_le(buffer, 64u64, i64_bits(count.changed_sec));
+        put_u64_le(buffer, 72u64, i64_bits(count.changed_nsec));
+        put_u64_le(buffer, 80u64, i64_bits(count.changed_sec));
+        put_u64_le(buffer, 88u64, i64_bits(count.changed_nsec));
+        put_u64_le(buffer, 96u64, i64_bits(size));
+        put_u64_le(buffer, 104u64, i64_bits(block_count));
+        put_u32_le(buffer, 112u64, PAGE_SIZE as u32);
     }
 }
 
@@ -3971,10 +3971,10 @@ public machine fchmodat(
     mode: i64
 ) -> i64
     reaches |vm|::OsPageMemory {
-    let res: PathWalkResult = existing_node(fs, at_fd, path, true);
-    match res.errno != 0i64 {
-        true -> 0i64 -% res.errno,
-        false -> apply_chmod(fs, res.node_id, mode)
+    let outcome: PathWalkResult = existing_node(fs, at_fd, path, true);
+    match outcome.errno != 0i64 {
+        true -> 0i64 -% outcome.errno,
+        false -> apply_chmod(fs, outcome.node_id, mode)
     }
 }
 
@@ -4024,10 +4024,10 @@ public machine fchownat(
     match (flags & (~AT_SYMLINK_NOFOLLOW)) != 0i64 {
         true -> 0i64 - EINVAL,
         false -> {
-            let res: PathWalkResult = existing_node(fs, at_fd, path, (flags & AT_SYMLINK_NOFOLLOW) == 0i64);
-            match res.errno != 0i64 {
-                true -> 0i64 -% res.errno,
-                false -> apply_chown(fs, res.node_id, uid, gid)
+            let outcome: PathWalkResult = existing_node(fs, at_fd, path, (flags & AT_SYMLINK_NOFOLLOW) == 0i64);
+            match outcome.errno != 0i64 {
+                true -> 0i64 -% outcome.errno,
+                false -> apply_chown(fs, outcome.node_id, uid, gid)
             }
         }
     }
@@ -4214,10 +4214,10 @@ public machine flock(
         match node_id < nodes_view.length && nodes_view[node_id].kind != NODE_KIND_FREE {
             false -> 0i64 - EBADF,
             true -> {
-                let n: Node = nodes_view[node_id];
+                let count: Node = nodes_view[node_id];
                 let locks_view: @[LockHolder] = |db|::as_slice::<LockHolder>(@fs.locks);
-                let has_other: bool8 = lock_has_other(locks_view, n.flock_head, desc_id, locks_view.length);
-                let conflict: bool8 = has_other && (n.flock_kind == LOCK_EXCLUSIVE || requested == LOCK_EXCLUSIVE);
+                let has_other: bool8 = lock_has_other(locks_view, count.flock_head, desc_id, locks_view.length);
+                let conflict: bool8 = has_other && (count.flock_kind == LOCK_EXCLUSIVE || requested == LOCK_EXCLUSIVE);
                 match conflict {
                     true ->
                         0i64 - match nonblocking {
@@ -4225,10 +4225,10 @@ public machine flock(
                             false -> EDEADLK
                         },
                     false -> {
-                        let already: bool8 = lock_contains(locks_view, n.flock_head, desc_id, locks_view.length);
+                        let already: bool8 = lock_contains(locks_view, count.flock_head, desc_id, locks_view.length);
                         match !already {
                             true -> {
-                                let l_slot: AllocSlot = alloc_lock_holder(fs, desc_id, n.flock_head);
+                                let l_slot: AllocSlot = alloc_lock_holder(fs, desc_id, count.flock_head);
                                 match !l_slot.ok {
                                     true -> 0i64 - ENOSPC,
                                     false -> {
@@ -4283,9 +4283,9 @@ public machine flock(
                 }
             },
             false -> {
-                let idx: u64 = |db|::len::<LockHolder>(@fs.locks);
+                let entry_index: u64 = |db|::len::<LockHolder>(@fs.locks);
                 match |db|::push_in_place::<LockHolder>(@mutable fs.locks, holder) {
-                    true -> AllocSlot { ok: true, index: idx },
+                    true -> AllocSlot { ok: true, index: entry_index },
                     false -> AllocSlot { ok: false, index: NONE_INDEX }
                 }
             }
@@ -4343,12 +4343,12 @@ public machine getdents64(
     output: @mutable [u8]
 ) -> i64
     reaches none {
-    let res: DirentriesOutcome = read_directory_entries(fs, guest_fd, output, false);
-    match res.errno != 0i64 {
-        true -> res.errno,
+    let outcome: DirentriesOutcome = read_directory_entries(fs, guest_fd, output, false);
+    match outcome.errno != 0i64 {
+        true -> outcome.errno,
         false ->
-            match res.bytes_written <= 9223372036854775807u64 {
-                true -> res.bytes_written as i64,
+            match outcome.bytes_written <= 9223372036854775807u64 {
+                true -> outcome.bytes_written as i64,
                 false -> 0i64 - EINVAL
             }
     }
@@ -4398,7 +4398,7 @@ machine read_directory_entries(
                             let dir_node: Node = nodes_view[open.node_id];
                             mutable position: u64 = open.offset;
                             mutable written: u64 = 0u64;
-                            let err: i64 = emit_loop(
+                            let error: i64 = emit_loop(
                                 fs,
                                 open.node_id,
                                 dir_node.parent,
@@ -4409,8 +4409,12 @@ machine read_directory_entries(
                                 @mutable written,
                                 dir_node.entry_count +| 3u64
                             );
-                            match err != 0i64 {
-                                true -> DirentriesOutcome { errno: 0i64 -% err, bytes_written: 0u64, next_position: 0i64 },
+                            match error != 0i64 {
+                                true -> DirentriesOutcome {
+                                        errno: 0i64 -% error,
+                                        bytes_written: 0u64,
+                                        next_position: 0i64
+                                    },
                                 false -> {
                                     let descs_mut: @mutable [Description] = |db|::as_mut_slice::<Description>(@mutable fs.descriptions);
                                     match desc_slot.index < descs_mut.length {
@@ -4452,12 +4456,43 @@ machine read_directory_entries(
         transition fuel == 0u64 {
             true -> 0i64,
             false -> {
-                let pos: u64 = $position;
-                let w: u64 = $written;
-                match pos {
-                    0u64 -> emit_special(fs, dir_id, ".", pos, w, output, darwin_format, dir_id, parent_id, first_entry, position, written, fuel),
-                    1u64 -> emit_special(fs, parent_id, "..", pos, w, output, darwin_format, dir_id, parent_id, first_entry, position, written, fuel),
-                    _ -> emit_nth(fs, first_entry, pos - 2u64, pos, w, output, darwin_format, dir_id, parent_id, first_entry, position, written, fuel)
+                let cursor_position: u64 = $position;
+                let width: u64 = $written;
+                match cursor_position {
+                    0u64 ->
+                        emit_special(fs, dir_id, ".", cursor_position, width, output, darwin_format, dir_id, parent_id, first_entry, position, written, fuel),
+                    1u64 ->
+                        emit_special(
+                            fs,
+                            parent_id,
+                            "..",
+                            cursor_position,
+                            width,
+                            output,
+                            darwin_format,
+                            dir_id,
+                            parent_id,
+                            first_entry,
+                            position,
+                            written,
+                            fuel
+                        ),
+                    _ ->
+                        emit_nth(
+                            fs,
+                            first_entry,
+                            cursor_position - 2u64,
+                            cursor_position,
+                            width,
+                            output,
+                            darwin_format,
+                            dir_id,
+                            parent_id,
+                            first_entry,
+                            position,
+                            written,
+                            fuel
+                        )
                 }
             }
         }
@@ -4467,8 +4502,8 @@ machine read_directory_entries(
         fs: @PrivateFilesystem,
         child_id: u64,
         name: @[u8],
-        pos: u64,
-        w: u64,
+        cursor_position: u64,
+        width: u64,
         output: @mutable [u8],
         darwin_format: bool8,
         dir_id: u64,
@@ -4487,16 +4522,16 @@ machine read_directory_entries(
         };
         let raw_len: u64 = header +| name.length +| 1u64;
         let rec_len: u64 = (raw_len +| 7u64) & (~7u64);
-        match w > output.length || rec_len > output.length - w {
+        match width > output.length || rec_len > output.length - width {
             true ->
-                match w == 0u64 {
+                match width == 0u64 {
                     true -> EINVAL,
                     false -> 0i64
                 },
             false -> {
-                write_dirent_record(fs, child_id, pos +| 1u64, rec_len, name, 0u64, name.length, output, w, darwin_format);
-                $written = w + rec_len;
-                $position = pos +| 1u64;
+                write_dirent_record(fs, child_id, cursor_position +| 1u64, rec_len, name, 0u64, name.length, output, width, darwin_format);
+                $written = width + rec_len;
+                $position = cursor_position +| 1u64;
                 emit_loop(fs, dir_id, parent_id, first_entry, output, darwin_format, position, written, fuel - 1u64)
             }
         }
@@ -4506,8 +4541,8 @@ machine read_directory_entries(
         fs: @PrivateFilesystem,
         first_entry: u64,
         skip: u64,
-        pos: u64,
-        w: u64,
+        cursor_position: u64,
+        width: u64,
         output: @mutable [u8],
         darwin_format: bool8,
         dir_id: u64,
@@ -4525,24 +4560,35 @@ machine read_directory_entries(
         match slot == NONE_INDEX || slot >= entries_view.length || !entries_view[slot].in_use {
             true -> 0i64,
             false -> {
-                let e: DirEntry = entries_view[slot];
+                let entry: DirEntry = entries_view[slot];
                 let header: u64 = match darwin_format {
                     true -> 21u64,
                     false -> 19u64
                 };
-                let raw_len: u64 = header +| e.name_len +| 1u64;
+                let raw_len: u64 = header +| entry.name_len +| 1u64;
                 let rec_len: u64 = (raw_len +| 7u64) & (~7u64);
-                match w > output.length || rec_len > output.length - w {
+                match width > output.length || rec_len > output.length - width {
                     true ->
-                        match w == 0u64 {
+                        match width == 0u64 {
                             true -> EINVAL,
                             false -> 0i64
                         },
                     false -> {
                         let names_view: @[u8] = |db|::as_slice::<u8>(@fs.names);
-                        write_dirent_record(fs, e.node_id, pos +| 1u64, rec_len, names_view, e.name_offset, e.name_len, output, w, darwin_format);
-                        $written = w + rec_len;
-                        $position = pos +| 1u64;
+                        write_dirent_record(
+                            fs,
+                            entry.node_id,
+                            cursor_position +| 1u64,
+                            rec_len,
+                            names_view,
+                            entry.name_offset,
+                            entry.name_len,
+                            output,
+                            width,
+                            darwin_format
+                        );
+                        $written = width + rec_len;
+                        $position = cursor_position +| 1u64;
                         emit_loop(fs, dir_id, parent_id, head, output, darwin_format, position, written, fuel - 1u64)
                     }
                 }
@@ -4610,7 +4656,7 @@ machine read_directory_entries(
                         transition name_off <= name_buf.length && name_len <= name_buf.length - name_off && name_len <= rec_len - header {
                             false -> {},
                             true -> {
-                                let rec: @mutable [u8] = @mutable output[offset..offset + rec_len];
+                                let record: @mutable [u8] = @mutable output[offset..offset + rec_len];
                                 let u16_len: u16 = match rec_len <= 65535u64 {
                                     true -> rec_len as u16,
                                     false -> 65535u16
@@ -4619,19 +4665,19 @@ machine read_directory_entries(
                                     true -> name_len as u16,
                                     false -> 65535u16
                                 };
-                                put_u64_le(rec, 0u64, child_id +| 1u64);
-                                put_u64_le(rec, 8u64, next_off);
-                                put_u16_le(rec, 16u64, u16_len);
+                                put_u64_le(record, 0u64, child_id +| 1u64);
+                                put_u64_le(record, 8u64, next_off);
+                                put_u16_le(record, 16u64, u16_len);
                                 match darwin_format {
                                     true -> {
-                                        put_u16_le(rec, 18u64, u16_name);
-                                        rec[20u64] = kind;
+                                        put_u16_le(record, 18u64, u16_name);
+                                        record[20u64] = kind;
                                     },
                                     false -> {
-                                        rec[18u64] = kind;
+                                        record[18u64] = kind;
                                     }
                                 };
-                                copy_bytes_loop(rec, header, name_buf, name_off, name_len, 0u64);
+                                copy_bytes_loop(record, header, name_buf, name_off, name_len, 0u64);
                             }
                         }
                     }
@@ -4656,14 +4702,14 @@ machine valid_fixture_path(
 
     machine check_segments(
         path: @[u8],
-        pos: u64
+        position: u64
     ) -> bool8
-        requires pos <= path.length
+        requires position <= path.length
         reaches none
-        terminates by path.length - pos {
-        let seg_end: u64 = scan_component_end(path, pos);
-        let seg_len: u64 = seg_end - pos;
-        match seg_len == 0u64 || seg_len > NAME_MAX || is_dot(path, pos, seg_len) || is_dotdot(path, pos, seg_len) {
+        terminates by path.length - position {
+        let seg_end: u64 = scan_component_end(path, position);
+        let seg_len: u64 = seg_end - position;
+        match seg_len == 0u64 || seg_len > NAME_MAX || is_dot(path, position, seg_len) || is_dotdot(path, position, seg_len) {
             true -> false,
             false ->
                 match seg_end == path.length {
@@ -4714,27 +4760,27 @@ public machine seed_initial_file(
     machine ensure_parents(
         fs: @mutable PrivateFilesystem,
         path: @[u8],
-        pos: u64
+        position: u64
     ) -> i64
-        requires pos <= path.length
+        requires position <= path.length
         reaches |vm|::OsPageMemory
-        terminates by path.length - pos {
-        transition pos < path.length {
+        terminates by path.length - position {
+        transition position < path.length {
             false -> 0i64,
             true ->
-                match path[pos] == 47u8 {
-                    false -> ensure_parents(fs, path, pos + 1u64),
+                match path[position] == 47u8 {
+                    false -> ensure_parents(fs, path, position + 1u64),
                     true -> {
-                        let parent_slice: @[u8] = @path[..pos];
+                        let parent_slice: @[u8] = @path[..position];
                         let mk: i64 = mkdirat(fs, LINUX_AT_FDCWD, parent_slice, 493i64); // 0o755
                         match mk == 0i64 {
-                            true -> ensure_parents(fs, path, pos + 1u64),
+                            true -> ensure_parents(fs, path, position + 1u64),
                             false ->
                                 match mk == (0i64 - EEXIST) {
                                     true -> {
                                         let ex: PathWalkResult = existing_node(fs, LINUX_AT_FDCWD, parent_slice, false);
                                         match ex.errno == 0i64 && is_directory_node(fs, ex.node_id) {
-                                            true -> ensure_parents(fs, path, pos + 1u64),
+                                            true -> ensure_parents(fs, path, position + 1u64),
                                             false -> EEXIST
                                         }
                                     },
@@ -4756,34 +4802,38 @@ public machine read_declared_file(
     output: @mutable [u8]
 ) -> FixtureReadOutcome
     reaches |vm|::OsPageMemory {
-    let res: PathWalkResult = existing_node(fs, LINUX_AT_FDCWD, path, true);
-    match res.errno != 0i64 {
+    let outcome: PathWalkResult = existing_node(fs, LINUX_AT_FDCWD, path, true);
+    match outcome.errno != 0i64 {
         true ->
-            match res.errno == ENOENT || res.errno == ENOTDIR {
+            match outcome.errno == ENOENT || outcome.errno == ENOTDIR {
                 true -> FixtureReadOutcome { status: FIXTURE_READ_ABSENT, errno: 0i64, length: 0u64 },
-                false -> FixtureReadOutcome { status: FIXTURE_READ_ERROR, errno: res.errno, length: 0u64 }
+                false -> FixtureReadOutcome {
+                        status: FIXTURE_READ_ERROR,
+                        errno: outcome.errno,
+                        length: 0u64
+                    }
             },
         false ->
-            match !permits(fs, res.node_id, 4u32) {
+            match !permits(fs, outcome.node_id, 4u32) {
                 true -> FixtureReadOutcome { status: FIXTURE_READ_ERROR, errno: EACCES, length: 0u64 },
                 false -> {
                     let nodes_view: @[Node] = |db|::as_slice::<Node>(@fs.nodes);
-                    match res.node_id < nodes_view.length && nodes_view[res.node_id].kind == NODE_KIND_FILE {
+                    match outcome.node_id < nodes_view.length && nodes_view[outcome.node_id].kind == NODE_KIND_FILE {
                         false -> FixtureReadOutcome { status: FIXTURE_READ_ERROR, errno: EISDIR, length: 0u64 },
                         true -> {
-                            let n: Node = nodes_view[res.node_id];
-                            match n.data_len > remaining_allowance || n.data_len > output.length {
+                            let count: Node = nodes_view[outcome.node_id];
+                            match count.data_len > remaining_allowance || count.data_len > output.length {
                                 true -> FixtureReadOutcome { status: FIXTURE_READ_ERROR, errno: EFBIG, length: 0u64 },
                                 false -> {
                                     let p_view: @[u8] = |db|::as_slice::<u8>(@fs.payload);
-                                    match n.data_offset <= p_view.length && n.data_len <= p_view.length - n.data_offset {
+                                    match count.data_offset <= p_view.length && count.data_len <= p_view.length - count.data_offset {
                                         false -> FixtureReadOutcome { status: FIXTURE_READ_ERROR, errno: EINVAL, length: 0u64 },
                                         true -> {
-                                            copy_bytes_loop(output, 0u64, p_view, n.data_offset, n.data_len, 0u64);
+                                            copy_bytes_loop(output, 0u64, p_view, count.data_offset, count.data_len, 0u64);
                                             FixtureReadOutcome {
                                                 status: FIXTURE_READ_PRESENT,
                                                 errno: 0i64,
-                                                length: n.data_len
+                                                length: count.data_len
                                             }
                                         }
                                     }

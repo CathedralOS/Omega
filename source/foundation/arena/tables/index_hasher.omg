@@ -16,17 +16,17 @@ public machine index_hasher_new(
 }
 
 machine rotl5(
-    v: u64
+    value: u64
 ) -> u64 {
-    let low59: u64 = v & 576460752303423487u64;
-    (low59 << 5u64) | (v >> 59u64)
+    let low59: u64 = value & 576460752303423487u64;
+    (low59 << 5u64) | (value >> 59u64)
 }
 
 public machine index_hasher_add(
-    h: IndexHasher,
+    hash_value: IndexHasher,
     value: u64
 ) -> IndexHasher {
-    let xored: u64 = rotl5(h.state) ^ value;
+    let xored: u64 = rotl5(hash_value.state) ^ value;
     let xw: u64 in |numeric_policy|::Wrapping = xored as + |numeric_policy|::Wrapping;
     let sw: u64 in |numeric_policy|::Wrapping = INDEX_HASH_SEED as + |numeric_policy|::Wrapping;
     let prod: u64 in |numeric_policy|::Wrapping = xw * sw;
@@ -49,10 +49,10 @@ public machine index_hasher_write_u16(
 }
 
 public machine index_hasher_write_u32(
-    h: IndexHasher,
+    hash_value: IndexHasher,
     value: u32
 ) -> IndexHasher {
-    index_hasher_add(h, value as u64)
+    index_hasher_add(hash_value, value as u64)
 }
 
 public machine index_hasher_write_u64(
@@ -78,10 +78,10 @@ public machine index_hasher_write_usize(
 }
 
 public machine index_hasher_write_bytes(
-    h: IndexHasher,
+    hash_value: IndexHasher,
     bytes: @[u8]
 ) -> IndexHasher {
-    chunk_loop(h, bytes, 0u64)
+    chunk_loop(hash_value, bytes, 0u64)
 
     machine chunk_loop(
         hasher: IndexHasher,
@@ -125,7 +125,7 @@ public machine index_hasher_write_bytes(
 }
 
 public machine index_hasher_finish(
-    h: IndexHasher
+    hash_value: IndexHasher
 ) -> u64 {
-    h.state
+    hash_value.state
 }

@@ -188,19 +188,19 @@ machine parse_decimal_range(
 // Parse an exact signed decimal integer; returns `bi_overflow()` on invalid syntax or >1024-bit overflow.
 machine skip_decimal_zeros_in_range(
     text: @[u8],
-    pos: u64,
+    position: u64,
     end_pos: u64
 ) -> u64
-    requires pos <= end_pos && end_pos <= text.length
-    ensures result >= pos && result <= end_pos
-    terminates by end_pos - pos {
-    transition pos < end_pos {
+    requires position <= end_pos && end_pos <= text.length
+    ensures result >= position && result <= end_pos
+    terminates by end_pos - position {
+    transition position < end_pos {
         true ->
-            match text[pos] == 48u8 {
-                true -> skip_decimal_zeros_in_range(text, pos + 1u64, end_pos),
-                _ -> pos
+            match text[position] == 48u8 {
+                true -> skip_decimal_zeros_in_range(text, position + 1u64, end_pos),
+                _ -> position
             },
-        _ -> pos
+        _ -> position
     }
 }
 
@@ -1236,11 +1236,11 @@ public machine br_from_decimal(
                 |bn|::br_new(signed_mag, den)
             },
             _ -> {
-                let num: |bn|::BigInt = match !parts.fractional_scale && parts.places != 0u64 {
+                let number: |bn|::BigInt = match !parts.fractional_scale && parts.places != 0u64 {
                     true -> |bn|::bi_mul(signed_mag, |bo|::bi_pow10(parts.places)),
                     _ -> signed_mag
                 };
-                |bn|::br_new(num, |bn|::bi_one())
+                |bn|::br_new(number, |bn|::bi_one())
             }
         }
     }
@@ -1316,7 +1316,7 @@ public machine br_write_display(
     }
 
     machine emit_fraction_atomic(
-        num: |bn|::BigInt,
+        number: |bn|::BigInt,
         den: |bn|::BigInt,
         out: @mutable [u8],
         write_pos: u64
@@ -1324,7 +1324,7 @@ public machine br_write_display(
         requires write_pos <= out.length {
         mutable num_scratch: [u8; 320];
         mutable den_scratch: [u8; 320];
-        let num_res: BignumWriteResult = bi_write_decimal(num, @mutable num_scratch[..], 0u64);
+        let num_res: BignumWriteResult = bi_write_decimal(number, @mutable num_scratch[..], 0u64);
         let den_res: BignumWriteResult = bi_write_decimal(den, @mutable den_scratch[..], 0u64);
         transition num_res.ok && den_res.ok && num_res.out_len <= 320u64 && den_res.out_len <= 320u64 {
             false -> BignumWriteResult { ok: false, out_len: write_pos },

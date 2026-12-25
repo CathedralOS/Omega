@@ -365,12 +365,12 @@ public machine member<'text>(
     path: @'text [u8],
     alias: @[u8]
 ) -> @'text [u8] {
-    let n: u64 = alias.length;
+    let count: u64 = alias.length;
     transition {
-        n == 0 || path.length <= 4 || n >= path.length - 4 -> @path[..0],
-        path[0] != 124 || path[n + 1] != 124 || path[n + 2] != 58 || path[n + 3] != 58 -> @path[..0],
-        !|bytes|::bytes_equal(@path[1..n + 1], alias) -> @path[..0],
-        _ -> @path[n + 4..]
+        count == 0 || path.length <= 4 || count >= path.length - 4 -> @path[..0],
+        path[0] != 124 || path[count + 1] != 124 || path[count + 2] != 58 || path[count + 3] != 58 -> @path[..0],
+        !|bytes|::bytes_equal(@path[1..count + 1], alias) -> @path[..0],
+        _ -> @path[count + 4..]
     }
 }
 
@@ -378,20 +378,20 @@ machine find(
     source: @[u8],
     items: @[|imports|::Row],
     path: @[u8],
-    i: u64
+    index: u64
 ) -> u64
-    requires i <= items.length
-    terminates by items.length - i {
-    transition i == items.length {
-        true -> i,
+    requires index <= items.length
+    terminates by items.length - index {
+    transition index == items.length {
+        true -> index,
         false -> {
-            let route: |imports|::Route = |imports|::route(items[i]);
+            let route: |imports|::Route = |imports|::route(items[index]);
             let start: u64 = route.alias_start;
             let end: u64 = route.alias_end;
             transition {
                 start >= end || end > source.length -> items.length,
-                member(path, @source[start..end]).length > 0 -> i,
-                _ -> find(source, items, path, i + 1)
+                member(path, @source[start..end]).length > 0 -> index,
+                _ -> find(source, items, path, index + 1)
             }
         }
     }
@@ -405,21 +405,21 @@ machine collect(
     members: @[|ids|::Identifier],
     roots: @|executed|::Executed,
     output: @mutable |authored|::EntryImports,
-    i: u64
+    index: u64
 ) -> bool8
-    requires i <= roots.count
-    terminates by roots.count - i {
+    requires index <= roots.count
+    terminates by roots.count - index {
     transition {
-        i == roots.count -> true,
-        i >= roots.rows.length || i >= output.edges.length -> false,
+        index == roots.count -> true,
+        index >= roots.rows.length || index >= output.edges.length -> false,
         _ -> {
-            let row: |tickets|::Request = roots.rows[i];
+            let row: |tickets|::Request = roots.rows[index];
             let ordinal: u64 = find(source, items, |executed|::path(@roots.names, row.implementation), 0);
             transition {
                 row.source_id != source_id || row.start >= row.end || row.end > source.length -> false,
                 ordinal >= items.length || !request(source, source_id, generation, items[ordinal], members, ordinal, false, output) -> false,
-                output.count != i + 1 || !(output.edges[i].target in |authored|::Target::Local) -> false,
-                _ -> collect(source, source_id, generation, items, members, roots, output, i + 1)
+                output.count != index + 1 || !(output.edges[index].target in |authored|::Target::Local) -> false,
+                _ -> collect(source, source_id, generation, items, members, roots, output, index + 1)
             }
         }
     }

@@ -228,7 +228,7 @@ machine answer_with_typed_pages(
                         },
                         false -> {}
                     };
-                    let res: |receiver|::Invocation = resume_local_query(
+                    let outcome: |receiver|::Invocation = resume_local_query(
                         activation_id,
                         serial,
                         entry,
@@ -246,7 +246,7 @@ machine answer_with_typed_pages(
                         vm,
                         session_buffers
                     );
-                    res
+                    outcome
                 }
             }
         }

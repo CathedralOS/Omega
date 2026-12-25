@@ -142,26 +142,26 @@ machine least_after(
 
 machine before(
     text: @[u8],
-    a: |selection|::Text,
-    b: |selection|::Text
+    left: |selection|::Text,
+    right: |selection|::Text
 ) -> bool8 {
-    transition a.start <= a.end && a.end <= text.length && b.start <= b.end && b.end <= text.length {
+    transition left.start <= left.end && left.end <= text.length && right.start <= right.end && right.end <= text.length {
         false -> false,
-        true -> less(@text[a.start..a.end], @text[b.start..b.end], 0)
+        true -> less(@text[left.start..left.end], @text[right.start..right.end], 0)
     }
 
     machine less(
-        a: @[u8],
-        b: @[u8],
+        left_slice: @[u8],
+        bytes: @[u8],
         index: u64
     ) -> bool8
-        requires index <= a.length
-        terminates by a.length - index {
+        requires index <= left_slice.length
+        terminates by left_slice.length - index {
         transition {
-            index >= b.length -> false,
-            index == a.length -> true,
-            a[index] != b[index] -> a[index] < b[index],
-            _ -> less(a, b, index + 1)
+            index >= bytes.length -> false,
+            index == left_slice.length -> true,
+            left_slice[index] != bytes[index] -> left_slice[index] < bytes[index],
+            _ -> less(left_slice, bytes, index + 1)
         }
     }
 }

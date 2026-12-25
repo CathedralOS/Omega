@@ -54,28 +54,28 @@ public machine handle_from_parts(
 }
 
 public machine handle_is_valid(
-    h: Handle
+    handle: Handle
 ) -> bool8 {
-    h.arena_index != 0u32
+    handle.arena_index != 0u32
 }
 
 public machine handle_packed(
-    h: Handle
+    handle: Handle
 ) -> u64 {
-    (h.arena_index as u64) | ((h.generation as u64) << 32u64)
+    (handle.arena_index as u64) | ((handle.generation as u64) << 32u64)
 }
 
 public machine handle_eq(
-    a: Handle,
-    b: Handle
+    left: Handle,
+    right: Handle
 ) -> bool8 {
-    handle_packed(a) == handle_packed(b)
+    handle_packed(left) == handle_packed(right)
 }
 
 public machine handle_hash(
-    h: Handle
+    handle: Handle
 ) -> u64 {
-    let key: u64 = handle_packed(h);
+    let key: u64 = handle_packed(handle);
     let kw: u64 in |numeric_policy|::Wrapping = key as + |numeric_policy|::Wrapping;
     let cw: u64 in |numeric_policy|::Wrapping = 11400714819323198485u64 as + |numeric_policy|::Wrapping;
     let prod: u64 in |numeric_policy|::Wrapping = kw * cw;
@@ -112,10 +112,10 @@ public machine span_is_empty(
 }
 
 public machine span_eq(
-    a: HandleSpan,
-    b: HandleSpan
+    left: HandleSpan,
+    right: HandleSpan
 ) -> bool8 {
-    handle_eq(a.start, b.start) && a.count == b.count
+    handle_eq(left.start, right.start) && left.count == right.count
 }
 
 public machine span_handle_at(
@@ -284,8 +284,8 @@ public machine span_handles_nth(
     iter: SpanHandlesIter,
     skip: u32
 ) -> SpanHandlesStep {
-    let rem: u32 = span_handles_remaining(iter);
-    match skip < rem {
+    let remaining: u32 = span_handles_remaining(iter);
+    match skip < remaining {
         false ->
             SpanHandlesStep {
                 some: false,
@@ -317,8 +317,8 @@ public machine span_handles_nth_back(
     iter: SpanHandlesIter,
     skip: u32
 ) -> SpanHandlesStep {
-    let rem: u32 = span_handles_remaining(iter);
-    match skip < rem {
+    let remaining: u32 = span_handles_remaining(iter);
+    match skip < remaining {
         false ->
             SpanHandlesStep {
                 some: false,

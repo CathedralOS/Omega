@@ -39,8 +39,8 @@ machine read_macos_cmdline(
 ) -> u64
     ensures result <= out_line.length
     reaches |process|::ProcessArguments {
-    let cap: u64 = out_line.length;
-    transition cap > 0 {
+    let capacity: u64 = out_line.length;
+    transition capacity > 0 {
         true -> {
             let pid: i32 = MacosArm64CommandLineIo::getpid();
             let mib: [i32; 3] = [1, 49, pid];
@@ -50,7 +50,7 @@ machine read_macos_cmdline(
             // Require strict `< 4096`: when KERN_PROCARGS2 exceeds the buffer,
             // XNU returns an error or fills the full buffer with a truncated tail.
             transition rc == 0 && size >= 4 && size < 4096 {
-                true -> parse_procargs2_cmdline(@raw[0..size], out_line, cap),
+                true -> parse_procargs2_cmdline(@raw[0..size], out_line, capacity),
                 false -> read_macos_cmdline_medium(out_line, pid)
             }
         },
@@ -64,13 +64,13 @@ machine read_macos_cmdline_medium(
 ) -> u64
     ensures result <= out_line.length
     reaches |process|::ProcessArguments {
-    let cap: u64 = out_line.length;
+    let capacity: u64 = out_line.length;
     let mib: [i32; 3] = [1, 49, pid];
     mutable raw: [u8; 16384];
     mutable size: u64 = 16384;
     let rc: i32 = MacosArm64CommandLineIo::sysctl::<16384>(@mib, 3, @mutable raw, @mutable size, 0, 0);
-    transition rc == 0 && size >= 4 && size < 16384 && cap > 0 {
-        true -> parse_procargs2_cmdline(@raw[0..size], out_line, cap),
+    transition rc == 0 && size >= 4 && size < 16384 && capacity > 0 {
+        true -> parse_procargs2_cmdline(@raw[0..size], out_line, capacity),
         false -> read_macos_cmdline_large(out_line, pid)
     }
 }
@@ -81,13 +81,13 @@ machine read_macos_cmdline_large(
 ) -> u64
     ensures result <= out_line.length
     reaches |process|::ProcessArguments {
-    let cap: u64 = out_line.length;
+    let capacity: u64 = out_line.length;
     let mib: [i32; 3] = [1, 49, pid];
     mutable raw: [u8; 65536];
     mutable size: u64 = 65536;
     let rc: i32 = MacosArm64CommandLineIo::sysctl::<65536>(@mib, 3, @mutable raw, @mutable size, 0, 0);
-    transition rc == 0 && size >= 4 && size < 65536 && cap > 0 {
-        true -> parse_procargs2_cmdline(@raw[0..size], out_line, cap),
+    transition rc == 0 && size >= 4 && size < 65536 && capacity > 0 {
+        true -> parse_procargs2_cmdline(@raw[0..size], out_line, capacity),
         false -> 0
     }
 }
@@ -95,33 +95,38 @@ machine read_macos_cmdline_large(
 machine parse_procargs2_cmdline(
     raw: @[u8],
     out_line: @mutable [u8],
-    cap: u64
+    capacity: u64
 ) -> u64
-    requires raw.length >= 4 && raw.length < 65536 && cap == out_line.length && cap > 0
-    ensures result <= cap {
+    requires raw.length >= 4 && raw.length < 65536 && capacity == out_line.length && capacity > 0
+    ensures result <= capacity {
     let b0: u64 = |numeric|::widen_u8_to_u64(raw[0]);
     let b1: u64 = |numeric|::widen_u8_to_u64(raw[1]);
     let b2: u64 = |numeric|::widen_u8_to_u64(raw[2]);
     let b3: u64 = |numeric|::widen_u8_to_u64(raw[3]);
     let argc: u64 = b0 + (b1 * 256) + (b2 * 65536) + (b3 * 16777216);
     transition argc > 0 {
-        true -> skip_exec(raw, out_line, 4, raw.length - 4, argc, cap),
+        true -> skip_exec(raw, out_line, 4, raw.length - 4, argc, capacity),
         false -> 0
     }
 
     machine skip_exec(
         raw: @[u8],
         out_line: @mutable [u8],
-        pos: u64,
+        position: u64,
         remaining: u64,
         argc: u64,
-        cap: u64
+        capacity: u64
     ) -> u64
-        requires pos <= raw.length && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536 && argc > 0 && cap == out_line.length
-        ensures result <= cap
+        requires position <= raw.length
+            && remaining <= raw.length
+            && position + remaining <= raw.length
+            && raw.length < 65536
+            && argc > 0
+            && capacity == out_line.length
+        ensures result <= capacity
         terminates by remaining {
-        transition pos < raw.length && remaining > 0 {
-            true -> step_exec(raw, out_line, pos, remaining, argc, cap),
+        transition position < raw.length && remaining > 0 {
+            true -> step_exec(raw, out_line, position, remaining, argc, capacity),
             false -> 0
         }
     }
@@ -129,39 +134,44 @@ machine parse_procargs2_cmdline(
     machine step_exec(
         raw: @[u8],
         out_line: @mutable [u8],
-        pos: u64,
+        position: u64,
         remaining: u64,
         argc: u64,
-        cap: u64
+        capacity: u64
     ) -> u64
-        requires pos < raw.length
+        requires position < raw.length
             && remaining > 0
             && remaining <= raw.length
-            && pos + remaining <= raw.length
+            && position + remaining <= raw.length
             && raw.length < 65536
             && argc > 0
-            && cap == out_line.length
-        ensures result <= cap
+            && capacity == out_line.length
+        ensures result <= capacity
         terminates by remaining {
-        transition raw[pos] == 0 {
-            true -> skip_pad(raw, out_line, pos + 1, remaining - 1, argc, cap),
-            false -> skip_exec(raw, out_line, pos + 1, remaining - 1, argc, cap)
+        transition raw[position] == 0 {
+            true -> skip_pad(raw, out_line, position + 1, remaining - 1, argc, capacity),
+            false -> skip_exec(raw, out_line, position + 1, remaining - 1, argc, capacity)
         }
     }
 
     machine skip_pad(
         raw: @[u8],
         out_line: @mutable [u8],
-        pos: u64,
+        position: u64,
         remaining: u64,
         argc: u64,
-        cap: u64
+        capacity: u64
     ) -> u64
-        requires pos <= raw.length && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536 && argc > 0 && cap == out_line.length
-        ensures result <= cap
+        requires position <= raw.length
+            && remaining <= raw.length
+            && position + remaining <= raw.length
+            && raw.length < 65536
+            && argc > 0
+            && capacity == out_line.length
+        ensures result <= capacity
         terminates by remaining {
-        transition pos < raw.length && remaining > 0 {
-            true -> step_pad(raw, out_line, pos, remaining, argc, cap),
+        transition position < raw.length && remaining > 0 {
+            true -> step_pad(raw, out_line, position, remaining, argc, capacity),
             false -> 0
         }
     }
@@ -169,23 +179,23 @@ machine parse_procargs2_cmdline(
     machine step_pad(
         raw: @[u8],
         out_line: @mutable [u8],
-        pos: u64,
+        position: u64,
         remaining: u64,
         argc: u64,
-        cap: u64
+        capacity: u64
     ) -> u64
-        requires pos < raw.length
+        requires position < raw.length
             && remaining > 0
             && remaining <= raw.length
-            && pos + remaining <= raw.length
+            && position + remaining <= raw.length
             && raw.length < 65536
             && argc > 0
-            && cap == out_line.length
-        ensures result <= cap
+            && capacity == out_line.length
+        ensures result <= capacity
         terminates by remaining {
-        transition raw[pos] == 0 {
-            true -> skip_pad(raw, out_line, pos + 1, remaining - 1, argc, cap),
-            false -> copy_args(raw, out_line, pos, 0, remaining, argc, false, cap)
+        transition raw[position] == 0 {
+            true -> skip_pad(raw, out_line, position + 1, remaining - 1, argc, capacity),
+            false -> copy_args(raw, out_line, position, 0, remaining, argc, false, capacity)
         }
     }
 
@@ -196,44 +206,44 @@ machine parse_procargs2_cmdline(
     //   2 -> needs `"..."` but does not fit or was unterminated (stop cleanly)
     machine scan_token(
         raw: @[u8],
-        p: u64,
+        position: u64,
         scan_rem: u64,
-        len: u64,
+        byte_length: u64,
         has_ws: bool8,
         first_q: bool8,
         last_q: bool8,
         can_quote: bool8,
         rem_cap: u64
     ) -> u64
-        requires p <= raw.length && scan_rem <= raw.length && len <= 65536 && raw.length < 65536
+        requires position <= raw.length && scan_rem <= raw.length && byte_length <= 65536 && raw.length < 65536
         ensures result <= 2
         terminates by scan_rem {
-        transition p < raw.length && scan_rem > 0 {
-            true -> scan_step(raw, p, scan_rem, len, has_ws, first_q, last_q, can_quote, rem_cap),
-            false -> scan_eof(len, has_ws, first_q, last_q)
+        transition position < raw.length && scan_rem > 0 {
+            true -> scan_step(raw, position, scan_rem, byte_length, has_ws, first_q, last_q, can_quote, rem_cap),
+            false -> scan_eof(byte_length, has_ws, first_q, last_q)
         }
     }
 
     machine scan_step(
         raw: @[u8],
-        p: u64,
+        position: u64,
         scan_rem: u64,
-        len: u64,
+        byte_length: u64,
         has_ws: bool8,
         first_q: bool8,
         last_q: bool8,
         can_quote: bool8,
         rem_cap: u64
     ) -> u64
-        requires p < raw.length && scan_rem > 0 && scan_rem <= raw.length && len <= 65536 && raw.length < 65536
+        requires position < raw.length && scan_rem > 0 && scan_rem <= raw.length && byte_length <= 65536 && raw.length < 65536
         ensures result <= 2
         terminates by scan_rem {
-        let ch: u8 = raw[p];
+        let ch: u8 = raw[position];
         transition ch == 0 {
-            true -> scan_nul(len, has_ws, first_q, last_q, can_quote),
+            true -> scan_nul(byte_length, has_ws, first_q, last_q, can_quote),
             false -> {
                 let next_ws: bool8 = has_ws || ch == 32 || ch == 9;
-                let next_first_q: bool8 = match len == 0 {
+                let next_first_q: bool8 = match byte_length == 0 {
                     true -> ch == 34,
                     false -> first_q
                 };
@@ -243,24 +253,24 @@ machine parse_procargs2_cmdline(
                     true -> rem_cap - 1,
                     false -> 0
                 };
-                let next_len: u64 = match len < 65536 {
-                    true -> len + 1,
-                    false -> len
+                let next_len: u64 = match byte_length < 65536 {
+                    true -> byte_length + 1,
+                    false -> byte_length
                 };
-                scan_token(raw, p + 1, scan_rem - 1, next_len, next_ws, next_first_q, next_last_q, next_can_quote, next_rem_cap)
+                scan_token(raw, position + 1, scan_rem - 1, next_len, next_ws, next_first_q, next_last_q, next_can_quote, next_rem_cap)
             }
         }
     }
 
     machine scan_nul(
-        len: u64,
+        length: u64,
         has_ws: bool8,
         first_q: bool8,
         last_q: bool8,
         can_quote: bool8
     ) -> u64
         ensures result <= 2 {
-        let already_quoted: bool8 = len >= 2 && first_q && last_q;
+        let already_quoted: bool8 = length >= 2 && first_q && last_q;
         let needs_quote: bool8 = has_ws && !already_quoted;
         transition needs_quote {
             true ->
@@ -273,13 +283,13 @@ machine parse_procargs2_cmdline(
     }
 
     machine scan_eof(
-        len: u64,
+        length: u64,
         has_ws: bool8,
         first_q: bool8,
         last_q: bool8
     ) -> u64
         ensures result <= 2 {
-        let already_quoted: bool8 = len >= 2 && first_q && last_q;
+        let already_quoted: bool8 = length >= 2 && first_q && last_q;
         let needs_quote: bool8 = has_ws && !already_quoted;
         match needs_quote {
             true -> 2,
@@ -292,36 +302,42 @@ machine parse_procargs2_cmdline(
     machine copy_args(
         raw: @[u8],
         out_line: @mutable [u8],
-        r: u64,
-        w: u64,
+        range_value: u64,
+        width: u64,
         remaining: u64,
         rem_args: u64,
         need_space: bool8,
-        cap: u64
+        capacity: u64
     ) -> u64
-        requires r <= raw.length && w <= cap && remaining <= raw.length && raw.length < 65536 && cap == out_line.length
-        ensures result <= cap
+        requires range_value <= raw.length && width <= capacity && remaining <= raw.length && raw.length < 65536 && capacity == out_line.length
+        ensures result <= capacity
         terminates by remaining {
-        transition rem_args > 0 && r < raw.length && w < cap && remaining > 0 {
-            true -> start_token(raw, out_line, r, w, remaining, rem_args, need_space, cap),
-            false -> w
+        transition rem_args > 0 && range_value < raw.length && width < capacity && remaining > 0 {
+            true -> start_token(raw, out_line, range_value, width, remaining, rem_args, need_space, capacity),
+            false -> width
         }
     }
 
     machine start_token(
         raw: @[u8],
         out_line: @mutable [u8],
-        r: u64,
-        w: u64,
+        range_value: u64,
+        width: u64,
         remaining: u64,
         rem_args: u64,
         need_space: bool8,
-        cap: u64
+        capacity: u64
     ) -> u64
-        requires r < raw.length && w < cap && remaining > 0 && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && cap == out_line.length
-        ensures result <= cap
+        requires range_value < raw.length
+            && width < capacity
+            && remaining > 0
+            && remaining <= raw.length
+            && raw.length < 65536
+            && rem_args > 0
+            && capacity == out_line.length
+        ensures result <= capacity
         terminates by remaining {
-        let avail: u64 = cap - w;
+        let avail: u64 = capacity - width;
         let overhead: u64 = match need_space {
             true -> 3,
             false -> 2
@@ -331,96 +347,114 @@ machine parse_procargs2_cmdline(
             true -> avail - overhead,
             false -> 0
         };
-        let mode: u64 = scan_token(raw, r, remaining, 0, false, false, false, can_quote, rem_cap);
+        let mode: u64 = scan_token(raw, range_value, remaining, 0, false, false, false, can_quote, rem_cap);
         transition {
-            mode == 2 -> w,
-            mode == 1 -> begin_quoted(raw, out_line, r, w, remaining, rem_args, need_space, cap),
-            _ -> begin_unquoted(raw, out_line, r, w, remaining, rem_args, need_space, cap)
+            mode == 2 -> width,
+            mode == 1 -> begin_quoted(raw, out_line, range_value, width, remaining, rem_args, need_space, capacity),
+            _ -> begin_unquoted(raw, out_line, range_value, width, remaining, rem_args, need_space, capacity)
         }
     }
 
     machine begin_quoted(
         raw: @[u8],
         out_line: @mutable [u8],
-        r: u64,
-        w: u64,
+        range_value: u64,
+        width: u64,
         remaining: u64,
         rem_args: u64,
         need_space: bool8,
-        cap: u64
+        capacity: u64
     ) -> u64
-        requires r < raw.length && w < cap && remaining > 0 && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && cap == out_line.length
-        ensures result <= cap
+        requires range_value < raw.length
+            && width < capacity
+            && remaining > 0
+            && remaining <= raw.length
+            && raw.length < 65536
+            && rem_args > 0
+            && capacity == out_line.length
+        ensures result <= capacity
         terminates by remaining {
         transition need_space {
             true -> {
-                out_line[w] = 32;
-                open_quote(raw, out_line, r, w + 1, remaining, rem_args, cap)
+                out_line[width] = 32;
+                open_quote(raw, out_line, range_value, width + 1, remaining, rem_args, capacity)
             },
-            false -> open_quote(raw, out_line, r, w, remaining, rem_args, cap)
+            false -> open_quote(raw, out_line, range_value, width, remaining, rem_args, capacity)
         }
     }
 
     machine open_quote(
         raw: @[u8],
         out_line: @mutable [u8],
-        r: u64,
-        w: u64,
+        range_value: u64,
+        width: u64,
         remaining: u64,
         rem_args: u64,
-        cap: u64
+        capacity: u64
     ) -> u64
-        requires r < raw.length && w <= cap && remaining > 0 && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && cap == out_line.length
-        ensures result <= cap
+        requires range_value < raw.length
+            && width <= capacity
+            && remaining > 0
+            && remaining <= raw.length
+            && raw.length < 65536
+            && rem_args > 0
+            && capacity == out_line.length
+        ensures result <= capacity
         terminates by remaining {
-        transition w < cap {
+        transition width < capacity {
             true -> {
-                out_line[w] = 34;
-                emit_quoted_bytes(raw, out_line, r, w + 1, remaining, rem_args, cap)
+                out_line[width] = 34;
+                emit_quoted_bytes(raw, out_line, range_value, width + 1, remaining, rem_args, capacity)
             },
-            false -> w
+            false -> width
         }
     }
 
     machine emit_quoted_bytes(
         raw: @[u8],
         out_line: @mutable [u8],
-        r: u64,
-        w: u64,
+        range_value: u64,
+        width: u64,
         remaining: u64,
         rem_args: u64,
-        cap: u64
+        capacity: u64
     ) -> u64
-        requires r <= raw.length && w <= cap && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && cap == out_line.length
-        ensures result <= cap
+        requires range_value <= raw.length && width <= capacity && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && capacity == out_line.length
+        ensures result <= capacity
         terminates by remaining {
-        transition r < raw.length && w < cap && remaining > 0 {
-            true -> step_quoted_byte(raw, out_line, r, w, remaining, rem_args, cap),
-            false -> w
+        transition range_value < raw.length && width < capacity && remaining > 0 {
+            true -> step_quoted_byte(raw, out_line, range_value, width, remaining, rem_args, capacity),
+            false -> width
         }
     }
 
     machine step_quoted_byte(
         raw: @[u8],
         out_line: @mutable [u8],
-        r: u64,
-        w: u64,
+        range_value: u64,
+        width: u64,
         remaining: u64,
         rem_args: u64,
-        cap: u64
+        capacity: u64
     ) -> u64
-        requires r < raw.length && w < cap && remaining > 0 && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && cap == out_line.length
-        ensures result <= cap
+        requires range_value < raw.length
+            && width < capacity
+            && remaining > 0
+            && remaining <= raw.length
+            && raw.length < 65536
+            && rem_args > 0
+            && capacity == out_line.length
+        ensures result <= capacity
         terminates by remaining {
-        let ch: u8 = raw[r];
+        let ch: u8 = raw[range_value];
         transition ch == 0 {
             true -> {
-                out_line[w] = 34;
-                copy_args(raw, out_line, r + 1, w + 1, remaining - 1, rem_args - 1, true, cap)
+                out_line[width] = 34;
+                copy_args(raw, out_line, range_value + 1, width + 1, remaining - 1, rem_args - 1, true, capacity)
             },
             false -> {
-                out_line[w] = ch;
-                emit_quoted_bytes(raw, out_line, r + 1, w + 1, remaining - 1, rem_args, cap)
+                out_line[width] = ch;
+                emit_quoted_bytes(raw, out_line, range_value + 1, width + 1, remaining - 1, rem_args, capacity)
             }
         }
     }
@@ -428,61 +462,73 @@ machine parse_procargs2_cmdline(
     machine begin_unquoted(
         raw: @[u8],
         out_line: @mutable [u8],
-        r: u64,
-        w: u64,
+        range_value: u64,
+        width: u64,
         remaining: u64,
         rem_args: u64,
         need_space: bool8,
-        cap: u64
+        capacity: u64
     ) -> u64
-        requires r < raw.length && w < cap && remaining > 0 && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && cap == out_line.length
-        ensures result <= cap
+        requires range_value < raw.length
+            && width < capacity
+            && remaining > 0
+            && remaining <= raw.length
+            && raw.length < 65536
+            && rem_args > 0
+            && capacity == out_line.length
+        ensures result <= capacity
         terminates by remaining {
         transition need_space {
             true -> {
-                out_line[w] = 32;
-                emit_unquoted_bytes(raw, out_line, r, w + 1, remaining, rem_args, cap)
+                out_line[width] = 32;
+                emit_unquoted_bytes(raw, out_line, range_value, width + 1, remaining, rem_args, capacity)
             },
-            false -> emit_unquoted_bytes(raw, out_line, r, w, remaining, rem_args, cap)
+            false -> emit_unquoted_bytes(raw, out_line, range_value, width, remaining, rem_args, capacity)
         }
     }
 
     machine emit_unquoted_bytes(
         raw: @[u8],
         out_line: @mutable [u8],
-        r: u64,
-        w: u64,
+        range_value: u64,
+        width: u64,
         remaining: u64,
         rem_args: u64,
-        cap: u64
+        capacity: u64
     ) -> u64
-        requires r <= raw.length && w <= cap && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && cap == out_line.length
-        ensures result <= cap
+        requires range_value <= raw.length && width <= capacity && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && capacity == out_line.length
+        ensures result <= capacity
         terminates by remaining {
-        transition r < raw.length && w < cap && remaining > 0 {
-            true -> step_unquoted_byte(raw, out_line, r, w, remaining, rem_args, cap),
-            false -> w
+        transition range_value < raw.length && width < capacity && remaining > 0 {
+            true -> step_unquoted_byte(raw, out_line, range_value, width, remaining, rem_args, capacity),
+            false -> width
         }
     }
 
     machine step_unquoted_byte(
         raw: @[u8],
         out_line: @mutable [u8],
-        r: u64,
-        w: u64,
+        range_value: u64,
+        width: u64,
         remaining: u64,
         rem_args: u64,
-        cap: u64
+        capacity: u64
     ) -> u64
-        requires r < raw.length && w < cap && remaining > 0 && remaining <= raw.length && raw.length < 65536 && rem_args > 0 && cap == out_line.length
-        ensures result <= cap
+        requires range_value < raw.length
+            && width < capacity
+            && remaining > 0
+            && remaining <= raw.length
+            && raw.length < 65536
+            && rem_args > 0
+            && capacity == out_line.length
+        ensures result <= capacity
         terminates by remaining {
-        let ch: u8 = raw[r];
+        let ch: u8 = raw[range_value];
         transition ch == 0 {
-            true -> copy_args(raw, out_line, r + 1, w, remaining - 1, rem_args - 1, true, cap),
+            true -> copy_args(raw, out_line, range_value + 1, width, remaining - 1, rem_args - 1, true, capacity),
             false -> {
-                out_line[w] = ch;
-                emit_unquoted_bytes(raw, out_line, r + 1, w + 1, remaining - 1, rem_args, cap)
+                out_line[width] = ch;
+                emit_unquoted_bytes(raw, out_line, range_value + 1, width + 1, remaining - 1, rem_args, capacity)
             }
         }
     }
@@ -568,13 +614,13 @@ machine parse_indexed_argument(
         raw: @[u8],
         index: u64,
         output: @mutable [u8],
-        pos: u64,
+        position: u64,
         remaining: u64
     ) -> |arguments|::ArgumentRead
-        requires pos <= raw.length && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536
+        requires position <= raw.length && remaining <= raw.length && position + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
-        transition pos < raw.length && remaining > 0 {
-            true -> step_exec(raw, index, output, pos, remaining),
+        transition position < raw.length && remaining > 0 {
+            true -> step_exec(raw, index, output, position, remaining),
             false -> |arguments|::ArgumentRead::Error
         }
     }
@@ -583,14 +629,14 @@ machine parse_indexed_argument(
         raw: @[u8],
         index: u64,
         output: @mutable [u8],
-        pos: u64,
+        position: u64,
         remaining: u64
     ) -> |arguments|::ArgumentRead
-        requires pos < raw.length && remaining > 0 && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536
+        requires position < raw.length && remaining > 0 && remaining <= raw.length && position + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
-        transition raw[pos] == 0 {
-            true -> skip_pad(raw, index, output, pos + 1, remaining - 1),
-            false -> skip_exec(raw, index, output, pos + 1, remaining - 1)
+        transition raw[position] == 0 {
+            true -> skip_pad(raw, index, output, position + 1, remaining - 1),
+            false -> skip_exec(raw, index, output, position + 1, remaining - 1)
         }
     }
 
@@ -598,13 +644,13 @@ machine parse_indexed_argument(
         raw: @[u8],
         index: u64,
         output: @mutable [u8],
-        pos: u64,
+        position: u64,
         remaining: u64
     ) -> |arguments|::ArgumentRead
-        requires pos <= raw.length && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536
+        requires position <= raw.length && remaining <= raw.length && position + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
-        transition pos < raw.length && remaining > 0 {
-            true -> step_pad(raw, index, output, pos, remaining),
+        transition position < raw.length && remaining > 0 {
+            true -> step_pad(raw, index, output, position, remaining),
             false -> |arguments|::ArgumentRead::Error
         }
     }
@@ -613,14 +659,14 @@ machine parse_indexed_argument(
         raw: @[u8],
         index: u64,
         output: @mutable [u8],
-        pos: u64,
+        position: u64,
         remaining: u64
     ) -> |arguments|::ArgumentRead
-        requires pos < raw.length && remaining > 0 && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536
+        requires position < raw.length && remaining > 0 && remaining <= raw.length && position + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
-        transition raw[pos] == 0 {
-            true -> skip_pad(raw, index, output, pos + 1, remaining - 1),
-            false -> locate_arg(raw, index, output, pos, remaining)
+        transition raw[position] == 0 {
+            true -> skip_pad(raw, index, output, position + 1, remaining - 1),
+            false -> locate_arg(raw, index, output, position, remaining)
         }
     }
 
@@ -628,14 +674,14 @@ machine parse_indexed_argument(
         raw: @[u8],
         skips: u64,
         output: @mutable [u8],
-        pos: u64,
+        position: u64,
         remaining: u64
     ) -> |arguments|::ArgumentRead
-        requires pos <= raw.length && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536
+        requires position <= raw.length && remaining <= raw.length && position + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
         transition skips == 0 {
-            true -> measure_arg(raw, output, pos, pos, remaining, 0),
-            false -> skip_token(raw, skips, output, pos, remaining)
+            true -> measure_arg(raw, output, position, position, remaining, 0),
+            false -> skip_token(raw, skips, output, position, remaining)
         }
     }
 
@@ -643,13 +689,13 @@ machine parse_indexed_argument(
         raw: @[u8],
         skips: u64,
         output: @mutable [u8],
-        pos: u64,
+        position: u64,
         remaining: u64
     ) -> |arguments|::ArgumentRead
-        requires skips > 0 && pos <= raw.length && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536
+        requires skips > 0 && position <= raw.length && remaining <= raw.length && position + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
-        transition pos < raw.length && remaining > 0 {
-            true -> step_skip_token(raw, skips, output, pos, remaining),
+        transition position < raw.length && remaining > 0 {
+            true -> step_skip_token(raw, skips, output, position, remaining),
             false -> |arguments|::ArgumentRead::Error
         }
     }
@@ -658,14 +704,14 @@ machine parse_indexed_argument(
         raw: @[u8],
         skips: u64,
         output: @mutable [u8],
-        pos: u64,
+        position: u64,
         remaining: u64
     ) -> |arguments|::ArgumentRead
-        requires skips > 0 && pos < raw.length && remaining > 0 && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536
+        requires skips > 0 && position < raw.length && remaining > 0 && remaining <= raw.length && position + remaining <= raw.length && raw.length < 65536
         terminates by remaining {
-        transition raw[pos] == 0 {
-            true -> locate_arg(raw, skips - 1, output, pos + 1, remaining - 1),
-            false -> skip_token(raw, skips, output, pos + 1, remaining - 1)
+        transition raw[position] == 0 {
+            true -> locate_arg(raw, skips - 1, output, position + 1, remaining - 1),
+            false -> skip_token(raw, skips, output, position + 1, remaining - 1)
         }
     }
 
@@ -673,14 +719,19 @@ machine parse_indexed_argument(
         raw: @[u8],
         output: @mutable [u8],
         start: u64,
-        pos: u64,
+        position: u64,
         remaining: u64,
-        len: u64
+        byte_length: u64
     ) -> |arguments|::ArgumentRead
-        requires start <= pos && pos <= raw.length && remaining <= raw.length && pos + remaining <= raw.length && raw.length < 65536 && len == pos - start
+        requires start <= position
+            && position <= raw.length
+            && remaining <= raw.length
+            && position + remaining <= raw.length
+            && raw.length < 65536
+            && byte_length == position - start
         terminates by remaining {
-        transition pos < raw.length && remaining > 0 {
-            true -> step_measure(raw, output, start, pos, remaining, len),
+        transition position < raw.length && remaining > 0 {
+            true -> step_measure(raw, output, start, position, remaining, byte_length),
             false -> |arguments|::ArgumentRead::Error
         }
     }
@@ -689,21 +740,21 @@ machine parse_indexed_argument(
         raw: @[u8],
         output: @mutable [u8],
         start: u64,
-        pos: u64,
+        position: u64,
         remaining: u64,
-        len: u64
+        byte_length: u64
     ) -> |arguments|::ArgumentRead
-        requires start <= pos
-            && pos < raw.length
+        requires start <= position
+            && position < raw.length
             && remaining > 0
             && remaining <= raw.length
-            && pos + remaining <= raw.length
+            && position + remaining <= raw.length
             && raw.length < 65536
-            && len == pos - start
+            && byte_length == position - start
         terminates by remaining {
-        transition raw[pos] == 0 {
-            true -> finish_arg(raw, output, start, len),
-            false -> measure_arg(raw, output, start, pos + 1, remaining - 1, len + 1)
+        transition raw[position] == 0 {
+            true -> finish_arg(raw, output, start, byte_length),
+            false -> measure_arg(raw, output, start, position + 1, remaining - 1, byte_length + 1)
         }
     }
 
@@ -711,12 +762,12 @@ machine parse_indexed_argument(
         raw: @[u8],
         output: @mutable [u8],
         start: u64,
-        len: u64
+        byte_length: u64
     ) -> |arguments|::ArgumentRead
-        requires raw.length < 65536 && start <= raw.length && len <= raw.length && start + len <= raw.length {
-        transition len <= output.length {
-            true -> copy_bytes(raw, output, start, 0, len),
-            false -> |arguments|::ArgumentRead::InsufficientStorage { required: len }
+        requires raw.length < 65536 && start <= raw.length && byte_length <= raw.length && start + byte_length <= raw.length {
+        transition byte_length <= output.length {
+            true -> copy_bytes(raw, output, start, 0, byte_length),
+            false -> |arguments|::ArgumentRead::InsufficientStorage { required: byte_length }
         }
     }
 
@@ -725,16 +776,21 @@ machine parse_indexed_argument(
         output: @mutable [u8],
         start: u64,
         written: u64,
-        len: u64
+        byte_length: u64
     ) -> |arguments|::ArgumentRead
-        requires raw.length < 65536 && start <= raw.length && len <= raw.length && start + len <= raw.length && written <= len && len <= output.length
-        terminates by len - written {
-        transition written < len {
+        requires raw.length < 65536
+            && start <= raw.length
+            && byte_length <= raw.length
+            && start + byte_length <= raw.length
+            && written <= byte_length
+            && byte_length <= output.length
+        terminates by byte_length - written {
+        transition written < byte_length {
             true -> {
                 output[written] = raw[start + written];
-                copy_bytes(raw, output, start, written + 1, len)
+                copy_bytes(raw, output, start, written + 1, byte_length)
             },
-            false -> |arguments|::ArgumentRead::Ok { length: len }
+            false -> |arguments|::ArgumentRead::Ok { length: byte_length }
         }
     }
 }

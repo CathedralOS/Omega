@@ -30,28 +30,28 @@ public data SuffixMatch [copy] {
 }
 
 machine seg_eq(
-    a: PathSegment,
-    b: PathSegment
+    left: PathSegment,
+    right: PathSegment
 ) -> bool8 {
-    a.kind == b.kind && a.value == b.value
+    left.kind == right.kind && left.value == right.value
 }
 
 machine prefix_matches_slice_loop(
     prefix: @[PathSegment],
     full: @[PathSegment],
     prefix_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires prefix_len <= prefix.length
     requires prefix_len <= full.length
-    requires idx <= prefix_len
-    terminates by prefix_len - idx {
-    transition (idx >= prefix_len) {
+    requires index <= prefix_len
+    terminates by prefix_len - index {
+    transition (index >= prefix_len) {
         true -> true,
         false -> {
-            transition (seg_eq(prefix[idx], full[idx])) {
+            transition (seg_eq(prefix[index], full[index])) {
                 false -> false,
-                true -> prefix_matches_slice_loop(prefix, full, prefix_len, idx + 1u64)
+                true -> prefix_matches_slice_loop(prefix, full, prefix_len, index + 1u64)
             }
         }
     }
@@ -124,17 +124,17 @@ machine region_header_valid(
 
 machine all_proj_kinds_valid_loop(
     proj: @[OriginProjection],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= proj.length
-    terminates by proj.length - idx {
-    transition (idx >= proj.length) {
+    requires index <= proj.length
+    terminates by proj.length - index {
+    transition (index >= proj.length) {
         true -> true,
         false -> {
-            let kind: u64 = proj[idx].kind;
+            let kind: u64 = proj[index].kind;
             transition (kind == PROJ_EXACT || kind == PROJ_ELEMENT) {
                 false -> false,
-                true -> all_proj_kinds_valid_loop(proj, idx + 1u64)
+                true -> all_proj_kinds_valid_loop(proj, index + 1u64)
             }
         }
     }
@@ -245,8 +245,17 @@ public machine region_retains_reference_slice(
     place_identity: u64,
     place_segments: @[PathSegment]
 ) -> bool8 {
-    let m: SuffixMatch = region_selected_suffix_slice(region_kind, root_identity, root_segments, window_start, window_end, proj, place_identity, place_segments);
-    m.matched && m.remaining_len == 0u64
+    let mask: SuffixMatch = region_selected_suffix_slice(
+        region_kind,
+        root_identity,
+        root_segments,
+        window_start,
+        window_end,
+        proj,
+        place_identity,
+        place_segments
+    );
+    mask.matched && mask.remaining_len == 0u64
 }
 
 // Unbounded slice version of `RetainedStorage::view_is_retained` for one region.
@@ -260,13 +269,23 @@ public machine region_retains_view_slice(
     place_identity: u64,
     place_segments: @[PathSegment]
 ) -> bool8 {
-    let m: SuffixMatch = region_selected_suffix_slice(region_kind, root_identity, root_segments, window_start, window_end, proj, place_identity, place_segments);
-    transition (!m.matched) {
+    let mask: SuffixMatch = region_selected_suffix_slice(
+        region_kind,
+        root_identity,
+        root_segments,
+        window_start,
+        window_end,
+        proj,
+        place_identity,
+        place_segments
+    );
+    transition (!mask.matched) {
         true -> false,
         false -> {
-            transition (m.remaining_len == 0u64) {
+            transition (mask.remaining_len == 0u64) {
                 true -> true,
-                false -> m.first_remaining.kind == PROJ_ELEMENT || (m.first_remaining.kind == PROJ_EXACT && m.first_remaining.seg.kind == SEG_FIXED_INDEX)
+                false ->
+                    mask.first_remaining.kind == PROJ_ELEMENT || (mask.first_remaining.kind == PROJ_EXACT && mask.first_remaining.seg.kind == SEG_FIXED_INDEX)
             }
         }
     }
@@ -294,28 +313,28 @@ public data BucketLookup [copy] {
 }
 
 machine proj_eq(
-    a: OriginProjection,
-    b: OriginProjection
+    left: OriginProjection,
+    right: OriginProjection
 ) -> bool8 {
-    a.kind == b.kind && (a.kind != PROJ_EXACT || seg_eq(a.seg, b.seg))
+    left.kind == right.kind && (left.kind != PROJ_EXACT || seg_eq(left.seg, right.seg))
 }
 
 machine proj_prefix_eq_slice_loop(
-    a: @[OriginProjection],
-    b: @[OriginProjection],
-    len: u64,
-    idx: u64
+    left_slice: @[OriginProjection],
+    bytes: @[OriginProjection],
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires len <= a.length
-    requires len <= b.length
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires byte_length <= left_slice.length
+    requires byte_length <= bytes.length
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> true,
         false -> {
-            transition (proj_eq(a[idx], b[idx])) {
+            transition (proj_eq(left_slice[index], bytes[index])) {
                 false -> false,
-                true -> proj_prefix_eq_slice_loop(a, b, len, idx + 1u64)
+                true -> proj_prefix_eq_slice_loop(left_slice, bytes, byte_length, index + 1u64)
             }
         }
     }
@@ -396,10 +415,10 @@ public machine retained_index_find_bucket(
     transition (bucket_count > buckets.length) {
         true -> BucketLookup { found: false, index: 0u64 },
         false -> {
-            let pos: u64 = bucket_lower_bound(buckets, bucket_count, 0u64, bucket_count, opaque_identity);
-            transition (pos < bucket_count && pos < buckets.length && buckets[pos].opaque_identity == opaque_identity) {
-                true -> BucketLookup { found: true, index: pos },
-                false -> BucketLookup { found: false, index: pos }
+            let position: u64 = bucket_lower_bound(buckets, bucket_count, 0u64, bucket_count, opaque_identity);
+            transition (position < bucket_count && position < buckets.length && buckets[position].opaque_identity == opaque_identity) {
+                true -> BucketLookup { found: true, index: position },
+                false -> BucketLookup { found: false, index: position }
             }
         }
     }
@@ -407,17 +426,17 @@ public machine retained_index_find_bucket(
 
 machine shift_buckets_right(
     buckets: @mutable [IdentityBucket],
-    pos: u64,
+    position: u64,
     insert_at: u64
 )
-    requires insert_at <= pos
-    requires pos < buckets.length
-    terminates by pos - insert_at {
-    transition (pos <= insert_at) {
+    requires insert_at <= position
+    requires position < buckets.length
+    terminates by position - insert_at {
+    transition (position <= insert_at) {
         true -> {},
         false -> {
-            buckets[pos] = buckets[pos - 1u64];
-            shift_buckets_right(buckets, pos - 1u64, insert_at)
+            buckets[position] = buckets[position - 1u64];
+            shift_buckets_right(buckets, position - 1u64, insert_at)
         }
     }
 }
@@ -496,39 +515,39 @@ public machine retained_index_csr_should_skip_queued(
 }
 
 machine copy_path_segments_loop(
-    src: @[PathSegment],
-    dst: @mutable [PathSegment],
+    source: @[PathSegment],
+    destination: @mutable [PathSegment],
     dst_offset: u64,
-    idx: u64
+    index: u64
 )
-    requires dst_offset <= dst.length
-    requires src.length <= dst.length - dst_offset
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition (idx >= src.length) {
+    requires dst_offset <= destination.length
+    requires source.length <= destination.length - dst_offset
+    requires index <= source.length
+    terminates by source.length - index {
+    transition (index >= source.length) {
         true -> {},
         false -> {
-            dst[dst_offset + idx] = src[idx];
-            copy_path_segments_loop(src, dst, dst_offset, idx + 1u64)
+            destination[dst_offset + index] = source[index];
+            copy_path_segments_loop(source, destination, dst_offset, index + 1u64)
         }
     }
 }
 
 machine copy_origin_projections_loop(
-    src: @[OriginProjection],
-    dst: @mutable [OriginProjection],
+    source: @[OriginProjection],
+    destination: @mutable [OriginProjection],
     dst_offset: u64,
-    idx: u64
+    index: u64
 )
-    requires dst_offset <= dst.length
-    requires src.length <= dst.length - dst_offset
-    requires idx <= src.length
-    terminates by src.length - idx {
-    transition (idx >= src.length) {
+    requires dst_offset <= destination.length
+    requires source.length <= destination.length - dst_offset
+    requires index <= source.length
+    terminates by source.length - index {
+    transition (index >= source.length) {
         true -> {},
         false -> {
-            dst[dst_offset + idx] = src[idx];
-            copy_origin_projections_loop(src, dst, dst_offset, idx + 1u64)
+            destination[dst_offset + index] = source[index];
+            copy_origin_projections_loop(source, destination, dst_offset, index + 1u64)
         }
     }
 }
@@ -661,8 +680,8 @@ public machine retained_index_csr_insert(
             let rem_proj: u64 = projections.length - state.proj_count;
             transition (hit.found && hit.index < buckets.length) {
                 true -> {
-                    let b: IdentityBucket = buckets[hit.index];
-                    transition (b.whole_identity) {
+                    let right: IdentityBucket = buckets[hit.index];
+                    transition (right.whole_identity) {
                         true -> RetainedInsertCsrResult { status: RETAINED_SUBSUMED, state: state },
                         false -> {
                             transition (whole) {
@@ -709,7 +728,7 @@ public machine retained_index_csr_insert(
                                             @projections[..],
                                             @next_in_bucket[..],
                                             state.region_count,
-                                            b.head_region,
+                                            right.head_region,
                                             state.region_count,
                                             kind,
                                             opaque_identity,
@@ -737,7 +756,7 @@ public machine retained_index_csr_insert(
                                                         proj_offset: state.proj_count,
                                                         proj_len: new_proj.length
                                                     };
-                                                    next_in_bucket[ridx] = b.head_region;
+                                                    next_in_bucket[ridx] = right.head_region;
                                                     buckets[hit.index] = IdentityBucket {
                                                         opaque_identity: opaque_identity,
                                                         whole_identity: false,
@@ -923,8 +942,8 @@ public machine retained_index_csr_reference_is_retained(
             transition (!hit.found || hit.index >= buckets.length) {
                 true -> false,
                 false -> {
-                    let b: IdentityBucket = buckets[hit.index];
-                    transition (b.whole_identity) {
+                    let right: IdentityBucket = buckets[hit.index];
+                    transition (right.whole_identity) {
                         true -> true,
                         false ->
                             chain_retains_place_csr(
@@ -933,7 +952,7 @@ public machine retained_index_csr_reference_is_retained(
                                 projections,
                                 next_in_bucket,
                                 state.region_count,
-                                b.head_region,
+                                right.head_region,
                                 state.region_count,
                                 place_identity,
                                 place_segments,
@@ -963,8 +982,8 @@ public machine retained_index_csr_view_is_retained(
             transition (!hit.found || hit.index >= buckets.length) {
                 true -> false,
                 false -> {
-                    let b: IdentityBucket = buckets[hit.index];
-                    transition (b.whole_identity) {
+                    let right: IdentityBucket = buckets[hit.index];
+                    transition (right.whole_identity) {
                         true -> true,
                         false ->
                             chain_retains_place_csr(
@@ -973,7 +992,7 @@ public machine retained_index_csr_view_is_retained(
                                 projections,
                                 next_in_bucket,
                                 state.region_count,
-                                b.head_region,
+                                right.head_region,
                                 state.region_count,
                                 place_identity,
                                 place_segments,

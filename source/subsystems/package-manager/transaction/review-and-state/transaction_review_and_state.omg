@@ -84,7 +84,7 @@ machine select_u64(
 machine prepare_decisions_slice_loop(
     rows: @[TargetReviewRow],
     count: u64,
-    idx: u64,
+    index: u64,
     resume: bool8,
     byte_limit: u64,
     total_bytes: u64,
@@ -93,12 +93,12 @@ machine prepare_decisions_slice_loop(
     reads: u64
 ) -> DecisionsOutcome
     requires count <= rows.length
-    requires idx <= count
+    requires index <= count
     requires total_bytes <= byte_limit
-    requires resolutions <= idx
-    requires reads <= idx
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires resolutions <= index
+    requires reads <= index
+    terminates by count - index {
+    transition (index >= count) {
         true -> DecisionsOutcome {
                 status: STATUS_OK,
                 blocked: blocked,
@@ -107,7 +107,7 @@ machine prepare_decisions_slice_loop(
                 reads_count: reads
             },
         false -> {
-            let row: TargetReviewRow = rows[idx];
+            let row: TargetReviewRow = rows[index];
             let add_bytes: u64 = select_u64(resume, row.disk_bytes, row.rendered_bytes);
             let exceeds_budget: bool8 = add_bytes > byte_limit - total_bytes;
             transition (!resume && exceeds_budget) {
@@ -160,7 +160,7 @@ machine prepare_decisions_slice_loop(
                                             prepare_decisions_slice_loop(
                                                 rows,
                                                 count,
-                                                idx + 1u64,
+                                                index + 1u64,
                                                 resume,
                                                 byte_limit,
                                                 next_bytes,
@@ -202,18 +202,18 @@ public machine prepare_change_decisions_in_slice(
 machine source_diff_budget_slice_loop(
     rows: @[SourceDiffPatchRow],
     count: u64,
-    idx: u64,
+    index: u64,
     byte_limit: u64,
     doc_bytes: u64,
     appended: u64,
     fallbacks: u64
 ) -> SourceDiffBudgetOutcome
     requires count <= rows.length
-    requires idx <= count
-    requires appended <= idx
-    requires fallbacks <= idx
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires index <= count
+    requires appended <= index
+    requires fallbacks <= index
+    terminates by count - index {
+    transition (index >= count) {
         true -> SourceDiffBudgetOutcome {
                 status: STATUS_OK,
                 document_bytes: doc_bytes,
@@ -221,15 +221,15 @@ machine source_diff_budget_slice_loop(
                 fallback_count: fallbacks
             },
         false -> {
-            let row: SourceDiffPatchRow = rows[idx];
+            let row: SourceDiffPatchRow = rows[index];
             transition (row.patch_ok && doc_bytes <= byte_limit && row.patch_bytes <= byte_limit - doc_bytes) {
-                true -> source_diff_budget_slice_loop(rows, count, idx + 1u64, byte_limit, doc_bytes + row.patch_bytes, appended + 1u64, fallbacks),
+                true -> source_diff_budget_slice_loop(rows, count, index + 1u64, byte_limit, doc_bytes + row.patch_bytes, appended + 1u64, fallbacks),
                 false -> {
                     let next_doc: u64 = match (doc_bytes <= byte_limit && row.fallback_bytes <= byte_limit - doc_bytes) {
                         true -> doc_bytes + row.fallback_bytes,
                         false -> doc_bytes
                     };
-                    source_diff_budget_slice_loop(rows, count, idx + 1u64, byte_limit, next_doc, appended, fallbacks + 1u64)
+                    source_diff_budget_slice_loop(rows, count, index + 1u64, byte_limit, next_doc, appended, fallbacks + 1u64)
                 }
             }
         }

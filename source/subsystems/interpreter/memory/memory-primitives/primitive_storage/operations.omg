@@ -540,26 +540,27 @@ machine collect_reentered_retirements_loop(
                 offending_place: 0u64
             },
         true -> {
-            let e: BlockPlaceEntry = entries[index];
-            let should_retire: bool8 = (e.block_id == target_block_id && !e.is_block_parameter) || (e.block_id != target_block_id && !e.block_dominates_target);
+            let entry: BlockPlaceEntry = entries[index];
+            let should_retire: bool8 = (entry.block_id == target_block_id && !entry.is_block_parameter) || (entry.block_id != target_block_id
+                && !entry.block_dominates_target);
             match !should_retire {
                 true -> collect_reentered_retirements_loop(target_block_id, entries, entry_count, index + 1u64, out_retired_places, written),
                 false ->
-                    match e.has_live_affine_discard || e.has_live_claim {
+                    match entry.has_live_affine_discard || entry.has_live_claim {
                         true -> ReenteredRetirementOutcome {
                                 status: PSO_ERR_AFFINE_FRONTIER_MISMATCH,
                                 retired_count: written,
-                                offending_place: e.place_id
+                                offending_place: entry.place_id
                             },
                         false ->
                             match written < out_retired_places.length {
                                 false -> ReenteredRetirementOutcome {
                                         status: PSO_ERR_CAPACITY,
                                         retired_count: written,
-                                        offending_place: e.place_id
+                                        offending_place: entry.place_id
                                     },
                                 true -> {
-                                    out_retired_places[written] = e.place_id;
+                                    out_retired_places[written] = entry.place_id;
                                     collect_reentered_retirements_loop(target_block_id, entries, entry_count, index + 1u64, out_retired_places, written + 1u64)
                                 }
                             }

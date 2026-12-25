@@ -244,14 +244,14 @@ machine windows_gui_native_window_create(
     class_name: @[u8],
     title: @[u8],
     style: u32,
-    x: i32,
-    y: i32,
+    first_value: i32,
+    second_value: i32,
     width: i32,
     height: i32
 ) -> u64
     reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     transition class_name.length > 0 && title.length > 0 {
-        true -> terminated(class_name, title, style, x, y, width, height),
+        true -> terminated(class_name, title, style, first_value, second_value, width, height),
         _ -> (0)
     }
 
@@ -259,8 +259,8 @@ machine windows_gui_native_window_create(
         class_name: @[u8],
         title: @[u8],
         style: u32,
-        x: i32,
-        y: i32,
+        first_value: i32,
+        second_value: i32,
         width: i32,
         height: i32
     ) -> u64
@@ -270,7 +270,7 @@ machine windows_gui_native_window_create(
         let class_fits: bool8 = |raw_fs|::posix_terminated_path(class_name, @mutable class_copy[..]);
         let title_fits: bool8 = |raw_fs|::posix_terminated_path(title, @mutable title_copy[..]);
         transition class_name[class_name.length - 1] == 0 && title[title.length - 1] == 0 && class_fits && title_fits {
-            true -> WindowsGuiIo::create_window(0, @class_copy, @title_copy, style, x, y, width, height, 0, 0, 0, 0),
+            true -> WindowsGuiIo::create_window(0, @class_copy, @title_copy, style, first_value, second_value, width, height, 0, 0, 0, 0),
             _ -> (0)
         }
     }
@@ -379,15 +379,15 @@ machine windows_gui_native_window_create_client(
     class_name: @[u8],
     title: @[u8],
     style: u32,
-    x: i32,
-    y: i32,
+    first_value: i32,
+    second_value: i32,
     width: i32,
     height: i32
 ) -> u64
     reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     let size: FrameSize = frame_size(style, width, height);
     transition size.width > 0 && size.height > 0 {
-        true -> windows_gui_native_window_create(class_name, title, style, x, y, size.width, size.height),
+        true -> windows_gui_native_window_create(class_name, title, style, first_value, second_value, size.width, size.height),
         false -> 0
     }
 }
@@ -397,8 +397,8 @@ public machine window_create_client_utf8(
     class_name: @[u8],
     title: @[u8],
     style: u32,
-    x: i32,
-    y: i32,
+    first_value: i32,
+    second_value: i32,
     width: i32,
     height: i32
 ) -> u64 {
@@ -406,8 +406,8 @@ public machine window_create_client_utf8(
     transition size.width > 0 && size.height > 0 {
         true ->
             match class_name.length < 256 && title.length < 1024 {
-                true -> window_create_client_utf8_small(class_name, title, style, x, y, size.width, size.height),
-                false -> window_create_client_utf8_large(class_name, title, style, x, y, size.width, size.height)
+                true -> window_create_client_utf8_small(class_name, title, style, first_value, second_value, size.width, size.height),
+                false -> window_create_client_utf8_large(class_name, title, style, first_value, second_value, size.width, size.height)
             },
         false -> 0
     }
@@ -417,8 +417,8 @@ machine window_create_client_utf8_small(
     class_name: @[u8],
     title: @[u8],
     style: u32,
-    x: i32,
-    y: i32,
+    first_value: i32,
+    second_value: i32,
     width: i32,
     height: i32
 ) -> u64 {
@@ -426,7 +426,7 @@ machine window_create_client_utf8_small(
     mutable wide_title: [u16; 1024];
     transition |utf8|::to_terminated_utf16(class_name, @mutable wide_class[..]) > 1 && |utf8|::to_terminated_utf16(title, @mutable wide_title[..]) > 0 {
         true -> WindowsGuiIo::create_window_wide::<256,
-        1024>(0, @wide_class, @wide_title, style, x, y, width, height, 0, 0, 0, 0), false -> 0
+        1024>(0, @wide_class, @wide_title, style, first_value, second_value, width, height, 0, 0, 0, 0), false -> 0
     }
 }
 
@@ -434,8 +434,8 @@ machine window_create_client_utf8_large(
     class_name: @[u8],
     title: @[u8],
     style: u32,
-    x: i32,
-    y: i32,
+    first_value: i32,
+    second_value: i32,
     width: i32,
     height: i32
 ) -> u64 {
@@ -443,7 +443,7 @@ machine window_create_client_utf8_large(
     mutable wide_title: [u16; 4096];
     transition |utf8|::to_terminated_utf16(class_name, @mutable wide_class[..]) > 1 && |utf8|::to_terminated_utf16(title, @mutable wide_title[..]) > 0 {
         true -> WindowsGuiIo::create_window_wide::<4096,
-        4096>(0, @wide_class, @wide_title, style, x, y, width, height, 0, 0, 0, 0), false -> 0
+        4096>(0, @wide_class, @wide_title, style, first_value, second_value, width, height, 0, 0, 0, 0), false -> 0
     }
 }
 
@@ -481,13 +481,13 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
         class_name: @[u8],
         title: @[u8],
         style: u32,
-        x: i32,
-        y: i32,
+        first_value: i32,
+        second_value: i32,
         width: i32,
         height: i32
     ) -> u64
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-        windows_gui_native_window_create(class_name, title, style, x, y, width, height)
+        windows_gui_native_window_create(class_name, title, style, first_value, second_value, width, height)
     }
 
     machine foreground_window(
@@ -610,13 +610,13 @@ NativeWindowsGui satisfies |gui|::WindowsGuiHost {
         class_name: @[u8],
         title: @[u8],
         style: u32,
-        x: i32,
-        y: i32,
+        first_value: i32,
+        second_value: i32,
         width: i32,
         height: i32
     ) -> u64
         reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-        windows_gui_native_window_create_client(class_name, title, style, x, y, width, height)
+        windows_gui_native_window_create_client(class_name, title, style, first_value, second_value, width, height)
     }
 
     machine key_state(

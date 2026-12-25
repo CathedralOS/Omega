@@ -29,7 +29,7 @@ public data OriginalAllocationResult [copy] {
 machine find_allocation_loop(
     rows: @[FrameAllocationRow],
     row_len: u64,
-    idx: u64,
+    index: u64,
     target_id: u64,
     target_len: u64,
     target_seg0: u64,
@@ -42,9 +42,9 @@ machine find_allocation_loop(
     competing: bool8
 ) -> OriginalAllocationResult
     requires row_len <= rows.length
-    requires idx <= row_len
-    terminates by row_len - idx {
-    transition (idx >= row_len) {
+    requires index <= row_len
+    terminates by row_len - index {
+    transition (index >= row_len) {
         true -> {
             transition (competing) {
                 true -> OriginalAllocationResult {
@@ -76,7 +76,7 @@ machine find_allocation_loop(
             }
         },
         false -> {
-            let row: FrameAllocationRow = rows[idx];
+            let row: FrameAllocationRow = rows[index];
             let matches: bool8 = row.is_owned && row.opaque_identity == target_id && |ss|::path_is_prefix(
                 row.path_len,
                 row.seg0,
@@ -90,7 +90,7 @@ machine find_allocation_loop(
                     find_allocation_loop(
                         rows,
                         row_len,
-                        idx + 1u64,
+                        index + 1u64,
                         target_id,
                         target_len,
                         target_seg0,
@@ -108,7 +108,7 @@ machine find_allocation_loop(
                             find_allocation_loop(
                                 rows,
                                 row_len,
-                                idx + 1u64,
+                                index + 1u64,
                                 target_id,
                                 target_len,
                                 target_seg0,
@@ -125,7 +125,7 @@ machine find_allocation_loop(
                             find_allocation_loop(
                                 rows,
                                 row_len,
-                                idx + 1u64,
+                                index + 1u64,
                                 target_id,
                                 target_len,
                                 target_seg0,

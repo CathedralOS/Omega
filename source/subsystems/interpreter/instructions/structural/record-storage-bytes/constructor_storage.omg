@@ -25,42 +25,42 @@ machine prefix_matches_slice_loop(
     prefix: @[u64],
     full: @[u64],
     prefix_len: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires prefix_len <= prefix.length
     requires prefix_len <= full.length
-    requires idx <= prefix_len
-    terminates by prefix_len - idx {
-    transition (idx >= prefix_len) {
+    requires index <= prefix_len
+    terminates by prefix_len - index {
+    transition (index >= prefix_len) {
         true -> true,
         false -> {
-            transition (prefix[idx] == full[idx]) {
+            transition (prefix[index] == full[index]) {
                 false -> false,
-                true -> prefix_matches_slice_loop(prefix, full, prefix_len, idx + 1u64)
+                true -> prefix_matches_slice_loop(prefix, full, prefix_len, index + 1u64)
             }
         }
     }
 }
 
 machine copy_u64_slice_loop(
-    src: @[u64],
+    source: @[u64],
     src_offset: u64,
-    dst: @mutable [u64],
+    destination: @mutable [u64],
     dst_offset: u64,
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires src_offset <= src.length
-    requires count <= src.length - src_offset
-    requires dst_offset <= dst.length
-    requires count <= dst.length - dst_offset
-    requires idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires src_offset <= source.length
+    requires count <= source.length - src_offset
+    requires dst_offset <= destination.length
+    requires count <= destination.length - dst_offset
+    requires index <= count
+    terminates by count - index {
+    transition (index >= count) {
         true -> {},
         false -> {
-            dst[dst_offset + idx] = src[src_offset + idx];
-            copy_u64_slice_loop(src, src_offset, dst, dst_offset, count, idx + 1u64)
+            destination[dst_offset + index] = source[src_offset + index];
+            copy_u64_slice_loop(source, src_offset, destination, dst_offset, count, index + 1u64)
         }
     }
 }
@@ -88,8 +88,8 @@ public machine relocate_place_into(
                     transition (dest_segments.length > out_segments.length) {
                         true -> RelocateSliceResult { matched: false, opaque_identity: 0u64, len: 0u64 },
                         false -> {
-                            let rem: u64 = out_segments.length - dest_segments.length;
-                            transition (suffix_len > rem) {
+                            let remaining: u64 = out_segments.length - dest_segments.length;
+                            transition (suffix_len > remaining) {
                                 true -> RelocateSliceResult { matched: false, opaque_identity: 0u64, len: 0u64 },
                                 false -> {
                                     copy_u64_slice_loop(dest_segments, 0u64, out_segments, 0u64, dest_segments.length, 0u64);
@@ -97,7 +97,7 @@ public machine relocate_place_into(
                                     RelocateSliceResult {
                                         matched: true,
                                         opaque_identity: dest_identity,
-                                        len: out_segments.length - (rem - suffix_len)
+                                        len: out_segments.length - (remaining - suffix_len)
                                     }
                                 }
                             }
@@ -205,14 +205,14 @@ public machine leaf_coords_for_ordinal_into(
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
-    ensures result <= a
-    ensures result <= b {
-    transition (a <= b) {
-        true -> a,
-        false -> b
+    ensures result <= left
+    ensures result <= right {
+    transition (left <= right) {
+        true -> left,
+        false -> right
     }
 }
 
@@ -238,17 +238,17 @@ machine any_place_overlaps_csr_loop(
     binding_segments: @[u64],
     target_identity: u64,
     target_segments: @[u64],
-    idx: u64
+    index: u64
 ) -> bool8
     requires binding_identities.length == binding_offsets.length
     requires binding_identities.length == binding_lengths.length
-    requires idx <= binding_identities.length
-    terminates by binding_identities.length - idx {
-    transition (idx >= binding_identities.length) {
+    requires index <= binding_identities.length
+    terminates by binding_identities.length - index {
+    transition (index >= binding_identities.length) {
         true -> false,
         false -> {
-            let seg_off: u64 = binding_offsets[idx];
-            let seg_len: u64 = binding_lengths[idx];
+            let seg_off: u64 = binding_offsets[index];
+            let seg_len: u64 = binding_lengths[index];
             transition (seg_off > binding_segments.length) {
                 true -> true,
                 false -> {
@@ -256,7 +256,7 @@ machine any_place_overlaps_csr_loop(
                     transition (seg_len > seg_tail.length) {
                         true -> true,
                         false -> {
-                            transition (paths_overlap_slice(binding_identities[idx], @seg_tail[0u64..seg_len], target_identity, target_segments)) {
+                            transition (paths_overlap_slice(binding_identities[index], @seg_tail[0u64..seg_len], target_identity, target_segments)) {
                                 true -> true,
                                 false ->
                                     any_place_overlaps_csr_loop(
@@ -266,7 +266,7 @@ machine any_place_overlaps_csr_loop(
                                         binding_segments,
                                         target_identity,
                                         target_segments,
-                                        idx + 1u64
+                                        index + 1u64
                                     )
                             }
                         }

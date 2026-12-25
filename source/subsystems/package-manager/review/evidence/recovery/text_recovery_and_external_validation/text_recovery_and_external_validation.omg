@@ -17,7 +17,7 @@ public machine text_recovery_validate_external_lifetime_partition(
 }
 
 public machine text_recovery_hex_nibble(
-    b: u8
+    byte: u8
 ) -> u8 {
-    |tfs|::hex_nibble(b)
+    |tfs|::hex_nibble(byte)
 }

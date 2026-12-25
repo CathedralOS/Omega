@@ -31,36 +31,36 @@ public data SnapshotNameSliceResult [copy] {
 }
 
 machine copy_bytes_into_slice_loop(
-    src: @[u8],
-    pos: u64,
-    dst: @mutable [u8],
+    source: @[u8],
+    position: u64,
+    destination: @mutable [u8],
     dst_base: u64
 )
-    requires pos <= src.length
-    requires dst_base <= dst.length
-    requires src.length <= dst.length - dst_base
-    terminates by src.length - pos {
-    transition (pos >= src.length) {
+    requires position <= source.length
+    requires dst_base <= destination.length
+    requires source.length <= destination.length - dst_base
+    terminates by source.length - position {
+    transition (position >= source.length) {
         true -> {},
         false -> {
-            dst[dst_base + pos] = src[pos];
-            copy_bytes_into_slice_loop(src, pos + 1u64, dst, dst_base)
+            destination[dst_base + position] = source[position];
+            copy_bytes_into_slice_loop(source, position + 1u64, destination, dst_base)
         }
     }
 }
 
 public machine snapshot_publication_name_into(
     custody_id: @[u8],
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> SnapshotNameSliceResult {
-    transition (custody_id.length == 0u64 || dst.length < 10u64 || custody_id.length > dst.length - 10u64) {
+    transition (custody_id.length == 0u64 || destination.length < 10u64 || custody_id.length > destination.length - 10u64) {
         true -> SnapshotNameSliceResult { ok: false, len: 0u64, heap_allocs: 0u64 },
         false -> {
             transition (!has_no_slash_slice_loop(custody_id, 0u64)) {
                 true -> SnapshotNameSliceResult { ok: false, len: 0u64, heap_allocs: 0u64 },
                 false -> {
-                    copy_bytes_into_slice_loop("source-v2-", 0u64, dst, 0u64);
-                    copy_bytes_into_slice_loop(custody_id, 0u64, dst, 10u64);
+                    copy_bytes_into_slice_loop("source-v2-", 0u64, destination, 0u64);
+                    copy_bytes_into_slice_loop(custody_id, 0u64, destination, 10u64);
                     SnapshotNameSliceResult { ok: true, len: 10u64 + custody_id.length, heap_allocs: 1u64 }
                 }
             }
@@ -70,18 +70,18 @@ public machine snapshot_publication_name_into(
 
 public machine snapshot_lock_name_into(
     custody_id: @[u8],
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> SnapshotNameSliceResult {
-    transition (custody_id.length == 0u64 || dst.length < 15u64 || custody_id.length > dst.length - 15u64) {
+    transition (custody_id.length == 0u64 || destination.length < 15u64 || custody_id.length > destination.length - 15u64) {
         true -> SnapshotNameSliceResult { ok: false, len: 0u64, heap_allocs: 0u64 },
         false -> {
             transition (!has_no_slash_slice_loop(custody_id, 0u64)) {
                 true -> SnapshotNameSliceResult { ok: false, len: 0u64, heap_allocs: 0u64 },
                 false -> {
-                    copy_bytes_into_slice_loop("source-v2-", 0u64, dst, 0u64);
-                    copy_bytes_into_slice_loop(custody_id, 0u64, dst, 10u64);
+                    copy_bytes_into_slice_loop("source-v2-", 0u64, destination, 0u64);
+                    copy_bytes_into_slice_loop(custody_id, 0u64, destination, 10u64);
                     let suffix_start: u64 = 10u64 + custody_id.length;
-                    copy_bytes_into_slice_loop(".lock", 0u64, dst, suffix_start);
+                    copy_bytes_into_slice_loop(".lock", 0u64, destination, suffix_start);
                     SnapshotNameSliceResult { ok: true, len: suffix_start + 5u64, heap_allocs: 1u64 }
                 }
             }
@@ -210,18 +210,18 @@ public machine retain_private_cache_directory_plan(
 }
 
 machine has_no_slash_slice_loop(
-    buf: @[u8],
-    pos: u64
+    buffer: @[u8],
+    position: u64
 ) -> bool8
-    requires pos <= buf.length
-    terminates by buf.length - pos {
-    transition (pos >= buf.length) {
+    requires position <= buffer.length
+    terminates by buffer.length - position {
+    transition (position >= buffer.length) {
         true -> true,
         false -> {
-            let b: u8 = buf[pos];
-            transition (b == 47u8 || b == 92u8 || b == 0u8) {
+            let byte: u8 = buffer[position];
+            transition (byte == 47u8 || byte == 92u8 || byte == 0u8) {
                 true -> false,
-                false -> has_no_slash_slice_loop(buf, pos + 1u64)
+                false -> has_no_slash_slice_loop(buffer, position + 1u64)
             }
         }
     }

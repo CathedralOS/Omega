@@ -146,12 +146,12 @@ public machine is_valid_intrinsic_tag_code(
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a < b {
-        true -> a,
-        false -> b
+    match left < right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -182,17 +182,17 @@ machine row_kind_order_rank(
 }
 
 machine row_coord_less(
-    a: RowCoord,
-    b: RowCoord
+    left: RowCoord,
+    right: RowCoord
 ) -> bool8 {
-    match is_valid_row_kind_tag(a.kind_tag) && is_valid_row_kind_tag(b.kind_tag) {
+    match is_valid_row_kind_tag(left.kind_tag) && is_valid_row_kind_tag(right.kind_tag) {
         false -> false,
         true -> {
-            let ra: u8 = row_kind_order_rank(a.kind_tag);
-            let rb: u8 = row_kind_order_rank(b.kind_tag);
+            let ra: u8 = row_kind_order_rank(left.kind_tag);
+            let rb: u8 = row_kind_order_rank(right.kind_tag);
             match ra < rb {
                 true -> true,
-                false -> ra == rb && a.key_hash < b.key_hash
+                false -> ra == rb && left.key_hash < right.key_hash
             }
         }
     }
@@ -200,14 +200,14 @@ machine row_coord_less(
 
 machine rows_strictly_ordered_loop(
     rows: @[RowCoord],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition rows.length > 0 && idx < rows.length - 1 {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition rows.length > 0 && index < rows.length - 1 {
         true -> {
-            match row_coord_less(rows[idx], rows[idx + 1]) {
-                true -> rows_strictly_ordered_loop(rows, idx + 1),
+            match row_coord_less(rows[index], rows[index + 1]) {
+                true -> rows_strictly_ordered_loop(rows, index + 1),
                 false -> false
             }
         },
@@ -234,27 +234,27 @@ public machine rows_already_strictly_ordered(
 // =========================================================================
 
 machine is_ascii_lower(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b >= 97 && b <= 122
+    byte >= 97 && byte <= 122
 }
 
 machine is_label_char(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    is_ascii_lower(b) || (b >= 48 && b <= 57) || b == 95
+    is_ascii_lower(byte) || (byte >= 48 && byte <= 57) || byte == 95
 }
 
 machine label_chars_ok(
-    s: @[u8],
-    idx: u64
+    slice: @[u8],
+    index: u64
 ) -> bool8
-    requires idx <= s.length
-    terminates by s.length - idx {
-    transition idx < s.length {
+    requires index <= slice.length
+    terminates by slice.length - index {
+    transition index < slice.length {
         true -> {
-            match is_label_char(s[idx]) {
-                true -> label_chars_ok(s, idx + 1),
+            match is_label_char(slice[index]) {
+                true -> label_chars_ok(slice, index + 1),
                 false -> false
             }
         },
@@ -263,13 +263,13 @@ machine label_chars_ok(
 }
 
 public machine is_valid_markup_label(
-    s: @[u8]
+    slice: @[u8]
 ) -> bool8 {
-    transition s.length == 0 || s.length > 64 {
+    transition slice.length == 0 || slice.length > 64 {
         true -> false,
         false -> {
-            match is_ascii_lower(s[0]) {
-                true -> label_chars_ok(s, 1),
+            match is_ascii_lower(slice[0]) {
+                true -> label_chars_ok(slice, 1),
                 false -> false
             }
         }
@@ -278,14 +278,14 @@ public machine is_valid_markup_label(
 
 public machine text_writer_append_len(
     state: @mutable TextWriterState,
-    len: u64
+    length: u64
 ) {
     match state.error != TEXT_OK {
         true -> {},
         false -> {
-            transition state.position <= state.maximum && len <= state.maximum - state.position {
+            transition state.position <= state.maximum && length <= state.maximum - state.position {
                 true -> {
-                    state.position = state.position + len;
+                    state.position = state.position + length;
                 },
                 false -> {
                     state.error = TEXT_ERR_BYTE_CEILING;
@@ -332,9 +332,9 @@ public machine text_writer_begin_scalar(
 ) {
     transition state.depth > 0 {
         true -> {
-            let idx: u64 = state.depth - 1;
-            let word: u64 = idx / 64;
-            let shift: u64 = idx % 64;
+            let index: u64 = state.depth - 1;
+            let word: u64 = index / 64;
+            let shift: u64 = index % 64;
             transition word < 16 && shift < 64 {
                 true -> {
                     let bit: u64 = 1 << shift;
@@ -410,25 +410,25 @@ public machine text_writer_finish_status(
 
 machine escaped_bytes_len_loop(
     bytes: @[u8],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= bytes.length, bytes.length <= 1000000, acc <= idx + idx + idx + idx
-    terminates by bytes.length - idx {
-    transition idx < bytes.length {
+    requires index <= bytes.length, bytes.length <= 1000000, accumulator <= index + index + index + index
+    terminates by bytes.length - index {
+    transition index < bytes.length {
         true -> {
-            let b: u8 = bytes[idx];
-            let step: u64 = match b == 34 || b == 92 {
+            let byte: u8 = bytes[index];
+            let step: u64 = match byte == 34 || byte == 92 {
                 true -> 2,
                 false ->
-                    match b >= 32 && b <= 126 {
+                    match byte >= 32 && byte <= 126 {
                         true -> 1,
                         false -> 4
                     }
             };
-            escaped_bytes_len_loop(bytes, idx + 1, acc + step)
+            escaped_bytes_len_loop(bytes, index + 1, accumulator + step)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -445,14 +445,14 @@ public machine quoted_ascii_escaped_len(
 
 public machine encoder_append_bytes(
     budget: @mutable EncoderBudget,
-    len: u64
+    length: u64
 ) {
     match budget.exceeded {
         true -> {},
         false -> {
-            transition budget.encoded_bytes <= budget.maximum_bytes && len <= budget.maximum_bytes - budget.encoded_bytes {
+            transition budget.encoded_bytes <= budget.maximum_bytes && length <= budget.maximum_bytes - budget.encoded_bytes {
                 true -> {
-                    budget.encoded_bytes = budget.encoded_bytes + len;
+                    budget.encoded_bytes = budget.encoded_bytes + length;
                 },
                 false -> {
                     budget.exceeded = true;

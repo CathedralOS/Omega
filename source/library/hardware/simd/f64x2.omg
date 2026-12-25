@@ -165,13 +165,13 @@ asm machine vsqrtpd(
 }
 
 public machine fma(
-    a: @|simd|::Lanes<f64, 2>,
-    b: @|simd|::Lanes<f64, 2>,
-    c: @|simd|::Lanes<f64, 2>
+    left: @|simd|::Lanes<f64, 2>,
+    right: @|simd|::Lanes<f64, 2>,
+    count: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma) {
     mutable values: [f64; 2];
-    vfmaddpd(@write values, a, b, c);
+    vfmaddpd(@write values, left, right, count);
     |simd|::Lanes { values: values }
 }
 
@@ -340,11 +340,11 @@ asm machine vcmplepd(
 }
 
 public machine select(
-    m: @|mask|::Mask<u64, 2>,
+    member: @|mask|::Mask<u64, 2>,
     when_true: @|simd|::Lanes<f64, 2>,
     when_false: @|simd|::Lanes<f64, 2>
 ) -> |simd|::Lanes<f64, 2> {
-    |mask|::select_f64x2(m, when_true, when_false)
+    |mask|::select_f64x2(member, when_true, when_false)
 }
 
 public machine shift_elements_left(

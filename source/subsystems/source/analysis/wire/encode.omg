@@ -1105,10 +1105,10 @@ machine write_u32_list_wire(
     transition cursor == end_index {
         true -> EncodeOutcome { status: |wire|::WIRE_OK, bytes_written: out_cursor },
         false -> {
-            let w: |wire|::WriteOutcome = write_u32_tx(output, out_cursor, values[cursor], write_output);
-            transition !w.ok {
+            let width: |wire|::WriteOutcome = write_u32_tx(output, out_cursor, values[cursor], write_output);
+            transition !width.ok {
                 true -> EncodeOutcome { status: |wire|::WIRE_ERR_CAPACITY, bytes_written: out_cursor },
-                false -> write_u32_list_wire(output, w.next_cursor, values, cursor + 1u64, end_index, write_output)
+                false -> write_u32_list_wire(output, width.next_cursor, values, cursor + 1u64, end_index, write_output)
             }
         }
     }
@@ -1139,13 +1139,13 @@ machine write_sparse_fields_wire(
                         bytes_written: out_cursor
                     },
                 false -> {
-                    let w: |wire|::WriteOutcome = write_u32_tx(output, out_cursor, sref.index, write_output);
-                    transition !w.ok {
+                    let width: |wire|::WriteOutcome = write_u32_tx(output, out_cursor, sref.index, write_output);
+                    transition !width.ok {
                         true -> EncodeOutcome { status: |wire|::WIRE_ERR_CAPACITY, bytes_written: out_cursor },
                         false ->
                             write_sparse_fields_wire(
                                 output,
-                                w.next_cursor,
+                                width.next_cursor,
                                 text_pool,
                                 strings,
                                 string_count,
@@ -1258,36 +1258,36 @@ machine encode_single_finding_body(
                                 false -> {
                                     transition finding.rule == |model|::RULE_PADDING {
                                         true -> {
-                                            let p: |model|::PaddingEvidence = finding.padding;
-                                            let wp1: |wire|::WriteOutcome = write_u32_tx(output, after_loc.bytes_written, p.size, write_output);
+                                            let position: |model|::PaddingEvidence = finding.padding;
+                                            let wp1: |wire|::WriteOutcome = write_u32_tx(output, after_loc.bytes_written, position.size, write_output);
                                             let wp2: |wire|::WriteOutcome = match wp1.ok {
-                                                true -> write_u32_tx(output, wp1.next_cursor, p.alignment, write_output),
+                                                true -> write_u32_tx(output, wp1.next_cursor, position.alignment, write_output),
                                                 _ -> wp1
                                             };
                                             let wp3: |wire|::WriteOutcome = match wp2.ok {
-                                                true -> write_u32_tx(output, wp2.next_cursor, p.storage, write_output),
+                                                true -> write_u32_tx(output, wp2.next_cursor, position.storage, write_output),
                                                 _ -> wp2
                                             };
                                             let wp4: |wire|::WriteOutcome = match wp3.ok {
-                                                true -> write_u32_tx(output, wp3.next_cursor, p.interior, write_output),
+                                                true -> write_u32_tx(output, wp3.next_cursor, position.interior, write_output),
                                                 _ -> wp3
                                             };
                                             let wp5: |wire|::WriteOutcome = match wp4.ok {
-                                                true -> write_u32_tx(output, wp4.next_cursor, p.trailing, write_output),
+                                                true -> write_u32_tx(output, wp4.next_cursor, position.trailing, write_output),
                                                 _ -> wp4
                                             };
                                             let wp6: |wire|::WriteOutcome = match wp5.ok {
-                                                true -> write_u32_tx(output, wp5.next_cursor, p.alternative, write_output),
+                                                true -> write_u32_tx(output, wp5.next_cursor, position.alternative, write_output),
                                                 _ -> wp5
                                             };
                                             let wp7: |wire|::WriteOutcome = match wp6.ok {
-                                                true -> write_u32_tx(output, wp6.next_cursor, p.fields_count, write_output),
+                                                true -> write_u32_tx(output, wp6.next_cursor, position.fields_count, write_output),
                                                 _ -> wp6
                                             };
-                                            let f_start: u64 = p.fields_start as u64;
-                                            let f_count: u64 = p.fields_count as u64;
-                                            let o_start: u64 = p.order_start as u64;
-                                            let o_count: u64 = p.order_count as u64;
+                                            let f_start: u64 = position.fields_start as u64;
+                                            let f_count: u64 = position.fields_count as u64;
+                                            let o_start: u64 = position.order_start as u64;
+                                            let o_count: u64 = position.order_count as u64;
                                             transition !wp7.ok {
                                                 true -> EncodeOutcome {
                                                         status: |wire|::WIRE_ERR_CAPACITY,
@@ -1332,12 +1332,12 @@ machine encode_single_finding_body(
                                         false -> {
                                             transition finding.rule == |model|::RULE_SPARSE {
                                                 true -> {
-                                                    let s: |model|::SparseEvidence = finding.sparse;
+                                                    let slice: |model|::SparseEvidence = finding.sparse;
                                                     let elem_entry: |wire|::WireIdentityEntry = |wire|::WireIdentityEntry {
                                                         kind: |wire|::IDENTITY_KIND_RECORD,
-                                                        semantic_id: s.element,
+                                                        semantic_id: slice.element,
                                                         name_string_index: 0u32,
-                                                        name_slice: s.name
+                                                        name_slice: slice.name
                                                     };
                                                     let elem_ref: IndexLookup = find_identity_ref(text_pool, identities, 0u64, identity_count, elem_entry);
                                                     transition !elem_ref.found {
@@ -1354,23 +1354,23 @@ machine encode_single_finding_body(
                                                                 write_output
                                                             );
                                                             let ws2: |wire|::WriteOutcome = match ws1.ok {
-                                                                true -> write_u64_tx(output, ws1.next_cursor, s.cycle, write_output),
+                                                                true -> write_u64_tx(output, ws1.next_cursor, slice.cycle, write_output),
                                                                 _ -> ws1
                                                             };
                                                             let ws3: |wire|::WriteOutcome = match ws2.ok {
-                                                                true -> write_u32_tx(output, ws2.next_cursor, s.element_size, write_output),
+                                                                true -> write_u32_tx(output, ws2.next_cursor, slice.element_size, write_output),
                                                                 _ -> ws2
                                                             };
                                                             let ws4: |wire|::WriteOutcome = match ws3.ok {
-                                                                true -> write_u32_tx(output, ws3.next_cursor, s.accessed_bytes, write_output),
+                                                                true -> write_u32_tx(output, ws3.next_cursor, slice.accessed_bytes, write_output),
                                                                 _ -> ws3
                                                             };
                                                             let ws5: |wire|::WriteOutcome = match ws4.ok {
-                                                                true -> write_u32_tx(output, ws4.next_cursor, s.fields_count, write_output),
+                                                                true -> write_u32_tx(output, ws4.next_cursor, slice.fields_count, write_output),
                                                                 _ -> ws4
                                                             };
-                                                            let sf_start: u64 = s.fields_start as u64;
-                                                            let sf_count: u64 = s.fields_count as u64;
+                                                            let sf_start: u64 = slice.fields_start as u64;
+                                                            let sf_count: u64 = slice.fields_count as u64;
                                                             transition !ws5.ok {
                                                                 true ->
                                                                     EncodeOutcome {
@@ -1403,22 +1403,27 @@ machine encode_single_finding_body(
                                                     }
                                                 },
                                                 false -> {
-                                                    let a: |model|::AllocationEvidence = finding.allocation;
-                                                    let ktag: |wire|::TagDecodeOutcome = |wire|::allocation_kind_to_tag(a.kind);
-                                                    let ltag: |wire|::TagDecodeOutcome = |wire|::lifetime_to_tag(a.lifetime);
+                                                    let left: |model|::AllocationEvidence = finding.allocation;
+                                                    let ktag: |wire|::TagDecodeOutcome = |wire|::allocation_kind_to_tag(left.kind);
+                                                    let ltag: |wire|::TagDecodeOutcome = |wire|::lifetime_to_tag(left.lifetime);
                                                     transition !ktag.ok || !ltag.ok {
                                                         true -> EncodeOutcome {
                                                                 status: |wire|::WIRE_ERR_INVALID_TAG,
                                                                 bytes_written: after_loc.bytes_written
                                                             },
                                                         false -> {
-                                                            let wa1: |wire|::WriteOutcome = write_u64_tx(output, after_loc.bytes_written, a.block, write_output);
+                                                            let wa1: |wire|::WriteOutcome = write_u64_tx(
+                                                                output,
+                                                                after_loc.bytes_written,
+                                                                left.block,
+                                                                write_output
+                                                            );
                                                             let wa2: |wire|::WriteOutcome = match wa1.ok {
-                                                                true -> write_u64_tx(output, wa1.next_cursor, a.operation, write_output),
+                                                                true -> write_u64_tx(output, wa1.next_cursor, left.operation, write_output),
                                                                 _ -> wa1
                                                             };
                                                             let wa3: |wire|::WriteOutcome = match wa2.ok {
-                                                                true -> write_u64_tx(output, wa2.next_cursor, a.cycle, write_output),
+                                                                true -> write_u64_tx(output, wa2.next_cursor, left.cycle, write_output),
                                                                 _ -> wa2
                                                             };
                                                             let wa4: |wire|::WriteOutcome = match wa3.ok {
@@ -1430,14 +1435,21 @@ machine encode_single_finding_body(
                                                                 _ -> wa4
                                                             };
                                                             let wa6: |wire|::WriteOutcome = match wa5.ok {
-                                                                true -> write_option_u64_tx(output, wa5.next_cursor, a.has_requested, a.requested, write_output),
+                                                                true ->
+                                                                    write_option_u64_tx(
+                                                                        output,
+                                                                        wa5.next_cursor,
+                                                                        left.has_requested,
+                                                                        left.requested,
+                                                                        write_output
+                                                                    ),
                                                                 _ -> wa5
                                                             };
                                                             let wa7: |wire|::WriteOutcome = match wa6.ok {
-                                                                true -> write_option_u64_tx(output, wa6.next_cursor, a.has_bound, a.bound, write_output),
+                                                                true -> write_option_u64_tx(output, wa6.next_cursor, left.has_bound, left.bound, write_output),
                                                                 _ -> wa6
                                                             };
-                                                            let via_flag: u8 = match a.has_via {
+                                                            let via_flag: u8 = match left.has_via {
                                                                 true -> 1u8,
                                                                 _ -> 0u8
                                                             };
@@ -1452,14 +1464,14 @@ machine encode_single_finding_body(
                                                                         bytes_written: after_loc.bytes_written
                                                                     },
                                                                 false -> {
-                                                                    let after_via: EncodeOutcome = match a.has_via {
+                                                                    let after_via: EncodeOutcome = match left.has_via {
                                                                         true -> {
                                                                             let vref: IndexLookup = find_string_ref(
                                                                                 text_pool,
                                                                                 strings,
                                                                                 0u64,
                                                                                 string_count,
-                                                                                a.via
+                                                                                left.via
                                                                             );
                                                                             match !vref.found {
                                                                                 true ->
@@ -1497,8 +1509,8 @@ machine encode_single_finding_body(
                                                                             let wa9: |wire|::WriteOutcome = write_option_u64_tx(
                                                                                 output,
                                                                                 after_via.bytes_written,
-                                                                                a.has_max_visits,
-                                                                                a.max_visits,
+                                                                                left.has_max_visits,
+                                                                                left.max_visits,
                                                                                 write_output
                                                                             );
                                                                             transition !wa9.ok {

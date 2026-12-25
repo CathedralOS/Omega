@@ -18,32 +18,32 @@ public data ReserveOutcome [copy] {
 }
 
 public machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (a >= b) {
-        true -> a,
-        false -> b
+    transition (left >= right) {
+        true -> left,
+        false -> right
     }
 }
 
 public machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (a <= b) {
-        true -> a,
-        false -> b
+    transition (left <= right) {
+        true -> left,
+        false -> right
     }
 }
 
 machine sub_sat_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (b <= a) {
+    transition (right <= left) {
         true -> {
-            a - b
+            left - right
         },
         false -> 0u64
     }

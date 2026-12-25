@@ -135,12 +135,12 @@ machine windows_removal_component(
         name: @[u16; 4096],
         length: u64,
         position: u64,
-        rem: u64
+        remaining: u64
     ) -> bool8
-        requires length > 0 && length < 4096 && position <= length && rem == length - position
-        terminates by rem {
-        transition position < length && rem > 0 {
-            true -> character(name, length, position, rem),
+        requires length > 0 && length < 4096 && position <= length && remaining == length - position
+        terminates by remaining {
+        transition position < length && remaining > 0 {
+            true -> character(name, length, position, remaining),
             false -> true
         }
     }
@@ -149,16 +149,16 @@ machine windows_removal_component(
         name: @[u16; 4096],
         length: u64,
         position: u64,
-        rem: u64
+        remaining: u64
     ) -> bool8
-        requires length > 0 && length < 4096 && position < length && rem > 0 && rem == length - position
-        terminates by rem {
+        requires length > 0 && length < 4096 && position < length && remaining > 0 && remaining == length - position
+        terminates by remaining {
         let unit: u16 = name[position];
         // Preserve native UTF-16 spelling, including unpaired surrogates;
         // reject separators, alternate streams, and embedded termination.
         transition unit == 0 || unit == 47 || unit == 92 || unit == 58 {
             true -> false,
-            false -> scan(name, length, position + 1, rem - 1)
+            false -> scan(name, length, position + 1, remaining - 1)
         }
     }
 }

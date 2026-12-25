@@ -42,19 +42,19 @@ public data GitPinOutcome [copy] {
 }
 
 machine slice_contains_u64(
-    arr: @[u64],
-    len: u64,
+    array: @[u64],
+    byte_length: u64,
     target: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires len <= arr.length && idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= array.length && index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> false,
         true -> {
-            transition arr[idx] == target {
+            transition array[index] == target {
                 true -> true,
-                false -> slice_contains_u64(arr, len, target, idx + 1u64)
+                false -> slice_contains_u64(array, byte_length, target, index + 1u64)
             }
         }
     }
@@ -65,20 +65,20 @@ machine validate_updates_slice_loop(
     accepted_len: u64,
     updates: @[u64],
     update_len: u64,
-    idx: u64
+    index: u64
 ) -> u64
-    requires accepted_len <= accepted_pkgs.length && update_len <= updates.length && idx <= update_len
-    terminates by update_len - idx {
-    transition idx < update_len {
+    requires accepted_len <= accepted_pkgs.length && update_len <= updates.length && index <= update_len
+    terminates by update_len - index {
+    transition index < update_len {
         false -> UPD_OK,
         true -> {
-            let pkg: u64 = updates[idx];
+            let pkg: u64 = updates[index];
             transition !slice_contains_u64(accepted_pkgs, accepted_len, pkg, 0u64) {
                 true -> UPD_ERR_UNKNOWN_PACKAGE,
                 false -> {
-                    transition slice_contains_u64(updates, idx, pkg, 0u64) {
+                    transition slice_contains_u64(updates, index, pkg, 0u64) {
                         true -> UPD_ERR_DUPLICATE_PACKAGE,
-                        false -> validate_updates_slice_loop(accepted_pkgs, accepted_len, updates, update_len, idx + 1u64)
+                        false -> validate_updates_slice_loop(accepted_pkgs, accepted_len, updates, update_len, index + 1u64)
                     }
                 }
             }
@@ -105,21 +105,21 @@ data SeenSearch [copy] {
 
 machine bsearch_sorted_u64(
     sorted: @[u64],
-    len: u64,
+    byte_length: u64,
     target: u64,
     lo: u64,
     span: u64
 ) -> SeenSearch
-    requires len <= sorted.length
-    requires lo <= len
-    requires span <= len - lo
-    ensures result.index <= len
+    requires byte_length <= sorted.length
+    requires lo <= byte_length
+    requires span <= byte_length - lo
+    ensures result.index <= byte_length
     terminates by span {
     transition span == 0u64 {
         true -> SeenSearch { found: false, index: lo },
         false -> {
             let half: u64 = span / 2u64;
-            transition half < span && half < len - lo {
+            transition half < span && half < byte_length - lo {
                 false -> SeenSearch { found: false, index: lo },
                 true -> {
                     let mid: u64 = lo + half;
@@ -131,12 +131,12 @@ machine bsearch_sorted_u64(
                                 true -> {
                                     let next_lo: u64 = mid + 1u64;
                                     let rem_plus_one: u64 = span - half;
-                                    transition rem_plus_one >= 1u64 && next_lo <= len && rem_plus_one - 1u64 <= len - next_lo {
-                                        true -> bsearch_sorted_u64(sorted, len, target, next_lo, rem_plus_one - 1u64),
+                                    transition rem_plus_one >= 1u64 && next_lo <= byte_length && rem_plus_one - 1u64 <= byte_length - next_lo {
+                                        true -> bsearch_sorted_u64(sorted, byte_length, target, next_lo, rem_plus_one - 1u64),
                                         false -> SeenSearch { found: false, index: lo }
                                     }
                                 },
-                                false -> bsearch_sorted_u64(sorted, len, target, lo, half)
+                                false -> bsearch_sorted_u64(sorted, byte_length, target, lo, half)
                             }
                     }
                 }
@@ -146,34 +146,34 @@ machine bsearch_sorted_u64(
 }
 
 machine shift_u64_right(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     insert_at: u64,
     cursor: u64
 )
-    requires insert_at <= cursor && cursor < buf.length
+    requires insert_at <= cursor && cursor < buffer.length
     terminates by cursor - insert_at {
     transition cursor > insert_at {
         true -> {
             let prev: u64 = cursor - 1u64;
-            buf[cursor] = buf[prev];
-            shift_u64_right(buf, insert_at, prev)
+            buffer[cursor] = buffer[prev];
+            shift_u64_right(buffer, insert_at, prev)
         },
         false -> {}
     }
 }
 
 machine copy_prefix_u64(
-    src: @[u64],
-    dst: @mutable [u64],
+    source: @[u64],
+    destination: @mutable [u64],
     limit: u64,
     index: u64
 )
-    requires index <= limit && limit <= src.length && limit <= dst.length
+    requires index <= limit && limit <= source.length && limit <= destination.length
     terminates by limit - index {
     transition index < limit {
         true -> {
-            dst[index] = src[index];
-            copy_prefix_u64(src, dst, limit, index + 1u64)
+            destination[index] = source[index];
+            copy_prefix_u64(source, destination, limit, index + 1u64)
         },
         false -> {}
     }
@@ -292,42 +292,43 @@ machine scan_accepted_git_slice_loop(
     entry_len: u64,
     req_locator: u64,
     req_revision: u64,
-    idx: u64,
-    acc: Consensus
+    index: u64,
+    accumulator: Consensus
 ) -> Consensus
-    requires entry_len <= entries.length && idx <= entry_len
-    terminates by entry_len - idx {
-    transition idx < entry_len {
-        false -> acc,
+    requires entry_len <= entries.length && index <= entry_len
+    terminates by entry_len - index {
+    transition index < entry_len {
+        false -> accumulator,
         true -> {
-            let e: AcceptedGitEntry = entries[idx];
-            let matches: bool8 = e.is_git_request && e.locator_id == req_locator && e.revision_id == req_revision;
+            let entry: AcceptedGitEntry = entries[index];
+            let matches: bool8 = entry.is_git_request && entry.locator_id == req_locator && entry.revision_id == req_revision;
             transition !matches {
-                true -> scan_accepted_git_slice_loop(entries, entry_len, req_locator, req_revision, idx + 1u64, acc),
+                true -> scan_accepted_git_slice_loop(entries, entry_len, req_locator, req_revision, index + 1u64, accumulator),
                 false -> {
-                    transition acc.found {
+                    transition accumulator.found {
                         true -> {
-                            let same_res: bool8 = acc.is_git == e.resolution_is_git && acc.commit_id == e.commit_id && acc.tree_id == e.tree_id;
+                            let same_res: bool8 = accumulator.is_git == entry.resolution_is_git && accumulator.commit_id == entry.commit_id && accumulator.tree_id == entry.tree_id;
                             transition !same_res {
-                                true -> Consensus {
+                                true ->
+                                    Consensus {
                                         disagreed: true,
                                         found: true,
-                                        is_git: acc.is_git,
-                                        commit_id: acc.commit_id,
-                                        tree_id: acc.tree_id
+                                        is_git: accumulator.is_git,
+                                        commit_id: accumulator.commit_id,
+                                        tree_id: accumulator.tree_id
                                     },
-                                false -> scan_accepted_git_slice_loop(entries, entry_len, req_locator, req_revision, idx + 1u64, acc)
+                                false -> scan_accepted_git_slice_loop(entries, entry_len, req_locator, req_revision, index + 1u64, accumulator)
                             }
                         },
                         false -> {
                             let next_acc: Consensus = Consensus {
                                 disagreed: false,
                                 found: true,
-                                is_git: e.resolution_is_git,
-                                commit_id: e.commit_id,
-                                tree_id: e.tree_id
+                                is_git: entry.resolution_is_git,
+                                commit_id: entry.commit_id,
+                                tree_id: entry.tree_id
                             };
-                            scan_accepted_git_slice_loop(entries, entry_len, req_locator, req_revision, idx + 1u64, next_acc)
+                            scan_accepted_git_slice_loop(entries, entry_len, req_locator, req_revision, index + 1u64, next_acc)
                         }
                     }
                 }
@@ -401,8 +402,8 @@ public machine resolve_git_exact_revision_in_slice(
                                 commit_id: 0u64,
                                 tree_id: 0u64
                             };
-                            let c: Consensus = scan_accepted_git_slice_loop(accepted_entries, accepted_entry_len, req_locator, req_revision, 0u64, init_c);
-                            transition c.disagreed {
+                            let count: Consensus = scan_accepted_git_slice_loop(accepted_entries, accepted_entry_len, req_locator, req_revision, 0u64, init_c);
+                            transition count.disagreed {
                                 true ->
                                     GitPinOutcome {
                                         status: PIN_RES_ERR_DISAGREEING_REV,
@@ -412,9 +413,9 @@ public machine resolve_git_exact_revision_in_slice(
                                         acquisition: ACQ_OFFLINE
                                     },
                                 false -> {
-                                    transition c.found {
+                                    transition count.found {
                                         true -> {
-                                            transition !c.is_git {
+                                            transition !count.is_git {
                                                 true ->
                                                     GitPinOutcome {
                                                         status: PIN_RES_ERR_NON_GIT,
@@ -426,9 +427,9 @@ public machine resolve_git_exact_revision_in_slice(
                                                 false ->
                                                     GitPinOutcome {
                                                         status: PIN_RES_EXACT_PINNED,
-                                                        commit_id: c.commit_id,
+                                                        commit_id: count.commit_id,
                                                         has_tree: true,
-                                                        tree_id: c.tree_id,
+                                                        tree_id: count.tree_id,
                                                         acquisition: select_acq(offline, pin_policy_acq)
                                                     }
                                             }

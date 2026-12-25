@@ -93,18 +93,18 @@ machine prepare(
     missing: @mutable MissingMember,
     requests: @mutable [|bindings|::RootBindingRequest],
     rows: @mutable [|bindings|::MachineBindingCandidate],
-    i: u64
+    entry_index: u64
 ) -> u8
-    requires i <= roots.count
-    terminates by roots.count - i {
-    let start: u64 = i *| 2;
+    requires entry_index <= roots.count
+    terminates by roots.count - entry_index {
+    let start: u64 = entry_index *| 2;
     transition {
-        i == roots.count -> |bindings|::ROOT_BIND_OK,
-        i >= pages.length || i >= roots.rows.length || i >= requests.length || start >= rows.length || start + 1 >= rows.length ->
+        entry_index == roots.count -> |bindings|::ROOT_BIND_OK,
+        entry_index >= pages.length || entry_index >= roots.rows.length || entry_index >= requests.length || start >= rows.length || start + 1 >= rows.length ->
             |bindings|::ROOT_BIND_CAPACITY_EXCEEDED,
         _ -> {
-            let member_file: |custody|::SourceFile = pages[i].file;
-            let span: |custody|::TextSpan = pages[i].alias;
+            let member_file: |custody|::SourceFile = pages[entry_index].file;
+            let span: |custody|::TextSpan = pages[entry_index].alias;
             transition {
                 member_file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || member_file.origin != |custody|::SOURCE_ORIGIN_USER ->
                     |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE,
@@ -114,7 +114,7 @@ machine prepare(
                 span.start > source.length || span.len > source.length - span.start -> |bindings|::ROOT_BIND_INVALID_RANGE,
                 _ -> {
                     let alias: @[u8] = @source[span.start..span.start + span.len];
-                    let row: |tickets|::Request = roots.rows[i];
+                    let row: |tickets|::Request = roots.rows[entry_index];
                     let slot: |targets|::ResolvedEntrySlot = |targets|::resolve_program_entry_slot(|executed|::path(@roots.names, row.slot));
                     let member: @[u8] = |deferred|::member(|executed|::path(@roots.names, row.implementation), alias);
                     let name: u32 = |symbols|::lookup_name_id(@product.names, member);
@@ -132,7 +132,7 @@ machine prepare(
                                 true ->
                                     |members|::candidates(
                                         product,
-                                        pages[i].scope,
+                                        pages[entry_index].scope,
                                         member_file.source_id.index,
                                         member_file.source.len,
                                         name,
@@ -146,13 +146,13 @@ machine prepare(
                             // visibility check and record only a genuinely empty pair.
                             match pair[0].symbol_id == 0 && missing.index == roots.count {
                                 true -> {
-                                    missing.index = i;
+                                    missing.index = entry_index;
                                 },
                                 false -> {}
                             };
                             rows[start] = pair[0];
                             rows[start + 1] = pair[1];
-                            requests[i] = |bindings|::RootBindingRequest {
+                            requests[entry_index] = |bindings|::RootBindingRequest {
                                 slot_id: slot_id(slot.slot),
                                 mode: |bindings|::BINDING_MODE_AUTHORED_PATH,
                                 candidate_start: start,
@@ -166,7 +166,7 @@ machine prepare(
                                 probe_id: name as u64,
                                 ..
                             };
-                            prepare(roots, build_file, source, pages, product, missing, requests, rows, i + 1)
+                            prepare(roots, build_file, source, pages, product, missing, requests, rows, entry_index + 1)
                         }
                     }
                 }

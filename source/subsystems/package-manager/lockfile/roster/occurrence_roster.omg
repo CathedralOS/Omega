@@ -131,18 +131,18 @@ data CsrPropagateStep [copy] {
 machine u64_strictly_ascending_step(
     values: @[u64],
     count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires count <= values.length
-    requires idx >= 1u64
-    requires idx <= count
-    terminates by count - idx {
-    transition idx == count {
+    requires index >= 1u64
+    requires index <= count
+    terminates by count - index {
+    transition index == count {
         true -> true,
         false -> {
-            transition values[idx - 1u64] < values[idx] {
+            transition values[index - 1u64] < values[index] {
                 false -> false,
-                true -> u64_strictly_ascending_step(values, count, idx + 1u64)
+                true -> u64_strictly_ascending_step(values, count, index + 1u64)
             }
         }
     }
@@ -164,25 +164,25 @@ machine validate_requests_step(
     package_count: u64,
     requests: @[DependencyRequestEdge],
     request_count: u64,
-    idx: u64
+    index: u64
 ) -> bool8
     requires package_count <= package_key_ids.length
     requires request_count <= requests.length
-    requires idx <= request_count
-    terminates by request_count - idx {
-    transition idx == request_count {
+    requires index <= request_count
+    terminates by request_count - index {
+    transition index == request_count {
         true -> true,
         false -> {
-            let req: DependencyRequestEdge = requests[idx];
+            let req: DependencyRequestEdge = requests[index];
             let purpose_ok: bool8 = req.purpose == PURPOSE_PRODUCT || req.purpose == PURPOSE_BUILD;
-            let order_ok: bool8 = match idx == 0u64 {
+            let order_ok: bool8 = match index == 0u64 {
                 true -> true,
-                false -> requests[idx - 1u64].requester_key_id <= req.requester_key_id
+                false -> requests[index - 1u64].requester_key_id <= req.requester_key_id
             };
             let requester_known: bool8 = binary_search_u64_loop(package_key_ids, req.requester_key_id, 0u64, package_count) < package_count;
             match purpose_ok && order_ok && requester_known {
                 false -> false,
-                true -> validate_requests_step(package_key_ids, package_count, requests, request_count, idx + 1u64)
+                true -> validate_requests_step(package_key_ids, package_count, requests, request_count, index + 1u64)
             }
         }
     }
@@ -191,15 +191,15 @@ machine validate_requests_step(
 machine csr_zero_u8_step(
     cursor: u64,
     limit: u64,
-    buf: @mutable [u8]
+    buffer: @mutable [u8]
 )
-    requires limit <= buf.length && cursor <= limit
+    requires limit <= buffer.length && cursor <= limit
     terminates by limit - cursor {
     transition cursor == limit {
         true -> {},
         false -> {
-            buf[cursor] = 0u8;
-            csr_zero_u8_step(cursor + 1u64, limit, buf)
+            buffer[cursor] = 0u8;
+            csr_zero_u8_step(cursor + 1u64, limit, buffer)
         }
     }
 }

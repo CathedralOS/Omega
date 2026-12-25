@@ -143,65 +143,65 @@ public machine is_current_schema_version(
 }
 
 machine checked_add_u64(
-    acc: CountResult,
+    accumulator: CountResult,
     addend: u64
 ) -> CountResult {
-    match acc.ok {
-        false -> acc,
+    match accumulator.ok {
+        false -> accumulator,
         true ->
-            match acc.total > MAX_U64 - addend {
+            match accumulator.total > MAX_U64 - addend {
                 true -> CountResult { ok: false, total: 0u64 },
-                false -> CountResult { ok: true, total: acc.total + addend }
+                false -> CountResult { ok: true, total: accumulator.total + addend }
             }
     }
 }
 
 // 1:1 port of `assembly::count` (3 fixed rows: Header, SelectedProviderAssociation, RepresentationTarget).
 public machine count_canonical_rows(
-    c: BaselineCounts
+    count: BaselineCounts
 ) -> CountResult {
     let s0: CountResult = CountResult { ok: true, total: 3u64 };
-    let s1: CountResult = checked_add_u64(s0, c.traits);
-    let s2: CountResult = checked_add_u64(s1, c.conformances);
-    let s3: CountResult = checked_add_u64(s2, c.domains);
-    let s4: CountResult = checked_add_u64(s3, c.propositions);
-    let s5: CountResult = checked_add_u64(s4, c.consts);
-    let s6: CountResult = checked_add_u64(s5, c.operators);
-    let s7: CountResult = checked_add_u64(s6, c.data_decls);
-    let s8: CountResult = checked_add_u64(s7, c.type_aliases);
-    let s9: CountResult = checked_add_u64(s8, c.mathematical_definitions);
-    let s10: CountResult = checked_add_u64(s9, c.callables);
-    let s11: CountResult = checked_add_u64(s10, c.terminal_services);
-    let s12: CountResult = checked_add_u64(s11, c.terminal_permissions);
-    let s13: CountResult = checked_add_u64(s12, c.repr_declarations);
-    let s14: CountResult = checked_add_u64(s13, c.repr_producer_availability);
-    let s15: CountResult = checked_add_u64(s14, c.repr_selected_availability);
-    let s16: CountResult = checked_add_u64(s15, c.repr_demands);
-    let s17: CountResult = checked_add_u64(s16, c.external_supplies);
-    let s18: CountResult = checked_add_u64(s17, c.native_bindings);
-    let s19: CountResult = checked_add_u64(s18, c.dangerous_capabilities);
-    let s20: CountResult = checked_add_u64(s19, c.slack_uses);
-    let s21: CountResult = checked_add_u64(s20, c.semantic_dependencies);
-    let s22: CountResult = checked_add_u64(s21, c.boundary_demands);
-    let s23: CountResult = checked_add_u64(s22, c.restricted_build_requests);
-    let s24: CountResult = checked_add_u64(s23, c.service_audits);
-    let s25: CountResult = checked_add_u64(s24, c.component_assumptions);
-    checked_add_u64(s25, c.restricted_issuance_domains)
+    let s1: CountResult = checked_add_u64(s0, count.traits);
+    let s2: CountResult = checked_add_u64(s1, count.conformances);
+    let s3: CountResult = checked_add_u64(s2, count.domains);
+    let s4: CountResult = checked_add_u64(s3, count.propositions);
+    let s5: CountResult = checked_add_u64(s4, count.consts);
+    let s6: CountResult = checked_add_u64(s5, count.operators);
+    let s7: CountResult = checked_add_u64(s6, count.data_decls);
+    let s8: CountResult = checked_add_u64(s7, count.type_aliases);
+    let s9: CountResult = checked_add_u64(s8, count.mathematical_definitions);
+    let s10: CountResult = checked_add_u64(s9, count.callables);
+    let s11: CountResult = checked_add_u64(s10, count.terminal_services);
+    let s12: CountResult = checked_add_u64(s11, count.terminal_permissions);
+    let s13: CountResult = checked_add_u64(s12, count.repr_declarations);
+    let s14: CountResult = checked_add_u64(s13, count.repr_producer_availability);
+    let s15: CountResult = checked_add_u64(s14, count.repr_selected_availability);
+    let s16: CountResult = checked_add_u64(s15, count.repr_demands);
+    let s17: CountResult = checked_add_u64(s16, count.external_supplies);
+    let s18: CountResult = checked_add_u64(s17, count.native_bindings);
+    let s19: CountResult = checked_add_u64(s18, count.dangerous_capabilities);
+    let s20: CountResult = checked_add_u64(s19, count.slack_uses);
+    let s21: CountResult = checked_add_u64(s20, count.semantic_dependencies);
+    let s22: CountResult = checked_add_u64(s21, count.boundary_demands);
+    let s23: CountResult = checked_add_u64(s22, count.restricted_build_requests);
+    let s24: CountResult = checked_add_u64(s23, count.service_audits);
+    let s25: CountResult = checked_add_u64(s24, count.component_assumptions);
+    checked_add_u64(s25, count.restricted_issuance_domains)
 }
 
 // 1:1 port of `assembly::acceptance_count`.
 public machine count_acceptance_rows(
-    c: BaselineCounts
+    count: BaselineCounts
 ) -> CountResult {
-    let s0: CountResult = CountResult { ok: true, total: c.acceptance_callables };
-    let s1: CountResult = checked_add_u64(s0, c.external_supplies);
-    let s2: CountResult = checked_add_u64(s1, c.native_bindings);
-    let s3: CountResult = checked_add_u64(s2, c.dangerous_capabilities);
-    let s4: CountResult = checked_add_u64(s3, c.restricted_build_requests);
-    let s5: CountResult = checked_add_u64(s4, c.service_audits);
-    let s6: CountResult = checked_add_u64(s5, c.component_assumptions);
-    let s7: CountResult = checked_add_u64(s6, c.restricted_issuance_domains);
-    checked_add_u64(s7, c.terminal_permissions)
+    let s0: CountResult = CountResult { ok: true, total: count.acceptance_callables };
+    let s1: CountResult = checked_add_u64(s0, count.external_supplies);
+    let s2: CountResult = checked_add_u64(s1, count.native_bindings);
+    let s3: CountResult = checked_add_u64(s2, count.dangerous_capabilities);
+    let s4: CountResult = checked_add_u64(s3, count.restricted_build_requests);
+    let s5: CountResult = checked_add_u64(s4, count.service_audits);
+    let s6: CountResult = checked_add_u64(s5, count.component_assumptions);
+    let s7: CountResult = checked_add_u64(s6, count.restricted_issuance_domains);
+    checked_add_u64(s7, count.terminal_permissions)
 }
 
 machine empty_row(
@@ -218,29 +218,29 @@ machine empty_row(
 }
 
 machine checked_mul_loop(
-    a: u64,
-    b: u64,
-    acc: u64
+    left: u64,
+    right: u64,
+    accumulator: u64
 ) -> CountResult
-    terminates by b {
-    transition b == 0u64 {
-        true -> CountResult { ok: true, total: acc },
+    terminates by right {
+    transition right == 0u64 {
+        true -> CountResult { ok: true, total: accumulator },
         false -> {
-            let need_add: bool8 = (b & 1u64) != 0u64;
-            let next_b: u64 = b / 2u64;
-            transition need_add && acc > MAX_U64 - a {
+            let need_add: bool8 = (right & 1u64) != 0u64;
+            let next_b: u64 = right / 2u64;
+            transition need_add && accumulator > MAX_U64 - left {
                 true -> CountResult { ok: false, total: 0u64 },
                 false -> {
                     let next_acc: u64 = match need_add {
-                        true -> acc + a,
-                        false -> acc
+                        true -> accumulator + left,
+                        false -> accumulator
                     };
                     transition next_b == 0u64 {
                         true -> CountResult { ok: true, total: next_acc },
                         false -> {
-                            transition a > MAX_U64 - a {
+                            transition left > MAX_U64 - left {
                                 true -> CountResult { ok: false, total: 0u64 },
-                                false -> checked_mul_loop(a + a, next_b, next_acc)
+                                false -> checked_mul_loop(left + left, next_b, next_acc)
                             }
                         }
                     }
@@ -251,12 +251,12 @@ machine checked_mul_loop(
 }
 
 machine checked_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CountResult {
-    transition a == 0u64 || b == 0u64 {
+    transition left == 0u64 || right == 0u64 {
         true -> CountResult { ok: true, total: 0u64 },
-        false -> checked_mul_loop(a, b, 0u64)
+        false -> checked_mul_loop(left, right, 0u64)
     }
 }
 
@@ -328,26 +328,26 @@ public machine builder_init(
         zero
     ];
     mutable sb: RowSliceBuilder;
-    let err: u8 = row_slice_builder_init(limits, expected_count, acceptance_only, MAX_ROWS, @mutable sb);
+    let error: u8 = row_slice_builder_init(limits, expected_count, acceptance_only, MAX_ROWS, @mutable sb);
     out.limits = sb.limits;
     out.expected_count = sb.expected_count;
     out.acceptance_only = sb.acceptance_only;
     out.row_count = sb.row_count;
     out.owned_bytes = sb.owned_bytes;
     out.sequence_elements = sb.sequence_elements;
-    err
+    error
 }
 
 machine checked_add_bounded(
-    cur: u64,
+    current: u64,
     add: u64,
-    cap: u64
+    capacity: u64
 ) -> CountResult {
-    match cur > MAX_U64 - add {
+    match current > MAX_U64 - add {
         true -> CountResult { ok: false, total: 0u64 },
         false -> {
-            let sum: u64 = cur + add;
-            match sum > cap {
+            let sum: u64 = current + add;
+            match sum > capacity {
                 true -> CountResult { ok: false, total: 0u64 },
                 false -> CountResult { ok: true, total: sum }
             }
@@ -357,7 +357,7 @@ machine checked_add_bounded(
 
 // Unbounded caller-slice port of `Builder::push` budget charging and measure/emit agreement.
 public machine row_slice_builder_push(
-    b: @mutable RowSliceBuilder,
+    builder: @mutable RowSliceBuilder,
     rows: @mutable [ProjectedRow],
     kind: u8,
     initial: bool8,
@@ -370,35 +370,39 @@ public machine row_slice_builder_push(
     emitted_text: u64,
     elements_used: u64
 ) -> u8
-    requires b.row_count <= rows.length
-    ensures b.row_count <= rows.length {
+    requires builder.row_count <= rows.length
+    ensures builder.row_count <= rows.length {
     match !is_valid_row_kind(kind) {
         true -> ERR_UNKNOWN_KIND,
         false ->
-            match b.acceptance_only && !retained_in_acceptance(kind, initial) {
+            match builder.acceptance_only && !retained_in_acceptance(kind, initial) {
                 true -> ERR_OK,
                 false -> {
-                    transition b.row_count >= b.expected_count || b.row_count >= rows.length {
+                    transition builder.row_count >= builder.expected_count || builder.row_count >= rows.length {
                         true -> ERR_ROW_COUNT_CEILING,
                         false -> {
-                            let elem_res: CountResult = checked_add_bounded(b.sequence_elements, elements_used, b.limits.maximum_sequence_elements);
+                            let elem_res: CountResult = checked_add_bounded(builder.sequence_elements, elements_used, builder.limits.maximum_sequence_elements);
                             match elem_res.ok {
                                 false -> ERR_SEQUENCE_ELEMENTS_EXCEEDED,
                                 true ->
                                     match measured_binary != emitted_binary || measured_text != emitted_text {
                                         true -> ERR_SIZE_MISMATCH,
                                         false -> {
-                                            let p0: CountResult = checked_add_u64(CountResult { ok: true, total: measured_binary }, measured_text);
-                                            let p1: CountResult = checked_add_u64(p0, key_bytes);
-                                            match p1.ok {
+                                            let first_param: CountResult = checked_add_u64(CountResult { ok: true, total: measured_binary }, measured_text);
+                                            let second_param: CountResult = checked_add_u64(first_param, key_bytes);
+                                            match second_param.ok {
                                                 false -> ERR_OVERFLOW,
                                                 true -> {
-                                                    let byte_res: CountResult = checked_add_bounded(b.owned_bytes, p1.total, b.limits.maximum_owned_bytes);
+                                                    let byte_res: CountResult = checked_add_bounded(
+                                                        builder.owned_bytes,
+                                                        second_param.total,
+                                                        builder.limits.maximum_owned_bytes
+                                                    );
                                                     match byte_res.ok {
                                                         false -> ERR_OWNED_BYTES_EXCEEDED,
                                                         true -> {
-                                                            let idx: u64 = b.row_count;
-                                                            rows[idx] = ProjectedRow {
+                                                            let index: u64 = builder.row_count;
+                                                            rows[index] = ProjectedRow {
                                                                 kind: kind,
                                                                 schema: PACKAGE_POLICY_BASELINE_VERSION,
                                                                 key_id: key_id,
@@ -407,9 +411,9 @@ public machine row_slice_builder_push(
                                                                 initial: initial,
                                                                 audit: audit
                                                             };
-                                                            b.row_count = idx + 1u64;
-                                                            b.owned_bytes = byte_res.total;
-                                                            b.sequence_elements = elem_res.total;
+                                                            builder.row_count = index + 1u64;
+                                                            builder.owned_bytes = byte_res.total;
+                                                            builder.sequence_elements = elem_res.total;
                                                             ERR_OK
                                                         }
                                                     }
@@ -427,7 +431,7 @@ public machine row_slice_builder_push(
 
 // 1:1 port of `Builder::push` budget charging and measure/emit agreement.
 public machine builder_push(
-    b: @mutable RowBuilder,
+    builder: @mutable RowBuilder,
     kind: u8,
     initial: bool8,
     audit: bool8,
@@ -439,19 +443,19 @@ public machine builder_push(
     emitted_text: u64,
     elements_used: u64
 ) -> u8
-    requires b.row_count <= MAX_ROWS
-    ensures b.row_count <= MAX_ROWS {
+    requires builder.row_count <= MAX_ROWS
+    ensures builder.row_count <= MAX_ROWS {
     mutable sb: RowSliceBuilder = RowSliceBuilder {
-        limits: b.limits,
-        expected_count: b.expected_count,
-        acceptance_only: b.acceptance_only,
-        row_count: b.row_count,
-        owned_bytes: b.owned_bytes,
-        sequence_elements: b.sequence_elements
+        limits: builder.limits,
+        expected_count: builder.expected_count,
+        acceptance_only: builder.acceptance_only,
+        row_count: builder.row_count,
+        owned_bytes: builder.owned_bytes,
+        sequence_elements: builder.sequence_elements
     };
-    let err: u8 = row_slice_builder_push(
+    let error: u8 = row_slice_builder_push(
         @mutable sb,
-        @mutable b.rows[..],
+        @mutable builder.rows[..],
         kind,
         initial,
         audit,
@@ -463,24 +467,24 @@ public machine builder_push(
         emitted_text,
         elements_used
     );
-    b.row_count = sb.row_count;
-    b.owned_bytes = sb.owned_bytes;
-    b.sequence_elements = sb.sequence_elements;
-    err
+    builder.row_count = sb.row_count;
+    builder.owned_bytes = sb.owned_bytes;
+    builder.sequence_elements = sb.sequence_elements;
+    error
 }
 
 machine row_less(
-    a: ProjectedRow,
-    b: ProjectedRow
+    left: ProjectedRow,
+    right: ProjectedRow
 ) -> bool8 {
-    a.kind < b.kind || (a.kind == b.kind && a.key_id < b.key_id)
+    left.kind < right.kind || (left.kind == right.kind && left.key_id < right.key_id)
 }
 
 machine row_same_coord(
-    a: ProjectedRow,
-    b: ProjectedRow
+    left: ProjectedRow,
+    right: ProjectedRow
 ) -> bool8 {
-    a.kind == b.kind && a.key_id == b.key_id
+    left.kind == right.kind && left.key_id == right.key_id
 }
 
 machine is_strictly_sorted_slice_loop(
@@ -537,17 +541,17 @@ machine sift_down_row_slice(
 
 machine build_heap_rows_slice(
     rows: @mutable [ProjectedRow],
-    len: u64,
+    byte_length: u64,
     remaining: u64
 )
-    requires len <= rows.length && remaining <= len
+    requires byte_length <= rows.length && remaining <= byte_length
     terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
             let root_index: u64 = remaining - 1u64;
-            sift_down_row_slice(rows, root_index, len);
-            build_heap_rows_slice(rows, len, root_index)
+            sift_down_row_slice(rows, root_index, byte_length);
+            build_heap_rows_slice(rows, byte_length, root_index)
         }
     }
 }
@@ -573,14 +577,14 @@ machine drain_heap_rows_slice(
 
 machine heapsort_rows_slice(
     rows: @mutable [ProjectedRow],
-    len: u64
+    byte_length: u64
 )
-    requires len <= rows.length {
-    match len <= 1u64 {
+    requires byte_length <= rows.length {
+    match byte_length <= 1u64 {
         true -> {},
         false -> {
-            build_heap_rows_slice(rows, len, len / 2u64);
-            drain_heap_rows_slice(rows, len);
+            build_heap_rows_slice(rows, byte_length, byte_length / 2u64);
+            drain_heap_rows_slice(rows, byte_length);
         }
     }
 }
@@ -626,13 +630,13 @@ machine validate_rows_slice_loop(
 // Unbounded caller-slice port of `Builder::finish`: exact count check, strictly-sorted
 // fast path, in-place sort on out-of-order input, and duplicate `(kind, key)` refusal.
 public machine row_slice_builder_finish(
-    b: @mutable RowSliceBuilder,
+    builder: @mutable RowSliceBuilder,
     rows: @mutable [ProjectedRow]
 ) -> u8
-    requires b.row_count <= rows.length
-    ensures b.row_count <= rows.length {
-    let count: u64 = b.row_count;
-    match count != b.expected_count {
+    requires builder.row_count <= rows.length
+    ensures builder.row_count <= rows.length {
+    let count: u64 = builder.row_count;
+    match count != builder.expected_count {
         true -> ERR_PROJECTION_COUNT_MISMATCH,
         false -> {
             let valid_err: u8 = validate_rows_slice_loop(@rows[0u64..count], 0u64);
@@ -662,17 +666,17 @@ public machine row_slice_builder_finish(
 // 1:1 port of `Builder::finish`: exact count check, strictly-sorted fast path,
 // in-place sort on out-of-order input, and duplicate `(kind, key)` refusal.
 public machine builder_finish(
-    b: @mutable RowBuilder
+    builder: @mutable RowBuilder
 ) -> u8
-    requires b.row_count <= MAX_ROWS
-    ensures b.row_count <= MAX_ROWS {
+    requires builder.row_count <= MAX_ROWS
+    ensures builder.row_count <= MAX_ROWS {
     mutable sb: RowSliceBuilder = RowSliceBuilder {
-        limits: b.limits,
-        expected_count: b.expected_count,
-        acceptance_only: b.acceptance_only,
-        row_count: b.row_count,
-        owned_bytes: b.owned_bytes,
-        sequence_elements: b.sequence_elements
+        limits: builder.limits,
+        expected_count: builder.expected_count,
+        acceptance_only: builder.acceptance_only,
+        row_count: builder.row_count,
+        owned_bytes: builder.owned_bytes,
+        sequence_elements: builder.sequence_elements
     };
-    row_slice_builder_finish(@mutable sb, @mutable b.rows[..])
+    row_slice_builder_finish(@mutable sb, @mutable builder.rows[..])
 }

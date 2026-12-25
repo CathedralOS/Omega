@@ -179,20 +179,20 @@ public machine encode_package_navigation(
 
 machine validate_reach_services_loop(
     service_lens: @[u64],
-    idx: u64,
+    index: u64,
     max_id: u64
 ) -> u64
-    requires idx <= service_lens.length
-    terminates by service_lens.length - idx {
-    transition (idx < service_lens.length) {
+    requires index <= service_lens.length
+    terminates by service_lens.length - index {
+    transition (index < service_lens.length) {
         true -> {
-            let slen: u64 = service_lens[idx];
+            let slen: u64 = service_lens[index];
             transition (slen > max_id) {
                 true -> |fs|::ENC_ERR_FIELD_LIMIT,
                 false -> {
                     transition (slen > 4294967295u64) {
                         true -> |fs|::ENC_ERR_COUNT_RANGE,
-                        false -> validate_reach_services_loop(service_lens, idx + 1u64, max_id)
+                        false -> validate_reach_services_loop(service_lens, index + 1u64, max_id)
                     }
                 }
             }
@@ -204,18 +204,18 @@ machine validate_reach_services_loop(
 machine encode_reach_services_slice_loop(
     enc: @mutable |fs|::BoundedEncoder,
     service_lens: @[u64],
-    idx: u64,
+    index: u64,
     max_id: u64
 ) -> u64
-    requires idx <= service_lens.length
-    terminates by service_lens.length - idx {
-    transition (idx < service_lens.length) {
+    requires index <= service_lens.length
+    terminates by service_lens.length - index {
+    transition (index < service_lens.length) {
         true -> {
-            let slen: u64 = service_lens[idx];
+            let slen: u64 = service_lens[index];
             let rb: u64 = |fs|::encoder_bytes_bounded(enc, slen, 83u8, max_id);
             transition (rb != |fs|::ENC_OK) {
                 true -> rb,
-                false -> encode_reach_services_slice_loop(enc, service_lens, idx + 1u64, max_id)
+                false -> encode_reach_services_slice_loop(enc, service_lens, index + 1u64, max_id)
             }
         },
         false -> |fs|::ENC_OK
@@ -261,14 +261,14 @@ machine validate_dependency_request(
     req: EncDepRequest,
     limits: EncLimits
 ) -> u64 {
-    let t: u8 = req.tag;
-    transition (t != TAG_DEP_BUNDLED && t != TAG_DEP_PATH && t != TAG_DEP_GIT) {
+    let target: u8 = req.tag;
+    transition (target != TAG_DEP_BUNDLED && target != TAG_DEP_PATH && target != TAG_DEP_GIT) {
         true -> |fs|::ENC_ERR_INVALID_TAG,
         false -> {
             transition (req.has_alias && req.alias_len > limits.maximum_identity_bytes) {
                 true -> |fs|::ENC_ERR_FIELD_LIMIT,
                 false -> {
-                    transition (t == TAG_DEP_BUNDLED) {
+                    transition (target == TAG_DEP_BUNDLED) {
                         true -> {
                             transition (req.primary_len > limits.maximum_identity_bytes) {
                                 true -> |fs|::ENC_ERR_FIELD_LIMIT,
@@ -279,7 +279,7 @@ machine validate_dependency_request(
                             transition (req.primary_len > limits.maximum_request_bytes) {
                                 true -> |fs|::ENC_ERR_FIELD_LIMIT,
                                 false -> {
-                                    transition (t == TAG_DEP_PATH) {
+                                    transition (target == TAG_DEP_PATH) {
                                         true -> |fs|::ENC_OK,
                                         false -> {
                                             transition (req.secondary_len > limits.maximum_request_bytes || (req.selection.is_named && req.selection.name_len > limits.maximum_identity_bytes)) {
@@ -307,8 +307,8 @@ machine encode_dependency_request_inner(
     transition (v_rc != |fs|::ENC_OK) {
         true -> v_rc,
         false -> {
-            let t: u8 = req.tag;
-            let rt: u64 = |fs|::encoder_byte(enc, t);
+            let target: u8 = req.tag;
+            let rt: u64 = |fs|::encoder_byte(enc, target);
             transition (rt != |fs|::ENC_OK) {
                 true -> rt,
                 false -> {
@@ -316,24 +316,29 @@ machine encode_dependency_request_inner(
                     transition (ra != |fs|::ENC_OK) {
                         true -> ra,
                         false -> {
-                            transition (t == TAG_DEP_BUNDLED) {
+                            transition (target == TAG_DEP_BUNDLED) {
                                 true -> |fs|::encoder_bytes_bounded(enc, req.primary_len, req.primary_fill, limits.maximum_identity_bytes),
                                 false -> {
-                                    transition (t == TAG_DEP_PATH) {
+                                    transition (target == TAG_DEP_PATH) {
                                         true -> |fs|::encoder_bytes_bounded(enc, req.primary_len, req.primary_fill, limits.maximum_request_bytes),
                                         false -> {
-                                            let r0: u64 = |fs|::encoder_bytes_bounded(enc, req.primary_len, req.primary_fill, limits.maximum_request_bytes);
-                                            transition (r0 != |fs|::ENC_OK) {
-                                                true -> r0,
+                                            let first_value: u64 = |fs|::encoder_bytes_bounded(
+                                                enc,
+                                                req.primary_len,
+                                                req.primary_fill,
+                                                limits.maximum_request_bytes
+                                            );
+                                            transition (first_value != |fs|::ENC_OK) {
+                                                true -> first_value,
                                                 false -> {
-                                                    let r1: u64 = |fs|::encoder_bytes_bounded(
+                                                    let second_value: u64 = |fs|::encoder_bytes_bounded(
                                                         enc,
                                                         req.secondary_len,
                                                         req.secondary_fill,
                                                         limits.maximum_request_bytes
                                                     );
-                                                    transition (r1 != |fs|::ENC_OK) {
-                                                        true -> r1,
+                                                    transition (second_value != |fs|::ENC_OK) {
+                                                        true -> second_value,
                                                         false -> encode_package_selection_inner(enc, req.selection, limits.maximum_identity_bytes)
                                                     }
                                                 }
@@ -373,8 +378,8 @@ machine encode_root_selection_inner(
     transition (root.role_tag > 3u8) {
         true -> |fs|::ENC_ERR_INVALID_TAG,
         false -> {
-            let t: u8 = root.request_tag;
-            let req_res: u64 = encode_root_request_body(enc, t, root, limits);
+            let target: u8 = root.request_tag;
+            let req_res: u64 = encode_root_request_body(enc, target, root, limits);
             transition (req_res != |fs|::ENC_OK) {
                 true -> req_res,
                 false -> {
@@ -406,11 +411,11 @@ public machine encode_root_selection(
 
 machine encode_root_request_body(
     enc: @mutable |fs|::BoundedEncoder,
-    t: u8,
+    target: u8,
     root: EncRootSelection,
     limits: EncLimits
 ) -> u64 {
-    transition (t == TAG_ROOT_BUNDLED) {
+    transition (target == TAG_ROOT_BUNDLED) {
         true -> {
             let rt: u64 = |fs|::encoder_byte(enc, TAG_ROOT_BUNDLED);
             transition (rt != |fs|::ENC_OK) {
@@ -419,19 +424,24 @@ machine encode_root_request_body(
             }
         },
         false -> {
-            transition (t == TAG_ROOT_GIT) {
+            transition (target == TAG_ROOT_GIT) {
                 true -> {
                     let rt: u64 = |fs|::encoder_byte(enc, TAG_ROOT_GIT);
                     transition (rt != |fs|::ENC_OK) {
                         true -> rt,
                         false -> {
-                            let r0: u64 = |fs|::encoder_bytes_bounded(enc, root.primary_len, root.primary_fill, limits.maximum_request_bytes);
-                            transition (r0 != |fs|::ENC_OK) {
-                                true -> r0,
+                            let first_value: u64 = |fs|::encoder_bytes_bounded(enc, root.primary_len, root.primary_fill, limits.maximum_request_bytes);
+                            transition (first_value != |fs|::ENC_OK) {
+                                true -> first_value,
                                 false -> {
-                                    let r1: u64 = |fs|::encoder_bytes_bounded(enc, root.secondary_len, root.secondary_fill, limits.maximum_request_bytes);
-                                    transition (r1 != |fs|::ENC_OK) {
-                                        true -> r1,
+                                    let second_value: u64 = |fs|::encoder_bytes_bounded(
+                                        enc,
+                                        root.secondary_len,
+                                        root.secondary_fill,
+                                        limits.maximum_request_bytes
+                                    );
+                                    transition (second_value != |fs|::ENC_OK) {
+                                        true -> second_value,
                                         false -> encode_package_selection_inner(enc, root.selection, limits.maximum_identity_bytes)
                                     }
                                 }
@@ -440,7 +450,7 @@ machine encode_root_request_body(
                     }
                 },
                 false -> {
-                    transition (t == TAG_ROOT_WORKSPACE_MEMBER) {
+                    transition (target == TAG_ROOT_WORKSPACE_MEMBER) {
                         true -> {
                             let rt: u64 = |fs|::encoder_byte(enc, TAG_ROOT_WORKSPACE_MEMBER);
                             transition (rt != |fs|::ENC_OK) {
@@ -450,9 +460,14 @@ machine encode_root_request_body(
                                     transition (rl != |fs|::ENC_OK) {
                                         true -> rl,
                                         false -> {
-                                            let r0: u64 = |fs|::encoder_bytes_bounded(enc, root.primary_len, root.primary_fill, limits.maximum_request_bytes);
-                                            transition (r0 != |fs|::ENC_OK) {
-                                                true -> r0,
+                                            let low_word: u64 = |fs|::encoder_bytes_bounded(
+                                                enc,
+                                                root.primary_len,
+                                                root.primary_fill,
+                                                limits.maximum_request_bytes
+                                            );
+                                            transition (low_word != |fs|::ENC_OK) {
+                                                true -> low_word,
                                                 false -> |fs|::encoder_bytes_bounded(enc, root.secondary_len, root.secondary_fill, limits.maximum_request_bytes)
                                             }
                                         }
@@ -461,15 +476,20 @@ machine encode_root_request_body(
                             }
                         },
                         false -> {
-                            transition (t == TAG_ROOT_EXTERNAL_LOCAL) {
+                            transition (target == TAG_ROOT_EXTERNAL_LOCAL) {
                                 true -> {
                                     let rt: u64 = |fs|::encoder_byte(enc, TAG_ROOT_EXTERNAL_LOCAL);
                                     transition (rt != |fs|::ENC_OK) {
                                         true -> rt,
                                         false -> {
-                                            let r0: u64 = |fs|::encoder_bytes_bounded(enc, root.primary_len, root.primary_fill, limits.maximum_request_bytes);
-                                            transition (r0 != |fs|::ENC_OK) {
-                                                true -> r0,
+                                            let left_value: u64 = |fs|::encoder_bytes_bounded(
+                                                enc,
+                                                root.primary_len,
+                                                root.primary_fill,
+                                                limits.maximum_request_bytes
+                                            );
+                                            transition (left_value != |fs|::ENC_OK) {
+                                                true -> left_value,
                                                 false -> |fs|::encoder_fixed_bytes(enc, @root.digest[..])
                                             }
                                         }

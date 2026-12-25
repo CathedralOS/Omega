@@ -30,16 +30,16 @@ machine eval_scalar_ids_loop(
     reader: @mutable |wire|::WireReader,
     semantic: @[u8],
     vm: @mutable |st|::InterpreterState,
-    idx: u64,
+    index: u64,
     total: u64
 ) -> bool8
-    requires idx <= total
-    terminates by total - idx {
-    transition idx >= total {
+    requires index <= total
+    terminates by total - index {
+    transition index >= total {
         true -> true,
         false -> {
             let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            transition vid.status == |codec|::CODEC_OK && |dyn|::ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, idx + 1u64) {
+            transition vid.status == |codec|::CODEC_OK && |dyn|::ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, index + 1u64) {
                 false -> false,
                 true -> {
                     let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
@@ -47,11 +47,11 @@ machine eval_scalar_ids_loop(
                         false -> false,
                         true -> {
                             let tmp_sc: @mutable [|vals|::ScalarVal] = |dyn|::as_mut_slice::<|vals|::ScalarVal>(@mutable vm.tmp_scalars);
-                            transition idx < tmp_sc.length {
+                            transition index < tmp_sc.length {
                                 false -> false,
                                 true -> {
-                                    tmp_sc[idx] = got.val;
-                                    eval_scalar_ids_loop(reader, semantic, vm, idx + 1u64, total)
+                                    tmp_sc[index] = got.val;
+                                    eval_scalar_ids_loop(reader, semantic, vm, index + 1u64, total)
                                 }
                             }
                         }
@@ -67,63 +67,67 @@ machine eval_path_segments_loop(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @|st|::InterpreterState,
-    acc: |st|::PathKey,
+    accumulator: |st|::PathKey,
     cur_type: u64,
     remaining: u64
 ) -> PathRead
     terminates by remaining {
     transition remaining == 0u64 {
-        true -> PathRead { status: |codec|::CODEC_OK, path: acc, type_id: cur_type },
+        true -> PathRead {
+                status: |codec|::CODEC_OK,
+                path: accumulator,
+                type_id: cur_type
+            },
         false -> {
             let seg_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
             match seg_tag.status != |codec|::CODEC_OK {
-                true -> PathRead { status: seg_tag.status, path: acc, type_id: cur_type },
+                true -> PathRead { status: seg_tag.status, path: accumulator, type_id: cur_type },
                 false -> {
                     let dec: |places|::ReadSegmentResult = |places|::decode_path_segment_with_tag(reader, semantic, seg_tag.value);
                     match dec.status != |codec|::CODEC_OK {
-                        true -> PathRead { status: dec.status, path: acc, type_id: cur_type },
+                        true -> PathRead { status: dec.status, path: accumulator, type_id: cur_type },
                         false ->
                             match seg_tag.value {
                                 1u8 -> {
                                     let base_ty: u64 = |idx|::unwrap_ref_type_loop(stypes, cur_type, 8u64);
-                                    let next_ty: u64 = |st|::lookup_field_target_type(vm, base_ty, acc, dec.value.field_index);
-                                    let next_p: |st|::PathKey = |st|::path_append(acc, |st|::SEG_KIND_FIELD, dec.value.field_index as u64);
+                                    let next_ty: u64 = |st|::lookup_field_target_type(vm, base_ty, accumulator, dec.value.field_index);
+                                    let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_FIELD, dec.value.field_index as u64);
                                     eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
                                 },
                                 2u8 -> {
                                     let next_ty: u64 = |idx|::lookup_elem_target_type(stypes, cur_type);
-                                    let next_p: |st|::PathKey = |st|::path_append(acc, |st|::SEG_KIND_INDEX, dec.value.u64_a);
+                                    let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_INDEX, dec.value.u64_a);
                                     eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
                                 },
                                 3u8 -> {
                                     let next_ty: u64 = |idx|::unwrap_ref_type_loop(stypes, cur_type, 1u64);
-                                    eval_path_segments_loop(reader, semantic, stypes, vm, acc, next_ty, remaining - 1u64)
+                                    eval_path_segments_loop(reader, semantic, stypes, vm, accumulator, next_ty, remaining - 1u64)
                                 },
-                                4u8 -> eval_path_segments_loop(reader, semantic, stypes, vm, acc, cur_type, remaining - 1u64),
+                                4u8 -> eval_path_segments_loop(reader, semantic, stypes, vm, accumulator, cur_type, remaining - 1u64),
                                 6u8 -> {
                                     let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, dec.value.u64_a);
                                     match got.found {
                                         false -> PathRead {
                                                 status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                                                path: acc,
+                                                path: accumulator,
                                                 type_id: cur_type
                                             },
                                         true -> {
                                             let next_ty: u64 = |idx|::lookup_elem_target_type(stypes, cur_type);
-                                            let next_p: |st|::PathKey = |st|::path_append(acc, |st|::SEG_KIND_INDEX, got.val.lo);
+                                            let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_INDEX, got.val.lo);
                                             eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
                                         }
                                     }
                                 },
                                 7u8 -> {
-                                    let next_p: |st|::PathKey = |st|::path_append(acc, |st|::SEG_KIND_CASE, dec.value.u64_a);
+                                    let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_CASE, dec.value.u64_a);
                                     eval_path_segments_loop(reader, semantic, stypes, vm, next_p, cur_type, remaining - 1u64)
                                 },
-                                8u8 -> eval_path_segments_loop(reader, semantic, stypes, vm, acc, cur_type, remaining - 1u64),
-                                10u8 -> eval_path_segments_loop(reader, semantic, stypes, vm, acc, cur_type, remaining - 1u64),
+                                8u8 -> eval_path_segments_loop(reader, semantic, stypes, vm, accumulator, cur_type, remaining - 1u64),
+                                10u8 -> eval_path_segments_loop(reader, semantic, stypes, vm, accumulator, cur_type, remaining - 1u64),
                                 _ -> PathRead {
                                         status: |codec|::CODEC_ERR_INVALID_TAG,
-                                        path: acc,
+                                        path: accumulator,
                                         type_id: cur_type
                                     }
                             }
@@ -155,18 +159,18 @@ machine eval_operand_path(
     start_type: u64,
     whole: bool8
 ) -> PathRead {
-    let cnt: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
-    match cnt.status != |codec|::CODEC_OK || cnt.value as u64 > |st|::MAX_PATH_DEPTH || (whole && cnt.value != 0) {
+    let count: |wire|::ReadU32Result = |wire|::read_u32(reader, semantic);
+    match count.status != |codec|::CODEC_OK || count.value as u64 > |st|::MAX_PATH_DEPTH || (whole && count.value != 0) {
         true ->
             PathRead {
-                status: match cnt.status == |codec|::CODEC_OK {
+                status: match count.status == |codec|::CODEC_OK {
                     true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                    false -> cnt.status
+                    false -> count.status
                 },
                 path: |st|::empty_path(),
                 type_id: start_type
             },
-        false -> eval_path_segments_loop(reader, semantic, stypes, vm, |st|::empty_path(), start_type, cnt.value as u64)
+        false -> eval_path_segments_loop(reader, semantic, stypes, vm, |st|::empty_path(), start_type, count.value as u64)
     }
 }
 
@@ -316,16 +320,16 @@ machine eval_constructor_structural_argument(
     vm: @|st|::InterpreterState
 ) -> StructArgRead {
     let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-    let acc: |wire|::ReadU8Result = match pid.status == |codec|::CODEC_OK {
+    let accumulator: |wire|::ReadU8Result = match pid.status == |codec|::CODEC_OK {
         true -> |wire|::read_u8(reader, semantic),
         false -> |wire|::ReadU8Result { status: pid.status, value: 0u8 }
     };
-    transition acc.status != |codec|::CODEC_OK {
-        true -> StructArgRead { status: acc.status, binding: |st|::empty_place() },
+    transition accumulator.status != |codec|::CODEC_OK {
+        true -> StructArgRead { status: accumulator.status, binding: |st|::empty_place() },
         false -> {
             let base: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
-            let direct_ok: bool8 = base.found && permits_argument(base.binding.access, acc.value);
-            let shared_carrier_copy: bool8 = base.found && !direct_ok && acc.value == |tags|::ACCESS_OWNED && base.binding.access == |tags|::ACCESS_SHARED_BORROW;
+            let direct_ok: bool8 = base.found && permits_argument(base.binding.access, accumulator.value);
+            let shared_carrier_copy: bool8 = base.found && !direct_ok && accumulator.value == |tags|::ACCESS_OWNED && base.binding.access == |tags|::ACCESS_SHARED_BORROW;
             match !direct_ok && !shared_carrier_copy {
                 true -> StructArgRead {
                         status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -343,17 +347,17 @@ machine eval_constructor_structural_argument(
                                     match direct_ok {
                                         false -> StructArgRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
                                         true -> {
-                                            mutable b: |st|::PlaceBinding = base.binding;
-                                            b.path = path;
-                                            b.type_id = pr.type_id;
-                                            borrow_argument(b, acc.value)
+                                            mutable right: |st|::PlaceBinding = base.binding;
+                                            right.path = path;
+                                            right.type_id = pr.type_id;
+                                            borrow_argument(right, accumulator.value)
                                         }
                                     },
                                 |eng|::ViewProjection::Descriptor { binding } ->
-                                    match direct_ok && permits_argument(binding.access, acc.value) {
-                                        true -> borrow_argument(binding, acc.value),
+                                    match direct_ok && permits_argument(binding.access, accumulator.value) {
+                                        true -> borrow_argument(binding, accumulator.value),
                                         false ->
-                                            match acc.value == |tags|::ACCESS_OWNED && (binding.kind == |st|::PLACE_BYTES_SEMANTIC || binding.kind == |st|::PLACE_BYTES_ARENA)
+                                            match accumulator.value == |tags|::ACCESS_OWNED && (binding.kind == |st|::PLACE_BYTES_SEMANTIC || binding.kind == |st|::PLACE_BYTES_ARENA)
                                                     && is_shared_byte_view_type(stypes, vm, binding.type_id) {
                                                 false -> StructArgRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
                                                 true -> {
@@ -402,20 +406,20 @@ machine eval_structural_argument_with_access(
     whole: bool8
 ) -> StructArgRead {
     let pid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-    let acc: |wire|::ReadU8Result = match pid.status == |codec|::CODEC_OK {
+    let accumulator: |wire|::ReadU8Result = match pid.status == |codec|::CODEC_OK {
         true -> |wire|::read_u8(reader, semantic),
         false -> |wire|::ReadU8Result { status: pid.status, value: 0u8 }
     };
     transition {
-        acc.status != |codec|::CODEC_OK -> StructArgRead { status: acc.status, binding: |st|::empty_place() },
-        required_access != 0u8 && acc.value != required_access ->
+        accumulator.status != |codec|::CODEC_OK -> StructArgRead { status: accumulator.status, binding: |st|::empty_place() },
+        required_access != 0u8 && accumulator.value != required_access ->
             StructArgRead {
                 status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 binding: |st|::empty_place()
             },
         _ -> {
             let base: |st|::PlaceLookupResult = |st|::frame_get_place(vm, pid.value);
-            match base.found && permits_argument(base.binding.access, acc.value) {
+            match base.found && permits_argument(base.binding.access, accumulator.value) {
                 false -> StructArgRead {
                         status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         binding: |st|::empty_place()
@@ -429,12 +433,12 @@ machine eval_structural_argument_with_access(
                             match selected {
                                 |eng|::ViewProjection::Invalid -> StructArgRead { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, .. },
                                 |eng|::ViewProjection::Inline { path } -> {
-                                    mutable b: |st|::PlaceBinding = base.binding;
-                                    b.path = path;
-                                    b.type_id = pr.type_id;
-                                    borrow_argument(b, acc.value)
+                                    mutable right: |st|::PlaceBinding = base.binding;
+                                    right.path = path;
+                                    right.type_id = pr.type_id;
+                                    borrow_argument(right, accumulator.value)
                                 },
-                                |eng|::ViewProjection::Descriptor { binding } -> borrow_argument(binding, acc.value)
+                                |eng|::ViewProjection::Descriptor { binding } -> borrow_argument(binding, accumulator.value)
                             }
                         }
                     }
@@ -464,25 +468,25 @@ machine eval_structural_arguments_loop(
     semantic: @[u8],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
-    idx: u64,
+    index: u64,
     total: u64
 ) -> bool8
-    requires idx <= total
-    terminates by total - idx {
-    transition idx >= total {
+    requires index <= total
+    terminates by total - index {
+    transition index >= total {
         true -> true,
         false -> {
             mutable peek: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
             let src_pid: |wire|::ReadU64Result = |wire|::read_id(@mutable peek, semantic);
             let got: StructArgRead = eval_structural_argument(reader, semantic, stypes, vm);
-            transition got.status == |codec|::CODEC_OK && |dyn|::ensure_len_zeroed_in_place::<|st|::PlaceBinding>(@mutable vm.tmp_places, idx + 1u64)
-                    && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_ids, idx + 1u64) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+            transition got.status == |codec|::CODEC_OK && |dyn|::ensure_len_zeroed_in_place::<|st|::PlaceBinding>(@mutable vm.tmp_places, index + 1u64)
+                    && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_ids, index + 1u64) && |dyn|::ensure_len_zeroed_in_place::<u64>(
                     @mutable vm.tmp_place_qual_start,
-                    idx + 1u64
-                ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_qual_end, idx + 1u64) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+                    index + 1u64
+                ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_qual_end, index + 1u64) && |dyn|::ensure_len_zeroed_in_place::<u64>(
                     @mutable vm.tmp_place_proj_qual_start,
-                    idx + 1u64
-                ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_proj_qual_end, idx + 1u64) {
+                    index + 1u64
+                ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_proj_qual_end, index + 1u64) {
                 false -> false,
                 true -> {
                     let carried: |st|::PlaceQualificationSpans = match src_pid.status == |codec|::CODEC_OK && got.binding.path.len == 0u8 {
@@ -495,20 +499,20 @@ machine eval_structural_arguments_loop(
                     let tmp_qe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_qual_end);
                     let tmp_pqs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_proj_qual_start);
                     let tmp_pqe: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.tmp_place_proj_qual_end);
-                    transition idx < tmp_pl.length && idx < tmp_id.length && idx < tmp_qs.length && idx < tmp_qe.length && idx < tmp_pqs.length
-                            && idx < tmp_pqe.length {
+                    transition index < tmp_pl.length && index < tmp_id.length && index < tmp_qs.length && index < tmp_qe.length && index < tmp_pqs.length
+                            && index < tmp_pqe.length {
                         false -> false,
                         true -> {
-                            tmp_pl[idx] = got.binding;
-                            tmp_id[idx] = match src_pid.status == |codec|::CODEC_OK {
+                            tmp_pl[index] = got.binding;
+                            tmp_id[index] = match src_pid.status == |codec|::CODEC_OK {
                                 true -> src_pid.value,
                                 false -> 0u64
                             };
-                            tmp_qs[idx] = carried.qual_start;
-                            tmp_qe[idx] = carried.qual_end;
-                            tmp_pqs[idx] = carried.proj_qual_start;
-                            tmp_pqe[idx] = carried.proj_qual_end;
-                            eval_structural_arguments_loop(reader, semantic, stypes, vm, idx + 1u64, total)
+                            tmp_qs[index] = carried.qual_start;
+                            tmp_qe[index] = carried.qual_end;
+                            tmp_pqs[index] = carried.proj_qual_start;
+                            tmp_pqe[index] = carried.proj_qual_end;
+                            eval_structural_arguments_loop(reader, semantic, stypes, vm, index + 1u64, total)
                         }
                     }
                 }

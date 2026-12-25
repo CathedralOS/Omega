@@ -47,22 +47,22 @@ public data DeploymentGrantSlice [copy] {
 }
 
 machine digest32_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32]
 ) -> bool8 {
-    scan(a, b, 0u64)
+    scan(left_slice, bytes, 0u64)
 
     machine scan(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
+        left_slice: @[u8; 32],
+        bytes: @[u8; 32],
+        index: u64
     ) -> bool8
-        requires i <= 32u64
-        terminates by 32u64 - i {
-        transition i < 32u64 {
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> scan(a, b, i + 1u64),
+                match left_slice[index] == bytes[index] {
+                    true -> scan(left_slice, bytes, index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -71,38 +71,38 @@ machine digest32_eq(
 }
 
 machine bytes_cmp(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> i8 {
-    let n: u64 = match a.length <= b.length {
-        true -> a.length,
-        _ -> b.length
+    let count: u64 = match left_slice.length <= bytes.length {
+        true -> left_slice.length,
+        _ -> bytes.length
     };
-    scan(a, b, n, 0u64)
+    scan(left_slice, bytes, count, 0u64)
 
     machine scan(
-        a: @[u8],
-        b: @[u8],
-        n: u64,
-        i: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        count: u64,
+        index: u64
     ) -> i8
-        requires n <= a.length && n <= b.length && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= left_slice.length && count <= bytes.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true ->
-                match a[i] < b[i] {
+                match left_slice[index] < bytes[index] {
                     true -> -1i8,
                     _ ->
-                        match a[i] > b[i] {
+                        match left_slice[index] > bytes[index] {
                             true -> 1i8,
-                            _ -> scan(a, b, n, i + 1u64)
+                            _ -> scan(left_slice, bytes, count, index + 1u64)
                         }
                 },
             _ ->
-                match a.length < b.length {
+                match left_slice.length < bytes.length {
                     true -> -1i8,
                     _ ->
-                        match a.length > b.length {
+                        match left_slice.length > bytes.length {
                             true -> 1i8,
                             _ -> 0i8
                         }
@@ -112,14 +112,14 @@ machine bytes_cmp(
 }
 
 machine add_grant_measure(
-    acc: |ren|::RenderMeasureResult,
+    accumulator: |ren|::RenderMeasureResult,
     delta: u64
 ) -> |ren|::RenderMeasureResult {
-    transition acc.status != |ren|::RENDER_OK {
-        true -> acc,
+    transition accumulator.status != |ren|::RENDER_OK {
+        true -> accumulator,
         false -> {
-            transition delta <= 18446744073709551615u64 - acc.bytes {
-                true -> |ren|::RenderMeasureResult { status: |ren|::RENDER_OK, bytes: acc.bytes + delta },
+            transition delta <= 18446744073709551615u64 - accumulator.bytes {
+                true -> |ren|::RenderMeasureResult { status: |ren|::RENDER_OK, bytes: accumulator.bytes + delta },
                 false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 }
             }
         }
@@ -127,49 +127,49 @@ machine add_grant_measure(
 }
 
 machine measure_span_raw(
-    acc: |ren|::RenderMeasureResult,
+    accumulator: |ren|::RenderMeasureResult,
     pool: @[u8],
-    s: |ren|::TextSpan
+    span: |ren|::TextSpan
 ) -> |ren|::RenderMeasureResult {
-    match s.start <= pool.length && s.len <= pool.length - s.start {
+    match span.start <= pool.length && span.len <= pool.length - span.start {
         false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 },
-        _ -> add_grant_measure(acc, s.len)
+        _ -> add_grant_measure(accumulator, span.len)
     }
 }
 
 machine measure_span_quoted(
-    acc: |ren|::RenderMeasureResult,
+    accumulator: |ren|::RenderMeasureResult,
     pool: @[u8],
-    s: |ren|::TextSpan
+    span: |ren|::TextSpan
 ) -> |ren|::RenderMeasureResult {
-    match s.start <= pool.length && s.len <= pool.length - s.start {
+    match span.start <= pool.length && span.len <= pool.length - span.start {
         false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 },
         _ -> {
-            let q: |ren|::RenderMeasureResult = |ren|::measure_quoted_bytes(@pool[s.start..s.start + s.len]);
-            match q.status != |ren|::RENDER_OK {
-                true -> q,
-                _ -> add_grant_measure(acc, q.bytes)
+            let quotient: |ren|::RenderMeasureResult = |ren|::measure_quoted_bytes(@pool[span.start..span.start + span.len]);
+            match quotient.status != |ren|::RENDER_OK {
+                true -> quotient,
+                _ -> add_grant_measure(accumulator, quotient.bytes)
             }
         }
     }
 }
 
 machine measure_steps(
-    acc: |ren|::RenderMeasureResult,
+    accumulator: |ren|::RenderMeasureResult,
     pool: @[u8],
     sub: @[RequestPathStep],
-    i: u64
+    index: u64
 ) -> |ren|::RenderMeasureResult
-    requires i <= sub.length
-    terminates by sub.length - i {
-    transition i < sub.length && acc.status == |ren|::RENDER_OK {
+    requires index <= sub.length
+    terminates by sub.length - index {
+    transition index < sub.length && accumulator.status == |ren|::RENDER_OK {
         true -> {
             // " -> " (4) + quoted(alias) + " " (1) + hex(32 bytes = 64)
-            let m0: |ren|::RenderMeasureResult = add_grant_measure(acc, 4u64 + 1u64 + 64u64);
-            let m1: |ren|::RenderMeasureResult = measure_span_quoted(m0, pool, sub[i].alias);
-            measure_steps(m1, pool, sub, i + 1u64)
+            let m0: |ren|::RenderMeasureResult = add_grant_measure(accumulator, 4u64 + 1u64 + 64u64);
+            let m1: |ren|::RenderMeasureResult = measure_span_quoted(m0, pool, sub[index].alias);
+            measure_steps(m1, pool, sub, index + 1u64)
         },
-        _ -> acc
+        _ -> accumulator
     }
 }
 
@@ -211,26 +211,26 @@ machine measure_ungranted_restricted_build_request(
 }
 
 machine write_span(
-    w: @mutable |ren|::TextWriter,
-    buf: @mutable [u8],
+    writer: @mutable |ren|::TextWriter,
+    buffer: @mutable [u8],
     pool: @[u8],
-    s: |ren|::TextSpan
+    span: |ren|::TextSpan
 ) -> u8 {
-    match s.start <= pool.length && s.len <= pool.length - s.start {
+    match span.start <= pool.length && span.len <= pool.length - span.start {
         false -> |ren|::RENDER_ERR_CAPACITY,
-        _ -> |ren|::writer_push(w, buf, @pool[s.start..s.start + s.len])
+        _ -> |ren|::writer_push(writer, buffer, @pool[span.start..span.start + span.len])
     }
 }
 
 machine write_span_quoted(
-    w: @mutable |ren|::TextWriter,
-    buf: @mutable [u8],
+    writer: @mutable |ren|::TextWriter,
+    buffer: @mutable [u8],
     pool: @[u8],
-    s: |ren|::TextSpan
+    span: |ren|::TextSpan
 ) -> u8 {
-    match s.start <= pool.length && s.len <= pool.length - s.start {
+    match span.start <= pool.length && span.len <= pool.length - span.start {
         false -> |ren|::RENDER_ERR_CAPACITY,
-        _ -> |ren|::writer_push_quoted(w, buf, @pool[s.start..s.start + s.len])
+        _ -> |ren|::writer_push_quoted(writer, buffer, @pool[span.start..span.start + span.len])
     }
 }
 

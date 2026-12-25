@@ -1092,22 +1092,22 @@ public machine flat_spans_is_empty(
 }
 
 machine copy_segments_loop(
-    src: @[PathSegment],
+    source: @[PathSegment],
     src_start: u64,
-    dst: @mutable [PathSegment],
+    destination: @mutable [PathSegment],
     dst_start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 )
-    requires src_start <= src.length && len <= src.length - src_start
-    requires dst_start <= dst.length && len <= dst.length - dst_start
-    requires idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires src_start <= source.length && byte_length <= source.length - src_start
+    requires dst_start <= destination.length && byte_length <= destination.length - dst_start
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         false -> {},
         true -> {
-            dst[dst_start + idx] = src[src_start + idx];
-            copy_segments_loop(src, src_start, dst, dst_start, len, idx + 1u64)
+            destination[dst_start + index] = source[src_start + index];
+            copy_segments_loop(source, src_start, destination, dst_start, byte_length, index + 1u64)
         }
     }
 }
@@ -1302,22 +1302,22 @@ public machine flat_spans_swap_remove(
         span_count: u64,
         removed_index: u64,
         segment_limit: u64,
-        idx: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> SurvivingSpansScan
         requires span_count <= sp.length
-        requires idx <= span_count
-        terminates by span_count - idx {
-        transition idx < span_count {
-            false -> SurvivingSpansScan { valid: true, live_segments: acc },
+        requires index <= span_count
+        terminates by span_count - index {
+        transition index < span_count {
+            false -> SurvivingSpansScan { valid: true, live_segments: accumulator },
             true -> {
-                transition idx == removed_index {
-                    true -> validate_surviving_spans(sp, span_count, removed_index, segment_limit, idx + 1u64, acc),
+                transition index == removed_index {
+                    true -> validate_surviving_spans(sp, span_count, removed_index, segment_limit, index + 1u64, accumulator),
                     false -> {
-                        let s: SegmentSpan = sp[idx];
-                        transition s.start <= segment_limit && s.len <= segment_limit - s.start && s.len <= U64_MAX_RESIDENT - acc {
+                        let span: SegmentSpan = sp[index];
+                        transition span.start <= segment_limit && span.len <= segment_limit - span.start && span.len <= U64_MAX_RESIDENT - accumulator {
                             false -> SurvivingSpansScan { valid: false, live_segments: 0u64 },
-                            true -> validate_surviving_spans(sp, span_count, removed_index, segment_limit, idx + 1u64, acc + s.len)
+                            true -> validate_surviving_spans(sp, span_count, removed_index, segment_limit, index + 1u64, accumulator + span.len)
                         }
                     }
                 }
@@ -1331,25 +1331,25 @@ public machine flat_spans_swap_remove(
         src_segs: @[PathSegment],
         seg_limit: u64,
         dst_scratch: @mutable [PathSegment],
-        idx: u64,
+        index: u64,
         cursor: u64
     ) -> u64
         requires count <= sp.length
         requires seg_limit <= src_segs.length
-        requires idx <= count
+        requires index <= count
         requires cursor <= dst_scratch.length
-        terminates by count - idx {
-        transition idx < count {
+        terminates by count - index {
+        transition index < count {
             false -> cursor,
             true -> {
-                let s: SegmentSpan = sp[idx];
-                transition s.start <= seg_limit && s.start <= src_segs.length && s.len <= seg_limit - s.start && s.len <= src_segs.length - s.start
-                        && s.len <= dst_scratch.length - cursor {
+                let span: SegmentSpan = sp[index];
+                transition span.start <= seg_limit && span.start <= src_segs.length && span.len <= seg_limit - span.start && span.len <= src_segs.length - span.start
+                        && span.len <= dst_scratch.length - cursor {
                     false -> cursor,
                     true -> {
-                        copy_segments_loop(src_segs, s.start, dst_scratch, cursor, s.len, 0u64);
-                        sp[idx] = SegmentSpan { start: cursor, len: s.len };
-                        compact_into_scratch(sp, count, src_segs, seg_limit, dst_scratch, idx + 1u64, cursor + s.len)
+                        copy_segments_loop(src_segs, span.start, dst_scratch, cursor, span.len, 0u64);
+                        sp[index] = SegmentSpan { start: cursor, len: span.len };
+                        compact_into_scratch(sp, count, src_segs, seg_limit, dst_scratch, index + 1u64, cursor + span.len)
                     }
                 }
             }
@@ -1427,34 +1427,34 @@ public machine prepare_occupancy_change(
         segs: @[PathSegment],
         seg_limit: u64,
         target: @[PathSegment],
-        idx: u64,
+        index: u64,
         overlap_count: u64,
         first_index: u64
     ) -> OverlapScan
         requires count <= sp.length
         requires seg_limit <= segs.length
-        requires idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires index <= count
+        terminates by count - index {
+        transition index < count {
             false -> OverlapScan { overlap_count: overlap_count, first_index: first_index },
             true -> {
-                let s: SegmentSpan = sp[idx];
-                transition s.start <= seg_limit && s.len <= seg_limit - s.start {
+                let span: SegmentSpan = sp[index];
+                transition span.start <= seg_limit && span.len <= seg_limit - span.start {
                     false -> OverlapScan { overlap_count: U64_MAX_RESIDENT, first_index: 0u64 },
                     true -> {
-                        let cand: @[PathSegment] = @segs[s.start..s.start + s.len];
-                        transition structural_paths_may_overlap(cand, s.len, target, target.length) {
-                            false -> scan_csr_overlaps(sp, count, segs, seg_limit, target, idx + 1u64, overlap_count, first_index),
+                        let cand: @[PathSegment] = @segs[span.start..span.start + span.len];
+                        transition structural_paths_may_overlap(cand, span.len, target, target.length) {
+                            false -> scan_csr_overlaps(sp, count, segs, seg_limit, target, index + 1u64, overlap_count, first_index),
                             true -> {
                                 let next_first: u64 = match overlap_count == 0u64 {
-                                    true -> idx,
+                                    true -> index,
                                     false -> first_index
                                 };
                                 let next_count: u64 = match overlap_count < 2u64 {
                                     true -> overlap_count + 1u64,
                                     false -> overlap_count
                                 };
-                                scan_csr_overlaps(sp, count, segs, seg_limit, target, idx + 1u64, next_count, next_first)
+                                scan_csr_overlaps(sp, count, segs, seg_limit, target, index + 1u64, next_count, next_first)
                             }
                         }
                     }

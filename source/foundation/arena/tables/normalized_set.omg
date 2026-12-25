@@ -283,35 +283,35 @@ public machine norm_set_from_slice(
 // Returns false without mutating `out` if either input length is invalid or
 // if the merged cardinality exceeds `NORMALIZED_SET_MAX`.
 public machine norm_set_union(
-    a: @NormalizedIdentitySet,
-    b: @NormalizedIdentitySet,
+    first: @NormalizedIdentitySet,
+    second: @NormalizedIdentitySet,
     out: @mutable NormalizedIdentitySet
 ) -> bool8 {
-    transition a.len <= NORMALIZED_SET_MAX && b.len <= NORMALIZED_SET_MAX {
+    transition first.len <= NORMALIZED_SET_MAX && second.len <= NORMALIZED_SET_MAX {
         false -> false,
         true -> {
-            let left_count: u64 = a.len;
-            let right_count: u64 = b.len;
-            match union_fits(a, left_count, b, right_count, 0u64, 0u64, 0u64) {
+            let left_count: u64 = first.len;
+            let right_count: u64 = second.len;
+            match union_fits(first, left_count, second, right_count, 0u64, 0u64, 0u64) {
                 false -> false,
                 true -> {
                     out.len = 0u64;
                     // Empty, equal-set, and disjoint-range fast paths mirroring Rust `NormalizedIdentitySet::union`.
                     match left_count == 0u64 {
-                        true -> drain_right(b, right_count, out, 0u64, 0u64),
+                        true -> drain_right(second, right_count, out, 0u64, 0u64),
                         _ ->
                             match right_count == 0u64 {
-                                true -> drain_left(a, left_count, b, 0u64, out, 0u64, 0u64, 0u64),
+                                true -> drain_left(first, left_count, second, 0u64, out, 0u64, 0u64, 0u64),
                                 _ ->
-                                    match left_count == right_count && norm_set_eq(a, b) {
-                                        true -> drain_left(a, left_count, b, 0u64, out, 0u64, 0u64, 0u64),
+                                    match left_count == right_count && norm_set_eq(first, second) {
+                                        true -> drain_left(first, left_count, second, 0u64, out, 0u64, 0u64, 0u64),
                                         _ ->
-                                            match a.items[left_count - 1u64] < b.items[0u64] {
-                                                true -> drain_left(a, left_count, b, right_count, out, 0u64, 0u64, 0u64),
+                                            match first.items[left_count - 1u64] < second.items[0u64] {
+                                                true -> drain_left(first, left_count, second, right_count, out, 0u64, 0u64, 0u64),
                                                 _ ->
-                                                    match b.items[right_count - 1u64] < a.items[0u64] {
-                                                        true -> drain_left(b, right_count, a, left_count, out, 0u64, 0u64, 0u64),
-                                                        _ -> merge(a, left_count, b, right_count, out, 0u64, 0u64, 0u64)
+                                                    match second.items[right_count - 1u64] < first.items[0u64] {
+                                                        true -> drain_left(second, right_count, first, left_count, out, 0u64, 0u64, 0u64),
+                                                        _ -> merge(first, left_count, second, right_count, out, 0u64, 0u64, 0u64)
                                                     }
                                             }
                                     }
@@ -533,11 +533,11 @@ public machine norm_set_contains_subset(
 }
 
 public machine norm_set_eq(
-    a: @NormalizedIdentitySet,
-    b: @NormalizedIdentitySet
+    first: @NormalizedIdentitySet,
+    second: @NormalizedIdentitySet
 ) -> bool8 {
-    match a.len == b.len && a.len <= NORMALIZED_SET_MAX {
-        true -> cmp(a, b, a.len, 0u64),
+    match first.len == second.len && first.len <= NORMALIZED_SET_MAX {
+        true -> cmp(first, second, first.len, 0u64),
         _ -> false
     }
 
@@ -750,17 +750,17 @@ public machine norm_set_view_grow(
     }
 
     machine copy_items(
-        src: @[u64],
-        dst: @mutable [u64],
+        source: @[u64],
+        destination: @mutable [u64],
         item_index: u64,
         item_count: u64
     )
-        requires item_index <= item_count && item_count <= src.length && item_count <= dst.length
+        requires item_index <= item_count && item_count <= source.length && item_count <= destination.length
         terminates by item_count - item_index {
         transition item_index < item_count {
             true -> {
-                dst[item_index] = src[item_index];
-                copy_items(src, dst, item_index + 1u64, item_count)
+                destination[item_index] = source[item_index];
+                copy_items(source, destination, item_index + 1u64, item_count)
             },
             _ -> {}
         }

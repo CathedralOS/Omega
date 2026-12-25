@@ -166,13 +166,13 @@ public machine writer_new(
     maximum: u64,
     budget_limit: u64
 ) -> WriterState {
-    let cap: u64 = clamp_u64(maximum, 160u64);
+    let capacity: u64 = clamp_u64(maximum, 160u64);
     WriterState {
         buf: zero160(),
         expected: zero160(),
         expected_len: 0u64,
         verifying: false,
-        maximum: cap,
+        maximum: capacity,
         position: 0u64,
         reserved: 0u64,
         budget_limit: budget_limit,
@@ -188,8 +188,8 @@ public machine writer_verifying(
     expected_len: u64,
     budget_limit: u64
 ) -> WriterState {
-    let cap: u64 = clamp_u64(maximum, 160u64);
-    let oversized: bool8 = expected_len > 160u64 || expected_len > cap;
+    let capacity: u64 = clamp_u64(maximum, 160u64);
+    let oversized: bool8 = expected_len > 160u64 || expected_len > capacity;
     let elen: u64 = match oversized {
         true -> 0u64,
         false -> expected_len
@@ -203,7 +203,7 @@ public machine writer_verifying(
         expected: expected,
         expected_len: elen,
         verifying: true,
-        maximum: cap,
+        maximum: capacity,
         position: 0u64,
         reserved: 0u64,
         budget_limit: budget_limit,
@@ -214,18 +214,18 @@ public machine writer_verifying(
 }
 
 public machine writer_charge(
-    w: @mutable WriterState,
+    writer: @mutable WriterState,
     bytes: u64
 ) {
-    transition (w.err != ERR_OK) {
+    transition (writer.err != ERR_OK) {
         true -> {},
         false -> {
-            transition (bytes <= w.budget_limit && w.budget_used <= w.budget_limit - bytes) {
+            transition (bytes <= writer.budget_limit && writer.budget_used <= writer.budget_limit - bytes) {
                 true -> {
-                    w.budget_used = w.budget_used + bytes;
+                    writer.budget_used = writer.budget_used + bytes;
                 },
                 false -> {
-                    w.err = ERR_BUDGET_EXCEEDED;
+                    writer.err = ERR_BUDGET_EXCEEDED;
                 }
             }
         }
@@ -233,22 +233,22 @@ public machine writer_charge(
 }
 
 machine clamp_u64(
-    v: u64,
+    value: u64,
     max: u64
 ) -> u64 {
-    transition (v <= max) {
-        true -> v,
+    transition (value <= max) {
+        true -> value,
         false -> max
     }
 }
 
 machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition (a >= b) {
-        true -> a,
-        false -> b
+    transition (left >= right) {
+        true -> left,
+        false -> right
     }
 }
 
@@ -275,8 +275,8 @@ machine doubled_capped(
 }
 
 machine copy_slice_loop(
-    w: @mutable WriterState,
-    src: @[u8; 32],
+    writer: @mutable WriterState,
+    source: @[u8; 32],
     src_idx: u64,
     src_end: u64,
     dst_idx: u64
@@ -285,28 +285,28 @@ machine copy_slice_loop(
     terminates by src_end - src_idx {
     transition (src_idx < src_end && src_idx < 32u64 && dst_idx < 160u64) {
         true -> {
-            w.buf[dst_idx] = src[src_idx];
-            copy_slice_loop(w, src, src_idx + 1u64, src_end, dst_idx + 1u64)
+            writer.buf[dst_idx] = source[src_idx];
+            copy_slice_loop(writer, source, src_idx + 1u64, src_end, dst_idx + 1u64)
         },
         false -> {}
     }
 }
 
 machine verify_slice_loop(
-    w: @mutable WriterState,
-    src: @[u8; 32],
+    writer: @mutable WriterState,
+    source: @[u8; 32],
     src_idx: u64,
     src_end: u64,
     dst_idx: u64
 )
     requires src_idx <= src_end
     terminates by src_end - src_idx {
-    transition (src_idx < src_end && w.err == ERR_OK && src_idx < 32u64 && dst_idx < 160u64) {
+    transition (src_idx < src_end && writer.err == ERR_OK && src_idx < 32u64 && dst_idx < 160u64) {
         true -> {
-            transition (dst_idx < w.expected_len && w.expected[dst_idx] == src[src_idx]) {
-                true -> verify_slice_loop(w, src, src_idx + 1u64, src_end, dst_idx + 1u64),
+            transition (dst_idx < writer.expected_len && writer.expected[dst_idx] == source[src_idx]) {
+                true -> verify_slice_loop(writer, source, src_idx + 1u64, src_end, dst_idx + 1u64),
                 false -> {
-                    w.err = ERR_NOT_CANONICAL;
+                    writer.err = ERR_NOT_CANONICAL;
                 }
             }
         },
@@ -315,30 +315,30 @@ machine verify_slice_loop(
 }
 
 machine bump_append_calls(
-    w: @mutable WriterState
+    writer: @mutable WriterState
 ) {
-    transition (w.append_calls < 1000000000u64) {
+    transition (writer.append_calls < 1000000000u64) {
         true -> {
-            w.append_calls = w.append_calls + 1u64;
+            writer.append_calls = writer.append_calls + 1u64;
         },
         false -> {}
     }
 }
 
 machine writer_ensure_capacity(
-    w: @mutable WriterState,
+    writer: @mutable WriterState,
     end: u64
 ) {
-    transition (end > w.reserved && end <= 160u64 && w.maximum <= 160u64) {
+    transition (end > writer.reserved && end <= 160u64 && writer.maximum <= 160u64) {
         true -> {
-            let cap: u64 = doubled_capped(w.reserved, end, w.maximum);
-            transition (cap >= w.reserved) {
+            let capacity: u64 = doubled_capped(writer.reserved, end, writer.maximum);
+            transition (capacity >= writer.reserved) {
                 true -> {
-                    let delta: u64 = cap - w.reserved;
-                    writer_charge(w, delta);
-                    transition (w.err == ERR_OK) {
+                    let delta: u64 = capacity - writer.reserved;
+                    writer_charge(writer, delta);
+                    transition (writer.err == ERR_OK) {
                         true -> {
-                            w.reserved = cap;
+                            writer.reserved = capacity;
                         },
                         false -> {}
                     }
@@ -351,36 +351,37 @@ machine writer_ensure_capacity(
 }
 
 public machine writer_append_slice(
-    w: @mutable WriterState,
-    src: @[u8; 32],
+    writer: @mutable WriterState,
+    source: @[u8; 32],
     offset: u64,
     count: u64
 ) {
-    transition (w.err != ERR_OK) {
+    transition (writer.err != ERR_OK) {
         true -> {},
         false -> {
-            transition (offset <= 32u64 && count <= 32u64 - offset && w.position <= w.maximum && count <= w.maximum - w.position && w.maximum <= 160u64) {
+            transition (offset <= 32u64 && count <= 32u64 - offset && writer.position <= writer.maximum && count <= writer.maximum - writer.position
+                    && writer.maximum <= 160u64) {
                 true -> {
-                    let pos: u64 = w.position;
-                    let end: u64 = pos + count;
+                    let cursor_position: u64 = writer.position;
+                    let end: u64 = cursor_position + count;
                     let src_end: u64 = offset + count;
-                    bump_append_calls(w);
-                    transition (w.verifying) {
+                    bump_append_calls(writer);
+                    transition (writer.verifying) {
                         true -> {
-                            verify_slice_loop(w, src, offset, src_end, pos);
-                            transition (w.err == ERR_OK) {
+                            verify_slice_loop(writer, source, offset, src_end, cursor_position);
+                            transition (writer.err == ERR_OK) {
                                 true -> {
-                                    w.position = end;
+                                    writer.position = end;
                                 },
                                 false -> {}
                             }
                         },
                         false -> {
-                            writer_ensure_capacity(w, end);
-                            transition (w.err == ERR_OK) {
+                            writer_ensure_capacity(writer, end);
+                            transition (writer.err == ERR_OK) {
                                 true -> {
-                                    copy_slice_loop(w, src, offset, src_end, pos);
-                                    w.position = end;
+                                    copy_slice_loop(writer, source, offset, src_end, cursor_position);
+                                    writer.position = end;
                                 },
                                 false -> {}
                             }
@@ -388,7 +389,7 @@ public machine writer_append_slice(
                     }
                 },
                 false -> {
-                    w.err = ERR_RECORD_LIMIT;
+                    writer.err = ERR_RECORD_LIMIT;
                 }
             }
         }
@@ -396,11 +397,11 @@ public machine writer_append_slice(
 }
 
 public machine writer_append_byte(
-    w: @mutable WriterState,
-    b: u8
+    writer: @mutable WriterState,
+    byte: u8
 ) {
     let single: [u8; 32] = [
-        b,
+        byte,
         0u8,
         0u8,
         0u8,
@@ -433,32 +434,32 @@ public machine writer_append_byte(
         0u8,
         0u8
     ];
-    writer_append_slice(w, @single, 0u64, 1u64);
+    writer_append_slice(writer, @single, 0u64, 1u64);
 }
 
 public machine writer_append_b32(
-    w: @mutable WriterState,
+    writer: @mutable WriterState,
     value: Bytes32
 ) {
     transition (value.len > 32u64) {
         true -> {
-            transition (w.err == ERR_OK) {
+            transition (writer.err == ERR_OK) {
                 true -> {
-                    w.err = ERR_RECORD_LIMIT;
+                    writer.err = ERR_RECORD_LIMIT;
                 },
                 false -> {}
             }
         },
         false -> {
-            writer_append_slice(w, @value.bytes, 0u64, value.len);
+            writer_append_slice(writer, @value.bytes, 0u64, value.len);
         }
     }
 }
 
 machine is_unescaped_ascii(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b >= 32u8 && b <= 126u8 && b != 34u8 && b != 92u8
+    byte >= 32u8 && byte <= 126u8 && byte != 34u8 && byte != 92u8
 }
 
 machine lower_hex_digit(
@@ -522,50 +523,50 @@ public machine encode_hex4(
 }
 
 machine scan_unescaped_run(
-    src: @[u8; 32],
-    idx: u64,
+    source: @[u8; 32],
+    index: u64,
     end: u64
 ) -> u64
-    requires idx <= end
-    terminates by end - idx {
-    transition (idx < end && end <= 32u64) {
+    requires index <= end
+    terminates by end - index {
+    transition (index < end && end <= 32u64) {
         true -> {
-            transition (is_unescaped_ascii(src[idx])) {
-                true -> scan_unescaped_run(src, idx + 1u64, end),
-                false -> idx
+            transition (is_unescaped_ascii(source[index])) {
+                true -> scan_unescaped_run(source, index + 1u64, end),
+                false -> index
             }
         },
-        false -> idx
+        false -> index
     }
 }
 
 machine write_escaped_byte(
-    w: @mutable WriterState,
-    b: u8
+    writer: @mutable WriterState,
+    byte: u8
 ) {
-    transition (b == 34u8) {
+    transition (byte == 34u8) {
         true -> {
             let esc: [u8; 32] = [
                 92u8, 34u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
                 0u8, 0u8, 0u8, 0u8
             ];
-            writer_append_slice(w, @esc, 0u64, 2u64);
+            writer_append_slice(writer, @esc, 0u64, 2u64);
         },
         false -> {
-            transition (b == 92u8) {
+            transition (byte == 92u8) {
                 true -> {
                     let esc: [u8; 32] = [
                         92u8, 92u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
                         0u8, 0u8, 0u8, 0u8, 0u8
                     ];
-                    writer_append_slice(w, @esc, 0u64, 2u64);
+                    writer_append_slice(writer, @esc, 0u64, 2u64);
                 },
                 false -> {
                     let esc: [u8; 32] = [
                         92u8,
                         120u8,
-                        lower_hex_digit(b >> 4u8),
-                        lower_hex_digit(b),
+                        lower_hex_digit(byte >> 4u8),
+                        lower_hex_digit(byte),
                         0u8,
                         0u8,
                         0u8,
@@ -595,7 +596,7 @@ machine write_escaped_byte(
                         0u8,
                         0u8
                     ];
-                    writer_append_slice(w, @esc, 0u64, 4u64);
+                    writer_append_slice(writer, @esc, 0u64, 4u64);
                 }
             }
         }
@@ -603,24 +604,24 @@ machine write_escaped_byte(
 }
 
 machine write_quoted_runs_loop(
-    w: @mutable WriterState,
-    src: @[u8; 32],
+    writer: @mutable WriterState,
+    source: @[u8; 32],
     cursor: u64,
     end: u64
 )
     requires cursor <= end
     terminates by end - cursor {
-    transition (w.err == ERR_OK && cursor < end && end <= 32u64) {
+    transition (writer.err == ERR_OK && cursor < end && end <= 32u64) {
         true -> {
-            let run_end: u64 = scan_unescaped_run(src, cursor, end);
+            let run_end: u64 = scan_unescaped_run(source, cursor, end);
             transition (run_end > cursor && run_end <= end && end - run_end < end - cursor) {
                 true -> {
-                    writer_append_slice(w, src, cursor, run_end - cursor);
-                    write_quoted_runs_loop(w, src, run_end, end)
+                    writer_append_slice(writer, source, cursor, run_end - cursor);
+                    write_quoted_runs_loop(writer, source, run_end, end)
                 },
                 false -> {
-                    write_escaped_byte(w, src[cursor]);
-                    write_quoted_runs_loop(w, src, cursor + 1u64, end)
+                    write_escaped_byte(writer, source[cursor]);
+                    write_quoted_runs_loop(writer, source, cursor + 1u64, end)
                 }
             }
         },
@@ -629,7 +630,7 @@ machine write_quoted_runs_loop(
 }
 
 public machine writer_quoted_field(
-    w: @mutable WriterState,
+    writer: @mutable WriterState,
     value: Bytes32
 ) {
     let open_quote: [u8; 32] = [
@@ -638,58 +639,58 @@ public machine writer_quoted_field(
     ];
     transition (value.len > 32u64) {
         true -> {
-            transition (w.err == ERR_OK) {
+            transition (writer.err == ERR_OK) {
                 true -> {
-                    w.err = ERR_RECORD_LIMIT;
+                    writer.err = ERR_RECORD_LIMIT;
                 },
                 false -> {}
             }
         },
         false -> {
-            writer_append_slice(w, @open_quote, 0u64, 2u64);
-            write_quoted_runs_loop(w, @value.bytes, 0u64, value.len);
-            writer_append_byte(w, 34u8);
+            writer_append_slice(writer, @open_quote, 0u64, 2u64);
+            write_quoted_runs_loop(writer, @value.bytes, 0u64, value.len);
+            writer_append_byte(writer, 34u8);
         }
     }
 }
 
 public machine writer_row0(
-    w: @mutable WriterState,
+    writer: @mutable WriterState,
     label: Bytes32
 ) {
-    writer_append_b32(w, label);
-    writer_append_byte(w, 10u8);
+    writer_append_b32(writer, label);
+    writer_append_byte(writer, 10u8);
 }
 
 public machine writer_row1(
-    w: @mutable WriterState,
+    writer: @mutable WriterState,
     label: Bytes32,
-    v0: Bytes32
+    first_value: Bytes32
 ) {
-    writer_append_b32(w, label);
-    writer_quoted_field(w, v0);
-    writer_append_byte(w, 10u8);
+    writer_append_b32(writer, label);
+    writer_quoted_field(writer, first_value);
+    writer_append_byte(writer, 10u8);
 }
 
 public machine writer_row2(
-    w: @mutable WriterState,
+    writer: @mutable WriterState,
     label: Bytes32,
-    v0: Bytes32,
-    v1: Bytes32
+    first_value: Bytes32,
+    second_value: Bytes32
 ) {
-    writer_append_b32(w, label);
-    writer_quoted_field(w, v0);
-    writer_quoted_field(w, v1);
-    writer_append_byte(w, 10u8);
+    writer_append_b32(writer, label);
+    writer_quoted_field(writer, first_value);
+    writer_quoted_field(writer, second_value);
+    writer_append_byte(writer, 10u8);
 }
 
 machine digit_u64_to_ascii(
-    d: u64
+    depth: u64
 ) -> u8 {
     let table: [u8; 10] = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8];
-    transition (d < 10u64) {
+    transition (depth < 10u64) {
         true -> {
-            table[d]
+            table[depth]
         },
         false -> {
             48u8
@@ -706,12 +707,12 @@ machine write_decimal_loop(
     transition (cursor > 0u64 && cursor <= 32u64) {
         true -> {
             let next_cur: u64 = cursor - 1u64;
-            let d: u64 = remainder % 10u64;
-            digits[next_cur] = digit_u64_to_ascii(d);
-            let q: u64 = remainder / 10u64;
-            transition (q == 0u64) {
+            let depth: u64 = remainder % 10u64;
+            digits[next_cur] = digit_u64_to_ascii(depth);
+            let quotient: u64 = remainder / 10u64;
+            transition (quotient == 0u64) {
                 true -> next_cur,
-                false -> write_decimal_loop(digits, next_cur, q)
+                false -> write_decimal_loop(digits, next_cur, quotient)
             }
         },
         false -> cursor
@@ -719,12 +720,12 @@ machine write_decimal_loop(
 }
 
 public machine writer_number(
-    w: @mutable WriterState,
+    writer: @mutable WriterState,
     label: Bytes32,
     value: u64
 ) {
-    writer_append_b32(w, label);
-    writer_append_byte(w, 32u8);
+    writer_append_b32(writer, label);
+    writer_append_byte(writer, 32u8);
     mutable digits: [u8; 32] = [
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
         0u8, 0u8
@@ -732,22 +733,22 @@ public machine writer_number(
     let start: u64 = write_decimal_loop(@mutable digits, 20u64, value);
     transition (start <= 20u64) {
         true -> {
-            writer_append_slice(w, @digits, start, 20u64 - start);
-            writer_append_byte(w, 10u8);
+            writer_append_slice(writer, @digits, start, 20u64 - start);
+            writer_append_byte(writer, 10u8);
         },
         false -> {}
     }
 }
 
 public machine writer_finish(
-    w: @mutable WriterState
+    writer: @mutable WriterState
 ) -> u64 {
-    transition (w.err != ERR_OK) {
-        true -> w.err,
+    transition (writer.err != ERR_OK) {
+        true -> writer.err,
         false -> {
-            transition (w.verifying && w.expected_len != w.position) {
+            transition (writer.verifying && writer.expected_len != writer.position) {
                 true -> {
-                    w.err = ERR_NOT_CANONICAL;
+                    writer.err = ERR_NOT_CANONICAL;
                     ERR_NOT_CANONICAL
                 },
                 false -> ERR_OK
@@ -757,22 +758,22 @@ public machine writer_finish(
 }
 
 public machine reader_new(
-    buf: [u8; 160],
-    len: u64,
+    buffer: [u8; 160],
+    length: u64,
     maximum: u64,
     budget_limit: u64
 ) -> ReaderState {
-    let oversized: bool8 = len > 160u64 || len > maximum;
+    let oversized: bool8 = length > 160u64 || length > maximum;
     let bounded_len: u64 = match oversized {
         true -> 0u64,
-        false -> len
+        false -> length
     };
     let init_err: u64 = match oversized {
         true -> ERR_RECORD_LIMIT,
         false -> ERR_OK
     };
     ReaderState {
-        buf: buf,
+        buf: buffer,
         len: bounded_len,
         position: 0u64,
         budget_limit: budget_limit,
@@ -783,31 +784,31 @@ public machine reader_new(
 }
 
 machine is_ascii_whitespace(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b == 32u8 || b == 10u8 || b == 13u8 || b == 9u8 || b == 12u8
+    byte == 32u8 || byte == 10u8 || byte == 13u8 || byte == 9u8 || byte == 12u8
 }
 
 machine is_atom_byte(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b >= 33u8 && b <= 126u8 && b != 34u8
+    byte >= 33u8 && byte <= 126u8 && byte != 34u8
 }
 
 machine skip_ws_loop(
-    r: @mutable ReaderState,
-    pos: u64,
+    reader: @mutable ReaderState,
+    cursor_position: u64,
     end: u64
 )
-    requires pos <= end
-    terminates by end - pos {
-    transition (pos < end && end <= 160u64) {
+    requires cursor_position <= end
+    terminates by end - cursor_position {
+    transition (cursor_position < end && end <= 160u64) {
         true -> {
-            transition (is_ascii_whitespace(r.buf[pos])) {
+            transition (is_ascii_whitespace(reader.buf[cursor_position])) {
                 true -> {
-                    let next_pos: u64 = pos + 1u64;
-                    r.position = next_pos;
-                    skip_ws_loop(r, next_pos, end)
+                    let next_pos: u64 = cursor_position + 1u64;
+                    reader.position = next_pos;
+                    skip_ws_loop(reader, next_pos, end)
                 },
                 false -> {}
             }
@@ -817,41 +818,41 @@ machine skip_ws_loop(
 }
 
 public machine reader_skip_whitespace(
-    r: @mutable ReaderState
+    reader: @mutable ReaderState
 ) {
-    let pos: u64 = r.position;
-    let end: u64 = r.len;
-    transition (pos <= end && end <= 160u64) {
+    let cursor_position: u64 = reader.position;
+    let end: u64 = reader.len;
+    transition (cursor_position <= end && end <= 160u64) {
         true -> {
-            skip_ws_loop(r, pos, end);
+            skip_ws_loop(reader, cursor_position, end);
         },
         false -> {}
     }
 }
 
 machine read_atom_loop(
-    r: @mutable ReaderState,
+    reader: @mutable ReaderState,
     out: @mutable Bytes32,
-    pos: u64,
+    cursor_position: u64,
     end: u64
 )
-    requires pos <= end
-    terminates by end - pos {
-    transition (pos < end && r.err == ERR_OK && end <= 160u64) {
+    requires cursor_position <= end
+    terminates by end - cursor_position {
+    transition (cursor_position < end && reader.err == ERR_OK && end <= 160u64) {
         true -> {
-            let b: u8 = r.buf[pos];
-            transition (is_atom_byte(b)) {
+            let byte: u8 = reader.buf[cursor_position];
+            transition (is_atom_byte(byte)) {
                 true -> {
-                    let next_pos: u64 = pos + 1u64;
-                    r.position = next_pos;
+                    let next_pos: u64 = cursor_position + 1u64;
+                    reader.position = next_pos;
                     transition (out.len < 32u64) {
                         true -> {
-                            out.bytes[out.len] = b;
+                            out.bytes[out.len] = byte;
                             out.len = out.len + 1u64;
-                            read_atom_loop(r, out, next_pos, end)
+                            read_atom_loop(reader, out, next_pos, end)
                         },
                         false -> {
-                            r.err = ERR_TOKEN_LIMIT;
+                            reader.err = ERR_TOKEN_LIMIT;
                         }
                     }
                 },
@@ -863,24 +864,24 @@ machine read_atom_loop(
 }
 
 public machine reader_atom(
-    r: @mutable ReaderState
+    reader: @mutable ReaderState
 ) -> BytesResult {
-    transition (r.err != ERR_OK) {
-        true -> BytesResult { bytes: empty_bytes32(), err: r.err },
+    transition (reader.err != ERR_OK) {
+        true -> BytesResult { bytes: empty_bytes32(), err: reader.err },
         false -> {
-            reader_skip_whitespace(r);
+            reader_skip_whitespace(reader);
             mutable out: Bytes32 = empty_bytes32();
-            let pos: u64 = r.position;
-            let end: u64 = r.len;
-            transition (pos <= end && end <= 160u64) {
+            let cursor_position: u64 = reader.position;
+            let end: u64 = reader.len;
+            transition (cursor_position <= end && end <= 160u64) {
                 true -> {
-                    read_atom_loop(r, @mutable out, pos, end);
-                    transition (r.err != ERR_OK) {
-                        true -> BytesResult { bytes: out, err: r.err },
+                    read_atom_loop(reader, @mutable out, cursor_position, end);
+                    transition (reader.err != ERR_OK) {
+                        true -> BytesResult { bytes: out, err: reader.err },
                         false -> {
                             transition (out.len == 0u64) {
                                 true -> {
-                                    r.err = ERR_EXPECTED_TOKEN;
+                                    reader.err = ERR_EXPECTED_TOKEN;
                                     BytesResult { bytes: out, err: ERR_EXPECTED_TOKEN }
                                 },
                                 false -> BytesResult { bytes: out, err: ERR_OK }
@@ -889,7 +890,7 @@ public machine reader_atom(
                     }
                 },
                 false -> {
-                    r.err = ERR_EXPECTED_TOKEN;
+                    reader.err = ERR_EXPECTED_TOKEN;
                     BytesResult { bytes: out, err: ERR_EXPECTED_TOKEN }
                 }
             }
@@ -898,17 +899,17 @@ public machine reader_atom(
 }
 
 machine bytes32_eq_loop(
-    a: @[u8; 32],
-    b: @[u8; 32],
-    idx: u64,
-    len: u64
+    left_slice: @[u8; 32],
+    bytes: @[u8; 32],
+    index: u64,
+    length: u64
 ) -> bool8
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx < len && idx < 32u64) {
+    requires index <= length
+    terminates by length - index {
+    transition (index < length && index < 32u64) {
         true -> {
-            transition (a[idx] == b[idx]) {
-                true -> bytes32_eq_loop(a, b, idx + 1u64, len),
+            transition (left_slice[index] == bytes[index]) {
+                true -> bytes32_eq_loop(left_slice, bytes, index + 1u64, length),
                 false -> false
             }
         },
@@ -917,27 +918,27 @@ machine bytes32_eq_loop(
 }
 
 public machine bytes32_eq(
-    a: Bytes32,
-    b: Bytes32
+    left: Bytes32,
+    buffer: Bytes32
 ) -> bool8 {
-    transition (a.len == b.len && a.len <= 32u64) {
-        true -> bytes32_eq_loop(@a.bytes, @b.bytes, 0u64, a.len),
+    transition (left.len == buffer.len && left.len <= 32u64) {
+        true -> bytes32_eq_loop(@left.bytes, @buffer.bytes, 0u64, left.len),
         false -> false
     }
 }
 
 public machine reader_expect(
-    r: @mutable ReaderState,
+    reader: @mutable ReaderState,
     expected: Bytes32
 ) -> u64 {
-    let tok: BytesResult = reader_atom(r);
+    let tok: BytesResult = reader_atom(reader);
     transition (tok.err != ERR_OK) {
         true -> tok.err,
         false -> {
             transition (bytes32_eq(tok.bytes, expected)) {
                 true -> ERR_OK,
                 false -> {
-                    r.err = ERR_UNEXPECTED_FIELD;
+                    reader.err = ERR_UNEXPECTED_FIELD;
                     ERR_UNEXPECTED_FIELD
                 }
             }
@@ -946,33 +947,33 @@ public machine reader_expect(
 }
 
 machine ascii_digit_to_u64(
-    b: u8
+    byte: u8
 ) -> u64 {
-    transition (b == 48u8) {
+    transition (byte == 48u8) {
         true -> 0u64,
         false -> {
-            transition (b == 49u8) {
+            transition (byte == 49u8) {
                 true -> 1u64,
                 false -> {
-                    transition (b == 50u8) {
+                    transition (byte == 50u8) {
                         true -> 2u64,
                         false -> {
-                            transition (b == 51u8) {
+                            transition (byte == 51u8) {
                                 true -> 3u64,
                                 false -> {
-                                    transition (b == 52u8) {
+                                    transition (byte == 52u8) {
                                         true -> 4u64,
                                         false -> {
-                                            transition (b == 53u8) {
+                                            transition (byte == 53u8) {
                                                 true -> 5u64,
                                                 false -> {
-                                                    transition (b == 54u8) {
+                                                    transition (byte == 54u8) {
                                                         true -> 6u64,
                                                         false -> {
-                                                            transition (b == 55u8) {
+                                                            transition (byte == 55u8) {
                                                                 true -> 7u64,
                                                                 false -> {
-                                                                    transition (b == 56u8) {
+                                                                    transition (byte == 56u8) {
                                                                         true -> 8u64,
                                                                         false -> 9u64
                                                                     }
@@ -995,32 +996,32 @@ machine ascii_digit_to_u64(
 }
 
 machine parse_number_loop(
-    buf: @[u8; 32],
-    idx: u64,
-    len: u64,
-    acc: u64,
+    buffer: @[u8; 32],
+    index: u64,
+    length: u64,
+    accumulator: u64,
     overflowed: bool8
 ) -> NumberResult
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires index <= length
+    terminates by length - index {
+    transition (index >= length) {
         true -> {
             transition (overflowed) {
                 true -> NumberResult { value: 0u64, err: ERR_COUNT_OVERFLOW },
-                false -> NumberResult { value: acc, err: ERR_OK }
+                false -> NumberResult { value: accumulator, err: ERR_OK }
             }
         },
         false -> {
-            transition (idx < 32u64) {
+            transition (index < 32u64) {
                 true -> {
-                    let b: u8 = buf[idx];
-                    transition (b >= 48u8 && b <= 57u8) {
+                    let byte: u8 = buffer[index];
+                    transition (byte >= 48u8 && byte <= 57u8) {
                         true -> {
-                            let d: u64 = ascii_digit_to_u64(b);
-                            let fits_u64: bool8 = acc < 1844674407370955161u64 || (acc == 1844674407370955161u64 && d <= 5u64);
-                            transition (!overflowed && d <= 9u64 && fits_u64) {
-                                true -> parse_number_loop(buf, idx + 1u64, len, acc * 10u64 + d, false),
-                                false -> parse_number_loop(buf, idx + 1u64, len, acc, true)
+                            let depth: u64 = ascii_digit_to_u64(byte);
+                            let fits_u64: bool8 = accumulator < 1844674407370955161u64 || (accumulator == 1844674407370955161u64 && depth <= 5u64);
+                            transition (!overflowed && depth <= 9u64 && fits_u64) {
+                                true -> parse_number_loop(buffer, index + 1u64, length, accumulator * 10u64 + depth, false),
+                                false -> parse_number_loop(buffer, index + 1u64, length, accumulator, true)
                             }
                         },
                         false -> NumberResult { value: 0u64, err: ERR_INVALID_COUNT }
@@ -1033,23 +1034,23 @@ machine parse_number_loop(
 }
 
 public machine reader_number(
-    r: @mutable ReaderState,
+    reader: @mutable ReaderState,
     maximum: u64
 ) -> NumberResult {
-    let tok: BytesResult = reader_atom(r);
+    let tok: BytesResult = reader_atom(reader);
     transition (tok.err != ERR_OK) {
         true -> NumberResult { value: 0u64, err: tok.err },
         false -> {
             let parsed: NumberResult = parse_number_loop(@tok.bytes.bytes, 0u64, clamp_u64(tok.bytes.len, 32u64), 0u64, false);
             transition (parsed.err != ERR_OK) {
                 true -> {
-                    r.err = parsed.err;
+                    reader.err = parsed.err;
                     parsed
                 },
                 false -> {
                     transition (parsed.value > maximum) {
                         true -> {
-                            r.err = ERR_COUNT_LIMIT;
+                            reader.err = ERR_COUNT_LIMIT;
                             NumberResult { value: 0u64, err: ERR_COUNT_LIMIT }
                         },
                         false -> parsed
@@ -1061,17 +1062,17 @@ public machine reader_number(
 }
 
 public machine reader_count(
-    r: @mutable ReaderState,
+    reader: @mutable ReaderState,
     maximum: u64
 ) -> NumberResult {
-    let num: NumberResult = reader_number(r, maximum);
-    transition (num.err != ERR_OK) {
-        true -> num,
+    let number: NumberResult = reader_number(reader, maximum);
+    transition (number.err != ERR_OK) {
+        true -> number,
         false -> {
-            transition (r.position <= r.len && num.value <= r.len - r.position) {
-                true -> num,
+            transition (reader.position <= reader.len && number.value <= reader.len - reader.position) {
+                true -> number,
                 false -> {
-                    r.err = ERR_COUNT_REMAINING;
+                    reader.err = ERR_COUNT_REMAINING;
                     NumberResult { value: 0u64, err: ERR_COUNT_REMAINING }
                 }
             }
@@ -1080,16 +1081,16 @@ public machine reader_count(
 }
 
 machine hex_nibble_val(
-    b: u8
+    byte: u8
 ) -> u8 {
-    transition (b >= 48u8 && b <= 57u8) {
+    transition (byte >= 48u8 && byte <= 57u8) {
         true -> {
-            b - 48u8
+            byte - 48u8
         },
         false -> {
-            transition (b >= 97u8 && b <= 102u8) {
+            transition (byte >= 97u8 && byte <= 102u8) {
                 true -> {
-                    (b - 97u8) + 10u8
+                    (byte - 97u8) + 10u8
                 },
                 false -> {
                     255u8
@@ -1110,43 +1111,43 @@ const STEP_END: u64 = 2u64;
 const STEP_ERR: u64 = 3u64;
 
 machine reader_take(
-    r: @mutable ReaderState
+    reader: @mutable ReaderState
 ) -> DecodedStep {
-    transition (r.position < r.len && r.len <= 160u64) {
+    transition (reader.position < reader.len && reader.len <= 160u64) {
         true -> {
-            let b: u8 = r.buf[r.position];
-            r.position = r.position + 1u64;
-            DecodedStep { kind: STEP_BYTE, byte: b, err: ERR_OK }
+            let right_byte: u8 = reader.buf[reader.position];
+            reader.position = reader.position + 1u64;
+            DecodedStep { kind: STEP_BYTE, byte: right_byte, err: ERR_OK }
         },
         false -> {
-            r.err = ERR_TRUNCATED;
+            reader.err = ERR_TRUNCATED;
             DecodedStep { kind: STEP_ERR, byte: 0u8, err: ERR_TRUNCATED }
         }
     }
 }
 
 machine decode_hex_escape(
-    r: @mutable ReaderState
+    reader: @mutable ReaderState
 ) -> DecodedStep {
-    let hi_step: DecodedStep = reader_take(r);
+    let hi_step: DecodedStep = reader_take(reader);
     transition (hi_step.kind != STEP_BYTE) {
         true -> hi_step,
         false -> {
             let hi: u8 = hex_nibble_val(hi_step.byte);
             transition (hi >= 16u8) {
                 true -> {
-                    r.err = ERR_INVALID_HEX;
+                    reader.err = ERR_INVALID_HEX;
                     DecodedStep { kind: STEP_ERR, byte: 0u8, err: ERR_INVALID_HEX }
                 },
                 false -> {
-                    let lo_step: DecodedStep = reader_take(r);
+                    let lo_step: DecodedStep = reader_take(reader);
                     transition (lo_step.kind != STEP_BYTE) {
                         true -> lo_step,
                         false -> {
                             let lo: u8 = hex_nibble_val(lo_step.byte);
                             transition (lo >= 16u8) {
                                 true -> {
-                                    r.err = ERR_INVALID_HEX;
+                                    reader.err = ERR_INVALID_HEX;
                                     DecodedStep { kind: STEP_ERR, byte: 0u8, err: ERR_INVALID_HEX }
                                 },
                                 false -> {
@@ -1163,9 +1164,9 @@ machine decode_hex_escape(
 }
 
 machine reader_decoded_byte(
-    r: @mutable ReaderState
+    reader: @mutable ReaderState
 ) -> DecodedStep {
-    let first: DecodedStep = reader_take(r);
+    let first: DecodedStep = reader_take(reader);
     transition (first.kind != STEP_BYTE) {
         true -> first,
         false -> {
@@ -1174,7 +1175,7 @@ machine reader_decoded_byte(
                 false -> {
                     transition (first.byte == 92u8) {
                         true -> {
-                            let esc: DecodedStep = reader_take(r);
+                            let esc: DecodedStep = reader_take(reader);
                             transition (esc.kind != STEP_BYTE) {
                                 true -> esc,
                                 false -> {
@@ -1182,9 +1183,9 @@ machine reader_decoded_byte(
                                         true -> esc,
                                         false -> {
                                             transition (esc.byte == 120u8) {
-                                                true -> decode_hex_escape(r),
+                                                true -> decode_hex_escape(reader),
                                                 false -> {
-                                                    r.err = ERR_INVALID_ESCAPE;
+                                                    reader.err = ERR_INVALID_ESCAPE;
                                                     DecodedStep { kind: STEP_ERR, byte: 0u8, err: ERR_INVALID_ESCAPE }
                                                 }
                                             }
@@ -1197,7 +1198,7 @@ machine reader_decoded_byte(
                             transition (first.byte >= 32u8 && first.byte <= 126u8) {
                                 true -> first,
                                 false -> {
-                                    r.err = ERR_UNESCAPED_BYTE;
+                                    reader.err = ERR_UNESCAPED_BYTE;
                                     DecodedStep { kind: STEP_ERR, byte: 0u8, err: ERR_UNESCAPED_BYTE }
                                 }
                             }
@@ -1210,21 +1211,21 @@ machine reader_decoded_byte(
 }
 
 machine scan_quoted_len_loop(
-    r: @mutable ReaderState,
+    reader: @mutable ReaderState,
     maximum: u64,
     len_acc: u64,
-    pos: u64,
+    cursor_position: u64,
     end: u64
 ) -> NumberResult
-    requires pos <= end
-    terminates by end - pos {
-    transition (pos >= end) {
+    requires cursor_position <= end
+    terminates by end - cursor_position {
+    transition (cursor_position >= end) {
         true -> {
-            r.err = ERR_TRUNCATED;
+            reader.err = ERR_TRUNCATED;
             NumberResult { value: 0u64, err: ERR_TRUNCATED }
         },
         false -> {
-            let step: DecodedStep = reader_decoded_byte(r);
+            let step: DecodedStep = reader_decoded_byte(reader);
             transition (step.kind == STEP_END) {
                 true -> NumberResult { value: len_acc, err: ERR_OK },
                 false -> {
@@ -1233,15 +1234,15 @@ machine scan_quoted_len_loop(
                         false -> {
                             transition (len_acc == maximum || len_acc >= 32u64) {
                                 true -> {
-                                    r.err = ERR_FIELD_LIMIT;
+                                    reader.err = ERR_FIELD_LIMIT;
                                     NumberResult { value: 0u64, err: ERR_FIELD_LIMIT }
                                 },
                                 false -> {
-                                    let next_pos: u64 = r.position;
-                                    transition (next_pos > pos && next_pos <= end && end - next_pos < end - pos) {
-                                        true -> scan_quoted_len_loop(r, maximum, len_acc + 1u64, next_pos, end),
+                                    let next_pos: u64 = reader.position;
+                                    transition (next_pos > cursor_position && next_pos <= end && end - next_pos < end - cursor_position) {
+                                        true -> scan_quoted_len_loop(reader, maximum, len_acc + 1u64, next_pos, end),
                                         false -> {
-                                            r.err = ERR_TRUNCATED;
+                                            reader.err = ERR_TRUNCATED;
                                             NumberResult { value: 0u64, err: ERR_TRUNCATED }
                                         }
                                     }
@@ -1256,50 +1257,50 @@ machine scan_quoted_len_loop(
 }
 
 machine fast_copy_bytes_loop(
-    r: @mutable ReaderState,
+    reader: @mutable ReaderState,
     out: @mutable Bytes32,
     src_idx: u64,
     dst_idx: u64,
-    len: u64
+    length: u64
 )
-    requires dst_idx <= len
-    terminates by len - dst_idx {
-    transition (dst_idx < len && src_idx < 160u64 && dst_idx < 32u64) {
+    requires dst_idx <= length
+    terminates by length - dst_idx {
+    transition (dst_idx < length && src_idx < 160u64 && dst_idx < 32u64) {
         true -> {
-            out.bytes[dst_idx] = r.buf[src_idx];
-            fast_copy_bytes_loop(r, out, src_idx + 1u64, dst_idx + 1u64, len)
+            out.bytes[dst_idx] = reader.buf[src_idx];
+            fast_copy_bytes_loop(reader, out, src_idx + 1u64, dst_idx + 1u64, length)
         },
         false -> {}
     }
 }
 
 machine pass2_decode_loop(
-    r: @mutable ReaderState,
+    reader: @mutable ReaderState,
     out: @mutable Bytes32,
-    pos: u64,
+    cursor_position: u64,
     end: u64
 )
-    requires pos <= end
-    terminates by end - pos {
-    transition (pos < end && r.err == ERR_OK) {
+    requires cursor_position <= end
+    terminates by end - cursor_position {
+    transition (cursor_position < end && reader.err == ERR_OK) {
         true -> {
-            let step: DecodedStep = reader_decoded_byte(r);
+            let step: DecodedStep = reader_decoded_byte(reader);
             transition (step.kind == STEP_BYTE && out.len < 32u64) {
                 true -> {
                     out.bytes[out.len] = step.byte;
                     out.len = out.len + 1u64;
-                    let next_pos: u64 = r.position;
-                    transition (r.pass2_decodes < 1000000000u64) {
+                    let next_pos: u64 = reader.position;
+                    transition (reader.pass2_decodes < 1000000000u64) {
                         true -> {
-                            r.pass2_decodes = r.pass2_decodes + 1u64;
-                            transition (next_pos > pos && next_pos <= end && end - next_pos < end - pos) {
-                                true -> pass2_decode_loop(r, out, next_pos, end),
+                            reader.pass2_decodes = reader.pass2_decodes + 1u64;
+                            transition (next_pos > cursor_position && next_pos <= end && end - next_pos < end - cursor_position) {
+                                true -> pass2_decode_loop(reader, out, next_pos, end),
                                 false -> {}
                             }
                         },
                         false -> {
-                            transition (next_pos > pos && next_pos <= end && end - next_pos < end - pos) {
-                                true -> pass2_decode_loop(r, out, next_pos, end),
+                            transition (next_pos > cursor_position && next_pos <= end && end - next_pos < end - cursor_position) {
+                                true -> pass2_decode_loop(reader, out, next_pos, end),
                                 false -> {}
                             }
                         }
@@ -1313,43 +1314,43 @@ machine pass2_decode_loop(
 }
 
 public machine reader_bytes(
-    r: @mutable ReaderState,
+    reader: @mutable ReaderState,
     maximum: u64
 ) -> BytesResult {
-    transition (r.err != ERR_OK) {
-        true -> BytesResult { bytes: empty_bytes32(), err: r.err },
+    transition (reader.err != ERR_OK) {
+        true -> BytesResult { bytes: empty_bytes32(), err: reader.err },
         false -> {
-            reader_skip_whitespace(r);
-            let total_len: u64 = r.len;
-            transition (r.position < total_len && total_len <= 160u64 && r.buf[r.position] == 34u8) {
+            reader_skip_whitespace(reader);
+            let total_len: u64 = reader.len;
+            transition (reader.position < total_len && total_len <= 160u64 && reader.buf[reader.position] == 34u8) {
                 true -> {
-                    r.position = r.position + 1u64;
-                    let start: u64 = r.position;
-                    let scanned: NumberResult = scan_quoted_len_loop(r, maximum, 0u64, start, total_len);
+                    reader.position = reader.position + 1u64;
+                    let start: u64 = reader.position;
+                    let scanned: NumberResult = scan_quoted_len_loop(reader, maximum, 0u64, start, total_len);
                     transition (scanned.err != ERR_OK) {
                         true -> BytesResult { bytes: empty_bytes32(), err: scanned.err },
                         false -> {
                             let length: u64 = scanned.value;
-                            let end: u64 = r.position;
-                            transition (length <= r.budget_limit && r.budget_used <= r.budget_limit - length) {
+                            let end: u64 = reader.position;
+                            transition (length <= reader.budget_limit && reader.budget_used <= reader.budget_limit - length) {
                                 true -> {
-                                    r.budget_used = r.budget_used + length;
+                                    reader.budget_used = reader.budget_used + length;
                                     mutable out: Bytes32 = empty_bytes32();
                                     transition (end > start && end - 1u64 - start == length && length <= 32u64) {
                                         true -> {
-                                            fast_copy_bytes_loop(r, @mutable out, start, 0u64, length);
+                                            fast_copy_bytes_loop(reader, @mutable out, start, 0u64, length);
                                             out.len = length;
                                             BytesResult { bytes: out, err: ERR_OK }
                                         },
                                         false -> {
-                                            r.position = start;
-                                            pass2_decode_loop(r, @mutable out, start, total_len);
-                                            BytesResult { bytes: out, err: r.err }
+                                            reader.position = start;
+                                            pass2_decode_loop(reader, @mutable out, start, total_len);
+                                            BytesResult { bytes: out, err: reader.err }
                                         }
                                     }
                                 },
                                 false -> {
-                                    r.err = ERR_BUDGET_EXCEEDED;
+                                    reader.err = ERR_BUDGET_EXCEEDED;
                                     BytesResult { bytes: empty_bytes32(), err: ERR_BUDGET_EXCEEDED }
                                 }
                             }
@@ -1357,7 +1358,7 @@ public machine reader_bytes(
                     }
                 },
                 false -> {
-                    r.err = ERR_EXPECTED_QUOTE;
+                    reader.err = ERR_EXPECTED_QUOTE;
                     BytesResult { bytes: empty_bytes32(), err: ERR_EXPECTED_QUOTE }
                 }
             }
@@ -1369,41 +1370,41 @@ public machine reader_bytes(
 // field has no escapes (0 budget charged, 0 pass-2 decodes), falling back to pass-2 decode
 // with budget charge only when escapes are present.
 public machine reader_borrowed_or_owned_bytes(
-    r: @mutable ReaderState,
+    reader: @mutable ReaderState,
     maximum: u64
 ) -> BytesResult {
-    transition (r.err != ERR_OK) {
-        true -> BytesResult { bytes: empty_bytes32(), err: r.err },
+    transition (reader.err != ERR_OK) {
+        true -> BytesResult { bytes: empty_bytes32(), err: reader.err },
         false -> {
-            reader_skip_whitespace(r);
-            let total_len: u64 = r.len;
-            transition (r.position < total_len && total_len <= 160u64 && r.buf[r.position] == 34u8) {
+            reader_skip_whitespace(reader);
+            let total_len: u64 = reader.len;
+            transition (reader.position < total_len && total_len <= 160u64 && reader.buf[reader.position] == 34u8) {
                 true -> {
-                    r.position = r.position + 1u64;
-                    let start: u64 = r.position;
-                    let scanned: NumberResult = scan_quoted_len_loop(r, maximum, 0u64, start, total_len);
+                    reader.position = reader.position + 1u64;
+                    let start: u64 = reader.position;
+                    let scanned: NumberResult = scan_quoted_len_loop(reader, maximum, 0u64, start, total_len);
                     transition (scanned.err != ERR_OK) {
                         true -> BytesResult { bytes: empty_bytes32(), err: scanned.err },
                         false -> {
                             let length: u64 = scanned.value;
-                            let end: u64 = r.position;
+                            let end: u64 = reader.position;
                             mutable out: Bytes32 = empty_bytes32();
                             transition (end > start && end - 1u64 - start == length && length <= 32u64) {
                                 true -> {
-                                    fast_copy_bytes_loop(r, @mutable out, start, 0u64, length);
+                                    fast_copy_bytes_loop(reader, @mutable out, start, 0u64, length);
                                     out.len = length;
                                     BytesResult { bytes: out, err: ERR_OK }
                                 },
                                 false -> {
-                                    transition (length <= r.budget_limit && r.budget_used <= r.budget_limit - length) {
+                                    transition (length <= reader.budget_limit && reader.budget_used <= reader.budget_limit - length) {
                                         true -> {
-                                            r.budget_used = r.budget_used + length;
-                                            r.position = start;
-                                            pass2_decode_loop(r, @mutable out, start, total_len);
-                                            BytesResult { bytes: out, err: r.err }
+                                            reader.budget_used = reader.budget_used + length;
+                                            reader.position = start;
+                                            pass2_decode_loop(reader, @mutable out, start, total_len);
+                                            BytesResult { bytes: out, err: reader.err }
                                         },
                                         false -> {
-                                            r.err = ERR_BUDGET_EXCEEDED;
+                                            reader.err = ERR_BUDGET_EXCEEDED;
                                             BytesResult { bytes: empty_bytes32(), err: ERR_BUDGET_EXCEEDED }
                                         }
                                     }
@@ -1413,7 +1414,7 @@ public machine reader_borrowed_or_owned_bytes(
                     }
                 },
                 false -> {
-                    r.err = ERR_EXPECTED_QUOTE;
+                    reader.err = ERR_EXPECTED_QUOTE;
                     BytesResult { bytes: empty_bytes32(), err: ERR_EXPECTED_QUOTE }
                 }
             }
@@ -1422,16 +1423,16 @@ public machine reader_borrowed_or_owned_bytes(
 }
 
 public machine reader_finish(
-    r: @mutable ReaderState
+    reader: @mutable ReaderState
 ) -> u64 {
-    transition (r.err != ERR_OK) {
-        true -> r.err,
+    transition (reader.err != ERR_OK) {
+        true -> reader.err,
         false -> {
-            reader_skip_whitespace(r);
-            transition (r.position == r.len) {
+            reader_skip_whitespace(reader);
+            transition (reader.position == reader.len) {
                 true -> ERR_OK,
                 false -> {
-                    r.err = ERR_TRAILING_TEXT;
+                    reader.err = ERR_TRAILING_TEXT;
                     ERR_TRAILING_TEXT
                 }
             }

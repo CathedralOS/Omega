@@ -36,7 +36,7 @@ machine macos_arm64_posix_decode_metadata(
         let ctime: i64 = stat.ctime.seconds;
         let blocks: u64 = |numeric|::narrow_i64_to_u64_exact(block_count);
         let blksize: u64 = |numeric|::narrow_i64_to_u64_exact(block_size);
-        let len: i64 = stat.size;
+        let byte_length: i64 = stat.size;
         let mtime: i64 = stat.mtime.seconds;
         let atime: i64 = stat.atime.seconds;
         let btime: i64 = stat.btime.seconds;
@@ -51,7 +51,7 @@ machine macos_arm64_posix_decode_metadata(
             blksize: blksize
         };
         let metadata: |filesystem|::Metadata = |filesystem|::Metadata {
-            length: len,
+            length: byte_length,
             kind: |adapter|::posix_metadata_kind(mode),
             permissions: |filesystem|::Permissions::Posix { mode: mode & 4095 },
             nlink: nlink,

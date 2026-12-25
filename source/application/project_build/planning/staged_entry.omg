@@ -42,13 +42,13 @@ public machine prepare(
 
 machine terminated_length(
     storage: @[u8],
-    pos: u64
+    position: u64
 ) -> u64
-    requires pos <= storage.length
-    terminates by storage.length - pos {
-    transition pos < storage.length && storage[pos] != 0 {
-        true -> terminated_length(storage, pos + 1),
-        false -> pos
+    requires position <= storage.length
+    terminates by storage.length - position {
+    transition position < storage.length && storage[position] != 0 {
+        true -> terminated_length(storage, position + 1),
+        false -> position
     }
 }
 

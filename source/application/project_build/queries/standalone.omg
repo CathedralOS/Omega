@@ -121,9 +121,9 @@ public machine activate(
                 StandaloneBuffersOutcome::Failed -> Result::Incomplete,
                 StandaloneBuffersOutcome::Ok { buffers as owned_buffers } -> {
                     mutable buffers: StandaloneBuffers = move owned_buffers;
-                    let res: Result = with_pages(bytes, subject, sources, @order[..subject.package_count], output, @mutable application, @mutable buffers);
+                    let outcome: Result = with_pages(bytes, subject, sources, @order[..subject.package_count], output, @mutable application, @mutable buffers);
                     release_standalone_buffers(move buffers);
-                    res
+                    outcome
                 }
             }
     }

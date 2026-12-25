@@ -116,18 +116,18 @@ public data PriorMatchFacts [copy] {
 // =========================================================================
 
 machine zero_u8_prefix(
-    buf: @mutable [u8],
-    len: u64,
-    idx: u64
+    buffer: @mutable [u8],
+    byte_length: u64,
+    index: u64
 ) -> u64
-    requires len <= buf.length, idx <= len
-    terminates by len - idx {
-    transition idx < len {
+    requires byte_length <= buffer.length, index <= byte_length
+    terminates by byte_length - index {
+    transition index < byte_length {
         true -> {
-            buf[idx] = 0;
-            zero_u8_prefix(buf, len, idx + 1)
+            buffer[index] = 0;
+            zero_u8_prefix(buffer, byte_length, index + 1)
         },
-        false -> idx
+        false -> index
     }
 }
 
@@ -206,9 +206,9 @@ machine propagate_edges_for_requester(
                                         true -> requester_mask,
                                         false -> PURPOSE_BUILD_BIT
                                     };
-                                    let cur: u8 = masks[edge.selected_idx];
-                                    let next_mask: u8 = cur | contrib;
-                                    match next_mask != cur && unpopulated_bits > 0 {
+                                    let current: u8 = masks[edge.selected_idx];
+                                    let next_mask: u8 = current | contrib;
+                                    match next_mask != current && unpopulated_bits > 0 {
                                         true -> {
                                             masks[edge.selected_idx] = next_mask;
                                             transition worklist_len < worklist.length {
@@ -325,23 +325,23 @@ machine run_roster_worklist(
 machine validate_and_count_masks(
     masks: @[u8],
     package_count: u64,
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> RosterResult
-    requires package_count <= masks.length, idx <= package_count, package_count <= 1000000, acc <= idx + idx
-    terminates by package_count - idx {
-    transition idx < package_count {
+    requires package_count <= masks.length, index <= package_count, package_count <= 1000000, accumulator <= index + index
+    terminates by package_count - index {
+    transition index < package_count {
         true -> {
-            let m: u8 = masks[idx];
-            match m == 0 {
+            let mask: u8 = masks[index];
+            match mask == 0 {
                 true -> RosterResult { status: ROSTER_ERR_UNREACHABLE, occurrence_count: 0 },
                 false -> {
-                    let bits: u64 = mask_bit_count(m);
-                    validate_and_count_masks(masks, package_count, idx + 1, acc + bits)
+                    let bits: u64 = mask_bit_count(mask);
+                    validate_and_count_masks(masks, package_count, index + 1, accumulator + bits)
                 }
             }
         },
-        false -> RosterResult { status: ROSTER_OK, occurrence_count: acc }
+        false -> RosterResult { status: ROSTER_OK, occurrence_count: accumulator }
     }
 }
 
@@ -402,18 +402,18 @@ public machine reserve_policy_budget(
 machine find_build_purpose_pkg(
     masks: @[u8],
     package_count: u64,
-    idx: u64
+    index: u64
 ) -> AdmitResult
-    requires package_count <= masks.length, idx <= package_count
-    terminates by package_count - idx {
-    transition idx < package_count {
+    requires package_count <= masks.length, index <= package_count
+    terminates by package_count - index {
+    transition index < package_count {
         true -> {
-            match (masks[idx] & PURPOSE_BUILD_BIT) != 0 {
+            match (masks[index] & PURPOSE_BUILD_BIT) != 0 {
                 true -> AdmitResult {
                         status: ADMIT_ERR_UNSUPPORTED_BUILD_ACTIVATION,
-                        offending_pkg_idx: idx
+                        offending_pkg_idx: index
                     },
-                false -> find_build_purpose_pkg(masks, package_count, idx + 1)
+                false -> find_build_purpose_pkg(masks, package_count, index + 1)
             }
         },
         false -> AdmitResult { status: ADMIT_OK, offending_pkg_idx: 0 }
@@ -437,32 +437,34 @@ public machine check_build_activation_admitted(
 // =========================================================================
 
 public machine verify_dependency_handoff_custody(
-    c: HandoffCustodyCheck
+    count: HandoffCustodyCheck
 ) -> bool8 {
-    let valid_purpose: bool8 = c.expected_purpose == PURPOSE_PRODUCT || c.expected_purpose == PURPOSE_BUILD;
-    let product_commit_ok: bool8 = match c.expected_purpose == PURPOSE_PRODUCT {
-        true -> c.bundle_source_commit == c.review_source_commit,
+    let valid_purpose: bool8 = count.expected_purpose == PURPOSE_PRODUCT || count.expected_purpose == PURPOSE_BUILD;
+    let product_commit_ok: bool8 = match count.expected_purpose == PURPOSE_PRODUCT {
+        true -> count.bundle_source_commit == count.review_source_commit,
         false -> true
     };
-    valid_purpose && c.resolution_matches && c.bundle_package_id == c.expected_package_id && c.bundle_purpose == c.expected_purpose && c.bundle_source_commit == c.review_handoff_commit
-        && product_commit_ok
+    valid_purpose && count.resolution_matches && count.bundle_package_id == count.expected_package_id && count.bundle_purpose == count.expected_purpose
+        && count.bundle_source_commit == count.review_handoff_commit && product_commit_ok
 }
 
 public machine verify_compiled_occurrence_invariants(
-    c: CompiledOccurrenceCheck
+    count: CompiledOccurrenceCheck
 ) -> bool8 {
-    let valid_purpose: bool8 = c.purpose == PURPOSE_PRODUCT || c.purpose == PURPOSE_BUILD;
-    let product_commit_ok: bool8 = match c.purpose == PURPOSE_PRODUCT {
-        true -> c.handoff_commit == c.source_commit,
+    let valid_purpose: bool8 = count.purpose == PURPOSE_PRODUCT || count.purpose == PURPOSE_BUILD;
+    let product_commit_ok: bool8 = match count.purpose == PURPOSE_PRODUCT {
+        true -> count.handoff_commit == count.source_commit,
         false -> true
     };
-    let exec_profile_ok: bool8 = c.bundle_exec_profile_present == c.expected_exec_profile_present && (!c.bundle_exec_profile_present || c.bundle_exec_profile == c.expected_exec_profile);
-    let obs_ok: bool8 = match c.has_selection_observation {
-        true -> c.has_observation_summary && c.selection_observation_digest == c.observation_summary_digest,
+    let exec_profile_ok: bool8 = count.bundle_exec_profile_present == count.expected_exec_profile_present && (!count.bundle_exec_profile_present
+        || count.bundle_exec_profile == count.expected_exec_profile);
+    let obs_ok: bool8 = match count.has_selection_observation {
+        true -> count.has_observation_summary && count.selection_observation_digest == count.observation_summary_digest,
         false -> true
     };
-    valid_purpose && c.subject_root_id == c.key_id && c.handoff_root_id == c.subject_root_id && product_commit_ok && c.bundle_pkg_id == c.subject_root_id
-        && c.bundle_commit == c.handoff_commit && c.bundle_target == c.expected_target && c.bundle_purpose == c.purpose && exec_profile_ok && obs_ok
+    valid_purpose && count.subject_root_id == count.key_id && count.handoff_root_id == count.subject_root_id && product_commit_ok && count.bundle_pkg_id == count.subject_root_id
+        && count.bundle_commit == count.handoff_commit && count.bundle_target == count.expected_target && count.bundle_purpose == count.purpose
+        && exec_profile_ok && obs_ok
 }
 
 // =========================================================================
@@ -470,18 +472,19 @@ public machine verify_compiled_occurrence_invariants(
 // =========================================================================
 
 public machine decide_prior_occurrence_action(
-    f: PriorMatchFacts
+    field_value: PriorMatchFacts
 ) -> u8 {
-    let prior_build_matches: bool8 = f.has_prior && f.same_position && f.same_purpose && f.same_build_snapshot && f.same_resolution && f.same_restricted_requests
-        && f.same_eval_usage && f.same_observation_summary && f.same_preparations && f.same_build_handoff;
+    let prior_build_matches: bool8 = field_value.has_prior && field_value.same_position && field_value.same_purpose && field_value.same_build_snapshot
+        && field_value.same_resolution && field_value.same_restricted_requests && field_value.same_eval_usage && field_value.same_observation_summary
+        && field_value.same_preparations && field_value.same_build_handoff;
     match prior_build_matches {
         true ->
-            match f.same_full_inputs {
+            match field_value.same_full_inputs {
                 true -> PRIOR_ACTION_CARRY_FORWARD,
                 false ->
-                    match f.same_source_inputs && f.has_retained_source {
+                    match field_value.same_source_inputs && field_value.has_retained_source {
                         true ->
-                            match f.same_provider_inputs {
+                            match field_value.same_provider_inputs {
                                 true -> PRIOR_ACTION_REUSE_SOURCE_AND_PROVIDERS,
                                 false -> PRIOR_ACTION_REUSE_SOURCE_ONLY
                             },
@@ -495,14 +498,14 @@ public machine decide_prior_occurrence_action(
 machine all_audits_match_loop(
     review_audit_hashes: @[u64],
     root_audit_hash: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= review_audit_hashes.length
-    terminates by review_audit_hashes.length - idx {
-    transition idx < review_audit_hashes.length {
+    requires index <= review_audit_hashes.length
+    terminates by review_audit_hashes.length - index {
+    transition index < review_audit_hashes.length {
         true -> {
-            match review_audit_hashes[idx] == root_audit_hash {
-                true -> all_audits_match_loop(review_audit_hashes, root_audit_hash, idx + 1),
+            match review_audit_hashes[index] == root_audit_hash {
+                true -> all_audits_match_loop(review_audit_hashes, root_audit_hash, index + 1),
                 false -> false
             }
         },
@@ -581,8 +584,8 @@ machine consumer_group_prefix_contains(
     transition probe_index < prefix_count {
         false -> false,
         true -> {
-            let e: SemanticBindingRoleKey = entries[probe_index];
-            transition e.consumer_identifier == consumer_identifier && e.purpose == purpose {
+            let entry: SemanticBindingRoleKey = entries[probe_index];
+            transition entry.consumer_identifier == consumer_identifier && entry.purpose == purpose {
                 true -> true,
                 false -> consumer_group_prefix_contains(entries, prefix_count, consumer_identifier, purpose, probe_index + 1u64)
             }

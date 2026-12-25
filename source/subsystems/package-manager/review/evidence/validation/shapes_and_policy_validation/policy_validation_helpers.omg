@@ -10,24 +10,24 @@ public machine is_normalized_lifetime_partition(
     machine walk(
         partition: @[u32],
         next_fresh: u32,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires idx <= partition.length
-        terminates by partition.length - idx {
-        transition idx < partition.length {
+        requires index <= partition.length
+        terminates by partition.length - index {
+        transition index < partition.length {
             false -> true,
             true -> {
-                let v: u32 = partition[idx];
-                match v > next_fresh {
+                let value: u32 = partition[index];
+                match value > next_fresh {
                     true -> false,
                     false ->
-                        match v == next_fresh {
+                        match value == next_fresh {
                             true ->
                                 match next_fresh == 4294967295u32 {
                                     true -> false,
-                                    false -> walk(partition, next_fresh + 1u32, idx + 1u64)
+                                    false -> walk(partition, next_fresh + 1u32, index + 1u64)
                                 },
-                            false -> walk(partition, next_fresh, idx + 1u64)
+                            false -> walk(partition, next_fresh, index + 1u64)
                         }
                 }
             }
@@ -37,18 +37,18 @@ public machine is_normalized_lifetime_partition(
 
 machine is_strictly_sorted_u32(
     xs: @[u32],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= xs.length
-    terminates by xs.length - idx {
+    requires index <= xs.length
+    terminates by xs.length - index {
     match xs.length <= 1u64 {
         true -> true,
         false ->
-            match idx >= xs.length - 1u64 {
+            match index >= xs.length - 1u64 {
                 true -> true,
                 false ->
-                    match xs[idx] < xs[idx + 1u64] {
-                        true -> is_strictly_sorted_u32(xs, idx + 1u64),
+                    match xs[index] < xs[index + 1u64] {
+                        true -> is_strictly_sorted_u32(xs, index + 1u64),
                         false -> false
                     }
             }
@@ -79,12 +79,12 @@ public machine sorted_subset_u32(
                 match sup_idx == superset.length {
                     true -> false,
                     false -> {
-                        let a: u32 = subset[sub_idx];
-                        let b: u32 = superset[sup_idx];
-                        match a == b {
+                        let left: u32 = subset[sub_idx];
+                        let right: u32 = superset[sup_idx];
+                        match left == right {
                             true -> walk(subset, superset, sub_idx + 1u64, sup_idx + 1u64),
                             false ->
-                                match b < a {
+                                match right < left {
                                     true -> walk(subset, superset, sub_idx, sup_idx + 1u64),
                                     false -> false
                                 }
@@ -117,21 +117,21 @@ public machine validate_demand_group(
         demand_opaques: @[u32],
         expected_opaques: @[u32],
         head_calling: u32,
-        idx: u64
+        index: u64
     ) -> u8
         requires calling_ids.length == demand_opaques.length
         requires calling_ids.length == expected_opaques.length
-        requires idx <= calling_ids.length
-        terminates by calling_ids.length - idx {
-        transition idx < calling_ids.length {
+        requires index <= calling_ids.length
+        terminates by calling_ids.length - index {
+        transition index < calling_ids.length {
             false -> 0u8,
             true ->
-                match idx > 0u64 && calling_ids[idx] != head_calling {
+                match index > 0u64 && calling_ids[index] != head_calling {
                     true -> 2u8,
                     false ->
-                        match demand_opaques[idx] != expected_opaques[idx] {
+                        match demand_opaques[index] != expected_opaques[index] {
                             true -> 3u8,
-                            false -> walk(calling_ids, demand_opaques, expected_opaques, head_calling, idx + 1u64)
+                            false -> walk(calling_ids, demand_opaques, expected_opaques, head_calling, index + 1u64)
                         }
                 }
         }

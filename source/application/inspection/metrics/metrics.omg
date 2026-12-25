@@ -52,68 +52,68 @@ machine is_ascii_ws(
 
 machine skip_ws_loop(
     bytes: @[u8],
-    idx: u64,
+    index: u64,
     limit: u64
 ) -> u64
     requires limit <= bytes.length
-    requires idx <= limit
-    ensures result >= idx
+    requires index <= limit
+    ensures result >= index
     ensures result <= limit
-    terminates by limit - idx {
-    match idx < limit {
-        false -> idx,
+    terminates by limit - index {
+    match index < limit {
+        false -> index,
         true ->
-            match is_ascii_ws(bytes[idx]) {
-                true -> skip_ws_loop(bytes, idx + 1u64, limit),
-                false -> idx
+            match is_ascii_ws(bytes[index]) {
+                true -> skip_ws_loop(bytes, index + 1u64, limit),
+                false -> index
             }
     }
 }
 
 machine skip_non_ws_loop(
     bytes: @[u8],
-    idx: u64,
+    index: u64,
     limit: u64
 ) -> u64
     requires limit <= bytes.length
-    requires idx <= limit
-    ensures result >= idx
+    requires index <= limit
+    ensures result >= index
     ensures result <= limit
-    terminates by limit - idx {
-    match idx < limit {
-        false -> idx,
+    terminates by limit - index {
+    match index < limit {
+        false -> index,
         true ->
-            match is_ascii_ws(bytes[idx]) {
-                true -> idx,
-                false -> skip_non_ws_loop(bytes, idx + 1u64, limit)
+            match is_ascii_ws(bytes[index]) {
+                true -> index,
+                false -> skip_non_ws_loop(bytes, index + 1u64, limit)
             }
     }
 }
 
 machine parse_u64_token_loop(
     bytes: @[u8],
-    idx: u64,
+    index: u64,
     end: u64,
-    acc: u64
+    accumulator: u64
 ) -> OptionalU64
     requires end <= bytes.length
-    requires idx <= end
-    terminates by end - idx {
-    match idx < end {
-        false -> OptionalU64 { found: true, value: acc },
+    requires index <= end
+    terminates by end - index {
+    match index < end {
+        false -> OptionalU64 { found: true, value: accumulator },
         true -> {
-            let b: u8 = bytes[idx];
-            match b >= 48u8 && b <= 57u8 {
+            let byte: u8 = bytes[index];
+            match byte >= 48u8 && byte <= 57u8 {
                 false -> OptionalU64 { found: false, value: 0u64 },
                 true -> {
-                    let digit: u64 = (b - 48u8) as u64;
-                    match acc > 1844674407370955161u64 {
+                    let digit: u64 = (byte - 48u8) as u64;
+                    match accumulator > 1844674407370955161u64 {
                         true -> OptionalU64 { found: false, value: 0u64 },
                         false -> {
-                            let scaled: u64 = acc * 10u64;
+                            let scaled: u64 = accumulator * 10u64;
                             match digit > 18446744073709551615u64 - scaled {
                                 true -> OptionalU64 { found: false, value: 0u64 },
-                                false -> parse_u64_token_loop(bytes, idx + 1u64, end, scaled + digit)
+                                false -> parse_u64_token_loop(bytes, index + 1u64, end, scaled + digit)
                             }
                         }
                     }
@@ -138,18 +138,18 @@ machine parse_u64_token(
 
 machine find_line_end_loop(
     bytes: @[u8],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= bytes.length
+    requires index <= bytes.length
     ensures result <= bytes.length
-    ensures result >= idx
-    terminates by bytes.length - idx {
-    match idx < bytes.length {
+    ensures result >= index
+    terminates by bytes.length - index {
+    match index < bytes.length {
         false -> bytes.length,
         true ->
-            match bytes[idx] == 10u8 {
-                true -> idx,
-                false -> find_line_end_loop(bytes, idx + 1u64)
+            match bytes[index] == 10u8 {
+                true -> index,
+                false -> find_line_end_loop(bytes, index + 1u64)
             }
     }
 }
@@ -215,40 +215,40 @@ public machine parse_proc_status_vm_hwm_kib(
 
 machine find_last_rparen_loop(
     bytes: @[u8],
-    idx: u64,
+    index: u64,
     found: bool8,
     last_pos: u64
 ) -> OptionalU64
-    requires idx <= bytes.length
+    requires index <= bytes.length
     requires !found || last_pos < bytes.length
     ensures !result.found || result.value < bytes.length
-    terminates by bytes.length - idx {
-    match idx < bytes.length {
+    terminates by bytes.length - index {
+    match index < bytes.length {
         false -> OptionalU64 { found: found, value: last_pos },
         true ->
-            match bytes[idx] == 41u8 {
-                true -> find_last_rparen_loop(bytes, idx + 1u64, true, idx),
-                false -> find_last_rparen_loop(bytes, idx + 1u64, found, last_pos)
+            match bytes[index] == 41u8 {
+                true -> find_last_rparen_loop(bytes, index + 1u64, true, index),
+                false -> find_last_rparen_loop(bytes, index + 1u64, found, last_pos)
             }
     }
 }
 
 machine parse_stat_fields_loop(
     bytes: @[u8],
-    idx: u64,
+    index: u64,
     field_index: u64,
     has_min: bool8,
     min_val: u64
 ) -> ProcPageFaults
-    requires idx <= bytes.length
+    requires index <= bytes.length
     requires field_index <= 10u64
     terminates by 10u64 - field_index {
-    let tok_start: u64 = skip_ws_loop(bytes, idx, bytes.length);
+    let tok_start: u64 = skip_ws_loop(bytes, index, bytes.length);
     match tok_start < bytes.length {
         false -> ProcPageFaults { found: false, minor_faults: 0u64, major_faults: 0u64 },
         true -> {
             let tok_end: u64 = skip_non_ws_loop(bytes, tok_start, bytes.length);
-            match tok_end > idx {
+            match tok_end > index {
                 false -> ProcPageFaults { found: false, minor_faults: 0u64, major_faults: 0u64 },
                 true ->
                     match field_index == 7u64 {

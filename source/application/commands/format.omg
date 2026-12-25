@@ -407,20 +407,20 @@ machine is_skipped_dir_name(
 }
 
 machine copy_bytes_at(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_off: u64,
-    src: @[u8],
-    pos: u64
+    source: @[u8],
+    position: u64
 )
-    requires dst_off <= dst.length
-    requires src.length <= dst.length - dst_off
-    requires pos <= src.length
-    terminates by src.length - pos {
-    transition pos < src.length {
+    requires dst_off <= destination.length
+    requires source.length <= destination.length - dst_off
+    requires position <= source.length
+    terminates by source.length - position {
+    transition position < source.length {
         false -> {},
         true -> {
-            dst[dst_off + pos] = src[pos];
-            copy_bytes_at(dst, dst_off, src, pos + 1u64)
+            destination[dst_off + position] = source[position];
+            copy_bytes_at(destination, dst_off, source, position + 1u64)
         }
     }
 }
@@ -989,16 +989,16 @@ machine drain_pending_dirs(
         false -> PathFormatStatus::Ok { any_changed: any_changed },
         true -> {
             let start: u64 = starts[head];
-            let len: u64 = lens[head];
+            let byte_length: u64 = lens[head];
             mutable dir_buf: [u8; 4096];
-            transition start <= dir_bytes.length && len <= dir_bytes.length - start && len <= dir_buf.length {
+            transition start <= dir_bytes.length && byte_length <= dir_bytes.length - start && byte_length <= dir_buf.length {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: queued directory path exceeds buffer");
                     PathFormatStatus::Error
                 },
                 true -> {
-                    copy_bytes_at(@mutable dir_buf[..], 0u64, @dir_bytes[start..start + len], 0u64);
-                    match blocks? scan_directory_checked(@dir_buf[0u64..len], check, scratch, buffers, any_changed) {
+                    copy_bytes_at(@mutable dir_buf[..], 0u64, @dir_bytes[start..start + byte_length], 0u64);
+                    match blocks? scan_directory_checked(@dir_buf[0u64..byte_length], check, scratch, buffers, any_changed) {
                         PathFormatStatus::Error -> PathFormatStatus::Error,
                         PathFormatStatus::Ok { any_changed as next_changed } -> blocks? drain_pending_dirs(head + 1u64, check, scratch, buffers, next_changed)
                     }

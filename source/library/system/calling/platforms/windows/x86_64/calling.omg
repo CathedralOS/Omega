@@ -48,30 +48,30 @@ machine win_x64_align_up(
 ) -> u64
     requires value <= 16777216, alignment > 0 && alignment <= 32768
     ensures result <= 16809984 {
-    let rem: u64 = value % alignment;
-    transition rem == 0 {
+    let remaining: u64 = value % alignment;
+    transition remaining == 0 {
         true -> value,
-        _ -> (value + (alignment - rem))
+        _ -> (value + (alignment - remaining))
     }
 }
 
 machine win_x64_min(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    transition a < b {
-        true -> a,
-        _ -> b
+    transition left < right {
+        true -> left,
+        _ -> right
     }
 }
 
 machine win_x64_sat_sub(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
-    ensures result <= a {
-    transition a > b {
-        true -> (a - b),
+    ensures result <= left {
+    transition left > right {
+        true -> (left - right),
         _ -> 0
     }
 }
@@ -83,18 +83,18 @@ machine win_x64_is_direct_int_size(
 }
 
 machine win_x64_to_abi_shape(
-    c: WinX64Classified
+    count: WinX64Classified
 ) -> |abi|::AbiValueShape {
-    transition c.kind == 2 {
+    transition count.kind == 2 {
         true -> |abi|::AbiValueShape {
                 class: |abi|::AbiValueClass::Float,
-                byte_size: c.byte_size,
-                alignment: c.alignment
+                byte_size: count.byte_size,
+                alignment: count.alignment
             },
         _ -> |abi|::AbiValueShape {
                 class: |abi|::AbiValueClass::Integer,
-                byte_size: c.byte_size,
-                alignment: c.alignment
+                byte_size: count.byte_size,
+                alignment: count.alignment
             }
     }
 }
@@ -271,26 +271,26 @@ machine win_x64_place_result(
     machine classify(
         plan: @mutable |abi|::BoundaryEntryPlan,
         st: @mutable WinX64PlacementState,
-        c: WinX64Classified
+        count: WinX64Classified
     ) {
-        transition c.kind == 0 {
+        transition count.kind == 0 {
             true -> fail(st),
-            _ -> place(plan, st, c)
+            _ -> place(plan, st, count)
         }
     }
 
     machine place(
         plan: @mutable |abi|::BoundaryEntryPlan,
         st: @mutable WinX64PlacementState,
-        c: WinX64Classified
+        count: WinX64Classified
     ) {
         plan.call.has_result = true;
-        plan.call.result.shape = win_x64_to_abi_shape(c);
+        plan.call.result.shape = win_x64_to_abi_shape(count);
         transition {
-            c.byte_size == 0 -> place_zero(plan),
-            c.kind == 2 -> place_float(plan, c),
-            win_x64_is_direct_int_size(c.byte_size) -> place_int(plan, c),
-            _ -> place_indirect(plan, st, c)
+            count.byte_size == 0 -> place_zero(plan),
+            count.kind == 2 -> place_float(plan, count),
+            win_x64_is_direct_int_size(count.byte_size) -> place_int(plan, count),
+            _ -> place_indirect(plan, st, count)
         }
     }
 
@@ -302,32 +302,32 @@ machine win_x64_place_result(
 
     machine place_float(
         plan: @mutable |abi|::BoundaryEntryPlan,
-        c: WinX64Classified
+        count: WinX64Classified
     ) {
         plan.call.result.location_count = 1;
         plan.call.result.locations[0] = |abi|::ValueLocation::Register {
             register: |abi|::MachineRegister::X86Xmm { index: 0 },
             value_byte_offset: 0,
-            byte_size: c.byte_size
+            byte_size: count.byte_size
         };
     }
 
     machine place_int(
         plan: @mutable |abi|::BoundaryEntryPlan,
-        c: WinX64Classified
+        count: WinX64Classified
     ) {
         plan.call.result.location_count = 1;
         plan.call.result.locations[0] = |abi|::ValueLocation::Register {
             register: |abi|::MachineRegister::X86Rax,
             value_byte_offset: 0,
-            byte_size: c.byte_size
+            byte_size: count.byte_size
         };
     }
 
     machine place_indirect(
         plan: @mutable |abi|::BoundaryEntryPlan,
         st: @mutable WinX64PlacementState,
-        c: WinX64Classified
+        count: WinX64Classified
     ) {
         // Hidden result pointer consumes slot 0 (RCX).
         st.slot = 1;
@@ -336,8 +336,8 @@ machine win_x64_place_result(
             pointer: |abi|::IndirectPointerLocation::Register { register: |abi|::MachineRegister::X86Rcx },
             has_copy: false,
             copy_stack_byte_offset: 0,
-            byte_size: c.byte_size,
-            alignment: c.alignment
+            byte_size: count.byte_size,
+            alignment: count.alignment
         };
     }
 }
@@ -375,10 +375,10 @@ machine win_x64_place_parameters(
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, remaining > 0 {
-        let c: WinX64Classified = win_x64_classify_root(signature, signature.parameters[ordinal]);
-        transition c.kind == 0 {
+        let count: WinX64Classified = win_x64_classify_root(signature, signature.parameters[ordinal]);
+        transition count.kind == 0 {
             true -> fail(st),
-            _ -> dispatch(signature, plan, st, ordinal, c, remaining)
+            _ -> dispatch(signature, plan, st, ordinal, count, remaining)
         }
     }
 
@@ -387,16 +387,16 @@ machine win_x64_place_parameters(
         plan: @mutable |abi|::BoundaryEntryPlan,
         st: @mutable WinX64PlacementState,
         ordinal: u64,
-        c: WinX64Classified,
+        count: WinX64Classified,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, remaining > 0 {
         transition {
-            c.byte_size == 0 -> place_zero(signature, plan, st, ordinal, c, remaining),
+            count.byte_size == 0 -> place_zero(signature, plan, st, ordinal, count, remaining),
             st.slot >= 33 -> fail(st),
-            c.kind == 1 && !win_x64_is_direct_int_size(c.byte_size) -> place_indirect(signature, plan, st, ordinal, c, remaining),
-            st.slot < 4 -> place_reg(signature, plan, st, ordinal, c, remaining),
-            _ -> place_stack(signature, plan, st, ordinal, c, remaining)
+            count.kind == 1 && !win_x64_is_direct_int_size(count.byte_size) -> place_indirect(signature, plan, st, ordinal, count, remaining),
+            st.slot < 4 -> place_reg(signature, plan, st, ordinal, count, remaining),
+            _ -> place_stack(signature, plan, st, ordinal, count, remaining)
         }
     }
 
@@ -405,12 +405,12 @@ machine win_x64_place_parameters(
         plan: @mutable |abi|::BoundaryEntryPlan,
         st: @mutable WinX64PlacementState,
         ordinal: u64,
-        c: WinX64Classified,
+        count: WinX64Classified,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, remaining > 0 {
         mutable place: |abi|::ValuePlacement;
-        place.shape = win_x64_to_abi_shape(c);
+        place.shape = win_x64_to_abi_shape(count);
         place.location_count = 0;
         plan.call.parameters[ordinal] = place;
         win_x64_place_parameters(signature, plan, st, ordinal + 1, remaining - 1)
@@ -442,19 +442,19 @@ machine win_x64_place_parameters(
         plan: @mutable |abi|::BoundaryEntryPlan,
         st: @mutable WinX64PlacementState,
         ordinal: u64,
-        c: WinX64Classified,
+        count: WinX64Classified,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, st.slot < 33, remaining > 0 {
         mutable place: |abi|::ValuePlacement;
-        place.shape = win_x64_to_abi_shape(c);
+        place.shape = win_x64_to_abi_shape(count);
         place.location_count = 1;
         place.locations[0] = |abi|::ValueLocation::Indirect {
             pointer: indirect_pointer_for_slot(st.slot),
             has_copy: true,
             copy_stack_byte_offset: 0,
-            byte_size: c.byte_size,
-            alignment: c.alignment
+            byte_size: count.byte_size,
+            alignment: count.alignment
         };
         plan.call.parameters[ordinal] = place;
         st.slot = st.slot + 1;
@@ -466,17 +466,17 @@ machine win_x64_place_parameters(
         plan: @mutable |abi|::BoundaryEntryPlan,
         st: @mutable WinX64PlacementState,
         ordinal: u64,
-        c: WinX64Classified,
+        count: WinX64Classified,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, st.slot < 4, remaining > 0 {
         mutable place: |abi|::ValuePlacement;
-        place.shape = win_x64_to_abi_shape(c);
+        place.shape = win_x64_to_abi_shape(count);
         place.location_count = 1;
         place.locations[0] = |abi|::ValueLocation::Register {
-            register: arg_reg_for_slot(c.kind, st.slot),
+            register: arg_reg_for_slot(count.kind, st.slot),
             value_byte_offset: 0,
-            byte_size: c.byte_size
+            byte_size: count.byte_size
         };
         plan.call.parameters[ordinal] = place;
         st.slot = st.slot + 1;
@@ -488,18 +488,18 @@ machine win_x64_place_parameters(
         plan: @mutable |abi|::BoundaryEntryPlan,
         st: @mutable WinX64PlacementState,
         ordinal: u64,
-        c: WinX64Classified,
+        count: WinX64Classified,
         remaining: u64
     )
         requires signature.parameter_count <= 32, ordinal < 32, st.slot >= 4, st.slot < 33, remaining > 0 {
         mutable place: |abi|::ValuePlacement;
-        place.shape = win_x64_to_abi_shape(c);
+        place.shape = win_x64_to_abi_shape(count);
         place.location_count = 1;
         place.locations[0] = |abi|::ValueLocation::Stack {
             stack_byte_offset: 32 + (st.slot - 4) * 8,
             value_byte_offset: 0,
-            byte_size: c.byte_size,
-            alignment: win_x64_min(c.alignment, 16)
+            byte_size: count.byte_size,
+            alignment: win_x64_min(count.alignment, 16)
         };
         plan.call.parameters[ordinal] = place;
         st.slot = st.slot + 1;
@@ -621,9 +621,9 @@ machine win_x64_rewrite_indirect_copy(
     }
 
     machine copy_pointer(
-        ptr: @|abi|::IndirectPointerLocation
+        pointer: @|abi|::IndirectPointerLocation
     ) -> |abi|::IndirectPointerLocation {
-        transition ptr {
+        transition pointer {
             |abi|::IndirectPointerLocation::Register { register } -> |abi|::IndirectPointerLocation::Register { register: register },
             |abi|::IndirectPointerLocation::Stack { stack_byte_offset, alignment } ->
                 |abi|::IndirectPointerLocation::Stack { stack_byte_offset: stack_byte_offset, alignment: alignment }

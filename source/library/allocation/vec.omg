@@ -58,12 +58,12 @@ public data VecGrowOutcome<T> {
 // ---------------------------------------------------------------------------
 
 machine lemma_mul_succ(
-    a: u64,
-    a1: u64,
-    b: u64
+    left: u64,
+    second_arg: u64,
+    right: u64
 )
-    requires embed(a1) == embed(a) + 1
-    ensures embed(a1) * embed(b) == embed(a) * embed(b) + embed(b)
+    requires embed(second_arg) == embed(left) + 1
+    ensures embed(second_arg) * embed(right) == embed(left) * embed(right) + embed(right)
     reaches none {
 }
 
@@ -99,11 +99,11 @@ machine lemma_embed_le_from_mul_rhs(
 }
 
 machine lemma_embed_le_to_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 )
-    requires embed(a) <= embed(b)
-    ensures a <= b
+    requires embed(left) <= embed(right)
+    ensures left <= right
     reaches none {
 }
 
@@ -362,10 +362,10 @@ machine append_one_resident<T, base: address, stride: u64, count: u64, next_coun
 // ---------------------------------------------------------------------------
 
 public machine capacity<T>(
-    vec: @Vec<T>
+    vector: @Vec<T>
 ) -> u64
     reaches none {
-    vec.byte_capacity / size_of::<T>()
+    vector.byte_capacity / size_of::<T>()
 }
 
 // Wrap a vacant `Extent` into an empty `Vec<T>`, retaining exact
@@ -407,34 +407,34 @@ public machine with_extent<T>(
 }
 
 public machine as_slice<'backing, T>(
-    vec: @'backing Vec<T>
+    vector: @'backing Vec<T>
 ) -> @'backing [T]
-    ensures result.length == vec.count
+    ensures result.length == vector.count
     reaches none {
-    let base: address = vec.base;
-    let count: u64 = vec.count;
+    let base: address = vector.base;
+    let count: u64 = vector.count;
     let stride: u64 = size_of::<T>();
-    |resident|::borrow_slice::<|region|::ReadWrite, |resident|::Movable, T, base, stride, count>(base, count, @vec.live)
+    |resident|::borrow_slice::<|region|::ReadWrite, |resident|::Movable, T, base, stride, count>(base, count, @vector.live)
 }
 
 public machine as_mut_slice<'backing, T>(
-    vec: @'backing mutable Vec<T>
+    vector: @'backing mutable Vec<T>
 ) -> @'backing mutable [T]
-    ensures result.length == vec.count
+    ensures result.length == vector.count
     reaches none {
-    let base: address = vec.base;
-    let count: u64 = vec.count;
+    let base: address = vector.base;
+    let count: u64 = vector.count;
     let stride: u64 = size_of::<T>();
-    |resident|::borrow_slice_mut::<T, base, stride, count>(base, count, @mutable vec.live)
+    |resident|::borrow_slice_mut::<T, base, stride, count>(base, count, @mutable vector.live)
 }
 
 // Push `value` into a `Vec<T>` with proved spare bytes for at least one element.
 public machine push_within_capacity<T>(
-    vec: Vec<T>,
+    vector: Vec<T>,
     value: T
 ) -> Vec<T>
-    requires vec.spare_bytes >= size_of::<T>()
-    ensures result.base == vec.base, embed(result.count) == embed(vec.count) + 1, result.spare_bytes == vec.spare_bytes - size_of::<T>(), result.byte_capacity == vec.byte_capacity
+    requires vector.spare_bytes >= size_of::<T>()
+    ensures result.base == vector.base, embed(result.count) == embed(vector.count) + 1, result.spare_bytes == vector.spare_bytes - size_of::<T>(), result.byte_capacity == vector.byte_capacity
     reaches none {
     let {
         base,
@@ -444,7 +444,7 @@ public machine push_within_capacity<T>(
         byte_capacity,
         live,
         spare
-    } = move vec;
+    } = move vector;
     let stride: u64 = size_of::<T>();
     lemma_count_lt_max(count, stride, spare_bytes, byte_capacity);
     let next_count: u64 = count + 1u64;
@@ -498,24 +498,24 @@ public machine push_within_capacity<T>(
 }
 
 public machine push<T>(
-    vec: Vec<T>,
+    vector: Vec<T>,
     value: T
 ) -> VecPushOutcome<T>
-    ensures (match result { VecPushOutcome::Pushed { vec as out } -> out.base == vec.base && embed(out.count) == embed(vec.count) + 1 && embed(out.spare_bytes) + embed(size_of::<T>()) == embed(vec.spare_bytes) && out.byte_capacity == vec.byte_capacity, VecPushOutcome::Full { vec as out, value as _ } -> out.base == vec.base && out.count == vec.count && out.spare_bytes == vec.spare_bytes && out.byte_capacity == vec.byte_capacity, })
+    ensures (match result { VecPushOutcome::Pushed { vec as out } -> out.base == vector.base && embed(out.count) == embed(vector.count) + 1 && embed(out.spare_bytes) + embed(size_of::<T>()) == embed(vector.spare_bytes) && out.byte_capacity == vector.byte_capacity, VecPushOutcome::Full { vec as out, value as _ } -> out.base == vector.base && out.count == vector.count && out.spare_bytes == vector.spare_bytes && out.byte_capacity == vector.byte_capacity, })
     reaches none {
-    transition vec.spare_bytes < size_of::<T>() {
-        true -> VecPushOutcome::Full { vec: move vec, value: move value },
-        false -> VecPushOutcome::Pushed { vec: push_within_capacity::<T>(move vec, move value) }
+    transition vector.spare_bytes < size_of::<T>() {
+        true -> VecPushOutcome::Full { vec: move vector, value: move value },
+        false -> VecPushOutcome::Pushed { vec: push_within_capacity::<T>(move vector, move value) }
     }
 }
 
 // Pop the last live element from a non-empty `Vec<T>`, reclaiming its cell
 // directly into `spare`.
 public machine pop_last<T>(
-    vec: Vec<T>
+    vector: Vec<T>
 ) -> PoppedElement<T>
-    requires vec.count > 0u64
-    ensures result.vec.base == vec.base, result.vec.count == vec.count - 1u64, embed(result.vec.spare_bytes) == embed(vec.spare_bytes) + embed(size_of::<T>()), result.vec.byte_capacity == vec.byte_capacity
+    requires vector.count > 0u64
+    ensures result.vec.base == vector.base, result.vec.count == vector.count - 1u64, embed(result.vec.spare_bytes) == embed(vector.spare_bytes) + embed(size_of::<T>()), result.vec.byte_capacity == vector.byte_capacity
     reaches none {
     let {
         base,
@@ -525,7 +525,7 @@ public machine pop_last<T>(
         byte_capacity,
         live,
         spare
-    } = move vec;
+    } = move vector;
     let stride: u64 = size_of::<T>();
     let next_count: u64 = count - 1u64;
     let occupied_bytes: u64 = byte_capacity - spare_bytes;
@@ -588,15 +588,15 @@ public machine pop_last<T>(
 }
 
 public machine pop<T>(
-    vec: Vec<T>
+    vector: Vec<T>
 ) -> VecPopOutcome<T>
-    ensures (match result { VecPopOutcome::Popped { vec as out, value as _ } -> out.base == vec.base && embed(out.count) + 1 == embed(vec.count) && embed(out.spare_bytes) == embed(vec.spare_bytes) + embed(size_of::<T>()) && out.byte_capacity == vec.byte_capacity, VecPopOutcome::Empty { vec as out } -> out.base == vec.base && out.count == 0u64 && out.spare_bytes == vec.spare_bytes && out.byte_capacity == vec.byte_capacity, })
+    ensures (match result { VecPopOutcome::Popped { vec as out, value as _ } -> out.base == vector.base && embed(out.count) + 1 == embed(vector.count) && embed(out.spare_bytes) == embed(vector.spare_bytes) + embed(size_of::<T>()) && out.byte_capacity == vector.byte_capacity, VecPopOutcome::Empty { vec as out } -> out.base == vector.base && out.count == 0u64 && out.spare_bytes == vector.spare_bytes && out.byte_capacity == vector.byte_capacity, })
     reaches none {
-    transition vec.count == 0u64 {
-        true -> VecPopOutcome::Empty { vec: move vec },
+    transition vector.count == 0u64 {
+        true -> VecPopOutcome::Empty { vec: move vector },
         false -> {
-            let popped: PoppedElement<T> = pop_last::<T>(move vec);
-            let { vec as remaining, value } = move popped;
+            let popped: PoppedElement<T> = pop_last::<T>(move vector);
+            let { vector as remaining, value } = move popped;
             VecPopOutcome::Popped { vec: move remaining, value: move value }
         }
     }
@@ -649,11 +649,11 @@ machine recompose_old_backing<old_base: address, count: u64, stride: u64, occupi
 // prefix + old spare (including any page tail slack) into the exact original
 // `old_backing` of `vec.byte_capacity` bytes.
 public machine grow_into<T>(
-    vec: Vec<T>,
+    vector: Vec<T>,
     new_backing: |ext|::Extent
 ) -> GrownVec<T>
-    requires new_backing.length >= vec.byte_capacity, embed(new_backing.base) % embed(align_of::<T>()) == 0
-    ensures result.vec.base == new_backing.base, result.vec.count == vec.count, result.vec.byte_capacity == new_backing.length, result.old_backing.base == vec.base, result.old_backing.length == vec.byte_capacity
+    requires new_backing.length >= vector.byte_capacity, embed(new_backing.base) % embed(align_of::<T>()) == 0
+    ensures result.vec.base == new_backing.base, result.vec.count == vector.count, result.vec.byte_capacity == new_backing.length, result.old_backing.base == vector.base, result.old_backing.length == vector.byte_capacity
     reaches none {
     let element_stride: u64 = size_of::<T>();
     let {
@@ -664,7 +664,7 @@ public machine grow_into<T>(
         byte_capacity as old_byte_capacity,
         live,
         spare as old_spare
-    } = move vec;
+    } = move vector;
     let {
         base as new_base,
         length as new_byte_capacity,
@@ -801,17 +801,17 @@ public machine grow_into<T>(
 }
 
 public machine try_grow_into<T>(
-    vec: Vec<T>,
+    vector: Vec<T>,
     new_backing: |ext|::Extent
 ) -> VecGrowOutcome<T>
     requires embed(new_backing.base) % embed(align_of::<T>()) == 0
-    ensures (match result { VecGrowOutcome::Grown { vec as out, old_backing } -> out.base == new_backing.base && out.count == vec.count && out.byte_capacity == new_backing.length && old_backing.base == vec.base && old_backing.length == vec.byte_capacity, VecGrowOutcome::TooSmall { vec as out, rejected_backing } -> out.base == vec.base && out.count == vec.count && out.spare_bytes == vec.spare_bytes && out.byte_capacity == vec.byte_capacity && rejected_backing.base == new_backing.base && rejected_backing.length == new_backing.length, })
+    ensures (match result { VecGrowOutcome::Grown { vec as out, old_backing } -> out.base == new_backing.base && out.count == vector.count && out.byte_capacity == new_backing.length && old_backing.base == vector.base && old_backing.length == vector.byte_capacity, VecGrowOutcome::TooSmall { vec as out, rejected_backing } -> out.base == vector.base && out.count == vector.count && out.spare_bytes == vector.spare_bytes && out.byte_capacity == vector.byte_capacity && rejected_backing.base == new_backing.base && rejected_backing.length == new_backing.length, })
     reaches none {
-    transition new_backing.length < vec.byte_capacity {
-        true -> VecGrowOutcome::TooSmall { vec: move vec, rejected_backing: move new_backing },
+    transition new_backing.length < vector.byte_capacity {
+        true -> VecGrowOutcome::TooSmall { vec: move vector, rejected_backing: move new_backing },
         false -> {
-            let grown: GrownVec<T> = grow_into::<T>(move vec, move new_backing);
-            let { vec as new_vec, old_backing } = move grown;
+            let grown: GrownVec<T> = grow_into::<T>(move vector, move new_backing);
+            let { vector as new_vec, old_backing } = move grown;
             VecGrowOutcome::Grown { vec: move new_vec, old_backing: move old_backing }
         }
     }
@@ -821,10 +821,10 @@ public machine try_grow_into<T>(
 // from an empty `Vec<T>` (`vec.count == 0`). Works for any `T`, including
 // linear elements that were popped and discharged.
 public machine into_extent_empty<T>(
-    vec: Vec<T>
+    vector: Vec<T>
 ) -> |ext|::Extent
-    requires vec.count == 0u64
-    ensures result.base == vec.base, result.length == vec.byte_capacity
+    requires vector.count == 0u64
+    ensures result.base == vector.base, result.length == vector.byte_capacity
     reaches none {
     let {
         base,
@@ -834,7 +834,7 @@ public machine into_extent_empty<T>(
         byte_capacity,
         live,
         spare
-    } = move vec;
+    } = move vector;
     let stride: u64 = size_of::<T>();
     |each|::retire_empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, 0u64>(move live);
     |ext|::Extent { base: base, length: byte_capacity, region: move spare }
@@ -843,9 +843,9 @@ public machine into_extent_empty<T>(
 // Reclaim the exact original `Extent` (including any trailing page tail slack)
 // from a `Vec<T>` of plain non-linear `T` in zero runtime instructions.
 public machine retire_plain<T>(
-    vec: Vec<T>
+    vector: Vec<T>
 ) -> |ext|::Extent
-    ensures result.base == vec.base, result.length == vec.byte_capacity
+    ensures result.base == vector.base, result.length == vector.byte_capacity
     reaches none {
     let {
         base,
@@ -855,7 +855,7 @@ public machine retire_plain<T>(
         byte_capacity,
         live,
         spare
-    } = move vec;
+    } = move vector;
     let stride: u64 = size_of::<T>();
     transition count == 0u64 {
         true -> {

@@ -78,10 +78,10 @@ public machine parameter_reason(
                     }
                 },
                 _ -> {
-                    let b: Base = simple(file, reference, generation, qualified, tables, product, typed, expected, output, writer);
-                    match b.spelling.len == 0 {
-                        true -> ParamResult { span: empty, err: 10u8 +| b.err },
-                        false -> ParamResult { span: b.spelling, err: 0u8 }
+                    let right: Base = simple(file, reference, generation, qualified, tables, product, typed, expected, output, writer);
+                    match right.spelling.len == 0 {
+                        true -> ParamResult { span: empty, err: 10u8 +| right.err },
+                        false -> ParamResult { span: right.spelling, err: 0u8 }
                     }
                 }
             }
@@ -263,11 +263,11 @@ machine simple(
                 true -> |typing|::type_data_a(@typed.pool, expected),
                 false -> 0
             };
-            let e: u8 = match value.span.len == 0 {
+            let entry: u8 = match value.span.len == 0 {
                 true -> 20u8 +| value.err,
                 false -> 0u8
             };
-            Base { carrier: carrier, spelling: value.span, err: e }
+            Base { carrier: carrier, spelling: value.span, err: entry }
         },
         !file.has_package_identity || !|provenance|::package_key_is_valid(file.package_identity) || file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT ->
             Base { carrier: 0, spelling: absent.spelling, err: 2u8 },

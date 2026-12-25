@@ -267,7 +267,7 @@ machine fail_section(
 
 machine push_span(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     pool: @[u8],
     span: |ren|::TextSpan
 )
@@ -276,7 +276,7 @@ machine push_span(
         true -> {
             transition span.start <= pool.length && span.len <= pool.length - span.start {
                 true -> {
-                    _ = |prep|::bounded_push(out, buf, @pool[span.start..span.start + span.len]);
+                    _ = |prep|::bounded_push(out, buffer, @pool[span.start..span.start + span.len]);
                 },
                 false -> fail_section(out, |prep|::REPORT_ERR_BYTE_LIMIT)
             }
@@ -287,7 +287,7 @@ machine push_span(
 
 machine push_quoted_span(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     pool: @[u8],
     span: |ren|::TextSpan
 )
@@ -296,7 +296,7 @@ machine push_quoted_span(
         true -> {
             transition span.start <= pool.length && span.len <= pool.length - span.start {
                 true -> {
-                    _ = |prep|::bounded_push_quoted(out, buf, @pool[span.start..span.start + span.len]);
+                    _ = |prep|::bounded_push_quoted(out, buffer, @pool[span.start..span.start + span.len]);
                 },
                 false -> fail_section(out, |prep|::REPORT_ERR_BYTE_LIMIT)
             }
@@ -307,42 +307,42 @@ machine push_quoted_span(
 
 machine push_bool(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     value: bool8
 )
     reaches none {
     match value {
         true -> {
-            _ = |prep|::bounded_push(out, buf, "true");
+            _ = |prep|::bounded_push(out, buffer, "true");
         },
         false -> {
-            _ = |prep|::bounded_push(out, buf, "false");
+            _ = |prep|::bounded_push(out, buffer, "false");
         }
     }
 }
 
 machine push_opt_bool_debug(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     value: u8
 )
     reaches none {
     match value {
         1u8 -> {
-            _ = |prep|::bounded_push(out, buf, "Some(false)");
+            _ = |prep|::bounded_push(out, buffer, "Some(false)");
         },
         2u8 -> {
-            _ = |prep|::bounded_push(out, buf, "Some(true)");
+            _ = |prep|::bounded_push(out, buffer, "Some(true)");
         },
         _ -> {
-            _ = |prep|::bounded_push(out, buf, "None");
+            _ = |prep|::bounded_push(out, buffer, "None");
         }
     }
 }
 
 machine push_nominal_id(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     ident: @|par|::NominalIdentityRef,
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
@@ -354,7 +354,7 @@ machine push_nominal_id(
                 true -> {
                     _ = |prep|::render_nominal_owner_name_indexed(
                         out,
-                        buf,
+                        buffer,
                         ident.owner_kind,
                         @ident.owner_digest,
                         @pool[ident.symbol_path.start..ident.symbol_path.start + ident.symbol_path.len],
@@ -371,18 +371,18 @@ machine push_nominal_id(
 
 machine push_service_id(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     service: @|par|::ServiceIdentityRef,
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
     reaches none {
-    push_nominal_id(out, buf, @service.declaration, display_entries, pool);
+    push_nominal_id(out, buffer, @service.declaration, display_entries, pool);
     match service.has_application {
         true -> {
-            _ = |prep|::bounded_push(out, buf, " (");
-            push_span(out, buf, pool, service.application);
-            _ = |prep|::bounded_push(out, buf, ")");
+            _ = |prep|::bounded_push(out, buffer, " (");
+            push_span(out, buffer, pool, service.application);
+            _ = |prep|::bounded_push(out, buffer, ")");
         },
         false -> {}
     }
@@ -390,16 +390,16 @@ machine push_service_id(
 
 machine push_exposure_label(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     exposure: u8
 )
     reaches none {
     match exposure == |pol|::EXP_BINDING_PRIVATE {
         true -> {
-            _ = |prep|::bounded_push(out, buf, "binding_private");
+            _ = |prep|::bounded_push(out, buffer, "binding_private");
         },
         false -> {
-            _ = |prep|::bounded_push(out, buf, "exported");
+            _ = |prep|::bounded_push(out, buffer, "exported");
         }
     }
 }
@@ -410,7 +410,7 @@ machine push_exposure_label(
 
 public machine render_contracts(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     contract_debugs: @[|ren|::TextSpan],
     pool: @[u8]
 )
@@ -420,13 +420,13 @@ public machine render_contracts(
             match !out.measure_only {
                 true -> {
                     mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
-                    render_contracts_inner(@mutable probe, buf, contract_debugs, pool);
+                    render_contracts_inner(@mutable probe, buffer, contract_debugs, pool);
                     match probe.failed {
                         true -> fail_section(out, probe.error_code),
-                        false -> render_contracts_inner(out, buf, contract_debugs, pool)
+                        false -> render_contracts_inner(out, buffer, contract_debugs, pool)
                     }
                 },
-                false -> render_contracts_inner(out, buf, contract_debugs, pool)
+                false -> render_contracts_inner(out, buffer, contract_debugs, pool)
             },
         false -> {}
     }
@@ -434,12 +434,12 @@ public machine render_contracts(
 
 machine render_contracts_inner(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     contract_debugs: @[|ren|::TextSpan],
     pool: @[u8]
 )
     reaches none {
-    emit_loop(out, buf, contract_debugs, pool, 0u64)
+    emit_loop(out, buffer, contract_debugs, pool, 0u64)
 
     machine emit_loop(
         inner_out: @mutable |prep|::BoundedOutput,
@@ -469,7 +469,7 @@ machine render_contracts_inner(
 
 machine push_establishment_route(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     route: @DomainEstablishmentRouteRow,
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
@@ -477,22 +477,22 @@ machine push_establishment_route(
     reaches none {
     match route.kind {
         0u8 -> {
-            _ = |prep|::bounded_push(out, buf, "checked requirement ");
+            _ = |prep|::bounded_push(out, buffer, "checked requirement ");
         },
         1u8 -> {
-            _ = |prep|::bounded_push(out, buf, "boundary requirement ");
+            _ = |prep|::bounded_push(out, buffer, "boundary requirement ");
         },
         _ -> {
-            _ = |prep|::bounded_push(out, buf, "machine ");
+            _ = |prep|::bounded_push(out, buffer, "machine ");
         }
     };
-    push_nominal_id(out, buf, @route.target, display_entries, pool)
+    push_nominal_id(out, buffer, @route.target, display_entries, pool)
 }
 
 // Mirrors `domains.rs::Names::domain_issuance`.
 public machine render_domain_issuance(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     indent: @[u8],
     has_routes: bool8,
     routes: @[DomainEstablishmentRouteRow],
@@ -505,13 +505,13 @@ public machine render_domain_issuance(
             match !out.measure_only {
                 true -> {
                     mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
-                    render_domain_issuance_inner(@mutable probe, buf, indent, has_routes, routes, display_entries, pool);
+                    render_domain_issuance_inner(@mutable probe, buffer, indent, has_routes, routes, display_entries, pool);
                     match probe.failed {
                         true -> fail_section(out, probe.error_code),
-                        false -> render_domain_issuance_inner(out, buf, indent, has_routes, routes, display_entries, pool)
+                        false -> render_domain_issuance_inner(out, buffer, indent, has_routes, routes, display_entries, pool)
                     }
                 },
-                false -> render_domain_issuance_inner(out, buf, indent, has_routes, routes, display_entries, pool)
+                false -> render_domain_issuance_inner(out, buffer, indent, has_routes, routes, display_entries, pool)
             },
         false -> {}
     }
@@ -519,7 +519,7 @@ public machine render_domain_issuance(
 
 machine render_domain_issuance_inner(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     indent: @[u8],
     has_routes: bool8,
     routes: @[DomainEstablishmentRouteRow],
@@ -531,19 +531,19 @@ machine render_domain_issuance_inner(
         true -> {
             match !has_routes {
                 true -> {
-                    _ = |prep|::bounded_push(out, buf, indent);
-                    _ = |prep|::bounded_push(out, buf, "unrestricted issuance\n");
+                    _ = |prep|::bounded_push(out, buffer, indent);
+                    _ = |prep|::bounded_push(out, buffer, "unrestricted issuance\n");
                 },
                 false ->
                     match routes.length == 0u64 {
                         true -> {
-                            _ = |prep|::bounded_push(out, buf, indent);
-                            _ = |prep|::bounded_push(out, buf, "no permitted issuer\n");
+                            _ = |prep|::bounded_push(out, buffer, indent);
+                            _ = |prep|::bounded_push(out, buffer, "no permitted issuer\n");
                         },
                         false -> {
-                            _ = |prep|::bounded_push(out, buf, indent);
-                            _ = |prep|::bounded_push(out, buf, "issuance requires one of\n");
-                            emit_routes(out, buf, indent, routes, display_entries, pool, 0u64);
+                            _ = |prep|::bounded_push(out, buffer, indent);
+                            _ = |prep|::bounded_push(out, buffer, "issuance requires one of\n");
+                            emit_routes(out, buffer, indent, routes, display_entries, pool, 0u64);
                         }
                     }
             }
@@ -579,7 +579,7 @@ machine render_domain_issuance_inner(
 // Mirrors `domains.rs::Names::domain_access_caller_rule`.
 machine render_domain_access_caller_rule(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     indent: @[u8],
     axis: @[u8],
     rule: @DomainAccessCallerRuleRow,
@@ -590,37 +590,37 @@ machine render_domain_access_caller_rule(
     reaches none {
     match !out.failed {
         true -> {
-            _ = |prep|::bounded_push(out, buf, indent);
-            _ = |prep|::bounded_push(out, buf, "  ");
-            _ = |prep|::bounded_push(out, buf, axis);
-            _ = |prep|::bounded_push(out, buf, " on ");
+            _ = |prep|::bounded_push(out, buffer, indent);
+            _ = |prep|::bounded_push(out, buffer, "  ");
+            _ = |prep|::bounded_push(out, buffer, axis);
+            _ = |prep|::bounded_push(out, buffer, " on ");
             match rule.region_kind == REGION_SUBJECT {
                 true -> {
-                    _ = |prep|::bounded_push(out, buf, "subject\n");
+                    _ = |prep|::bounded_push(out, buffer, "subject\n");
                 },
                 false -> {
                     match rule.has_case_name {
                         true -> {
-                            push_span(out, buf, pool, rule.case_name);
-                            _ = |prep|::bounded_push(out, buf, ".");
+                            push_span(out, buffer, pool, rule.case_name);
+                            _ = |prep|::bounded_push(out, buffer, ".");
                         },
                         false -> {}
                     };
-                    push_span(out, buf, pool, rule.field_name);
-                    _ = |prep|::bounded_push(out, buf, "\n");
+                    push_span(out, buffer, pool, rule.field_name);
+                    _ = |prep|::bounded_push(out, buffer, "\n");
                 }
             };
             match rule.caller_count == 0u64 {
                 true -> {
-                    _ = |prep|::bounded_push(out, buf, indent);
-                    _ = |prep|::bounded_push(out, buf, "    none\n");
+                    _ = |prep|::bounded_push(out, buffer, indent);
+                    _ = |prep|::bounded_push(out, buffer, "    none\n");
                 },
                 false ->
                     match rule.caller_offset <= all_callers.length && rule.caller_count <= all_callers.length - rule.caller_offset {
                         true ->
                             emit_callers(
                                 out,
-                                buf,
+                                buffer,
                                 indent,
                                 @all_callers[rule.caller_offset..rule.caller_offset + rule.caller_count],
                                 display_entries,
@@ -672,7 +672,7 @@ machine render_domain_access_caller_rule(
 // Mirrors `domains.rs::Names::domain_access_plan`.
 public machine render_domain_access_plan(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     indent: @[u8],
     plan: @DomainAccessPlanRow,
     all_rules: @[DomainAccessCallerRuleRow],
@@ -687,13 +687,13 @@ public machine render_domain_access_plan(
             match !out.measure_only {
                 true -> {
                     mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
-                    render_domain_access_plan_inner(@mutable probe, buf, indent, plan, all_rules, all_callers, all_observations, display_entries, pool);
+                    render_domain_access_plan_inner(@mutable probe, buffer, indent, plan, all_rules, all_callers, all_observations, display_entries, pool);
                     match probe.failed {
                         true -> fail_section(out, probe.error_code),
-                        false -> render_domain_access_plan_inner(out, buf, indent, plan, all_rules, all_callers, all_observations, display_entries, pool)
+                        false -> render_domain_access_plan_inner(out, buffer, indent, plan, all_rules, all_callers, all_observations, display_entries, pool)
                     }
                 },
-                false -> render_domain_access_plan_inner(out, buf, indent, plan, all_rules, all_callers, all_observations, display_entries, pool)
+                false -> render_domain_access_plan_inner(out, buffer, indent, plan, all_rules, all_callers, all_observations, display_entries, pool)
             },
         false -> {}
     }
@@ -701,7 +701,7 @@ public machine render_domain_access_plan(
 
 machine render_domain_access_plan_inner(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     indent: @[u8],
     plan: @DomainAccessPlanRow,
     all_rules: @[DomainAccessCallerRuleRow],
@@ -713,15 +713,15 @@ machine render_domain_access_plan_inner(
     reaches none {
     match !out.failed {
         true -> {
-            _ = |prep|::bounded_push(out, buf, indent);
-            _ = |prep|::bounded_push(out, buf, "access policy ");
-            push_nominal_id(out, buf, @plan.policy, display_entries, pool);
-            _ = |prep|::bounded_push(out, buf, "\n");
+            _ = |prep|::bounded_push(out, buffer, indent);
+            _ = |prep|::bounded_push(out, buffer, "access policy ");
+            push_nominal_id(out, buffer, @plan.policy, display_entries, pool);
+            _ = |prep|::bounded_push(out, buffer, "\n");
             match plan.reader_offset <= all_rules.length && plan.reader_count <= all_rules.length - plan.reader_offset {
                 true ->
                     emit_axis_rules(
                         out,
-                        buf,
+                        buffer,
                         indent,
                         "readers",
                         @all_rules[plan.reader_offset..plan.reader_offset + plan.reader_count],
@@ -736,7 +736,7 @@ machine render_domain_access_plan_inner(
                 true ->
                     emit_axis_rules(
                         out,
-                        buf,
+                        buffer,
                         indent,
                         "writers",
                         @all_rules[plan.writer_offset..plan.writer_offset + plan.writer_count],
@@ -751,7 +751,7 @@ machine render_domain_access_plan_inner(
                 true ->
                     emit_observations(
                         out,
-                        buf,
+                        buffer,
                         indent,
                         @all_observations[plan.observation_offset..plan.observation_offset + plan.observation_count],
                         pool,
@@ -863,7 +863,7 @@ machine render_domain_access_plan_inner(
 // Mirrors `domains.rs::Names::domain`.
 public machine render_domain(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     domain: @DomainShapeRow,
     all_routes: @[DomainEstablishmentRouteRow],
     all_plans: @[DomainAccessPlanRow],
@@ -884,7 +884,7 @@ public machine render_domain(
                     mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
                     render_domain_inner(
                         @mutable probe,
-                        buf,
+                        buffer,
                         domain,
                         all_routes,
                         all_plans,
@@ -902,7 +902,7 @@ public machine render_domain(
                         false ->
                             render_domain_inner(
                                 out,
-                                buf,
+                                buffer,
                                 domain,
                                 all_routes,
                                 all_plans,
@@ -920,7 +920,7 @@ public machine render_domain(
                 false ->
                     render_domain_inner(
                         out,
-                        buf,
+                        buffer,
                         domain,
                         all_routes,
                         all_plans,
@@ -940,7 +940,7 @@ public machine render_domain(
 
 machine render_domain_inner(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     domain: @DomainShapeRow,
     all_routes: @[DomainEstablishmentRouteRow],
     all_plans: @[DomainAccessPlanRow],
@@ -956,19 +956,19 @@ machine render_domain_inner(
     reaches none {
     match !out.failed {
         true -> {
-            _ = |prep|::bounded_push(out, buf, "  domain ");
-            push_nominal_id(out, buf, @domain.identity, display_entries, pool);
-            _ = |prep|::bounded_push(out, buf, "\n");
+            _ = |prep|::bounded_push(out, buffer, "  domain ");
+            push_nominal_id(out, buffer, @domain.identity, display_entries, pool);
+            _ = |prep|::bounded_push(out, buffer, "\n");
             match domain.is_restricted {
                 true -> {
-                    _ = |prep|::bounded_push(out, buf, "    restricted issuance\n");
+                    _ = |prep|::bounded_push(out, buffer, "    restricted issuance\n");
                     match domain.has_direct_issuance {
                         true ->
                             match domain.direct_issuance_offset <= all_routes.length && domain.direct_issuance_count <= all_routes.length - domain.direct_issuance_offset {
                                 true ->
                                     render_domain_issuance_inner(
                                         out,
-                                        buf,
+                                        buffer,
                                         "      ",
                                         true,
                                         @all_routes[domain.direct_issuance_offset..domain.direct_issuance_offset + domain.direct_issuance_count],
@@ -981,7 +981,7 @@ machine render_domain_inner(
                     };
                 },
                 false -> {
-                    _ = |prep|::bounded_push(out, buf, "    unrestricted issuance\n");
+                    _ = |prep|::bounded_push(out, buffer, "    unrestricted issuance\n");
                 }
             };
             match domain.has_access_plan {
@@ -990,7 +990,7 @@ machine render_domain_inner(
                         true ->
                             render_domain_access_plan_inner(
                                 out,
-                                buf,
+                                buffer,
                                 "    ",
                                 @all_plans[domain.access_plan_index],
                                 all_rules,
@@ -1007,7 +1007,7 @@ machine render_domain_inner(
                 true ->
                     emit_atoms(
                         out,
-                        buf,
+                        buffer,
                         @all_atoms[domain.atom_offset..domain.atom_offset + domain.atom_count],
                         all_atom_args,
                         all_routes,
@@ -1022,7 +1022,7 @@ machine render_domain_inner(
                 false -> fail_section(out, |prep|::REPORT_ERR_BYTE_LIMIT)
             };
             let has_boundary_or_service: bool8 = match domain.use_offset <= all_uses.length && domain.use_count <= all_uses.length - domain.use_offset {
-                true -> emit_uses(out, buf, @all_uses[domain.use_offset..domain.use_offset + domain.use_count], display_entries, pool, 0u64, false),
+                true -> emit_uses(out, buffer, @all_uses[domain.use_offset..domain.use_offset + domain.use_count], display_entries, pool, 0u64, false),
                 false -> {
                     fail_section(out, |prep|::REPORT_ERR_BYTE_LIMIT);
                     false
@@ -1030,13 +1030,13 @@ machine render_domain_inner(
             };
             match !domain.is_restricted && has_boundary_or_service {
                 true -> {
-                    _ = |prep|::bounded_push(out, buf, "    finding: unrestricted issuance at boundary or service interface\n");
+                    _ = |prep|::bounded_push(out, buffer, "    finding: unrestricted issuance at boundary or service interface\n");
                 },
                 false -> {}
             };
             match domain.was_restricted && !domain.is_restricted {
                 true -> {
-                    _ = |prep|::bounded_push(out, buf, "    finding: issuance changed from restricted to unrestricted\n");
+                    _ = |prep|::bounded_push(out, buffer, "    finding: issuance changed from restricted to unrestricted\n");
                 },
                 false -> {}
             };
@@ -1159,9 +1159,9 @@ machine render_domain_inner(
         terminates by uses.length - use_index {
         transition use_index < uses.length && !inner_out.failed {
             true -> {
-                let u: DomainUseSiteIdentityRow = uses[use_index];
+                let unit_value: DomainUseSiteIdentityRow = uses[use_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    used in ");
-                match u.position {
+                match unit_value.position {
                     1u8 -> {
                         _ = |prep|::bounded_push(inner_out, inner_buf, "parameter");
                     },
@@ -1176,8 +1176,8 @@ machine render_domain_inner(
                     }
                 };
                 _ = |prep|::bounded_push(inner_out, inner_buf, " of ");
-                push_nominal_id(inner_out, inner_buf, @u.owner, entries, inner_pool);
-                match u.at_boundary_or_service {
+                push_nominal_id(inner_out, inner_buf, @unit_value.owner, entries, inner_pool);
+                match unit_value.at_boundary_or_service {
                     true -> {
                         _ = |prep|::bounded_push(inner_out, inner_buf, " [boundary/service]\n");
                     },
@@ -1185,7 +1185,7 @@ machine render_domain_inner(
                         _ = |prep|::bounded_push(inner_out, inner_buf, "\n");
                     }
                 };
-                emit_uses(inner_out, inner_buf, uses, entries, inner_pool, use_index + 1u64, saw_boundary || u.at_boundary_or_service)
+                emit_uses(inner_out, inner_buf, uses, entries, inner_pool, use_index + 1u64, saw_boundary || unit_value.at_boundary_or_service)
             },
             false -> saw_boundary
         }
@@ -1199,7 +1199,7 @@ machine render_domain_inner(
 // Mirrors `callables.rs::Names::reach` directly over `ServiceIdentityRef`.
 public machine render_service_reach_line(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     label: @[u8],
     present: bool8,
     services: @[|par|::ServiceIdentityRef],
@@ -1213,13 +1213,13 @@ public machine render_service_reach_line(
             match !out.measure_only {
                 true -> {
                     mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
-                    render_service_reach_line_inner(@mutable probe, buf, label, present, services, absent, display_entries, pool);
+                    render_service_reach_line_inner(@mutable probe, buffer, label, present, services, absent, display_entries, pool);
                     match probe.failed {
                         true -> fail_section(out, probe.error_code),
-                        false -> render_service_reach_line_inner(out, buf, label, present, services, absent, display_entries, pool)
+                        false -> render_service_reach_line_inner(out, buffer, label, present, services, absent, display_entries, pool)
                     }
                 },
-                false -> render_service_reach_line_inner(out, buf, label, present, services, absent, display_entries, pool)
+                false -> render_service_reach_line_inner(out, buffer, label, present, services, absent, display_entries, pool)
             },
         false -> {}
     }
@@ -1227,7 +1227,7 @@ public machine render_service_reach_line(
 
 machine render_service_reach_line_inner(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     label: @[u8],
     present: bool8,
     services: @[|par|::ServiceIdentityRef],
@@ -1238,22 +1238,22 @@ machine render_service_reach_line_inner(
     reaches none {
     match !out.failed {
         true -> {
-            _ = |prep|::bounded_push(out, buf, "    ");
-            _ = |prep|::bounded_push(out, buf, label);
-            _ = |prep|::bounded_push(out, buf, " ");
+            _ = |prep|::bounded_push(out, buffer, "    ");
+            _ = |prep|::bounded_push(out, buffer, label);
+            _ = |prep|::bounded_push(out, buffer, " ");
             match !present {
                 true -> {
-                    _ = |prep|::bounded_push(out, buf, absent);
+                    _ = |prep|::bounded_push(out, buffer, absent);
                 },
                 false ->
                     match services.length == 0u64 {
                         true -> {
-                            _ = |prep|::bounded_push(out, buf, "[]");
+                            _ = |prep|::bounded_push(out, buffer, "[]");
                         },
-                        false -> emit_services(out, buf, services, display_entries, pool, 0u64)
+                        false -> emit_services(out, buffer, services, display_entries, pool, 0u64)
                     }
             };
-            _ = |prep|::bounded_push(out, buf, "\n");
+            _ = |prep|::bounded_push(out, buffer, "\n");
         },
         false -> {}
     }
@@ -1288,7 +1288,7 @@ machine render_service_reach_line_inner(
 // Mirrors `callables.rs::Names::invocations` directly over `SynchronousInvocationRef`.
 public machine render_service_invocations_line(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     label: @[u8],
     present: bool8,
     invocations: @[SynchronousInvocationRef],
@@ -1302,13 +1302,13 @@ public machine render_service_invocations_line(
             match !out.measure_only {
                 true -> {
                     mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
-                    render_service_invocations_line_inner(@mutable probe, buf, label, present, invocations, absent, display_entries, pool);
+                    render_service_invocations_line_inner(@mutable probe, buffer, label, present, invocations, absent, display_entries, pool);
                     match probe.failed {
                         true -> fail_section(out, probe.error_code),
-                        false -> render_service_invocations_line_inner(out, buf, label, present, invocations, absent, display_entries, pool)
+                        false -> render_service_invocations_line_inner(out, buffer, label, present, invocations, absent, display_entries, pool)
                     }
                 },
-                false -> render_service_invocations_line_inner(out, buf, label, present, invocations, absent, display_entries, pool)
+                false -> render_service_invocations_line_inner(out, buffer, label, present, invocations, absent, display_entries, pool)
             },
         false -> {}
     }
@@ -1316,7 +1316,7 @@ public machine render_service_invocations_line(
 
 machine render_service_invocations_line_inner(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     label: @[u8],
     present: bool8,
     invocations: @[SynchronousInvocationRef],
@@ -1327,22 +1327,22 @@ machine render_service_invocations_line_inner(
     reaches none {
     match !out.failed {
         true -> {
-            _ = |prep|::bounded_push(out, buf, "    ");
-            _ = |prep|::bounded_push(out, buf, label);
-            _ = |prep|::bounded_push(out, buf, " ");
+            _ = |prep|::bounded_push(out, buffer, "    ");
+            _ = |prep|::bounded_push(out, buffer, label);
+            _ = |prep|::bounded_push(out, buffer, " ");
             match !present {
                 true -> {
-                    _ = |prep|::bounded_push(out, buf, absent);
+                    _ = |prep|::bounded_push(out, buffer, absent);
                 },
                 false ->
                     match invocations.length == 0u64 {
                         true -> {
-                            _ = |prep|::bounded_push(out, buf, "[]");
+                            _ = |prep|::bounded_push(out, buffer, "[]");
                         },
-                        false -> emit_invocations(out, buf, invocations, display_entries, pool, 0u64)
+                        false -> emit_invocations(out, buffer, invocations, display_entries, pool, 0u64)
                     }
             };
-            _ = |prep|::bounded_push(out, buf, "\n");
+            _ = |prep|::bounded_push(out, buffer, "\n");
         },
         false -> {}
     }
@@ -1389,7 +1389,7 @@ machine render_service_invocations_line_inner(
 // Mirrors `callables.rs::Names::method`.
 public machine render_service_method(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     method: @ServiceMethodRow,
     all_services: @[|par|::ServiceIdentityRef],
     all_invocations: @[SynchronousInvocationRef],
@@ -1402,13 +1402,13 @@ public machine render_service_method(
             match !out.measure_only {
                 true -> {
                     mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
-                    render_service_method_inner(@mutable probe, buf, method, all_services, all_invocations, display_entries, pool);
+                    render_service_method_inner(@mutable probe, buffer, method, all_services, all_invocations, display_entries, pool);
                     match probe.failed {
                         true -> fail_section(out, probe.error_code),
-                        false -> render_service_method_inner(out, buf, method, all_services, all_invocations, display_entries, pool)
+                        false -> render_service_method_inner(out, buffer, method, all_services, all_invocations, display_entries, pool)
                     }
                 },
-                false -> render_service_method_inner(out, buf, method, all_services, all_invocations, display_entries, pool)
+                false -> render_service_method_inner(out, buffer, method, all_services, all_invocations, display_entries, pool)
             },
         false -> {}
     }
@@ -1416,7 +1416,7 @@ public machine render_service_method(
 
 machine render_service_method_inner(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     method: @ServiceMethodRow,
     all_services: @[|par|::ServiceIdentityRef],
     all_invocations: @[SynchronousInvocationRef],
@@ -1426,20 +1426,20 @@ machine render_service_method_inner(
     reaches none {
     match !out.failed {
         true -> {
-            _ = |prep|::bounded_push(out, buf, "    method ");
-            push_quoted_span(out, buf, pool, method.name);
-            _ = |prep|::bounded_push(out, buf, " ");
-            push_nominal_id(out, buf, @method.requirement, display_entries, pool);
-            _ = |prep|::bounded_push(out, buf, " suspend ");
-            push_bool(out, buf, method.may_suspend);
-            _ = |prep|::bounded_push(out, buf, " block ");
-            push_bool(out, buf, method.may_block);
-            _ = |prep|::bounded_push(out, buf, "\n");
+            _ = |prep|::bounded_push(out, buffer, "    method ");
+            push_quoted_span(out, buffer, pool, method.name);
+            _ = |prep|::bounded_push(out, buffer, " ");
+            push_nominal_id(out, buffer, @method.requirement, display_entries, pool);
+            _ = |prep|::bounded_push(out, buffer, " suspend ");
+            push_bool(out, buffer, method.may_suspend);
+            _ = |prep|::bounded_push(out, buffer, " block ");
+            push_bool(out, buffer, method.may_block);
+            _ = |prep|::bounded_push(out, buffer, "\n");
             match method.reach_offset <= all_services.length && method.reach_count <= all_services.length - method.reach_offset {
                 true ->
                     render_service_reach_line_inner(
                         out,
-                        buf,
+                        buffer,
                         "service-authority-reach",
                         true,
                         @all_services[method.reach_offset..method.reach_offset + method.reach_count],
@@ -1453,7 +1453,7 @@ machine render_service_method_inner(
                 true ->
                     render_service_invocations_line_inner(
                         out,
-                        buf,
+                        buffer,
                         "service-authority-invocations",
                         true,
                         @all_invocations[method.invocation_offset..method.invocation_offset + method.invocation_count],
@@ -1463,13 +1463,13 @@ machine render_service_method_inner(
                     ),
                 false -> fail_section(out, |prep|::REPORT_ERR_BYTE_LIMIT)
             };
-            _ = |prep|::bounded_push(out, buf, "    entry-claims ");
-            push_span(out, buf, pool, method.entry_claims_debug);
-            _ = |prep|::bounded_push(out, buf, " result-claims ");
-            push_span(out, buf, pool, method.result_claims_debug);
-            _ = |prep|::bounded_push(out, buf, "; progress-premises ");
-            _ = |prep|::bounded_push_u64(out, buf, method.progress_premise_count);
-            _ = |prep|::bounded_push(out, buf, " (--details)\n");
+            _ = |prep|::bounded_push(out, buffer, "    entry-claims ");
+            push_span(out, buffer, pool, method.entry_claims_debug);
+            _ = |prep|::bounded_push(out, buffer, " result-claims ");
+            push_span(out, buffer, pool, method.result_claims_debug);
+            _ = |prep|::bounded_push(out, buffer, "; progress-premises ");
+            _ = |prep|::bounded_push_u64(out, buffer, method.progress_premise_count);
+            _ = |prep|::bounded_push(out, buffer, " (--details)\n");
         },
         false -> {}
     }
@@ -1478,7 +1478,7 @@ machine render_service_method_inner(
 // Mirrors `callables.rs::Names::callable`.
 public machine render_callable(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     callable: @PolicyCallableRow,
     all_services: @[|par|::ServiceIdentityRef],
     all_invocations: @[SynchronousInvocationRef],
@@ -1496,7 +1496,7 @@ public machine render_callable(
                     mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
                     render_callable_inner(
                         @mutable probe,
-                        buf,
+                        buffer,
                         callable,
                         all_services,
                         all_invocations,
@@ -1511,7 +1511,7 @@ public machine render_callable(
                         false ->
                             render_callable_inner(
                                 out,
-                                buf,
+                                buffer,
                                 callable,
                                 all_services,
                                 all_invocations,
@@ -1524,7 +1524,18 @@ public machine render_callable(
                     }
                 },
                 false ->
-                    render_callable_inner(out, buf, callable, all_services, all_invocations, all_flows, all_installations, all_contracts, display_entries, pool)
+                    render_callable_inner(
+                        out,
+                        buffer,
+                        callable,
+                        all_services,
+                        all_invocations,
+                        all_flows,
+                        all_installations,
+                        all_contracts,
+                        display_entries,
+                        pool
+                    )
             },
         false -> {}
     }
@@ -1532,7 +1543,7 @@ public machine render_callable(
 
 machine render_callable_inner(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     callable: @PolicyCallableRow,
     all_services: @[|par|::ServiceIdentityRef],
     all_invocations: @[SynchronousInvocationRef],
@@ -1545,13 +1556,13 @@ machine render_callable_inner(
     reaches none {
     match !out.failed {
         true -> {
-            _ = |prep|::bounded_push(out, buf, "  callable ");
-            push_nominal_id(out, buf, @callable.identity, display_entries, pool);
-            _ = |prep|::bounded_push(out, buf, " role ");
-            push_span(out, buf, pool, callable.role_debug);
-            _ = |prep|::bounded_push(out, buf, " supply ");
-            push_span(out, buf, pool, callable.supply_debug);
-            _ = |prep|::bounded_push(out, buf, "\n");
+            _ = |prep|::bounded_push(out, buffer, "  callable ");
+            push_nominal_id(out, buffer, @callable.identity, display_entries, pool);
+            _ = |prep|::bounded_push(out, buffer, " role ");
+            push_span(out, buffer, pool, callable.role_debug);
+            _ = |prep|::bounded_push(out, buffer, " supply ");
+            push_span(out, buffer, pool, callable.supply_debug);
+            _ = |prep|::bounded_push(out, buffer, "\n");
 
             match callable.has_declared_reach {
                 true ->
@@ -1559,7 +1570,7 @@ machine render_callable_inner(
                         true ->
                             render_service_reach_line_inner(
                                 out,
-                                buf,
+                                buffer,
                                 "declared-reach",
                                 true,
                                 @all_services[callable.declared_reach_offset..callable.declared_reach_offset + callable.declared_reach_count],
@@ -1569,7 +1580,7 @@ machine render_callable_inner(
                             ),
                         false -> fail_section(out, |prep|::REPORT_ERR_BYTE_LIMIT)
                     },
-                false -> render_service_reach_line_inner(out, buf, "declared-reach", false, @all_services[0u64..0u64], "not declared", display_entries, pool)
+                false -> render_service_reach_line_inner(out, buffer, "declared-reach", false, @all_services[0u64..0u64], "not declared", display_entries, pool)
             };
 
             match callable.has_checked_reach {
@@ -1578,7 +1589,7 @@ machine render_callable_inner(
                         true ->
                             render_service_reach_line_inner(
                                 out,
-                                buf,
+                                buffer,
                                 "checked-reach",
                                 true,
                                 @all_services[callable.checked_reach_offset..callable.checked_reach_offset + callable.checked_reach_count],
@@ -1591,7 +1602,7 @@ machine render_callable_inner(
                 false ->
                     render_service_reach_line_inner(
                         out,
-                        buf,
+                        buffer,
                         "checked-reach",
                         false,
                         @all_services[0u64..0u64],
@@ -1607,7 +1618,7 @@ machine render_callable_inner(
                         true ->
                             render_service_reach_line_inner(
                                 out,
-                                buf,
+                                buffer,
                                 "concrete-reach",
                                 true,
                                 @all_services[callable.concrete_reach_offset..callable.concrete_reach_offset + callable.concrete_reach_count],
@@ -1620,7 +1631,7 @@ machine render_callable_inner(
                 false ->
                     render_service_reach_line_inner(
                         out,
-                        buf,
+                        buffer,
                         "concrete-reach",
                         false,
                         @all_services[0u64..0u64],
@@ -1636,7 +1647,7 @@ machine render_callable_inner(
                         true ->
                             render_service_invocations_line_inner(
                                 out,
-                                buf,
+                                buffer,
                                 "declared-invocations",
                                 true,
                                 @all_invocations[callable.declared_invocations_offset..callable.declared_invocations_offset + callable.declared_invocations_count],
@@ -1649,7 +1660,7 @@ machine render_callable_inner(
                 false ->
                     render_service_invocations_line_inner(
                         out,
-                        buf,
+                        buffer,
                         "declared-invocations",
                         false,
                         @all_invocations[0u64..0u64],
@@ -1665,7 +1676,7 @@ machine render_callable_inner(
                         true ->
                             render_service_invocations_line_inner(
                                 out,
-                                buf,
+                                buffer,
                                 "checked-invocations",
                                 true,
                                 @all_invocations[callable.checked_invocations_offset..callable.checked_invocations_offset + callable.checked_invocations_count],
@@ -1678,7 +1689,7 @@ machine render_callable_inner(
                 false ->
                     render_service_invocations_line_inner(
                         out,
-                        buf,
+                        buffer,
                         "checked-invocations",
                         false,
                         @all_invocations[0u64..0u64],
@@ -1688,48 +1699,48 @@ machine render_callable_inner(
                     )
             };
 
-            _ = |prep|::bounded_push(out, buf, "    declared-effects suspend ");
-            push_opt_bool_debug(out, buf, callable.declared_may_suspend);
-            _ = |prep|::bounded_push(out, buf, " block ");
-            push_opt_bool_debug(out, buf, callable.declared_may_block);
-            _ = |prep|::bounded_push(out, buf, " (None = not declared)\n");
+            _ = |prep|::bounded_push(out, buffer, "    declared-effects suspend ");
+            push_opt_bool_debug(out, buffer, callable.declared_may_suspend);
+            _ = |prep|::bounded_push(out, buffer, " block ");
+            push_opt_bool_debug(out, buffer, callable.declared_may_block);
+            _ = |prep|::bounded_push(out, buffer, " (None = not declared)\n");
 
             match callable.has_checked_reach {
                 true -> {
-                    _ = |prep|::bounded_push(out, buf, "    checked-effects suspend ");
-                    push_bool(out, buf, callable.checked_may_suspend);
-                    _ = |prep|::bounded_push(out, buf, " block ");
-                    push_bool(out, buf, callable.checked_may_block);
-                    _ = |prep|::bounded_push(out, buf, "\n");
-                    _ = |prep|::bounded_push(out, buf, "    checked-termination ");
-                    push_span(out, buf, pool, callable.checked_termination_debug);
-                    _ = |prep|::bounded_push(out, buf, "\n");
-                    _ = |prep|::bounded_push(out, buf, "    checked-crash ");
-                    push_span(out, buf, pool, callable.checked_crash_inferred_debug);
-                    _ = |prep|::bounded_push(out, buf, "\n");
+                    _ = |prep|::bounded_push(out, buffer, "    checked-effects suspend ");
+                    push_bool(out, buffer, callable.checked_may_suspend);
+                    _ = |prep|::bounded_push(out, buffer, " block ");
+                    push_bool(out, buffer, callable.checked_may_block);
+                    _ = |prep|::bounded_push(out, buffer, "\n");
+                    _ = |prep|::bounded_push(out, buffer, "    checked-termination ");
+                    push_span(out, buffer, pool, callable.checked_termination_debug);
+                    _ = |prep|::bounded_push(out, buffer, "\n");
+                    _ = |prep|::bounded_push(out, buffer, "    checked-crash ");
+                    push_span(out, buffer, pool, callable.checked_crash_inferred_debug);
+                    _ = |prep|::bounded_push(out, buffer, "\n");
                 },
                 false -> {
-                    _ = |prep|::bounded_push(out, buf, "    checked-effects unknown (no checked body)\n");
-                    _ = |prep|::bounded_push(out, buf, "    checked-termination unknown (no checked body)\n");
-                    _ = |prep|::bounded_push(out, buf, "    checked-crash unknown (no checked body)\n");
+                    _ = |prep|::bounded_push(out, buffer, "    checked-effects unknown (no checked body)\n");
+                    _ = |prep|::bounded_push(out, buffer, "    checked-termination unknown (no checked body)\n");
+                    _ = |prep|::bounded_push(out, buffer, "    checked-crash unknown (no checked body)\n");
                 }
             };
 
-            _ = |prep|::bounded_push(out, buf, "    declared-termination ");
-            push_span(out, buf, pool, callable.declared_termination_debug);
-            _ = |prep|::bounded_push(out, buf, " (None = not declared)\n");
+            _ = |prep|::bounded_push(out, buffer, "    declared-termination ");
+            push_span(out, buffer, pool, callable.declared_termination_debug);
+            _ = |prep|::bounded_push(out, buffer, " (None = not declared)\n");
 
-            _ = |prep|::bounded_push(out, buf, "    published-crash interface ");
-            push_span(out, buf, pool, callable.published_crash_interface_debug);
-            _ = |prep|::bounded_push(out, buf, " routes ");
-            push_span(out, buf, pool, callable.published_crash_routes_debug);
-            _ = |prep|::bounded_push(out, buf, "\n");
+            _ = |prep|::bounded_push(out, buffer, "    published-crash interface ");
+            push_span(out, buffer, pool, callable.published_crash_interface_debug);
+            _ = |prep|::bounded_push(out, buffer, " routes ");
+            push_span(out, buffer, pool, callable.published_crash_routes_debug);
+            _ = |prep|::bounded_push(out, buffer, "\n");
 
             match callable.cap_flow_offset <= all_flows.length && callable.cap_flow_count <= all_flows.length - callable.cap_flow_offset {
                 true ->
                     emit_flows(
                         out,
-                        buf,
+                        buffer,
                         "capability-flow",
                         @all_flows[callable.cap_flow_offset..callable.cap_flow_offset + callable.cap_flow_count],
                         display_entries,
@@ -1742,7 +1753,7 @@ machine render_callable_inner(
                 true ->
                     emit_flows(
                         out,
-                        buf,
+                        buffer,
                         "reachable-capability-flow",
                         @all_flows[callable.reachable_cap_flow_offset..callable.reachable_cap_flow_offset + callable.reachable_cap_flow_count],
                         display_entries,
@@ -1755,7 +1766,7 @@ machine render_callable_inner(
                 true ->
                     emit_installations(
                         out,
-                        buf,
+                        buffer,
                         @all_installations[callable.unresolved_install_offset..callable.unresolved_install_offset + callable.unresolved_install_count],
                         all_services,
                         display_entries,
@@ -1765,7 +1776,7 @@ machine render_callable_inner(
                 false -> fail_section(out, |prep|::REPORT_ERR_BYTE_LIMIT)
             };
             match callable.contract_offset <= all_contracts.length && callable.contract_count <= all_contracts.length - callable.contract_offset {
-                true -> render_contracts_inner(out, buf, @all_contracts[callable.contract_offset..callable.contract_offset + callable.contract_count], pool),
+                true -> render_contracts_inner(out, buffer, @all_contracts[callable.contract_offset..callable.contract_offset + callable.contract_count], pool),
                 false -> fail_section(out, |prep|::REPORT_ERR_BYTE_LIMIT)
             }
         },
@@ -1845,7 +1856,7 @@ machine render_callable_inner(
 
 public machine render_selected_providers(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     plans: @[ProviderPlanRow],
     all_bindings: @[ProviderPlanBindingRow],
     all_methods: @[ServiceMethodRow],
@@ -1864,7 +1875,7 @@ public machine render_selected_providers(
                     mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
                     render_selected_providers_inner(
                         @mutable probe,
-                        buf,
+                        buffer,
                         plans,
                         all_bindings,
                         all_methods,
@@ -1880,7 +1891,7 @@ public machine render_selected_providers(
                         false ->
                             render_selected_providers_inner(
                                 out,
-                                buf,
+                                buffer,
                                 plans,
                                 all_bindings,
                                 all_methods,
@@ -1896,7 +1907,7 @@ public machine render_selected_providers(
                 false ->
                     render_selected_providers_inner(
                         out,
-                        buf,
+                        buffer,
                         plans,
                         all_bindings,
                         all_methods,
@@ -1914,7 +1925,7 @@ public machine render_selected_providers(
 
 machine render_selected_providers_inner(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     plans: @[ProviderPlanRow],
     all_bindings: @[ProviderPlanBindingRow],
     all_methods: @[ServiceMethodRow],
@@ -1928,13 +1939,13 @@ machine render_selected_providers_inner(
     reaches none {
     match !out.failed {
         true -> {
-            _ = |prep|::bounded_push(out, buf, "  providers ");
-            _ = |prep|::bounded_push_u64(out, buf, plans.length);
-            _ = |prep|::bounded_push(out, buf, " families ");
-            _ = |prep|::bounded_push_u64(out, buf, families.length);
-            _ = |prep|::bounded_push(out, buf, "\n");
-            emit_plans(out, buf, plans, all_bindings, all_methods, all_services, all_invocations, display_entries, pool, 0u64);
-            emit_families(out, buf, families, all_coordinates, display_entries, pool, 0u64)
+            _ = |prep|::bounded_push(out, buffer, "  providers ");
+            _ = |prep|::bounded_push_u64(out, buffer, plans.length);
+            _ = |prep|::bounded_push(out, buffer, " families ");
+            _ = |prep|::bounded_push_u64(out, buffer, families.length);
+            _ = |prep|::bounded_push(out, buffer, "\n");
+            emit_plans(out, buffer, plans, all_bindings, all_methods, all_services, all_invocations, display_entries, pool, 0u64);
+            emit_families(out, buffer, families, all_coordinates, display_entries, pool, 0u64)
         },
         false -> {}
     }
@@ -2182,7 +2193,7 @@ machine render_selected_providers_inner(
 
 public machine render_representation(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     declarations: @[|par|::NominalIdentityRef],
     candidates: @[OpaqueCandidateRow],
     selections: @[OpaqueSelectionRow],
@@ -2196,13 +2207,13 @@ public machine render_representation(
             match !out.measure_only {
                 true -> {
                     mutable probe: |prep|::BoundedOutput = |prep|::bounded_output_measure_clone(out);
-                    render_representation_inner(@mutable probe, buf, declarations, candidates, selections, demands, display_entries, pool);
+                    render_representation_inner(@mutable probe, buffer, declarations, candidates, selections, demands, display_entries, pool);
                     match probe.failed {
                         true -> fail_section(out, probe.error_code),
-                        false -> render_representation_inner(out, buf, declarations, candidates, selections, demands, display_entries, pool)
+                        false -> render_representation_inner(out, buffer, declarations, candidates, selections, demands, display_entries, pool)
                     }
                 },
-                false -> render_representation_inner(out, buf, declarations, candidates, selections, demands, display_entries, pool)
+                false -> render_representation_inner(out, buffer, declarations, candidates, selections, demands, display_entries, pool)
             },
         false -> {}
     }
@@ -2210,7 +2221,7 @@ public machine render_representation(
 
 machine render_representation_inner(
     out: @mutable |prep|::BoundedOutput,
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     declarations: @[|par|::NominalIdentityRef],
     candidates: @[OpaqueCandidateRow],
     selections: @[OpaqueSelectionRow],
@@ -2221,19 +2232,19 @@ machine render_representation_inner(
     reaches none {
     match !out.failed {
         true -> {
-            _ = |prep|::bounded_push(out, buf, "  opaque-representation declarations ");
-            _ = |prep|::bounded_push_u64(out, buf, declarations.length);
-            _ = |prep|::bounded_push(out, buf, " candidates ");
-            _ = |prep|::bounded_push_u64(out, buf, candidates.length);
-            _ = |prep|::bounded_push(out, buf, " selections ");
-            _ = |prep|::bounded_push_u64(out, buf, selections.length);
-            _ = |prep|::bounded_push(out, buf, " demands ");
-            _ = |prep|::bounded_push_u64(out, buf, demands.length);
-            _ = |prep|::bounded_push(out, buf, "\n");
-            emit_declarations(out, buf, declarations, display_entries, pool, 0u64);
-            emit_candidates(out, buf, candidates, display_entries, pool, 0u64);
-            emit_selections(out, buf, selections, display_entries, pool, 0u64);
-            emit_demands(out, buf, demands, display_entries, pool, 0u64)
+            _ = |prep|::bounded_push(out, buffer, "  opaque-representation declarations ");
+            _ = |prep|::bounded_push_u64(out, buffer, declarations.length);
+            _ = |prep|::bounded_push(out, buffer, " candidates ");
+            _ = |prep|::bounded_push_u64(out, buffer, candidates.length);
+            _ = |prep|::bounded_push(out, buffer, " selections ");
+            _ = |prep|::bounded_push_u64(out, buffer, selections.length);
+            _ = |prep|::bounded_push(out, buffer, " demands ");
+            _ = |prep|::bounded_push_u64(out, buffer, demands.length);
+            _ = |prep|::bounded_push(out, buffer, "\n");
+            emit_declarations(out, buffer, declarations, display_entries, pool, 0u64);
+            emit_candidates(out, buffer, candidates, display_entries, pool, 0u64);
+            emit_selections(out, buffer, selections, display_entries, pool, 0u64);
+            emit_demands(out, buffer, demands, display_entries, pool, 0u64)
         },
         false -> {}
     }

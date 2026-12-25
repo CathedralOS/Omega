@@ -445,14 +445,14 @@ public machine backing_rows_push_item(
     items: @mutable [ReferenceBackingEntry],
     item: ReferenceBackingEntry
 ) -> BackingRowMutationResult {
-    let idx: u64 = state.item_count;
-    transition idx < items.length {
+    let index: u64 = state.item_count;
+    transition index < items.length {
         false -> BackingRowMutationResult { ok: false, state: state },
         true -> {
-            items[idx] = item;
+            items[index] = item;
             BackingRowMutationResult {
                 ok: true,
-                state: BackingRowsState { row_count: state.row_count, item_count: idx + 1u64 }
+                state: BackingRowsState { row_count: state.row_count, item_count: index + 1u64 }
             }
         }
     }
@@ -487,12 +487,12 @@ public machine backing_rows_get_row(
     transition state.row_count <= spans.length && row_index < state.row_count {
         false -> BackingRowLookupResult { ok: false, span: BackingRowSpan { start: 0u64, len: 0u64 } },
         true -> {
-            let s: BackingRowSpan = spans[row_index];
-            let s_start: u64 = s.start;
-            let s_len: u64 = s.len;
+            let byte_span: BackingRowSpan = spans[row_index];
+            let s_start: u64 = byte_span.start;
+            let s_len: u64 = byte_span.len;
             transition s_start <= state.item_count && s_len <= state.item_count - s_start {
                 false -> BackingRowLookupResult { ok: false, span: BackingRowSpan { start: 0u64, len: 0u64 } },
-                true -> BackingRowLookupResult { ok: true, span: s }
+                true -> BackingRowLookupResult { ok: true, span: byte_span }
             }
         }
     }
@@ -513,21 +513,21 @@ public machine backing_rows_count_identity_occurrences(
     machine sweep_items(
         entries: @[ReferenceBackingEntry],
         count: u64,
-        idx: u64,
+        index: u64,
         identity: u64,
         hits: u64
     ) -> u64
         requires count <= entries.length
-        requires idx <= count
-        terminates by count - idx {
-        transition idx < count {
+        requires index <= count
+        terminates by count - index {
+        transition index < count {
             false -> hits,
             true -> {
-                let next_hits: u64 = match entries[idx].opaque_identity == identity && hits < U64_MAX_RR {
+                let next_hits: u64 = match entries[index].opaque_identity == identity && hits < U64_MAX_RR {
                     true -> hits + 1u64,
                     false -> hits
                 };
-                sweep_items(entries, count, idx + 1u64, identity, next_hits)
+                sweep_items(entries, count, index + 1u64, identity, next_hits)
             }
         }
     }

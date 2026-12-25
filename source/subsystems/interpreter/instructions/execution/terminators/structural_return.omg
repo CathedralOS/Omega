@@ -52,12 +52,12 @@ machine first_candidate(
 
 public machine destination_frontier_is_vacant_slice(
     rows: @[ReturnFrontierRow],
-    len: u64,
+    byte_length: u64,
     place_id: u64
 ) -> bool8
-    requires len <= rows.length {
-    let start: u64 = first_candidate(rows[..len], place_id);
-    start >= len || rows[start].place_id != place_id
+    requires byte_length <= rows.length {
+    let start: u64 = first_candidate(rows[..byte_length], place_id);
+    start >= byte_length || rows[start].place_id != place_id
 }
 
 public machine frontier_matches_expected_for_place_slices(

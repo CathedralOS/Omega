@@ -55,9 +55,9 @@ public machine parse_source_adapter(
 }
 
 machine is_ascii_whitespace(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 12u8
+    byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8 || byte == 12u8
 }
 
 machine is_blank(
@@ -67,14 +67,14 @@ machine is_blank(
 
     machine scan(
         bytes: @[u8],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= bytes.length
-        terminates by bytes.length - i {
-        transition i < bytes.length {
+        requires index <= bytes.length
+        terminates by bytes.length - index {
+        transition index < bytes.length {
             true ->
-                match is_ascii_whitespace(bytes[i]) {
-                    true -> scan(bytes, i + 1u64),
+                match is_ascii_whitespace(bytes[index]) {
+                    true -> scan(bytes, index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -175,14 +175,14 @@ public machine parse_package_source_request(
 }
 
 machine add_req_measure(
-    acc: |ren|::RenderMeasureResult,
+    accumulator: |ren|::RenderMeasureResult,
     delta: u64
 ) -> |ren|::RenderMeasureResult {
-    transition acc.status != |ren|::RENDER_OK {
-        true -> acc,
+    transition accumulator.status != |ren|::RENDER_OK {
+        true -> accumulator,
         false -> {
-            transition delta <= 18446744073709551615u64 - acc.bytes {
-                true -> |ren|::RenderMeasureResult { status: |ren|::RENDER_OK, bytes: acc.bytes + delta },
+            transition delta <= 18446744073709551615u64 - accumulator.bytes {
+                true -> |ren|::RenderMeasureResult { status: |ren|::RENDER_OK, bytes: accumulator.bytes + delta },
                 false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 }
             }
         }
@@ -190,25 +190,25 @@ machine add_req_measure(
 }
 
 machine measure_opt_row(
-    acc: |ren|::RenderMeasureResult,
+    accumulator: |ren|::RenderMeasureResult,
     label_len: u64,
     present: bool8,
     pool: @[u8],
     sp: |ren|::TextSpan
 ) -> |ren|::RenderMeasureResult {
     match !present {
-        true -> acc,
+        true -> accumulator,
         _ ->
             match sp.start <= pool.length && sp.len <= pool.length - sp.start {
                 false -> |ren|::RenderMeasureResult { status: |ren|::RENDER_ERR_CAPACITY, bytes: 0u64 },
-                _ -> add_req_measure(add_req_measure(add_req_measure(acc, label_len), sp.len), 1u64)
+                _ -> add_req_measure(add_req_measure(add_req_measure(accumulator, label_len), sp.len), 1u64)
             }
     }
 }
 
 machine render_opt_row(
-    w: @mutable |ren|::TextWriter,
-    buf: @mutable [u8],
+    writer: @mutable |ren|::TextWriter,
+    buffer: @mutable [u8],
     label: @[u8],
     present: bool8,
     pool: @[u8],
@@ -220,13 +220,13 @@ machine render_opt_row(
             match sp.start <= pool.length && sp.len <= pool.length - sp.start {
                 false -> |ren|::RENDER_ERR_CAPACITY,
                 _ -> {
-                    let s0: u8 = |ren|::writer_push(w, buf, label);
+                    let s0: u8 = |ren|::writer_push(writer, buffer, label);
                     let s1: u8 = match s0 == |ren|::RENDER_OK {
-                        true -> |ren|::writer_push(w, buf, @pool[sp.start..sp.start + sp.len]),
+                        true -> |ren|::writer_push(writer, buffer, @pool[sp.start..sp.start + sp.len]),
                         _ -> s0
                     };
                     match s1 == |ren|::RENDER_OK {
-                        true -> |ren|::writer_push_byte(w, buf, 10u8),
+                        true -> |ren|::writer_push_byte(writer, buffer, 10u8),
                         _ -> s1
                     }
                 }
@@ -236,8 +236,8 @@ machine render_opt_row(
 
 // Mirrors `PackageSourceInspection::to_text` atomically.
 public machine render_source_inspection_report(
-    w: @mutable |ren|::TextWriter,
-    buf: @mutable [u8],
+    writer: @mutable |ren|::TextWriter,
+    buffer: @mutable [u8],
     pool: @[u8],
     report: @SourceInspectionReport
 ) -> u8 {
@@ -263,60 +263,60 @@ public machine render_source_inspection_report(
     let m8: |ren|::RenderMeasureResult = add_req_measure(m7, 7u64 + |ren|::measure_u64_bytes(report.file_count) + 1u64);
     let total: |ren|::RenderMeasureResult = add_req_measure(m8, 7u64 + |ren|::measure_u64_bytes(report.byte_count) + 1u64);
 
-    match total.status != |ren|::RENDER_OK || w.len > buf.length || total.bytes > buf.length - w.len {
+    match total.status != |ren|::RENDER_OK || writer.len > buffer.length || total.bytes > buffer.length - writer.len {
         true -> |ren|::RENDER_ERR_CAPACITY,
         _ -> {
-            let s0: u8 = |ren|::writer_push(w, buf, @hdr[..]);
+            let s0: u8 = |ren|::writer_push(writer, buffer, @hdr[..]);
             let s1: u8 = match s0 == |ren|::RENDER_OK {
-                true -> render_opt_row(w, buf, @l_kind[..], true, pool, report.source_kind),
+                true -> render_opt_row(writer, buffer, @l_kind[..], true, pool, report.source_kind),
                 _ -> s0
             };
             let s2: u8 = match s1 == |ren|::RENDER_OK {
-                true -> render_opt_row(w, buf, @l_loc[..], true, pool, report.locator),
+                true -> render_opt_row(writer, buffer, @l_loc[..], true, pool, report.locator),
                 _ -> s1
             };
             let s3: u8 = match s2 == |ren|::RENDER_OK {
-                true -> render_opt_row(w, buf, @l_tp[..], report.has_transport_profile, pool, report.transport_profile),
+                true -> render_opt_row(writer, buffer, @l_tp[..], report.has_transport_profile, pool, report.transport_profile),
                 _ -> s2
             };
             let s4: u8 = match s3 == |ren|::RENDER_OK {
-                true -> render_opt_row(w, buf, @l_rev[..], report.has_requested_rev, pool, report.requested_rev),
+                true -> render_opt_row(writer, buffer, @l_rev[..], report.has_requested_rev, pool, report.requested_rev),
                 _ -> s3
             };
             let s5: u8 = match s4 == |ren|::RENDER_OK {
-                true -> render_opt_row(w, buf, @l_com[..], report.has_resolved_commit, pool, report.resolved_commit),
+                true -> render_opt_row(writer, buffer, @l_com[..], report.has_resolved_commit, pool, report.resolved_commit),
                 _ -> s4
             };
             let s6: u8 = match s5 == |ren|::RENDER_OK {
-                true -> render_opt_row(w, buf, @l_tr[..], report.has_resolved_tree, pool, report.resolved_tree),
+                true -> render_opt_row(writer, buffer, @l_tr[..], report.has_resolved_tree, pool, report.resolved_tree),
                 _ -> s5
             };
             let s7: u8 = match s6 == |ren|::RENDER_OK {
-                true -> render_opt_row(w, buf, @l_cid[..], true, pool, report.content_identity),
+                true -> render_opt_row(writer, buffer, @l_cid[..], true, pool, report.content_identity),
                 _ -> s6
             };
             let s8: u8 = match s7 == |ren|::RENDER_OK {
-                true -> |ren|::writer_push(w, buf, @l_files[..]),
+                true -> |ren|::writer_push(writer, buffer, @l_files[..]),
                 _ -> s7
             };
             let s9: u8 = match s8 == |ren|::RENDER_OK {
-                true -> |ren|::writer_push_u64(w, buf, report.file_count),
+                true -> |ren|::writer_push_u64(writer, buffer, report.file_count),
                 _ -> s8
             };
             let s10: u8 = match s9 == |ren|::RENDER_OK {
-                true -> |ren|::writer_push_byte(w, buf, 10u8),
+                true -> |ren|::writer_push_byte(writer, buffer, 10u8),
                 _ -> s9
             };
             let s11: u8 = match s10 == |ren|::RENDER_OK {
-                true -> |ren|::writer_push(w, buf, @l_bytes[..]),
+                true -> |ren|::writer_push(writer, buffer, @l_bytes[..]),
                 _ -> s10
             };
             let s12: u8 = match s11 == |ren|::RENDER_OK {
-                true -> |ren|::writer_push_u64(w, buf, report.byte_count),
+                true -> |ren|::writer_push_u64(writer, buffer, report.byte_count),
                 _ -> s11
             };
             match s12 == |ren|::RENDER_OK {
-                true -> |ren|::writer_push_byte(w, buf, 10u8),
+                true -> |ren|::writer_push_byte(writer, buffer, 10u8),
                 _ -> s12
             }
         }

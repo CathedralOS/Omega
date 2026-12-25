@@ -162,8 +162,8 @@ machine read_optional_u64(
                         next_cursor: flag_out.next_cursor
                     },
                 false -> {
-                    let num: |wire|::ReadU64Outcome = |wire|::read_u64_le(input, flag_out.next_cursor, end_limit);
-                    transition !num.ok {
+                    let number: |wire|::ReadU64Outcome = |wire|::read_u64_le(input, flag_out.next_cursor, end_limit);
+                    transition !number.ok {
                         true ->
                             ReadOptU64Outcome {
                                 status: |wire|::WIRE_ERR_TRUNCATED,
@@ -172,12 +172,13 @@ machine read_optional_u64(
                                 value: 0u64,
                                 next_cursor: flag_out.next_cursor
                             },
-                        false -> ReadOptU64Outcome {
+                        false ->
+                            ReadOptU64Outcome {
                                 status: |wire|::WIRE_OK,
                                 bad_tag: 0u8,
                                 present: true,
-                                value: num.value,
-                                next_cursor: num.next_cursor
+                                value: number.value,
+                                next_cursor: number.next_cursor
                             }
                     }
                 }

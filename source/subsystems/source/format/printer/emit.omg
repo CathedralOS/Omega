@@ -84,27 +84,27 @@ public machine push_span(
     }
 
     machine copy_span_words(
-        src: @[u8],
-        dst: @mutable [u8],
+        source: @[u8],
+        destination: @mutable [u8],
         span_length: u64,
         offset: u64
     )
-        requires span_length <= src.length, span_length <= dst.length, offset <= span_length
+        requires span_length <= source.length, span_length <= destination.length, offset <= span_length
         terminates by span_length - offset {
         transition {
             span_length - offset >= 8u64 -> {
-                let word: u64 = |byte_obs|::load_u64_le(src, offset);
-                |byte_obs|::store_u64_le(dst, offset, word);
-                copy_span_words(src, dst, span_length, offset + 8u64)
+                let word: u64 = |byte_obs|::load_u64_le(source, offset);
+                |byte_obs|::store_u64_le(destination, offset, word);
+                copy_span_words(source, destination, span_length, offset + 8u64)
             },
             span_length - offset >= 4u64 -> {
-                let half: u32 = |byte_obs|::load_u32_le(src, offset);
-                |byte_obs|::store_u32_le(dst, offset, half);
-                copy_span_words(src, dst, span_length, offset + 4u64)
+                let half: u32 = |byte_obs|::load_u32_le(source, offset);
+                |byte_obs|::store_u32_le(destination, offset, half);
+                copy_span_words(source, destination, span_length, offset + 4u64)
             },
             offset < span_length -> {
-                dst[offset] = src[offset];
-                copy_span_words(src, dst, span_length, offset + 1u64)
+                destination[offset] = source[offset];
+                copy_span_words(source, destination, span_length, offset + 1u64)
             },
             _ -> {}
         }
@@ -1306,7 +1306,7 @@ public machine format_clause(
                         )
                     },
                     _ -> {
-                        let np: u64 = match {
+                        let param_count: u64 = match {
                             token_kind == |stream|::FK_LPAREN && paren < 1024 -> paren + 1,
                             token_kind == |stream|::FK_RPAREN && paren > 0 -> paren - 1,
                             _ -> paren
@@ -1346,7 +1346,7 @@ public machine format_clause(
                             token_index + 1,
                             end,
                             token_index + 1,
-                            np,
+                            param_count,
                             nbk,
                             nbr,
                             cont_ind,

@@ -62,25 +62,25 @@ machine windows_filesystem_write_complete(
         file: |filesystem|::File,
         bytes: @[u8],
         position: u64,
-        rem: u64
+        remaining_count: u64
     ) -> |filesystem|::UnitResult
-        requires position <= bytes.length && rem == bytes.length - position
-        terminates by rem
+        requires position <= bytes.length && remaining_count == bytes.length - position
+        terminates by remaining_count
         blocks? {
-        let chunk: WindowsWriteChunk = blocks? write_step(file, bytes, position, rem);
+        let chunk: WindowsWriteChunk = blocks? write_step(file, bytes, position, remaining_count);
         let written: u64 = chunk.written;
-        transition chunk.ok && written > 0 && written <= rem && position + written <= bytes.length && rem - written == bytes.length - (position + written) {
-            true -> blocks? remaining(file, bytes, position + written, rem - written),
-            false -> finish(chunk, rem)
+        transition chunk.ok && written > 0 && written <= remaining_count && position + written <= bytes.length && remaining_count - written == bytes.length - (position + written) {
+            true -> blocks? remaining(file, bytes, position + written, remaining_count - written),
+            false -> finish(chunk, remaining_count)
         }
     }
 
     machine finish(
         chunk: WindowsWriteChunk,
-        rem: u64
+        remaining_count: u64
     ) -> |filesystem|::UnitResult {
         transition {
-            rem == 0 -> |filesystem|::UnitResult::Ok,
+            remaining_count == 0 -> |filesystem|::UnitResult::Ok,
             chunk.ok -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }),
             _ -> stopped(chunk.error_code)
         }
@@ -90,12 +90,12 @@ machine windows_filesystem_write_complete(
         file: |filesystem|::File,
         bytes: @[u8],
         position: u64,
-        rem: u64
+        remaining_count: u64
     ) -> WindowsWriteChunk
-        requires position <= bytes.length && rem == bytes.length - position
+        requires position <= bytes.length && remaining_count == bytes.length - position
         blocks? {
         transition position < bytes.length {
-            true -> blocks? window(file, bytes, position, rem),
+            true -> blocks? window(file, bytes, position, remaining_count),
             false -> (WindowsWriteChunk { ok: true, written: 0, error_code: 0 })
         }
     }
@@ -104,9 +104,9 @@ machine windows_filesystem_write_complete(
         file: |filesystem|::File,
         bytes: @[u8],
         position: u64,
-        rem: u64
+        remaining_count: u64
     ) -> WindowsWriteChunk
-        requires position < bytes.length && rem == bytes.length - position
+        requires position < bytes.length && remaining_count == bytes.length - position
         blocks? {
         transition bytes.length - position > 4294967295 {
             true -> blocks? write(file, bytes, position, position + 4294967295),

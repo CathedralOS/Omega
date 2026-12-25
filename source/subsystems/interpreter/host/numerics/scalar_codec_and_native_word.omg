@@ -242,106 +242,106 @@ public machine integer_type_admits_128(
 }
 
 machine zero_16_bytes(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     index: u64
 )
-    requires buf.length >= 16u64
+    requires buffer.length >= 16u64
     requires index <= 16u64
     terminates by 16u64 - index
     reaches none {
     transition index < 16u64 {
         false -> {},
         true -> {
-            buf[index] = 0u8;
-            zero_16_bytes(buf, index + 1u64)
+            buffer[index] = 0u8;
+            zero_16_bytes(buffer, index + 1u64)
         }
     }
 }
 
 machine write_u64_le_0(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     word: u64
 )
-    requires buf.length >= 8u64
+    requires buffer.length >= 8u64
     reaches none {
-    buf[0u64] = (word & 255u64) as u8;
-    buf[1u64] = ((word >> 8u64) & 255u64) as u8;
-    buf[2u64] = ((word >> 16u64) & 255u64) as u8;
-    buf[3u64] = ((word >> 24u64) & 255u64) as u8;
-    buf[4u64] = ((word >> 32u64) & 255u64) as u8;
-    buf[5u64] = ((word >> 40u64) & 255u64) as u8;
-    buf[6u64] = ((word >> 48u64) & 255u64) as u8;
-    buf[7u64] = ((word >> 56u64) & 255u64) as u8;
+    buffer[0u64] = (word & 255u64) as u8;
+    buffer[1u64] = ((word >> 8u64) & 255u64) as u8;
+    buffer[2u64] = ((word >> 16u64) & 255u64) as u8;
+    buffer[3u64] = ((word >> 24u64) & 255u64) as u8;
+    buffer[4u64] = ((word >> 32u64) & 255u64) as u8;
+    buffer[5u64] = ((word >> 40u64) & 255u64) as u8;
+    buffer[6u64] = ((word >> 48u64) & 255u64) as u8;
+    buffer[7u64] = ((word >> 56u64) & 255u64) as u8;
 }
 
 machine write_u64_le_8(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     word: u64
 )
-    requires buf.length >= 16u64
+    requires buffer.length >= 16u64
     reaches none {
-    buf[8u64] = (word & 255u64) as u8;
-    buf[9u64] = ((word >> 8u64) & 255u64) as u8;
-    buf[10u64] = ((word >> 16u64) & 255u64) as u8;
-    buf[11u64] = ((word >> 24u64) & 255u64) as u8;
-    buf[12u64] = ((word >> 32u64) & 255u64) as u8;
-    buf[13u64] = ((word >> 40u64) & 255u64) as u8;
-    buf[14u64] = ((word >> 48u64) & 255u64) as u8;
-    buf[15u64] = ((word >> 56u64) & 255u64) as u8;
+    buffer[8u64] = (word & 255u64) as u8;
+    buffer[9u64] = ((word >> 8u64) & 255u64) as u8;
+    buffer[10u64] = ((word >> 16u64) & 255u64) as u8;
+    buffer[11u64] = ((word >> 24u64) & 255u64) as u8;
+    buffer[12u64] = ((word >> 32u64) & 255u64) as u8;
+    buffer[13u64] = ((word >> 40u64) & 255u64) as u8;
+    buffer[14u64] = ((word >> 48u64) & 255u64) as u8;
+    buffer[15u64] = ((word >> 56u64) & 255u64) as u8;
 }
 
 machine write_u32_le_0(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     word: u32
 )
-    requires buf.length >= 4u64
+    requires buffer.length >= 4u64
     reaches none {
-    buf[0u64] = (word & 255u32) as u8;
-    buf[1u64] = ((word >> 8u32) & 255u32) as u8;
-    buf[2u64] = ((word >> 16u32) & 255u32) as u8;
-    buf[3u64] = ((word >> 24u32) & 255u32) as u8;
+    buffer[0u64] = (word & 255u32) as u8;
+    buffer[1u64] = ((word >> 8u32) & 255u32) as u8;
+    buffer[2u64] = ((word >> 16u32) & 255u32) as u8;
+    buffer[3u64] = ((word >> 24u32) & 255u32) as u8;
 }
 
 machine read_u64_le_0(
-    buf: @[u8]
+    buffer: @[u8]
 ) -> u64
-    requires buf.length >= 8u64
+    requires buffer.length >= 8u64
     reaches none {
-    (buf[0u64] as u64) | ((buf[1u64] as u64) << 8u64) | ((buf[2u64] as u64) << 16u64) | ((buf[3u64] as u64) << 24u64) | ((buf[4u64] as u64) << 32u64) | ((buf[5u64] as u64) << 40u64) | ((buf[6u64] as u64) << 48u64) | ((buf[7u64] as u64) << 56u64)
+    (buffer[0u64] as u64) | ((buffer[1u64] as u64) << 8u64) | ((buffer[2u64] as u64) << 16u64) | ((buffer[3u64] as u64) << 24u64) | ((buffer[4u64] as u64) << 32u64) | ((buffer[5u64] as u64) << 40u64) | ((buffer[6u64] as u64) << 48u64) | ((buffer[7u64] as u64) << 56u64)
 }
 
 machine read_u64_le_8(
-    buf: @[u8]
+    buffer: @[u8]
 ) -> u64
-    requires buf.length >= 16u64
+    requires buffer.length >= 16u64
     reaches none {
-    (buf[8u64] as u64) | ((buf[9u64] as u64) << 8u64) | ((buf[10u64] as u64) << 16u64) | ((buf[11u64] as u64) << 24u64) | ((buf[12u64] as u64) << 32u64) | ((buf[13u64] as u64) << 40u64) | ((buf[14u64] as u64) << 48u64) | ((buf[15u64] as u64) << 56u64)
+    (buffer[8u64] as u64) | ((buffer[9u64] as u64) << 8u64) | ((buffer[10u64] as u64) << 16u64) | ((buffer[11u64] as u64) << 24u64) | ((buffer[12u64] as u64) << 32u64) | ((buffer[13u64] as u64) << 40u64) | ((buffer[14u64] as u64) << 48u64) | ((buffer[15u64] as u64) << 56u64)
 }
 
 machine read_u32_le_0(
-    buf: @[u8]
+    buffer: @[u8]
 ) -> u32
-    requires buf.length >= 4u64
+    requires buffer.length >= 4u64
     reaches none {
-    (buf[0u64] as u32) | ((buf[1u64] as u32) << 8u32) | ((buf[2u64] as u32) << 16u32) | ((buf[3u64] as u32) << 24u32)
+    (buffer[0u64] as u32) | ((buffer[1u64] as u32) << 8u32) | ((buffer[2u64] as u32) << 16u32) | ((buffer[3u64] as u32) << 24u32)
 }
 
 machine copy_padded_bytes(
-    src: @[u8],
-    dst: @mutable [u8],
+    source: @[u8],
+    destination: @mutable [u8],
     count: u64,
     index: u64
 )
-    requires count <= src.length
-    requires count <= dst.length
+    requires count <= source.length
+    requires count <= destination.length
     requires index <= count
     terminates by count - index
     reaches none {
     transition index < count {
         false -> {},
         true -> {
-            dst[index] = src[index];
-            copy_padded_bytes(src, dst, count, index + 1u64)
+            destination[index] = source[index];
+            copy_padded_bytes(source, destination, count, index + 1u64)
         }
     }
 }
@@ -502,26 +502,26 @@ public machine decode_scalar_bytes(
         false ->
             match boolean_carriers_match(storage, logical) {
                 true -> {
-                    mutable v: CodecScalarValue = zero_value::<CodecScalarValue>();
-                    v.kind = CODEC_SCALAR_BOOL;
-                    v.bool_value = boolean_value(bytes, 0u64, storage.bit_width);
-                    CodecDecodeResult { ok: true, value: v }
+                    mutable entry_value: CodecScalarValue = zero_value::<CodecScalarValue>();
+                    entry_value.kind = CODEC_SCALAR_BOOL;
+                    entry_value.bool_value = boolean_value(bytes, 0u64, storage.bit_width);
+                    CodecDecodeResult { ok: true, value: entry_value }
                 },
                 false ->
                     match storage.kind == CODEC_SCALAR_F32 && logical.kind == CODEC_SCALAR_F32 && bytes.length == 4u64 {
                         true -> {
-                            mutable v: CodecScalarValue = zero_value::<CodecScalarValue>();
-                            v.kind = CODEC_SCALAR_F32;
-                            v.float32_bits = read_u32_le_0(bytes);
-                            CodecDecodeResult { ok: true, value: v }
+                            mutable scalar_value: CodecScalarValue = zero_value::<CodecScalarValue>();
+                            scalar_value.kind = CODEC_SCALAR_F32;
+                            scalar_value.float32_bits = read_u32_le_0(bytes);
+                            CodecDecodeResult { ok: true, value: scalar_value }
                         },
                         false ->
                             match storage.kind == CODEC_SCALAR_F64 && logical.kind == CODEC_SCALAR_F64 && bytes.length == 8u64 {
                                 true -> {
-                                    mutable v: CodecScalarValue = zero_value::<CodecScalarValue>();
-                                    v.kind = CODEC_SCALAR_F64;
-                                    v.float64_bits = read_u64_le_0(bytes);
-                                    CodecDecodeResult { ok: true, value: v }
+                                    mutable item_value: CodecScalarValue = zero_value::<CodecScalarValue>();
+                                    item_value.kind = CODEC_SCALAR_F64;
+                                    item_value.float64_bits = read_u64_le_0(bytes);
+                                    CodecDecodeResult { ok: true, value: item_value }
                                 },
                                 false ->
                                     match storage.kind == CODEC_SCALAR_INT && logical.kind == CODEC_SCALAR_INT && !logical.is_address && logical.bit_width >= storage.bit_width
@@ -551,12 +551,12 @@ public machine decode_scalar_bytes(
                                                 ) {
                                                 false -> invalid_decode_result(),
                                                 true -> {
-                                                    mutable v: CodecScalarValue = zero_value::<CodecScalarValue>();
-                                                    v.kind = CODEC_SCALAR_INT;
-                                                    v.int_is_signed = converted.is_signed;
-                                                    v.int_low = converted.low;
-                                                    v.int_high = converted.high;
-                                                    CodecDecodeResult { ok: true, value: v }
+                                                    mutable version: CodecScalarValue = zero_value::<CodecScalarValue>();
+                                                    version.kind = CODEC_SCALAR_INT;
+                                                    version.int_is_signed = converted.is_signed;
+                                                    version.int_low = converted.low;
+                                                    version.int_high = converted.high;
+                                                    CodecDecodeResult { ok: true, value: version }
                                                 }
                                             }
                                         }

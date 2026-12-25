@@ -35,38 +35,38 @@ public data ChangedEntry [copy] {
 }
 
 machine cmp_bytes(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> i8 {
-    let min_len: u64 = match a.length <= b.length {
-        true -> a.length,
-        _ -> b.length
+    let min_len: u64 = match left_slice.length <= bytes.length {
+        true -> left_slice.length,
+        _ -> bytes.length
     };
-    scan(a, b, min_len, 0u64)
+    scan(left_slice, bytes, min_len, 0u64)
 
     machine scan(
-        a: @[u8],
-        b: @[u8],
-        n: u64,
-        i: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        count: u64,
+        index: u64
     ) -> i8
-        requires n <= a.length && n <= b.length && i <= n
-        terminates by n - i {
-        transition i < n {
+        requires count <= left_slice.length && count <= bytes.length && index <= count
+        terminates by count - index {
+        transition index < count {
             true ->
-                match a[i] < b[i] {
+                match left_slice[index] < bytes[index] {
                     true -> -1i8,
                     _ ->
-                        match a[i] > b[i] {
+                        match left_slice[index] > bytes[index] {
                             true -> 1i8,
-                            _ -> scan(a, b, n, i + 1u64)
+                            _ -> scan(left_slice, bytes, count, index + 1u64)
                         }
                 },
             _ ->
-                match a.length < b.length {
+                match left_slice.length < bytes.length {
                     true -> -1i8,
                     _ ->
-                        match a.length > b.length {
+                        match left_slice.length > bytes.length {
                             true -> 1i8,
                             _ -> 0i8
                         }
@@ -77,26 +77,26 @@ machine cmp_bytes(
 
 machine entries_equal(
     base_pool: @[u8],
-    a: SnapshotEntry,
+    left: SnapshotEntry,
     cand_pool: @[u8],
-    b: SnapshotEntry
+    right: SnapshotEntry
 ) -> bool8 {
-    match a.kind == b.kind {
+    match left.kind == right.kind {
         false -> false,
         _ ->
-            match a.kind {
+            match left.kind {
                 1u8 -> true,
                 2u8 ->
-                    a.executable == b.executable && a.payload_len == b.payload_len && a.payload_start <= base_pool.length && a.payload_len <= base_pool.length - a.payload_start
-                        && b.payload_start <= cand_pool.length && b.payload_len <= cand_pool.length - b.payload_start && |au|::bytes_equal(
-                        @base_pool[a.payload_start..a.payload_start + a.payload_len],
-                        @cand_pool[b.payload_start..b.payload_start + b.payload_len]
+                    left.executable == right.executable && left.payload_len == right.payload_len && left.payload_start <= base_pool.length && left.payload_len <= base_pool.length - left.payload_start
+                        && right.payload_start <= cand_pool.length && right.payload_len <= cand_pool.length - right.payload_start && |au|::bytes_equal(
+                        @base_pool[left.payload_start..left.payload_start + left.payload_len],
+                        @cand_pool[right.payload_start..right.payload_start + right.payload_len]
                     ),
                 3u8 ->
-                    a.payload_len == b.payload_len && a.payload_start <= base_pool.length && a.payload_len <= base_pool.length - a.payload_start
-                        && b.payload_start <= cand_pool.length && b.payload_len <= cand_pool.length - b.payload_start && |au|::bytes_equal(
-                        @base_pool[a.payload_start..a.payload_start + a.payload_len],
-                        @cand_pool[b.payload_start..b.payload_start + b.payload_len]
+                    left.payload_len == right.payload_len && left.payload_start <= base_pool.length && left.payload_len <= base_pool.length - left.payload_start
+                        && right.payload_start <= cand_pool.length && right.payload_len <= cand_pool.length - right.payload_start && |au|::bytes_equal(
+                        @base_pool[left.payload_start..left.payload_start + left.payload_len],
+                        @cand_pool[right.payload_start..right.payload_start + right.payload_len]
                     ),
                 _ -> false
             }
@@ -105,26 +105,26 @@ machine entries_equal(
 
 machine snapshot_entry_valid(
     pool_len: u64,
-    e: SnapshotEntry
+    entry: SnapshotEntry
 ) -> bool8 {
-    let kind_ok: bool8 = e.kind == ENTRY_DIRECTORY || e.kind == ENTRY_FILE || e.kind == ENTRY_SYMLINK;
-    let path_ok: bool8 = e.path_start <= pool_len && e.path_len <= pool_len - e.path_start;
-    let payload_ok: bool8 = e.kind == ENTRY_DIRECTORY || (e.payload_start <= pool_len && e.payload_len <= pool_len - e.payload_start);
+    let kind_ok: bool8 = entry.kind == ENTRY_DIRECTORY || entry.kind == ENTRY_FILE || entry.kind == ENTRY_SYMLINK;
+    let path_ok: bool8 = entry.path_start <= pool_len && entry.path_len <= pool_len - entry.path_start;
+    let payload_ok: bool8 = entry.kind == ENTRY_DIRECTORY || (entry.payload_start <= pool_len && entry.payload_len <= pool_len - entry.payload_start);
     kind_ok && path_ok && payload_ok
 }
 
 machine snapshot_entries_valid(
     pool_len: u64,
     entries: @[SnapshotEntry],
-    n: u64,
-    i: u64
+    count: u64,
+    index: u64
 ) -> bool8
-    requires n <= entries.length && i <= n
-    terminates by n - i {
-    transition i < n {
+    requires count <= entries.length && index <= count
+    terminates by count - index {
+    transition index < count {
         true ->
-            match snapshot_entry_valid(pool_len, entries[i]) {
-                true -> snapshot_entries_valid(pool_len, entries, n, i + 1u64),
+            match snapshot_entry_valid(pool_len, entries[index]) {
+                true -> snapshot_entries_valid(pool_len, entries, count, index + 1u64),
                 _ -> false
             },
         _ -> true
@@ -134,20 +134,20 @@ machine snapshot_entries_valid(
 machine snapshot_entries_strictly_ascending(
     pool: @[u8],
     entries: @[SnapshotEntry],
-    n: u64,
-    i: u64
+    count: u64,
+    index: u64
 ) -> bool8
-    requires n <= entries.length && i <= n
-    terminates by n - i {
-    transition n > 1u64 && i < n - 1u64 {
+    requires count <= entries.length && index <= count
+    terminates by count - index {
+    transition count > 1u64 && index < count - 1u64 {
         true -> {
-            let a: SnapshotEntry = entries[i];
-            let b: SnapshotEntry = entries[i + 1u64];
-            match a.path_start <= pool.length && a.path_len <= pool.length - a.path_start && b.path_start <= pool.length && b.path_len <= pool.length - b.path_start {
+            let left: SnapshotEntry = entries[index];
+            let right: SnapshotEntry = entries[index + 1u64];
+            match left.path_start <= pool.length && left.path_len <= pool.length - left.path_start && right.path_start <= pool.length && right.path_len <= pool.length - right.path_start {
                 false -> false,
                 _ ->
-                    match cmp_bytes(@pool[a.path_start..a.path_start + a.path_len], @pool[b.path_start..b.path_start + b.path_len]) < 0i8 {
-                        true -> snapshot_entries_strictly_ascending(pool, entries, n, i + 1u64),
+                    match cmp_bytes(@pool[left.path_start..left.path_start + left.path_len], @pool[right.path_start..right.path_start + right.path_len]) < 0i8 {
+                        true -> snapshot_entries_strictly_ascending(pool, entries, count, index + 1u64),
                         _ -> false
                     }
             }
@@ -217,9 +217,9 @@ public machine merge_changed_entries(
         cand_n: u64,
         ci: u64,
         out_changed: @mutable [ChangedEntry],
-        w: u64,
+        width: u64,
         out_count: @mutable |au|::CountOut,
-        rem: u64,
+        remaining: u64,
         dry_run: bool8
     ) -> u8
         requires base_n <= base_entries.length
@@ -228,11 +228,11 @@ public machine merge_changed_entries(
             && cand_n <= 4611686018427387903u64
             && bi <= base_n
             && ci <= cand_n
-            && w <= out_changed.length
-        terminates by rem {
+            && width <= out_changed.length
+        terminates by remaining {
         transition bi < base_n {
             true ->
-                match rem == 0u64 {
+                match remaining == 0u64 {
                     true -> |au|::AUDIT_ERR_CAPACITY,
                     _ ->
                         match ci < cand_n {
@@ -243,18 +243,18 @@ public machine merge_changed_entries(
                                         && ce.path_len <= cand_pool.length - ce.path_start {
                                     false -> |au|::AUDIT_ERR_CAPACITY,
                                     _ -> {
-                                        let c: i8 = cmp_bytes(
+                                        let count: i8 = cmp_bytes(
                                             @base_pool[be.path_start..be.path_start + be.path_len],
                                             @cand_pool[ce.path_start..ce.path_start + ce.path_len]
                                         );
-                                        match c < 0i8 {
+                                        match count < 0i8 {
                                             true ->
-                                                match w < out_changed.length {
+                                                match width < out_changed.length {
                                                     true -> {
                                                         match dry_run {
                                                             true -> {},
                                                             _ -> {
-                                                                out_changed[w] = ChangedEntry {
+                                                                out_changed[width] = ChangedEntry {
                                                                     path_start: be.path_start,
                                                                     path_len: be.path_len,
                                                                     path_in_cand: false,
@@ -275,23 +275,23 @@ public machine merge_changed_entries(
                                                             cand_n,
                                                             ci,
                                                             out_changed,
-                                                            w + 1u64,
+                                                            width + 1u64,
                                                             out_count,
-                                                            rem - 1u64,
+                                                            remaining - 1u64,
                                                             dry_run
                                                         )
                                                     },
                                                     _ -> |au|::AUDIT_ERR_CAPACITY
                                                 },
                                             _ ->
-                                                match c > 0i8 {
+                                                match count > 0i8 {
                                                     true ->
-                                                        match w < out_changed.length {
+                                                        match width < out_changed.length {
                                                             true -> {
                                                                 match dry_run {
                                                                     true -> {},
                                                                     _ -> {
-                                                                        out_changed[w] = ChangedEntry {
+                                                                        out_changed[width] = ChangedEntry {
                                                                             path_start: ce.path_start,
                                                                             path_len: ce.path_len,
                                                                             path_in_cand: true,
@@ -312,9 +312,9 @@ public machine merge_changed_entries(
                                                                     cand_n,
                                                                     ci + 1u64,
                                                                     out_changed,
-                                                                    w + 1u64,
+                                                                    width + 1u64,
                                                                     out_count,
-                                                                    rem - 1u64,
+                                                                    remaining - 1u64,
                                                                     dry_run
                                                                 )
                                                             },
@@ -333,18 +333,18 @@ public machine merge_changed_entries(
                                                                     cand_n,
                                                                     ci + 1u64,
                                                                     out_changed,
-                                                                    w,
+                                                                    width,
                                                                     out_count,
-                                                                    rem - 1u64,
+                                                                    remaining - 1u64,
                                                                     dry_run
                                                                 ),
                                                             _ ->
-                                                                match w < out_changed.length {
+                                                                match width < out_changed.length {
                                                                     true -> {
                                                                         match dry_run {
                                                                             true -> {},
                                                                             _ -> {
-                                                                                out_changed[w] = ChangedEntry {
+                                                                                out_changed[width] = ChangedEntry {
                                                                                     path_start: be.path_start,
                                                                                     path_len: be.path_len,
                                                                                     path_in_cand: false,
@@ -365,9 +365,9 @@ public machine merge_changed_entries(
                                                                             cand_n,
                                                                             ci + 1u64,
                                                                             out_changed,
-                                                                            w + 1u64,
+                                                                            width + 1u64,
                                                                             out_count,
-                                                                            rem - 1u64,
+                                                                            remaining - 1u64,
                                                                             dry_run
                                                                         )
                                                                     },
@@ -380,13 +380,13 @@ public machine merge_changed_entries(
                                 }
                             },
                             _ ->
-                                match w < out_changed.length {
+                                match width < out_changed.length {
                                     true -> {
                                         let be: SnapshotEntry = base_entries[bi];
                                         match dry_run {
                                             true -> {},
                                             _ -> {
-                                                out_changed[w] = ChangedEntry {
+                                                out_changed[width] = ChangedEntry {
                                                     path_start: be.path_start,
                                                     path_len: be.path_len,
                                                     path_in_cand: false,
@@ -407,9 +407,9 @@ public machine merge_changed_entries(
                                             cand_n,
                                             ci,
                                             out_changed,
-                                            w + 1u64,
+                                            width + 1u64,
                                             out_count,
-                                            rem - 1u64,
+                                            remaining - 1u64,
                                             dry_run
                                         )
                                     },
@@ -420,16 +420,16 @@ public machine merge_changed_entries(
             _ ->
                 match ci < cand_n {
                     true ->
-                        match rem == 0u64 {
+                        match remaining == 0u64 {
                             true -> |au|::AUDIT_ERR_CAPACITY,
                             _ ->
-                                match w < out_changed.length {
+                                match width < out_changed.length {
                                     true -> {
                                         let ce: SnapshotEntry = cand_entries[ci];
                                         match dry_run {
                                             true -> {},
                                             _ -> {
-                                                out_changed[w] = ChangedEntry {
+                                                out_changed[width] = ChangedEntry {
                                                     path_start: ce.path_start,
                                                     path_len: ce.path_len,
                                                     path_in_cand: true,
@@ -450,9 +450,9 @@ public machine merge_changed_entries(
                                             cand_n,
                                             ci + 1u64,
                                             out_changed,
-                                            w + 1u64,
+                                            width + 1u64,
                                             out_count,
-                                            rem - 1u64,
+                                            remaining - 1u64,
                                             dry_run
                                         )
                                     },
@@ -463,7 +463,7 @@ public machine merge_changed_entries(
                         match dry_run {
                             true -> {},
                             _ -> {
-                                out_count.value = w;
+                                out_count.value = width;
                             }
                         };
                         |au|::AUDIT_OK
@@ -633,15 +633,15 @@ machine emit_prepared_entry(
         true ->
             match base_e.payload_start <= base_pool.length && base_e.payload_len <= base_pool.length - base_e.payload_start {
                 true -> {
-                    let a0: u8 = |au|::bounded_output_push(out_state, out_buf, @p_btgt[..]);
-                    let a1: u8 = match a0 == |au|::AUDIT_OK {
+                    let first_arg: u8 = |au|::bounded_output_push(out_state, out_buf, @p_btgt[..]);
+                    let second_arg: u8 = match first_arg == |au|::AUDIT_OK {
                         true ->
                             |au|::bounded_output_push_escaped(out_state, out_buf, @base_pool[base_e.payload_start..base_e.payload_start + base_e.payload_len]),
-                        _ -> a0
+                        _ -> first_arg
                     };
-                    match a1 == |au|::AUDIT_OK {
+                    match second_arg == |au|::AUDIT_OK {
                         true -> |au|::bounded_output_push_byte(out_state, out_buf, 10u8),
-                        _ -> a1
+                        _ -> second_arg
                     }
                 },
                 _ -> |au|::AUDIT_ERR_CAPACITY

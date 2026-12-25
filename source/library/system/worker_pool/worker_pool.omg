@@ -30,12 +30,12 @@ public machine hardware_concurrency(
     }
 
     machine clamp_max(
-        n: u64
+        count: u64
     ) -> u64
         reaches none {
-        transition n > 64u64 {
+        transition count > 64u64 {
             true -> 64u64,
-            false -> n
+            false -> count
         }
     }
 }
@@ -50,12 +50,12 @@ public machine physical_concurrency(
     }
 
     machine clamp_max(
-        n: u64
+        count: u64
     ) -> u64
         reaches none {
-        transition n > 64u64 {
+        transition count > 64u64 {
             true -> 64u64,
-            false -> n
+            false -> count
         }
     }
 }
@@ -70,12 +70,12 @@ public machine performance_concurrency(
     }
 
     machine clamp_max(
-        n: u64
+        count: u64
     ) -> u64
         reaches none {
-        transition n > 64u64 {
+        transition count > 64u64 {
             true -> 64u64,
-            false -> n
+            false -> count
         }
     }
 }
@@ -228,27 +228,27 @@ public machine start(
     out
 
     machine clamp_workers(
-        n: u64
+        count: u64
     ) -> u64
         ensures result >= 1u64 && result <= 64u64
         reaches none
         terminates? {
-        transition n == 0u64 {
+        transition count == 0u64 {
             true -> 1u64,
-            false -> clamp_upper(n)
+            false -> clamp_upper(count)
         }
     }
 
     machine clamp_upper(
-        n: u64
+        count: u64
     ) -> u64
-        requires n >= 1u64
+        requires count >= 1u64
         ensures result >= 1u64 && result <= 64u64
         reaches none
         terminates? {
-        transition n > 64u64 {
+        transition count > 64u64 {
             true -> 64u64,
-            false -> n
+            false -> count
         }
     }
 
@@ -829,13 +829,13 @@ public machine total_completed(
     sum_loop(pool, 0u64, limit, 0u64)
 
     machine clamp_count(
-        n: u64
+        count: u64
     ) -> u64
         ensures result <= 64u64
         reaches none {
-        transition n > 64u64 {
+        transition count > 64u64 {
             true -> 64u64,
-            false -> n
+            false -> count
         }
     }
 
@@ -843,14 +843,14 @@ public machine total_completed(
         pool: @|pool_state|::WorkerPoolState,
         index: u64,
         remaining: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         requires index <= 64u64, remaining <= 64u64
         terminates by remaining
         reaches none {
         transition remaining > 0u64 && index < 64u64 {
-            true -> add_one(pool, index, remaining, acc),
-            false -> acc
+            true -> add_one(pool, index, remaining, accumulator),
+            false -> accumulator
         }
     }
 
@@ -858,14 +858,14 @@ public machine total_completed(
         pool: @|pool_state|::WorkerPoolState,
         index: u64,
         remaining: u64,
-        acc: u64
+        accumulator: u64
     ) -> u64
         requires index < 64u64, remaining <= 64u64, remaining > 0u64
         terminates by remaining
         reaches none {
         let slot: @|pool_state|::WorkerSlot = @pool.slots[index];
         let count: u64 = slot.completed.load(Receive);
-        sum_loop(pool, index + 1u64, remaining - 1u64, acc +% count)
+        sum_loop(pool, index + 1u64, remaining - 1u64, accumulator +% count)
     }
 }
 
@@ -1565,21 +1565,21 @@ public machine parallel_for_ranges_inline(
     ) -> u64
         requires total > 0u64, chunk > 0u64
         reaches none {
-        let q: u64 = total / chunk;
-        let r: u64 = total % chunk;
-        transition r == 0u64 {
-            true -> q,
-            false -> inline_bump(q)
+        let quotient: u64 = total / chunk;
+        let range_value: u64 = total % chunk;
+        transition range_value == 0u64 {
+            true -> quotient,
+            false -> inline_bump(quotient)
         }
     }
 
     machine inline_bump(
-        q: u64
+        quotient: u64
     ) -> u64
         reaches none {
-        transition q < 18446744073709551615u64 {
-            true -> (q + 1u64),
-            false -> q
+        transition quotient < 18446744073709551615u64 {
+            true -> (quotient + 1u64),
+            false -> quotient
         }
     }
 
@@ -1629,21 +1629,21 @@ public machine parallel_for_ranges(
     ) -> u64
         requires total > 0u64, chunk > 0u64
         reaches none {
-        let q: u64 = total / chunk;
-        let r: u64 = total % chunk;
-        transition r == 0u64 {
-            true -> q,
-            false -> bump(q)
+        let quotient: u64 = total / chunk;
+        let range_value: u64 = total % chunk;
+        transition range_value == 0u64 {
+            true -> quotient,
+            false -> bump(quotient)
         }
     }
 
     machine bump(
-        q: u64
+        quotient: u64
     ) -> u64
         reaches none {
-        transition q < 18446744073709551615u64 {
-            true -> (q + 1u64),
-            false -> q
+        transition quotient < 18446744073709551615u64 {
+            true -> (quotient + 1u64),
+            false -> quotient
         }
     }
 

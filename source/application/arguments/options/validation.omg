@@ -161,16 +161,16 @@ public machine take_value_admissible(
 
 machine contains_nul_loop(
     bytes: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= bytes.length
-    terminates by bytes.length - idx {
-    match idx < bytes.length {
+    requires index <= bytes.length
+    terminates by bytes.length - index {
+    match index < bytes.length {
         false -> false,
         true ->
-            match bytes[idx] == 0u8 {
+            match bytes[index] == 0u8 {
                 true -> true,
-                false -> contains_nul_loop(bytes, idx + 1u64)
+                false -> contains_nul_loop(bytes, index + 1u64)
             }
     }
 }
@@ -183,26 +183,26 @@ public machine guest_argument_valid(
 
 machine find_last_dir_sep_loop(
     bytes: @[u8],
-    idx: u64,
+    index: u64,
     limit: u64,
     found: bool8,
     last_pos: u64
 ) -> OptionalU64
     requires limit <= bytes.length
-    requires idx <= limit
+    requires index <= limit
     requires bytes.length >= 3u64
     requires limit <= bytes.length - 2u64
-    terminates by limit - idx {
+    terminates by limit - index {
     // Matches b"::/" = [58, 58, 47] at index > 0.
-    match idx < limit {
+    match index < limit {
         false -> OptionalU64 { found: found, value: last_pos },
         true -> {
-            let i1: u64 = idx + 1u64;
-            let i2: u64 = idx + 2u64;
-            let is_sep: bool8 = bytes[idx] == 58u8 && bytes[i1] == 58u8 && bytes[i2] == 47u8;
-            match is_sep && idx > 0u64 {
-                true -> find_last_dir_sep_loop(bytes, idx + 1u64, limit, true, idx),
-                false -> find_last_dir_sep_loop(bytes, idx + 1u64, limit, found, last_pos)
+            let i1: u64 = index + 1u64;
+            let i2: u64 = index + 2u64;
+            let is_sep: bool8 = bytes[index] == 58u8 && bytes[i1] == 58u8 && bytes[i2] == 47u8;
+            match is_sep && index > 0u64 {
+                true -> find_last_dir_sep_loop(bytes, index + 1u64, limit, true, index),
+                false -> find_last_dir_sep_loop(bytes, index + 1u64, limit, found, last_pos)
             }
         }
     }

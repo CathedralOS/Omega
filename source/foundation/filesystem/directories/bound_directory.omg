@@ -52,14 +52,14 @@ public machine plan_bound_parent(
     }
 
     machine scan_slashes(
-        s: @[u8],
-        i: u64,
+        slice: @[u8],
+        index: u64,
         slash_count: u64,
         leaf_start: u64
     ) -> ParentSplitResult
-        requires i <= s.length && leaf_start <= i && slash_count <= i
-        terminates by s.length - i {
-        transition i < s.length {
+        requires index <= slice.length && leaf_start <= index && slash_count <= index
+        terminates by slice.length - index {
+        transition index < slice.length {
             false ->
                 ParentSplitResult {
                     status: BOUND_OK,
@@ -67,12 +67,12 @@ public machine plan_bound_parent(
                     parent_hops: slash_count,
                     dup_syscalls: 0u64,
                     leaf_start: leaf_start,
-                    leaf_len: s.length - leaf_start
+                    leaf_len: slice.length - leaf_start
                 },
             true ->
-                match s[i] == 47u8 {
-                    true -> scan_slashes(s, i + 1u64, slash_count + 1u64, i + 1u64),
-                    false -> scan_slashes(s, i + 1u64, slash_count, leaf_start)
+                match slice[index] == 47u8 {
+                    true -> scan_slashes(slice, index + 1u64, slash_count + 1u64, index + 1u64),
+                    false -> scan_slashes(slice, index + 1u64, slash_count, leaf_start)
                 }
         }
     }

@@ -83,20 +83,20 @@ public data CompareResult [copy] {
 // =========================================================================
 
 machine find_colon_from(
-    buf: @[u8],
-    idx: u64
+    buffer: @[u8],
+    index: u64
 ) -> u64
-    requires idx <= buf.length
-    ensures result <= buf.length
-    terminates by buf.length - idx {
-    transition idx < buf.length {
+    requires index <= buffer.length
+    ensures result <= buffer.length
+    terminates by buffer.length - index {
+    transition index < buffer.length {
         true -> {
-            match buf[idx] == 58 {
-                true -> idx,
-                false -> find_colon_from(buf, idx + 1)
+            match buffer[index] == 58 {
+                true -> index,
+                false -> find_colon_from(buffer, index + 1)
             }
         },
-        false -> buf.length
+        false -> buffer.length
     }
 }
 
@@ -106,55 +106,55 @@ public data ParsedU64 [copy] {
 }
 
 machine parse_decimal_loop(
-    buf: @[u8],
+    buffer: @[u8],
     end: u64,
-    idx: u64,
-    acc: u64,
+    index: u64,
+    accumulator: u64,
     max_val: u64
 ) -> ParsedU64
-    requires end <= buf.length, idx <= end, acc <= max_val, max_val <= 4294967295
-    terminates by end - idx {
-    transition idx < end {
+    requires end <= buffer.length, index <= end, accumulator <= max_val, max_val <= 4294967295
+    terminates by end - index {
+    transition index < end {
         true -> {
-            let b: u8 = buf[idx];
-            transition b >= 48 && b <= 57 {
+            let byte: u8 = buffer[index];
+            transition byte >= 48 && byte <= 57 {
                 true -> {
-                    let digit: u64 = (b - 48) as u64;
-                    let next: u64 = acc * 10 + digit;
+                    let digit: u64 = (byte - 48) as u64;
+                    let next: u64 = accumulator * 10 + digit;
                     transition next <= max_val {
-                        true -> parse_decimal_loop(buf, end, idx + 1, next, max_val),
+                        true -> parse_decimal_loop(buffer, end, index + 1, next, max_val),
                         false -> ParsedU64 { ok: false, value: 0 }
                     }
                 },
                 false -> ParsedU64 { ok: false, value: 0 }
             }
         },
-        false -> ParsedU64 { ok: true, value: acc }
+        false -> ParsedU64 { ok: true, value: accumulator }
     }
 }
 
 public machine parse_next_field(
-    buf: @[u8],
+    buffer: @[u8],
     cursor: u64
 ) -> FieldSlice
-    requires cursor <= buf.length
-    ensures result.next_cursor <= buf.length {
-    let colon: u64 = find_colon_from(buf, cursor);
-    transition colon < buf.length && colon > cursor {
+    requires cursor <= buffer.length
+    ensures result.next_cursor <= buffer.length {
+    let colon: u64 = find_colon_from(buffer, cursor);
+    transition colon < buffer.length && colon > cursor {
         true -> {
             let len_digits: u64 = colon - cursor;
-            let leading_zero: bool8 = len_digits > 1 && buf[cursor] == 48;
+            let leading_zero: bool8 = len_digits > 1 && buffer[cursor] == 48;
             match leading_zero {
                 true -> FieldSlice { ok: false, val_start: 0, val_len: 0, next_cursor: cursor },
                 false -> {
-                    let parsed: ParsedU64 = parse_decimal_loop(buf, colon, cursor, 0, 1000000000);
+                    let parsed: ParsedU64 = parse_decimal_loop(buffer, colon, cursor, 0, 1000000000);
                     match parsed.ok {
                         true -> {
                             let val_start: u64 = colon + 1;
-                            let avail: u64 = buf.length - val_start;
+                            let avail: u64 = buffer.length - val_start;
                             transition parsed.value <= avail {
                                 true -> {
-                                    let end_pos: u64 = buf.length - (avail - parsed.value);
+                                    let end_pos: u64 = buffer.length - (avail - parsed.value);
                                     FieldSlice {
                                         ok: true,
                                         val_start: val_start,
@@ -175,15 +175,15 @@ public machine parse_next_field(
 }
 
 public machine parse_canonical_u32_ordinal(
-    buf: @[u8]
+    buffer: @[u8]
 ) -> bool8 {
-    transition buf.length == 0 {
+    transition buffer.length == 0 {
         true -> false,
         false -> {
-            let leading_zero: bool8 = buf.length > 1 && buf[0] == 48;
+            let leading_zero: bool8 = buffer.length > 1 && buffer[0] == 48;
             match leading_zero {
                 true -> false,
-                false -> parse_decimal_loop(buf, buf.length, 0, 0, 4294967295).ok
+                false -> parse_decimal_loop(buffer, buffer.length, 0, 0, 4294967295).ok
             }
         }
     }
@@ -194,16 +194,16 @@ public machine parse_canonical_u32_ordinal(
 // =========================================================================
 
 machine eq_bytes_prefix(
-    buf: @[u8],
+    buffer: @[u8],
     expected: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires expected.length <= buf.length, idx <= expected.length
-    terminates by expected.length - idx {
-    transition idx < expected.length {
+    requires expected.length <= buffer.length, index <= expected.length
+    terminates by expected.length - index {
+    transition index < expected.length {
         true -> {
-            match buf[idx] == expected[idx] {
-                true -> eq_bytes_prefix(buf, expected, idx + 1),
+            match buffer[index] == expected[index] {
+                true -> eq_bytes_prefix(buffer, expected, index + 1),
                 false -> false
             }
         },
@@ -212,16 +212,16 @@ machine eq_bytes_prefix(
 }
 
 machine hex_nibble(
-    b: u8
+    byte: u8
 ) -> u8 {
-    transition b >= 48 && b <= 57 {
+    transition byte >= 48 && byte <= 57 {
         true -> {
-            b - 48
+            byte - 48
         },
         false -> {
-            transition b >= 97 && b <= 102 {
+            transition byte >= 97 && byte <= 102 {
                 true -> {
-                    b - 97 + 10
+                    byte - 97 + 10
                 },
                 false -> 255
             }
@@ -231,14 +231,14 @@ machine hex_nibble(
 
 machine is_lower_hex_64(
     hex: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires hex.length == 64, idx <= 64
-    terminates by 64 - idx {
-    transition idx < 64 {
+    requires hex.length == 64, index <= 64
+    terminates by 64 - index {
+    transition index < 64 {
         true -> {
-            match hex_nibble(hex[idx]) < 16 {
-                true -> is_lower_hex_64(hex, idx + 1),
+            match hex_nibble(hex[index]) < 16 {
+                true -> is_lower_hex_64(hex, index + 1),
                 false -> false
             }
         },
@@ -248,16 +248,16 @@ machine is_lower_hex_64(
 
 machine is_lower_hex_64_nonzero(
     hex: @[u8],
-    idx: u64,
+    index: u64,
     any_nonzero: bool8
 ) -> bool8
-    requires hex.length == 64, idx <= 64
-    terminates by 64 - idx {
-    transition idx < 64 {
+    requires hex.length == 64, index <= 64
+    terminates by 64 - index {
+    transition index < 64 {
         true -> {
-            let nib: u8 = hex_nibble(hex[idx]);
+            let nib: u8 = hex_nibble(hex[index]);
             match nib < 16 {
-                true -> is_lower_hex_64_nonzero(hex, idx + 1, any_nonzero || nib != 0),
+                true -> is_lower_hex_64_nonzero(hex, index + 1, any_nonzero || nib != 0),
                 false -> false
             }
         },
@@ -268,21 +268,21 @@ machine is_lower_hex_64_nonzero(
 machine decode_hex_32_nonzero(
     hex: @[u8],
     out: @mutable [u8],
-    idx: u64,
-    pos: u64,
+    index: u64,
+    position: u64,
     any_nonzero: bool8
 ) -> bool8
-    requires hex.length == 64, out.length >= 32, idx <= 32, pos == idx + idx
-    terminates by 32 - idx {
-    transition idx < 32 {
+    requires hex.length == 64, out.length >= 32, index <= 32, position == index + index
+    terminates by 32 - index {
+    transition index < 32 {
         true -> {
-            let hi: u8 = hex_nibble(hex[pos]);
-            let lo: u8 = hex_nibble(hex[pos + 1]);
+            let hi: u8 = hex_nibble(hex[position]);
+            let lo: u8 = hex_nibble(hex[position + 1]);
             transition hi < 16 && lo < 16 {
                 true -> {
                     let byte: u8 = hi * 16 + lo;
-                    out[idx] = byte;
-                    decode_hex_32_nonzero(hex, out, idx + 1, pos + 2, any_nonzero || byte != 0)
+                    out[index] = byte;
+                    decode_hex_32_nonzero(hex, out, index + 1, position + 2, any_nonzero || byte != 0)
                 },
                 false -> false
             }
@@ -333,12 +333,12 @@ public machine parse_owner_label(
 // =========================================================================
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a < b {
-        true -> a,
-        false -> b
+    match left < right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -436,33 +436,33 @@ public machine check_acceptance_subject(
 }
 
 machine perm_row_eq(
-    a: PermRow,
-    b: PermRow
+    left: PermRow,
+    right: PermRow
 ) -> bool8 {
-    a.key_hash == b.key_hash && a.text_hash == b.text_hash
+    left.key_hash == right.key_hash && left.text_hash == right.text_hash
 }
 
 machine perm_row_less(
-    a: PermRow,
-    b: PermRow
+    left: PermRow,
+    right: PermRow
 ) -> bool8 {
-    match a.key_hash < b.key_hash {
+    match left.key_hash < right.key_hash {
         true -> true,
-        false -> a.key_hash == b.key_hash && a.text_hash < b.text_hash
+        false -> left.key_hash == right.key_hash && left.text_hash < right.text_hash
     }
 }
 
 machine perm_rows_is_sorted(
     rows: @[PermRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    transition rows.length > 0 && idx < rows.length - 1 {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition rows.length > 0 && index < rows.length - 1 {
         true -> {
-            match perm_row_less(rows[idx + 1], rows[idx]) {
+            match perm_row_less(rows[index + 1], rows[index]) {
                 true -> false,
-                false -> perm_rows_is_sorted(rows, idx + 1)
+                false -> perm_rows_is_sorted(rows, index + 1)
             }
         },
         false -> true
@@ -470,16 +470,16 @@ machine perm_rows_is_sorted(
 }
 
 machine perm_rows_equal(
-    a: @[PermRow],
-    b: @[PermRow],
-    idx: u64
+    left_slice: @[PermRow],
+    bytes: @[PermRow],
+    index: u64
 ) -> bool8
-    requires a.length == b.length, idx <= a.length
-    terminates by a.length - idx {
-    transition idx < a.length {
+    requires left_slice.length == bytes.length, index <= left_slice.length
+    terminates by left_slice.length - index {
+    transition index < left_slice.length {
         true -> {
-            match perm_row_eq(a[idx], b[idx]) {
-                true -> perm_rows_equal(a, b, idx + 1),
+            match perm_row_eq(left_slice[index], bytes[index]) {
+                true -> perm_rows_equal(left_slice, bytes, index + 1),
                 false -> false
             }
         },
@@ -503,11 +503,11 @@ machine perm_rows_bsearch(
             match half <= span_minus_one && half < rows.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    let v: PermRow = rows[mid];
-                    match perm_row_eq(v, target) {
+                    let value: PermRow = rows[mid];
+                    match perm_row_eq(value, target) {
                         true -> true,
                         false ->
-                            match perm_row_less(v, target) {
+                            match perm_row_less(value, target) {
                                 true -> perm_rows_bsearch(rows, target, mid + 1, span_minus_one - half),
                                 false -> perm_rows_bsearch(rows, target, lo, half)
                             }
@@ -565,41 +565,41 @@ machine perm_rows_contains_sorted(
 machine count_unaccepted_components(
     accepted_sorted_rows: @[PermRow],
     candidate: @[PermRow],
-    idx: u64,
-    acc: u64
+    index: u64,
+    accumulator: u64
 ) -> u64
-    requires idx <= candidate.length, acc <= idx
-    terminates by candidate.length - idx {
-    transition idx < candidate.length {
+    requires index <= candidate.length, accumulator <= index
+    terminates by candidate.length - index {
+    transition index < candidate.length {
         true -> {
-            let row: PermRow = candidate[idx];
+            let row: PermRow = candidate[index];
             let next_acc: u64 = match row.is_component {
                 true ->
                     match perm_rows_contains_sorted(accepted_sorted_rows, row) {
-                        true -> acc,
-                        false -> acc + 1
+                        true -> accumulator,
+                        false -> accumulator + 1
                     },
-                false -> acc
+                false -> accumulator
             };
-            count_unaccepted_components(accepted_sorted_rows, candidate, idx + 1, next_acc)
+            count_unaccepted_components(accepted_sorted_rows, candidate, index + 1, next_acc)
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
 machine copy_perm_rows(
-    src: @[PermRow],
-    dst: @mutable [PermRow],
-    idx: u64
+    source: @[PermRow],
+    destination: @mutable [PermRow],
+    index: u64
 ) -> u64
-    requires src.length <= dst.length, idx <= src.length
-    terminates by src.length - idx {
-    transition idx < src.length {
+    requires source.length <= destination.length, index <= source.length
+    terminates by source.length - index {
+    transition index < source.length {
         true -> {
-            dst[idx] = src[idx];
-            copy_perm_rows(src, dst, idx + 1)
+            destination[index] = source[index];
+            copy_perm_rows(source, destination, index + 1)
         },
-        false -> idx
+        false -> index
     }
 }
 
@@ -641,17 +641,17 @@ machine sift_down_perm_row(
 
 machine build_heap_perm_rows(
     items: @mutable [PermRow],
-    len: u64,
+    byte_length: u64,
     remaining: u64
 )
-    requires len <= items.length && remaining <= len
+    requires byte_length <= items.length && remaining <= byte_length
     terminates by remaining {
     transition remaining > 0u64 {
         false -> {},
         true -> {
             let root_index: u64 = remaining - 1u64;
-            sift_down_perm_row(items, root_index, len);
-            build_heap_perm_rows(items, len, root_index)
+            sift_down_perm_row(items, root_index, byte_length);
+            build_heap_perm_rows(items, byte_length, root_index)
         }
     }
 }
@@ -677,14 +677,14 @@ machine drain_heap_perm_rows(
 
 machine heapsort_perm_rows(
     items: @mutable [PermRow],
-    len: u64
+    byte_length: u64
 )
-    requires len <= items.length {
-    match len <= 1u64 {
+    requires byte_length <= items.length {
+    match byte_length <= 1u64 {
         true -> {},
         false -> {
-            build_heap_perm_rows(items, len, len / 2u64);
-            drain_heap_perm_rows(items, len);
+            build_heap_perm_rows(items, byte_length, byte_length / 2u64);
+            drain_heap_perm_rows(items, byte_length);
         }
     }
 }
@@ -728,24 +728,24 @@ public machine compare_permission_rows(
                                             match acc_sorted && cand_sorted {
                                                 true -> CompareResult { status: ACCEPT_ERR_POLICY_DIFFERS, unaccepted_components: 0 },
                                                 false -> {
-                                                    let n: u64 = candidate.length;
+                                                    let count: u64 = candidate.length;
                                                     match cand_sorted {
                                                         true ->
-                                                            match perm_rows_equal(candidate, @scratch_acc[0..n], 0) {
+                                                            match perm_rows_equal(candidate, @scratch_acc[0..count], 0) {
                                                                 true -> CompareResult { status: ACCEPT_OK, unaccepted_components: 0 },
                                                                 false -> CompareResult { status: ACCEPT_ERR_POLICY_DIFFERS, unaccepted_components: 0 }
                                                             },
                                                         false -> {
                                                             let _c1: u64 = copy_perm_rows(candidate, scratch_cand, 0);
-                                                            heapsort_perm_rows(scratch_cand, n);
+                                                            heapsort_perm_rows(scratch_cand, count);
                                                             match acc_sorted {
                                                                 true ->
-                                                                    match perm_rows_equal(@scratch_cand[0..n], accepted, 0) {
+                                                                    match perm_rows_equal(@scratch_cand[0..count], accepted, 0) {
                                                                         true -> CompareResult { status: ACCEPT_OK, unaccepted_components: 0 },
                                                                         false -> CompareResult { status: ACCEPT_ERR_POLICY_DIFFERS, unaccepted_components: 0 }
                                                                     },
                                                                 false ->
-                                                                    match perm_rows_equal(@scratch_cand[0..n], @scratch_acc[0..n], 0) {
+                                                                    match perm_rows_equal(@scratch_cand[0..count], @scratch_acc[0..count], 0) {
                                                                         true -> CompareResult { status: ACCEPT_OK, unaccepted_components: 0 },
                                                                         false -> CompareResult { status: ACCEPT_ERR_POLICY_DIFFERS, unaccepted_components: 0 }
                                                                     }

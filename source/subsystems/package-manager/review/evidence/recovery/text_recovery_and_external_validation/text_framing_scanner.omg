@@ -18,21 +18,21 @@ public data ScopeBitset [copy] {
 }
 
 public machine is_valid_label(
-    src: @[u8],
+    source: @[u8],
     start: u64,
     end: u64
 ) -> bool8 {
-    match start >= end || end > src.length {
+    match start >= end || end > source.length {
         true -> false,
         false -> {
-            let len: u64 = end - start;
-            match len > 64u64 {
+            let byte_length: u64 = end - start;
+            match byte_length > 64u64 {
                 true -> false,
                 false -> {
-                    let first: u8 = src[start];
+                    let first: u8 = source[start];
                     match first >= 97u8 && first <= 122u8 {
                         false -> false,
-                        true -> walk(src, end, start)
+                        true -> walk(source, end, start)
                     }
                 }
             }
@@ -40,21 +40,21 @@ public machine is_valid_label(
     }
 
     machine walk(
-        src: @[u8],
+        source: @[u8],
         end: u64,
-        idx: u64
+        index: u64
     ) -> bool8
-        requires end <= src.length
-        requires idx <= end
-        terminates by end - idx {
-        transition idx < end {
+        requires end <= source.length
+        requires index <= end
+        terminates by end - index {
+        transition index < end {
             false -> true,
             true -> {
-                let b: u8 = src[idx];
-                let ok: bool8 = (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 95u8;
+                let byte: u8 = source[index];
+                let ok: bool8 = (byte >= 97u8 && byte <= 122u8) || (byte >= 48u8 && byte <= 57u8) || byte == 95u8;
                 match ok {
                     false -> false,
-                    true -> walk(src, end, idx + 1u64)
+                    true -> walk(source, end, index + 1u64)
                 }
             }
         }
@@ -62,38 +62,38 @@ public machine is_valid_label(
 }
 
 public machine hex_nibble(
-    b: u8
+    byte: u8
 ) -> u8 {
-    match b >= 48u8 && b <= 57u8 {
-        true -> b - 48u8,
+    match byte >= 48u8 && byte <= 57u8 {
+        true -> byte - 48u8,
         false ->
-            match b >= 97u8 && b <= 102u8 {
-                true -> (b - 97u8) + 10u8,
+            match byte >= 97u8 && byte <= 102u8 {
+                true -> (byte - 97u8) + 10u8,
                 false -> 255u8
             }
     }
 }
 
 public machine scan_and_decode_quoted(
-    src: @[u8],
-    pos: u64,
+    source: @[u8],
+    position: u64,
     out: @mutable [u8],
     out_start: u64
 ) -> QuotedScanResult {
     match out_start > out.length {
-        true -> QuotedScanResult { status: 4u8, next_pos: pos, decoded_len: 0u64 },
+        true -> QuotedScanResult { status: 4u8, next_pos: position, decoded_len: 0u64 },
         false ->
-            match pos >= src.length {
-                true -> QuotedScanResult { status: 1u8, next_pos: pos, decoded_len: 0u64 },
+            match position >= source.length {
+                true -> QuotedScanResult { status: 1u8, next_pos: position, decoded_len: 0u64 },
                 false ->
-                    match src[pos] != 34u8 {
-                        true -> QuotedScanResult { status: 1u8, next_pos: pos, decoded_len: 0u64 },
+                    match source[position] != 34u8 {
+                        true -> QuotedScanResult { status: 1u8, next_pos: position, decoded_len: 0u64 },
                         false -> {
-                            let start: u64 = pos + 1u64;
-                            let check: QuotedScanResult = precheck(src, start, out.length - out_start, 0u64);
+                            let start: u64 = position + 1u64;
+                            let check: QuotedScanResult = precheck(source, start, out.length - out_start, 0u64);
                             match check.status != 0u8 {
                                 true -> check,
-                                false -> walk(src, out, start, out_start, 0u64)
+                                false -> walk(source, out, start, out_start, 0u64)
                             }
                         }
                     }
@@ -101,53 +101,58 @@ public machine scan_and_decode_quoted(
     }
 
     machine precheck(
-        src: @[u8],
-        idx: u64,
+        source: @[u8],
+        index: u64,
         out_cap: u64,
         decoded_len: u64
     ) -> QuotedScanResult
-        requires idx <= src.length
-        terminates by src.length - idx {
-        transition idx < src.length {
-            false -> QuotedScanResult { status: 2u8, next_pos: src.length, decoded_len: 0u64 },
+        requires index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
+            false -> QuotedScanResult { status: 2u8, next_pos: source.length, decoded_len: 0u64 },
             true -> {
-                let b: u8 = src[idx];
-                match b == 34u8 {
-                    true -> QuotedScanResult { status: 0u8, next_pos: idx + 1u64, decoded_len: decoded_len },
+                let byte: u8 = source[index];
+                match byte == 34u8 {
+                    true -> QuotedScanResult {
+                            status: 0u8,
+                            next_pos: index + 1u64,
+                            decoded_len: decoded_len
+                        },
                     false ->
-                        match b == 92u8 {
+                        match byte == 92u8 {
                             true -> {
-                                let idx1: u64 = idx + 1u64;
-                                match idx1 < src.length {
-                                    false -> QuotedScanResult { status: 2u8, next_pos: src.length, decoded_len: 0u64 },
+                                let second_index: u64 = index + 1u64;
+                                match second_index < source.length {
+                                    false -> QuotedScanResult { status: 2u8, next_pos: source.length, decoded_len: 0u64 },
                                     true -> {
-                                        let esc: u8 = src[idx1];
+                                        let esc: u8 = source[second_index];
                                         match esc == 34u8 || esc == 92u8 {
                                             true ->
                                                 match decoded_len < out_cap {
-                                                    false -> QuotedScanResult { status: 4u8, next_pos: idx, decoded_len: 0u64 },
-                                                    true -> precheck(src, idx1 + 1u64, out_cap, decoded_len + 1u64)
+                                                    false -> QuotedScanResult { status: 4u8, next_pos: index, decoded_len: 0u64 },
+                                                    true -> precheck(source, second_index + 1u64, out_cap, decoded_len + 1u64)
                                                 },
                                             false ->
                                                 match esc == 120u8 {
-                                                    false -> QuotedScanResult { status: 3u8, next_pos: idx, decoded_len: 0u64 },
+                                                    false -> QuotedScanResult { status: 3u8, next_pos: index, decoded_len: 0u64 },
                                                     true -> {
-                                                        let idx2: u64 = idx1 + 1u64;
-                                                        match idx2 < src.length {
-                                                            false -> QuotedScanResult { status: 2u8, next_pos: src.length, decoded_len: 0u64 },
+                                                        let idx2: u64 = second_index + 1u64;
+                                                        match idx2 < source.length {
+                                                            false -> QuotedScanResult { status: 2u8, next_pos: source.length, decoded_len: 0u64 },
                                                             true -> {
                                                                 let idx3: u64 = idx2 + 1u64;
-                                                                match idx3 < src.length {
-                                                                    false -> QuotedScanResult { status: 2u8, next_pos: src.length, decoded_len: 0u64 },
+                                                                match idx3 < source.length {
+                                                                    false -> QuotedScanResult { status: 2u8, next_pos: source.length, decoded_len: 0u64 },
                                                                     true -> {
-                                                                        let hi: u8 = hex_nibble(src[idx2]);
-                                                                        let lo: u8 = hex_nibble(src[idx3]);
+                                                                        let hi: u8 = hex_nibble(source[idx2]);
+                                                                        let lo: u8 = hex_nibble(source[idx3]);
                                                                         match hi < 16u8 && lo < 16u8 {
-                                                                            false -> QuotedScanResult { status: 3u8, next_pos: idx, decoded_len: 0u64 },
+                                                                            false -> QuotedScanResult { status: 3u8, next_pos: index, decoded_len: 0u64 },
                                                                             true ->
                                                                                 match decoded_len < out_cap {
-                                                                                    false -> QuotedScanResult { status: 4u8, next_pos: idx, decoded_len: 0u64 },
-                                                                                    true -> precheck(src, idx3 + 1u64, out_cap, decoded_len + 1u64)
+                                                                                    false ->
+                                                                                        QuotedScanResult { status: 4u8, next_pos: index, decoded_len: 0u64 },
+                                                                                    true -> precheck(source, idx3 + 1u64, out_cap, decoded_len + 1u64)
                                                                                 }
                                                                         }
                                                                     }
@@ -161,12 +166,12 @@ public machine scan_and_decode_quoted(
                                 }
                             },
                             false ->
-                                match b >= 32u8 && b <= 126u8 {
-                                    false -> QuotedScanResult { status: 3u8, next_pos: idx, decoded_len: 0u64 },
+                                match byte >= 32u8 && byte <= 126u8 {
+                                    false -> QuotedScanResult { status: 3u8, next_pos: index, decoded_len: 0u64 },
                                     true ->
                                         match decoded_len < out_cap {
-                                            false -> QuotedScanResult { status: 4u8, next_pos: idx, decoded_len: 0u64 },
-                                            true -> precheck(src, idx + 1u64, out_cap, decoded_len + 1u64)
+                                            false -> QuotedScanResult { status: 4u8, next_pos: index, decoded_len: 0u64 },
+                                            true -> precheck(source, index + 1u64, out_cap, decoded_len + 1u64)
                                         }
                                 }
                         }
@@ -176,67 +181,72 @@ public machine scan_and_decode_quoted(
     }
 
     machine walk(
-        src: @[u8],
+        source: @[u8],
         out: @mutable [u8],
-        idx: u64,
+        index: u64,
         out_pos: u64,
         decoded_len: u64
     ) -> QuotedScanResult
-        requires idx <= src.length
-        terminates by src.length - idx {
-        transition idx < src.length {
-            false -> QuotedScanResult { status: 2u8, next_pos: src.length, decoded_len: 0u64 },
+        requires index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
+            false -> QuotedScanResult { status: 2u8, next_pos: source.length, decoded_len: 0u64 },
             true -> {
-                let b: u8 = src[idx];
-                match b == 34u8 {
-                    true -> QuotedScanResult { status: 0u8, next_pos: idx + 1u64, decoded_len: decoded_len },
+                let byte: u8 = source[index];
+                match byte == 34u8 {
+                    true -> QuotedScanResult {
+                            status: 0u8,
+                            next_pos: index + 1u64,
+                            decoded_len: decoded_len
+                        },
                     false ->
-                        match b == 92u8 {
+                        match byte == 92u8 {
                             true -> {
-                                let idx1: u64 = idx + 1u64;
-                                match idx1 < src.length {
-                                    false -> QuotedScanResult { status: 2u8, next_pos: src.length, decoded_len: 0u64 },
+                                let second_index: u64 = index + 1u64;
+                                match second_index < source.length {
+                                    false -> QuotedScanResult { status: 2u8, next_pos: source.length, decoded_len: 0u64 },
                                     true -> {
-                                        let esc: u8 = src[idx1];
+                                        let esc: u8 = source[second_index];
                                         match esc == 34u8 || esc == 92u8 {
                                             true ->
                                                 match out_pos < out.length {
-                                                    false -> QuotedScanResult { status: 4u8, next_pos: idx, decoded_len: 0u64 },
+                                                    false -> QuotedScanResult { status: 4u8, next_pos: index, decoded_len: 0u64 },
                                                     true -> {
                                                         out[out_pos] = esc;
-                                                        let next_dec: u64 = match decoded_len < src.length {
+                                                        let next_dec: u64 = match decoded_len < source.length {
                                                             true -> decoded_len + 1u64,
                                                             false -> decoded_len
                                                         };
-                                                        walk(src, out, idx1 + 1u64, out_pos + 1u64, next_dec)
+                                                        walk(source, out, second_index + 1u64, out_pos + 1u64, next_dec)
                                                     }
                                                 },
                                             false ->
                                                 match esc == 120u8 {
-                                                    false -> QuotedScanResult { status: 3u8, next_pos: idx, decoded_len: 0u64 },
+                                                    false -> QuotedScanResult { status: 3u8, next_pos: index, decoded_len: 0u64 },
                                                     true -> {
-                                                        let idx2: u64 = idx1 + 1u64;
-                                                        match idx2 < src.length {
-                                                            false -> QuotedScanResult { status: 2u8, next_pos: src.length, decoded_len: 0u64 },
+                                                        let idx2: u64 = second_index + 1u64;
+                                                        match idx2 < source.length {
+                                                            false -> QuotedScanResult { status: 2u8, next_pos: source.length, decoded_len: 0u64 },
                                                             true -> {
                                                                 let idx3: u64 = idx2 + 1u64;
-                                                                match idx3 < src.length {
-                                                                    false -> QuotedScanResult { status: 2u8, next_pos: src.length, decoded_len: 0u64 },
+                                                                match idx3 < source.length {
+                                                                    false -> QuotedScanResult { status: 2u8, next_pos: source.length, decoded_len: 0u64 },
                                                                     true -> {
-                                                                        let hi: u8 = hex_nibble(src[idx2]);
-                                                                        let lo: u8 = hex_nibble(src[idx3]);
+                                                                        let hi: u8 = hex_nibble(source[idx2]);
+                                                                        let lo: u8 = hex_nibble(source[idx3]);
                                                                         match hi < 16u8 && lo < 16u8 {
-                                                                            false -> QuotedScanResult { status: 3u8, next_pos: idx, decoded_len: 0u64 },
+                                                                            false -> QuotedScanResult { status: 3u8, next_pos: index, decoded_len: 0u64 },
                                                                             true ->
                                                                                 match out_pos < out.length {
-                                                                                    false -> QuotedScanResult { status: 4u8, next_pos: idx, decoded_len: 0u64 },
+                                                                                    false ->
+                                                                                        QuotedScanResult { status: 4u8, next_pos: index, decoded_len: 0u64 },
                                                                                     true -> {
                                                                                         out[out_pos] = hi * 16u8 + lo;
-                                                                                        let next_dec: u64 = match decoded_len < src.length {
+                                                                                        let next_dec: u64 = match decoded_len < source.length {
                                                                                             true -> decoded_len + 1u64,
                                                                                             false -> decoded_len
                                                                                         };
-                                                                                        walk(src, out, idx3 + 1u64, out_pos + 1u64, next_dec)
+                                                                                        walk(source, out, idx3 + 1u64, out_pos + 1u64, next_dec)
                                                                                     }
                                                                                 }
                                                                         }
@@ -251,18 +261,18 @@ public machine scan_and_decode_quoted(
                                 }
                             },
                             false ->
-                                match b >= 32u8 && b <= 126u8 {
-                                    false -> QuotedScanResult { status: 3u8, next_pos: idx, decoded_len: 0u64 },
+                                match byte >= 32u8 && byte <= 126u8 {
+                                    false -> QuotedScanResult { status: 3u8, next_pos: index, decoded_len: 0u64 },
                                     true ->
                                         match out_pos < out.length {
-                                            false -> QuotedScanResult { status: 4u8, next_pos: idx, decoded_len: 0u64 },
+                                            false -> QuotedScanResult { status: 4u8, next_pos: index, decoded_len: 0u64 },
                                             true -> {
-                                                out[out_pos] = b;
-                                                let next_dec: u64 = match decoded_len < src.length {
+                                                out[out_pos] = byte;
+                                                let next_dec: u64 = match decoded_len < source.length {
                                                     true -> decoded_len + 1u64,
                                                     false -> decoded_len
                                                 };
-                                                walk(src, out, idx + 1u64, out_pos + 1u64, next_dec)
+                                                walk(source, out, index + 1u64, out_pos + 1u64, next_dec)
                                             }
                                         }
                                 }
@@ -274,22 +284,22 @@ public machine scan_and_decode_quoted(
 }
 
 public machine decode_hex_digest(
-    src: @[u8],
+    source: @[u8],
     start: u64,
     out: @mutable [u8],
     out_start: u64
 ) -> bool8 {
-    match start > src.length || src.length - start < 64u64 || out_start > out.length || out.length - out_start < 32u64 {
+    match start > source.length || source.length - start < 64u64 || out_start > out.length || out.length - out_start < 32u64 {
         true -> false,
         false ->
-            match check_hex(src, start, 0u64) {
+            match check_hex(source, start, 0u64) {
                 false -> false,
-                true -> walk(src, start, out, out_start, 0u64)
+                true -> walk(source, start, out, out_start, 0u64)
             }
     }
 
     machine check_hex(
-        src: @[u8],
+        source: @[u8],
         s_idx: u64,
         step: u64
     ) -> bool8
@@ -298,19 +308,19 @@ public machine decode_hex_digest(
         transition step < 64u64 {
             false -> true,
             true ->
-                match s_idx < src.length {
+                match s_idx < source.length {
                     false -> false,
                     true ->
-                        match hex_nibble(src[s_idx]) < 16u8 {
+                        match hex_nibble(source[s_idx]) < 16u8 {
                             false -> false,
-                            true -> check_hex(src, s_idx + 1u64, step + 1u64)
+                            true -> check_hex(source, s_idx + 1u64, step + 1u64)
                         }
                 }
         }
     }
 
     machine walk(
-        src: @[u8],
+        source: @[u8],
         s_idx: u64,
         out: @mutable [u8],
         o_idx: u64,
@@ -321,20 +331,20 @@ public machine decode_hex_digest(
         transition step < 32u64 {
             false -> true,
             true ->
-                match s_idx < src.length && o_idx < out.length {
+                match s_idx < source.length && o_idx < out.length {
                     false -> false,
                     true -> {
                         let s1: u64 = s_idx + 1u64;
-                        match s1 < src.length {
+                        match s1 < source.length {
                             false -> false,
                             true -> {
-                                let hi: u8 = hex_nibble(src[s_idx]);
-                                let lo: u8 = hex_nibble(src[s1]);
+                                let hi: u8 = hex_nibble(source[s_idx]);
+                                let lo: u8 = hex_nibble(source[s1]);
                                 match hi < 16u8 && lo < 16u8 {
                                     false -> false,
                                     true -> {
                                         out[o_idx] = hi * 16u8 + lo;
-                                        walk(src, s1 + 1u64, out, o_idx + 1u64, step + 1u64)
+                                        walk(source, s1 + 1u64, out, o_idx + 1u64, step + 1u64)
                                     }
                                 }
                             }
@@ -349,40 +359,10 @@ public machine scope_bitset_empty(
 ) -> ScopeBitset {
     ScopeBitset {
         permits: [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
+            0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
         ],
         has_scalar: [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
+            0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
         ],
         depth: 0u64
     }

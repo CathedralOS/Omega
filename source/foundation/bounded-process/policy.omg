@@ -128,18 +128,18 @@ public machine budget_charge(
     count: u64
 ) -> BoundedCaptureChargeResult
     reaches none {
-    let cur: u64 = budget.observed;
+    let current: u64 = budget.observed;
     let ceil: u64 = budget.ceiling;
-    match cur > ceil {
-        true -> BoundedCaptureChargeResult { ok: false, ceiling: ceil, attempted: cur },
+    match current > ceil {
+        true -> BoundedCaptureChargeResult { ok: false, ceiling: ceil, attempted: current },
         false ->
             match count == 0u64 {
-                true -> BoundedCaptureChargeResult { ok: true, ceiling: ceil, attempted: cur },
+                true -> BoundedCaptureChargeResult { ok: true, ceiling: ceil, attempted: current },
                 false ->
-                    match count > 18446744073709551615u64 - cur {
+                    match count > 18446744073709551615u64 - current {
                         true -> BoundedCaptureChargeResult { ok: false, ceiling: ceil, attempted: 18446744073709551615u64 },
                         false -> {
-                            let attempted: u64 = cur + count;
+                            let attempted: u64 = current + count;
                             match attempted > ceil {
                                 true -> BoundedCaptureChargeResult { ok: false, ceiling: ceil, attempted: attempted },
                                 false -> {
@@ -163,13 +163,13 @@ public data RlimitPair [copy] {
 }
 
 machine min_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64
     reaches none {
-    match a < b {
-        true -> a,
-        false -> b
+    match left < right {
+        true -> left,
+        false -> right
     }
 }
 
@@ -248,45 +248,45 @@ machine none_u64(
 }
 
 machine some_u64(
-    v: u64
+    entry_value: u64
 ) -> OptionU64
     reaches none {
-    OptionU64 { some: true, value: v }
+    OptionU64 { some: true, value: entry_value }
 }
 
 // Exact checked u64 multiplication (avoids overflow without unchecked casts).
 machine checked_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> OptionU64
     reaches none {
-    step(a, b, 0u64)
+    step(left, right, 0u64)
 
     machine step(
-        x: u64,
-        y: u64,
-        acc: u64
+        first_value: u64,
+        second_value: u64,
+        accumulator: u64
     ) -> OptionU64
-        terminates by y {
-        transition y > 0u64 {
-            false -> some_u64(acc),
+        terminates by second_value {
+        transition second_value > 0u64 {
+            false -> some_u64(accumulator),
             true -> {
-                let odd: bool8 = (y & 1u64) != 0u64;
-                let overflow_add: bool8 = odd && x > 18446744073709551615u64 - acc;
+                let odd: bool8 = (second_value & 1u64) != 0u64;
+                let overflow_add: bool8 = odd && first_value > 18446744073709551615u64 - accumulator;
                 match overflow_add {
                     true -> none_u64(),
                     false -> {
                         let next_acc: u64 = match odd {
-                            true -> acc + x,
-                            false -> acc
+                            true -> accumulator + first_value,
+                            false -> accumulator
                         };
-                        let next_y: u64 = y / 2u64;
+                        let next_y: u64 = second_value / 2u64;
                         match next_y == 0u64 {
                             true -> some_u64(next_acc),
                             false ->
-                                match x > 9223372036854775807u64 {
+                                match first_value > 9223372036854775807u64 {
                                     true -> none_u64(),
-                                    false -> step(x << 1u64, next_y, next_acc)
+                                    false -> step(first_value << 1u64, next_y, next_acc)
                                 }
                         }
                     }
@@ -378,26 +378,26 @@ public machine validate_private_relative_path(
     }
 
     machine scan(
-        p: @[u8],
-        idx: u64,
+        position: @[u8],
+        index: u64,
         seg_start: u64
     ) -> bool8
-        requires idx <= p.length && seg_start <= idx
-        terminates by p.length - idx {
-        match idx == p.length {
-            true -> is_valid_segment(@p[seg_start..p.length]),
+        requires index <= position.length && seg_start <= index
+        terminates by position.length - index {
+        match index == position.length {
+            true -> is_valid_segment(@position[seg_start..position.length]),
             false -> {
-                let b: u8 = p[idx];
-                match b == 0u8 {
+                let byte: u8 = position[index];
+                match byte == 0u8 {
                     true -> false,
                     false ->
-                        match b == 47u8 {
+                        match byte == 47u8 {
                             true ->
-                                match is_valid_segment(@p[seg_start..idx]) {
+                                match is_valid_segment(@position[seg_start..index]) {
                                     false -> false,
-                                    true -> scan(p, idx + 1u64, idx + 1u64)
+                                    true -> scan(position, index + 1u64, index + 1u64)
                                 },
-                            false -> scan(p, idx + 1u64, seg_start)
+                            false -> scan(position, index + 1u64, seg_start)
                         }
                 }
             }
@@ -426,34 +426,36 @@ public data PrivateRootSummary [copy] {
 }
 
 machine bytes_cmp(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> i8
     reaches none {
-    step(a, b, 0u64)
+    step(left_slice, bytes, 0u64)
 
     machine step(
-        x: @[u8],
-        y: @[u8],
-        i: u64
+        first_value: @[u8],
+        second_value: @[u8],
+        index: u64
     ) -> i8
-        requires i <= x.length && i <= y.length
-        terminates by x.length - i {
+        requires index <= first_value.length && index <= second_value.length
+        terminates by first_value.length - index {
         transition {
-            i == x.length || i == y.length ->
-                match x.length < y.length {
+            index == first_value.length || index == second_value.length ->
+                match first_value.length < second_value.length {
                     true -> -1i8,
                     false ->
-                        match x.length > y.length {
+                        match first_value.length > second_value.length {
                             true -> 1i8,
                             false -> 0i8
                         }
                 },
-            x.length - i >= 8u64 && y.length - i >= 8u64 && |byte_obs|::load_u64_le(x, i) == |byte_obs|::load_u64_le(y, i) -> step(x, y, i + 8u64),
-            x.length - i >= 4u64 && y.length - i >= 4u64 && |byte_obs|::load_u32_le(x, i) == |byte_obs|::load_u32_le(y, i) -> step(x, y, i + 4u64),
-            x[i] < y[i] -> -1i8,
-            x[i] > y[i] -> 1i8,
-            _ -> step(x, y, i + 1u64)
+            first_value.length - index >= 8u64 && second_value.length - index >= 8u64 && |byte_obs|::load_u64_le(first_value, index) == |byte_obs|::load_u64_le(second_value, index) ->
+                step(first_value, second_value, index + 8u64),
+            first_value.length - index >= 4u64 && second_value.length - index >= 4u64 && |byte_obs|::load_u32_le(first_value, index) == |byte_obs|::load_u32_le(second_value, index) ->
+                step(first_value, second_value, index + 4u64),
+            first_value[index] < second_value[index] -> -1i8,
+            first_value[index] > second_value[index] -> 1i8,
+            _ -> step(first_value, second_value, index + 1u64)
         }
     }
 }
@@ -514,9 +516,9 @@ machine binary_search_initial(
     }
 
     machine bsearch(
-        p: @[u8],
+        position: @[u8],
         fs: @[InitialFileSpec],
-        n: @[u8],
+        count: @[u8],
         lo: u64,
         hi: u64
     ) -> bool8
@@ -529,11 +531,11 @@ machine binary_search_initial(
                 let sp: PathSpan = fs[mid].path;
                 let st: u64 = sp.start;
                 let ln: u64 = sp.len;
-                match st <= p.length && ln <= p.length - st {
+                match st <= position.length && ln <= position.length - st {
                     false -> false,
                     true -> {
-                        let cand: @[u8] = @p[st..st + ln];
-                        let cmp: i8 = bytes_cmp(cand, n);
+                        let cand: @[u8] = @position[st..st + ln];
+                        let cmp: i8 = bytes_cmp(cand, count);
                         match cmp == 0i8 {
                             true -> true,
                             false ->
@@ -541,13 +543,13 @@ machine binary_search_initial(
                                     true -> {
                                         let next_lo: u64 = mid + 1u64;
                                         transition hi - next_lo < hi - lo {
-                                            true -> bsearch(p, fs, n, next_lo, hi),
+                                            true -> bsearch(position, fs, count, next_lo, hi),
                                             _ -> false
                                         }
                                     },
                                     false -> {
                                         transition mid - lo < hi - lo {
-                                            true -> bsearch(p, fs, n, lo, mid),
+                                            true -> bsearch(position, fs, count, lo, mid),
                                             _ -> false
                                         }
                                     }
@@ -611,24 +613,24 @@ machine has_parent_in_initial(
     }
 
     machine scan(
-        p: @[u8],
+        position: @[u8],
         fs: @[InitialFileSpec],
         upper: u64,
-        s: @[u8],
-        idx: u64
+        slice: @[u8],
+        index: u64
     ) -> bool8
-        requires upper <= fs.length && idx <= s.length
-        terminates by s.length - idx {
-        match idx == s.length {
+        requires upper <= fs.length && index <= slice.length
+        terminates by slice.length - index {
+        match index == slice.length {
             true -> false,
             false ->
-                match s[idx] == 47u8 {
+                match slice[index] == 47u8 {
                     true ->
-                        match binary_search_initial(p, fs, upper, @s[0u64..idx]) {
+                        match binary_search_initial(position, fs, upper, @slice[0u64..index]) {
                             true -> true,
-                            false -> scan(p, fs, upper, s, idx + 1u64)
+                            false -> scan(position, fs, upper, slice, index + 1u64)
                         },
-                    false -> scan(p, fs, upper, s, idx + 1u64)
+                    false -> scan(position, fs, upper, slice, index + 1u64)
                 }
         }
     }
@@ -642,38 +644,38 @@ machine verify_outputs_sorted_and_valid(
     step(pool, outputs, 0u64)
 
     machine step(
-        p: @[u8],
+        position: @[u8],
         outs: @[PathSpan],
-        idx: u64
+        index: u64
     ) -> u8
-        requires idx <= outs.length
-        terminates by outs.length - idx {
-        match idx == outs.length {
+        requires index <= outs.length
+        terminates by outs.length - index {
+        match index == outs.length {
             true -> ROOT_OK,
             false -> {
-                let sp: PathSpan = outs[idx];
+                let sp: PathSpan = outs[index];
                 let st: u64 = sp.start;
                 let ln: u64 = sp.len;
-                match st <= p.length && ln <= p.length - st {
+                match st <= position.length && ln <= position.length - st {
                     false -> ROOT_ERR_INVALID_PATH,
                     true -> {
-                        let cur: @[u8] = @p[st..st + ln];
-                        match validate_private_relative_path(cur) {
+                        let current: @[u8] = @position[st..st + ln];
+                        match validate_private_relative_path(current) {
                             false -> ROOT_ERR_INVALID_PATH,
                             true ->
-                                match idx > 0u64 {
-                                    false -> step(p, outs, idx + 1u64),
+                                match index > 0u64 {
+                                    false -> step(position, outs, index + 1u64),
                                     true -> {
-                                        let prev_sp: PathSpan = outs[idx - 1u64];
+                                        let prev_sp: PathSpan = outs[index - 1u64];
                                         let pst: u64 = prev_sp.start;
                                         let pln: u64 = prev_sp.len;
-                                        match pst <= p.length && pln <= p.length - pst {
+                                        match pst <= position.length && pln <= position.length - pst {
                                             false -> ROOT_ERR_INVALID_PATH,
                                             true -> {
-                                                let prev: @[u8] = @p[pst..pst + pln];
-                                                match bytes_cmp(prev, cur) <= 0i8 {
+                                                let prev: @[u8] = @position[pst..pst + pln];
+                                                match bytes_cmp(prev, current) <= 0i8 {
                                                     false -> ROOT_ERR_UNSORTED,
-                                                    true -> step(p, outs, idx + 1u64)
+                                                    true -> step(position, outs, index + 1u64)
                                                 }
                                             }
                                         }

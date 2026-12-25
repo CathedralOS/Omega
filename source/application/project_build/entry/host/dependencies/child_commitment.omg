@@ -148,21 +148,21 @@ machine restore(
         index >= selection.flags.length || !selection.flags[index] || index >= out.length -> false,
         _ -> {
             let page: |custody|::SourceFile = files[index];
-            let p: |custody|::TextSpan = page.path;
-            let b: |custody|::TextSpan = page.source;
-            let path_end: u64 = p.start +| p.len;
-            let body_end: u64 = b.start +| b.len;
+            let position: |custody|::TextSpan = page.path;
+            let right: |custody|::TextSpan = page.source;
+            let path_end: u64 = position.start +| position.len;
+            let body_end: u64 = right.start +| right.len;
             transition {
                 page.source_id.index != index || page.package_root.len != 0 -> false,
                 page.resolution_stratum != |custody|::STRATUM_BASE || page.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> false,
                 page.has_package_identity && !|provenance|::package_key_eq(page.package_identity, owner) -> false,
                 !page.has_package_identity && |provenance|::package_key_is_valid(page.package_identity) -> false,
-                p.start >= path_end || path_end > pool.length || path_end > |custody|::MAX_BYTES_LEN -> false,
-                b.start > body_end || body_end > pool.length || body_end > |custody|::MAX_BYTES_LEN -> false,
-                p.start < body_end && b.start < path_end -> false,
+                position.start >= path_end || path_end > pool.length || path_end > |custody|::MAX_BYTES_LEN -> false,
+                right.start > body_end || body_end > pool.length || body_end > |custody|::MAX_BYTES_LEN -> false,
+                position.start < body_end && right.start < path_end -> false,
                 _ -> {
-                    let path: @[u8] = @pool[p.start..path_end];
-                    let body: @[u8] = @pool[b.start..body_end];
+                    let path: @[u8] = @pool[position.start..path_end];
+                    let body: @[u8] = @pool[right.start..body_end];
                     let ok: bool8 = match page.origin {
                         |custody|::SOURCE_ORIGIN_USER ->
                             match |member|::file_in(payload, inventory, directory, path) {

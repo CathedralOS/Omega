@@ -165,14 +165,14 @@ machine hash_optional_field(
 
 public machine hash_checked_context(
     state: @mutable HashState,
-    ctx: CheckedContextInput
+    context: CheckedContextInput
 ) {
-    hash_bool(state, ctx.present);
-    transition (ctx.present) {
+    hash_bool(state, context.present);
+    transition (context.present) {
         true -> {
-            hash_bool(state, ctx.is_build);
-            hash_field(state, 8u64, ctx.target_id);
-            hash_optional_field(state, ctx.has_profile, 8u64, ctx.profile_id);
+            hash_bool(state, context.is_build);
+            hash_field(state, 8u64, context.target_id);
+            hash_optional_field(state, context.has_profile, 8u64, context.profile_id);
         },
         false -> {}
     }

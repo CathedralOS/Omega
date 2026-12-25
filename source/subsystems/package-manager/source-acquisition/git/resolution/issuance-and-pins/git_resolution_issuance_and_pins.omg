@@ -32,24 +32,24 @@ public data PinMatchResult [copy] {
 }
 
 machine is_ascii_ws(
-    b: u8
+    byte: u8
 ) -> bool8 {
-    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8
+    byte == 32u8 || byte == 9u8 || byte == 10u8 || byte == 13u8
 }
 
 machine trim_end_slice_loop(
-    buf: @[u8],
+    buffer: @[u8],
     end: u64
 ) -> u64
-    requires end <= buf.length
+    requires end <= buffer.length
     ensures result <= end
     terminates by end {
     transition (end == 0u64) {
         true -> end,
         false -> {
-            let idx: u64 = end - 1u64;
-            transition (is_ascii_ws(buf[idx])) {
-                true -> trim_end_slice_loop(buf, idx),
+            let index: u64 = end - 1u64;
+            transition (is_ascii_ws(buffer[index])) {
+                true -> trim_end_slice_loop(buffer, index),
                 false -> end
             }
         }
@@ -57,30 +57,30 @@ machine trim_end_slice_loop(
 }
 
 machine trim_start_slice_loop(
-    buf: @[u8],
-    pos: u64,
+    buffer: @[u8],
+    position: u64,
     end: u64
 ) -> u64
-    requires end <= buf.length
-    requires pos <= end
+    requires end <= buffer.length
+    requires position <= end
     ensures result <= end
-    terminates by end - pos {
-    transition (pos >= end) {
-        true -> pos,
+    terminates by end - position {
+    transition (position >= end) {
+        true -> position,
         false -> {
-            transition (is_ascii_ws(buf[pos])) {
-                true -> trim_start_slice_loop(buf, pos + 1u64, end),
-                false -> pos
+            transition (is_ascii_ws(buffer[position])) {
+                true -> trim_start_slice_loop(buffer, position + 1u64, end),
+                false -> position
             }
         }
     }
 }
 
 public machine trim_rev_parse_in_place_slice(
-    buf: @[u8]
+    buffer: @[u8]
 ) -> TrimResult {
-    let end: u64 = trim_end_slice_loop(buf, buf.length);
-    let start: u64 = trim_start_slice_loop(buf, 0u64, end);
+    let end: u64 = trim_end_slice_loop(buffer, buffer.length);
+    let start: u64 = trim_start_slice_loop(buffer, 0u64, end);
     TrimResult { start: start, len: end - start, extra_heap_allocs: 0u64 }
 }
 

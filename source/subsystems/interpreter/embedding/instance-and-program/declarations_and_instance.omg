@@ -555,9 +555,9 @@ machine probe_structural_array_type_at(
     match entry.type_id == target_type_id {
         true -> StructuralArrayTypeLookup { found: true, entry: entry },
         false -> {
-            let pos: u64 = find_structural_array_type_lower_bound(entries, 0u64, count, target_type_id);
-            match pos < count && pos < entries.length && entries[pos].type_id == target_type_id {
-                true -> StructuralArrayTypeLookup { found: true, entry: entries[pos] },
+            let position: u64 = find_structural_array_type_lower_bound(entries, 0u64, count, target_type_id);
+            match position < count && position < entries.length && entries[position].type_id == target_type_id {
+                true -> StructuralArrayTypeLookup { found: true, entry: entries[position] },
                 false -> StructuralArrayTypeLookup { found: false, entry: empty_entry }
             }
         }
@@ -593,9 +593,9 @@ machine lookup_sorted_structural_array_type(
                                             match dense_index < count {
                                                 true -> probe_structural_array_type_at(entries, count, dense_index, target_type_id, empty_entry),
                                                 false -> {
-                                                    let pos: u64 = find_structural_array_type_lower_bound(entries, 0u64, count, target_type_id);
-                                                    match pos < count && pos < entries.length && entries[pos].type_id == target_type_id {
-                                                        true -> StructuralArrayTypeLookup { found: true, entry: entries[pos] },
+                                                    let position: u64 = find_structural_array_type_lower_bound(entries, 0u64, count, target_type_id);
+                                                    match position < count && position < entries.length && entries[position].type_id == target_type_id {
+                                                        true -> StructuralArrayTypeLookup { found: true, entry: entries[position] },
                                                         false -> missing
                                                     }
                                                 }

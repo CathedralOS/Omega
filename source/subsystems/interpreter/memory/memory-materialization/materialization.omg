@@ -41,44 +41,44 @@ public data ScalarDecodeResult [copy] {
 }
 
 public machine zero_bytes_loop(
-    buf: @mutable [u8],
-    len: u64,
-    idx: u64
+    buffer: @mutable [u8],
+    byte_length: u64,
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
-    transition (idx >= len || idx >= buf.length) {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
+    transition (index >= byte_length || index >= buffer.length) {
         true -> {},
         false -> {
-            buf[idx] = 0u8;
-            zero_bytes_loop(buf, len, idx + 1u64)
+            buffer[index] = 0u8;
+            zero_bytes_loop(buffer, byte_length, index + 1u64)
         }
     }
 }
 
 public machine copy_slice_loop(
-    src: @[u8],
+    source: @[u8],
     src_start: u64,
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_start: u64,
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= count
-    terminates by count - idx {
-    transition (idx >= count) {
+    requires index <= count
+    terminates by count - index {
+    transition (index >= count) {
         true -> {},
         false -> {
-            transition (src_start > |fw|::U64_MAX_VALUE - idx || dst_start > |fw|::U64_MAX_VALUE - idx) {
+            transition (src_start > |fw|::U64_MAX_VALUE - index || dst_start > |fw|::U64_MAX_VALUE - index) {
                 true -> {},
                 false -> {
-                    let sp: u64 = src_start + idx;
-                    let dp: u64 = dst_start + idx;
-                    transition (sp >= src.length || dp >= dst.length) {
+                    let sp: u64 = src_start + index;
+                    let dp: u64 = dst_start + index;
+                    transition (sp >= source.length || dp >= destination.length) {
                         true -> {},
                         false -> {
-                            dst[dp] = src[sp];
-                            copy_slice_loop(src, src_start, dst, dst_start, count, idx + 1u64)
+                            destination[dp] = source[sp];
+                            copy_slice_loop(source, src_start, destination, dst_start, count, index + 1u64)
                         }
                     }
                 }
@@ -183,14 +183,14 @@ machine extract_offsets(
 public machine sort_offsets_loop(
     offsets: @mutable [u64],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= offsets.length {
+    requires index <= offsets.length {
     let limit: u64 = match count <= offsets.length {
         true -> count,
         false -> offsets.length
     };
-    match idx >= limit || limit <= 1u64 {
+    match index >= limit || limit <= 1u64 {
         true -> {},
         false ->
             match is_sorted_offsets(@offsets[..], limit, 1u64) {
@@ -209,24 +209,24 @@ public machine verify_repeated_offsets_loop(
     count: u64,
     stride: u64,
     element_align: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= offsets.length
-    terminates by offsets.length - idx {
-    transition (idx >= count || idx >= offsets.length) {
+    requires index <= offsets.length
+    terminates by offsets.length - index {
+    transition (index >= count || index >= offsets.length) {
         true -> true,
         false -> {
-            let cur: u64 = offsets[idx];
-            transition (element_align == 0u64 || cur % element_align != 0u64) {
+            let current: u64 = offsets[index];
+            transition (element_align == 0u64 || current % element_align != 0u64) {
                 true -> false,
                 false -> {
-                    transition (idx == 0u64) {
-                        true -> verify_repeated_offsets_loop(offsets, count, stride, element_align, idx + 1u64),
+                    transition (index == 0u64) {
+                        true -> verify_repeated_offsets_loop(offsets, count, stride, element_align, index + 1u64),
                         false -> {
-                            let prev: u64 = offsets[idx - 1u64];
-                            transition (cur < prev || cur - prev != stride) {
+                            let prev: u64 = offsets[index - 1u64];
+                            transition (current < prev || current - prev != stride) {
                                 true -> false,
-                                false -> verify_repeated_offsets_loop(offsets, count, stride, element_align, idx + 1u64)
+                                false -> verify_repeated_offsets_loop(offsets, count, stride, element_align, index + 1u64)
                             }
                         }
                     }
@@ -266,24 +266,24 @@ public machine verify_repeated_geometry(
 machine any_occupied_loop(
     occupied: @[u8],
     start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 ) -> bool8
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> false,
         false -> {
-            transition (start > |fw|::U64_MAX_VALUE - idx) {
+            transition (start > |fw|::U64_MAX_VALUE - index) {
                 true -> true,
                 false -> {
-                    let pos: u64 = start + idx;
-                    transition (pos >= occupied.length) {
+                    let position: u64 = start + index;
+                    transition (position >= occupied.length) {
                         true -> true,
                         false -> {
-                            transition (occupied[pos] != 0u8) {
+                            transition (occupied[position] != 0u8) {
                                 true -> true,
-                                false -> any_occupied_loop(occupied, start, len, idx + 1u64)
+                                false -> any_occupied_loop(occupied, start, byte_length, index + 1u64)
                             }
                         }
                     }
@@ -296,23 +296,23 @@ machine any_occupied_loop(
 machine mark_occupied_loop(
     occupied: @mutable [u8],
     start: u64,
-    len: u64,
-    idx: u64
+    byte_length: u64,
+    index: u64
 )
-    requires idx <= len
-    terminates by len - idx {
-    transition (idx >= len) {
+    requires index <= byte_length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
         true -> {},
         false -> {
-            transition (start > |fw|::U64_MAX_VALUE - idx) {
+            transition (start > |fw|::U64_MAX_VALUE - index) {
                 true -> {},
                 false -> {
-                    let pos: u64 = start + idx;
-                    transition (pos >= occupied.length) {
+                    let position: u64 = start + index;
+                    transition (position >= occupied.length) {
                         true -> {},
                         false -> {
-                            occupied[pos] = 1u8;
-                            mark_occupied_loop(occupied, start, len, idx + 1u64)
+                            occupied[position] = 1u8;
+                            mark_occupied_loop(occupied, start, byte_length, index + 1u64)
                         }
                     }
                 }
@@ -496,29 +496,29 @@ machine preflight_stage_at_field_offsets_loop(
     src_start: u64,
     layout_byte_len: u64,
     occupied: @[u8],
-    idx: u64
+    index: u64
 ) -> u8
-    requires start_idx <= idx
-    requires idx <= offset_count
+    requires start_idx <= index
+    requires index <= offset_count
     requires offset_count <= offsets.length
-    terminates by offset_count - idx {
-    transition (idx >= offset_count) {
+    terminates by offset_count - index {
+    transition (index >= offset_count) {
         true -> MAT_OK,
         false -> {
-            let off: u64 = offsets[idx];
-            transition (off > |fw|::U64_MAX_VALUE - chunk_size || off + chunk_size > layout_byte_len) {
+            let offset: u64 = offsets[index];
+            transition (offset > |fw|::U64_MAX_VALUE - chunk_size || offset + chunk_size > layout_byte_len) {
                 true -> MAT_ERR_OUT_OF_BOUNDS,
                 false -> {
                     transition (src_start > |fw|::U64_MAX_VALUE - chunk_size || src_start + chunk_size > src_bytes_len) {
                         true -> MAT_ERR_BUFFER_TOO_SHORT,
                         false -> {
-                            let target_end: u64 = off + chunk_size;
-                            transition (any_occupied_loop(occupied, off, chunk_size, 0u64) || offset_overlaps_earlier_loop(
+                            let target_end: u64 = offset + chunk_size;
+                            transition (any_occupied_loop(occupied, offset, chunk_size, 0u64) || offset_overlaps_earlier_loop(
                                     offsets,
                                     start_idx,
-                                    idx,
+                                    index,
                                     chunk_size,
-                                    off,
+                                    offset,
                                     target_end
                                 )) {
                                 true -> MAT_ERR_OVERLAP_WHOLE,
@@ -532,7 +532,7 @@ machine preflight_stage_at_field_offsets_loop(
                                         src_start + chunk_size,
                                         layout_byte_len,
                                         occupied,
-                                        idx + 1u64
+                                        index + 1u64
                                     )
                             }
                         }
@@ -551,21 +551,21 @@ machine apply_stage_at_field_offsets_loop(
     src_start: u64,
     destination: @mutable [u8],
     occupied: @mutable [u8],
-    idx: u64
+    index: u64
 )
-    requires idx <= offset_count
+    requires index <= offset_count
     requires offset_count <= offsets.length
-    terminates by offset_count - idx {
-    transition (idx >= offset_count) {
+    terminates by offset_count - index {
+    transition (index >= offset_count) {
         true -> {},
         false -> {
-            let off: u64 = offsets[idx];
-            copy_slice_loop(src_bytes, src_start, destination, off, chunk_size, 0u64);
-            mark_occupied_loop(occupied, off, chunk_size, 0u64);
+            let offset: u64 = offsets[index];
+            copy_slice_loop(src_bytes, src_start, destination, offset, chunk_size, 0u64);
+            mark_occupied_loop(occupied, offset, chunk_size, 0u64);
             transition (src_start > |fw|::U64_MAX_VALUE - chunk_size) {
                 true -> {},
                 false ->
-                    apply_stage_at_field_offsets_loop(offsets, offset_count, chunk_size, src_bytes, src_start + chunk_size, destination, occupied, idx + 1u64)
+                    apply_stage_at_field_offsets_loop(offsets, offset_count, chunk_size, src_bytes, src_start + chunk_size, destination, occupied, index + 1u64)
             }
         }
     }
@@ -582,33 +582,33 @@ public machine stage_at_field_offsets(
     layout_byte_len: u64,
     destination: @mutable [u8],
     occupied: @mutable [u8],
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= offsets.length {
+    requires index <= offsets.length {
     transition (offset_count > offsets.length) {
         true -> MAT_ERR_OUT_OF_BOUNDS,
         false -> {
             transition (destination.length < layout_byte_len || occupied.length < layout_byte_len) {
                 true -> MAT_ERR_BUFFER_TOO_SHORT,
                 false -> {
-                    transition (idx >= offset_count) {
+                    transition (index >= offset_count) {
                         true -> MAT_OK,
                         false -> {
                             let preflight: u8 = preflight_stage_at_field_offsets_loop(
                                 offsets,
-                                idx,
+                                index,
                                 offset_count,
                                 chunk_size,
                                 src_bytes.length,
                                 src_start,
                                 layout_byte_len,
                                 @occupied[..],
-                                idx
+                                index
                             );
                             transition (preflight != MAT_OK) {
                                 true -> preflight,
                                 false -> {
-                                    apply_stage_at_field_offsets_loop(offsets, offset_count, chunk_size, src_bytes, src_start, destination, occupied, idx);
+                                    apply_stage_at_field_offsets_loop(offsets, offset_count, chunk_size, src_bytes, src_start, destination, occupied, index);
                                     MAT_OK
                                 }
                             }
@@ -656,14 +656,14 @@ machine decode_single_scalar_loop(
     layout_byte_len: u64,
     byte_order: u8,
     source: @[u8],
-    idx: u64,
+    index: u64,
     acc_val: u64,
     covered: u64,
     found_any: bool8
 ) -> ScalarDecodeResult
-    requires idx <= entries.length
-    terminates by entries.length - idx {
-    transition (idx >= entry_count || idx >= entries.length) {
+    requires index <= entries.length
+    terminates by entries.length - index {
+    transition (index >= entry_count || index >= entries.length) {
         true -> {
             transition (!found_any) {
                 true -> ScalarDecodeResult { status: MAT_ERR_ABSENT_FIELD, value: 0u64 },
@@ -677,7 +677,7 @@ machine decode_single_scalar_loop(
             }
         },
         false -> {
-            let entry: |fw|::LayoutEntry = entries[idx];
+            let entry: |fw|::LayoutEntry = entries[index];
             transition (entry.field_key != field_key) {
                 true ->
                     decode_single_scalar_loop(
@@ -688,7 +688,7 @@ machine decode_single_scalar_loop(
                         layout_byte_len,
                         byte_order,
                         source,
-                        idx + 1u64,
+                        index + 1u64,
                         acc_val,
                         covered,
                         found_any
@@ -724,7 +724,7 @@ machine decode_single_scalar_loop(
                                                         layout_byte_len,
                                                         byte_order,
                                                         source,
-                                                        idx + 1u64,
+                                                        index + 1u64,
                                                         next_val,
                                                         next_cov,
                                                         true

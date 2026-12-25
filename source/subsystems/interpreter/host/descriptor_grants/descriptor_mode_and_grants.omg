@@ -130,11 +130,11 @@ machine validate_logical_tail(
     transition (cursor >= bytes.length) {
         true -> check_segment_valid(@bytes[seg_start..cursor]),
         false -> {
-            let b: u8 = bytes[cursor];
-            transition (b == 0u8 || b == 92u8) {
+            let byte: u8 = bytes[cursor];
+            transition (byte == 0u8 || byte == 92u8) {
                 true -> false,
                 false -> {
-                    transition (b == 47u8) {
+                    transition (byte == 47u8) {
                         true -> {
                             transition (check_segment_valid(@bytes[seg_start..cursor])) {
                                 false -> false,
@@ -164,18 +164,18 @@ public machine validate_logical_program_path(
 }
 
 machine cmp_bytes_loop(
-    a: @[u8],
-    b: @[u8],
-    idx: u64
+    left_slice: @[u8],
+    bytes: @[u8],
+    index: u64
 ) -> i32
-    requires idx <= a.length && idx <= b.length
-    terminates by a.length - idx {
-    transition (idx == a.length || idx == b.length) {
+    requires index <= left_slice.length && index <= bytes.length
+    terminates by left_slice.length - index {
+    transition (index == left_slice.length || index == bytes.length) {
         true -> {
-            transition (a.length < b.length) {
+            transition (left_slice.length < bytes.length) {
                 true -> -1i32,
                 false -> {
-                    transition (a.length > b.length) {
+                    transition (left_slice.length > bytes.length) {
                         true -> 1i32,
                         false -> 0i32
                     }
@@ -183,14 +183,14 @@ machine cmp_bytes_loop(
             }
         },
         false -> {
-            let ca: u8 = a[idx];
-            let cb: u8 = b[idx];
+            let ca: u8 = left_slice[index];
+            let cb: u8 = bytes[index];
             transition (ca < cb) {
                 true -> -1i32,
                 false -> {
                     transition (ca > cb) {
                         true -> 1i32,
-                        false -> cmp_bytes_loop(a, b, idx + 1u64)
+                        false -> cmp_bytes_loop(left_slice, bytes, index + 1u64)
                     }
                 }
             }
@@ -255,18 +255,18 @@ machine grants_table_is_valid_and_sorted(
         limit: u64,
         bytes: @[u8],
         used: u64,
-        idx: u64,
+        index: u64,
         has_prev: bool8,
         prev_start: u64,
         prev_end: u64
     ) -> bool8
-        requires limit <= items.length && used <= bytes.length && idx <= limit
+        requires limit <= items.length && used <= bytes.length && index <= limit
         requires !has_prev || (prev_start <= prev_end && prev_end <= used)
-        terminates by limit - idx {
-        transition idx >= limit {
+        terminates by limit - index {
+        transition index >= limit {
             true -> true,
             false -> {
-                let entry: ProgramGrantEntry = items[idx];
+                let entry: ProgramGrantEntry = items[index];
                 transition entry.path_start <= entry.path_end && entry.path_end <= used {
                     false -> false,
                     true -> {
@@ -276,7 +276,7 @@ machine grants_table_is_valid_and_sorted(
                         };
                         match order_ok {
                             false -> false,
-                            true -> check_loop(items, limit, bytes, used, idx + 1u64, true, entry.path_start, entry.path_end)
+                            true -> check_loop(items, limit, bytes, used, index + 1u64, true, entry.path_start, entry.path_end)
                         }
                     }
                 }
@@ -358,18 +358,18 @@ machine shift_grants_right(
 }
 
 machine copy_path_bytes(
-    dst: @mutable [u8],
+    destination: @mutable [u8],
     dst_offset: u64,
-    src: @[u8],
-    idx: u64
+    source: @[u8],
+    index: u64
 )
-    requires idx <= src.length && dst_offset <= dst.length && src.length <= dst.length - dst_offset
-    terminates by src.length - idx {
-    transition (idx == src.length) {
+    requires index <= source.length && dst_offset <= destination.length && source.length <= destination.length - dst_offset
+    terminates by source.length - index {
+    transition (index == source.length) {
         true -> {},
         false -> {
-            dst[dst_offset + idx] = src[idx];
-            copy_path_bytes(dst, dst_offset, src, idx + 1u64)
+            destination[dst_offset + index] = source[index];
+            copy_path_bytes(destination, dst_offset, source, index + 1u64)
         }
     }
 }
@@ -451,21 +451,21 @@ public data WindowsAcquireResult [copy] {
 
 public machine windows_translate_handle(
     slots: @[WindowsHandleSlot],
-    len: u64,
+    byte_length: u64,
     guest: i64
 ) -> WindowsTranslateResult
-    requires len <= slots.length {
+    requires byte_length <= slots.length {
     transition (guest == 0i64) {
         true -> WindowsTranslateResult { status: WIN_TRANS_OK, native: 0i64 },
         false -> {
             transition (guest < 3i64) {
                 true -> WindowsTranslateResult { status: WIN_TRANS_OUTSIDE, native: 0i64 },
                 false -> {
-                    let idx: u64 = (guest - 3i64) as u64;
-                    transition (idx >= len) {
+                    let index: u64 = (guest - 3i64) as u64;
+                    transition (index >= byte_length) {
                         true -> WindowsTranslateResult { status: WIN_TRANS_OUTSIDE, native: 0i64 },
                         false -> {
-                            let slot: WindowsHandleSlot = slots[idx];
+                            let slot: WindowsHandleSlot = slots[index];
                             transition (slot.state == WIN_HANDLE_OPEN && slot.native != 0i64 && slot.native != -1i64) {
                                 true -> WindowsTranslateResult { status: WIN_TRANS_OK, native: slot.native },
                                 false -> {
@@ -485,17 +485,17 @@ public machine windows_translate_handle(
 
 machine find_free_win_slot(
     slots: @[WindowsHandleSlot],
-    idx: u64,
-    len: u64
+    index: u64,
+    byte_length: u64
 ) -> u64
-    requires idx <= len && len <= slots.length
-    terminates by len - idx {
-    transition (idx >= len) {
-        true -> len,
+    requires index <= byte_length && byte_length <= slots.length
+    terminates by byte_length - index {
+    transition (index >= byte_length) {
+        true -> byte_length,
         false -> {
-            transition (slots[idx].state == WIN_HANDLE_EMPTY) {
-                true -> idx,
-                false -> find_free_win_slot(slots, idx + 1u64, len)
+            transition (slots[index].state == WIN_HANDLE_EMPTY) {
+                true -> index,
+                false -> find_free_win_slot(slots, index + 1u64, byte_length)
             }
         }
     }
@@ -503,26 +503,34 @@ machine find_free_win_slot(
 
 public machine windows_acquire_handle(
     slots: @mutable [WindowsHandleSlot],
-    len: u64,
+    byte_length: u64,
     native: i64
 ) -> WindowsAcquireResult
-    requires len <= slots.length && slots.length <= 1048576u64
+    requires byte_length <= slots.length && slots.length <= 1048576u64
     ensures result.new_len <= slots.length {
     transition (native == 0i64 || native == -1i64) {
-        true -> WindowsAcquireResult { ok: true, guest: native, new_len: len },
+        true -> WindowsAcquireResult { ok: true, guest: native, new_len: byte_length },
         false -> {
-            let slot_idx: u64 = find_free_win_slot(@slots[..], 0u64, len);
-            transition (slot_idx < len) {
+            let slot_idx: u64 = find_free_win_slot(@slots[..], 0u64, byte_length);
+            transition (slot_idx < byte_length) {
                 true -> {
                     slots[slot_idx] = WindowsHandleSlot { state: WIN_HANDLE_OPEN, native: native };
-                    WindowsAcquireResult { ok: true, guest: (slot_idx as i64) + 3i64, new_len: len }
+                    WindowsAcquireResult {
+                        ok: true,
+                        guest: (slot_idx as i64) + 3i64,
+                        new_len: byte_length
+                    }
                 },
                 false -> {
-                    transition (len >= slots.length) {
-                        true -> WindowsAcquireResult { ok: false, guest: -1i64, new_len: len },
+                    transition (byte_length >= slots.length) {
+                        true -> WindowsAcquireResult { ok: false, guest: -1i64, new_len: byte_length },
                         false -> {
-                            slots[len] = WindowsHandleSlot { state: WIN_HANDLE_OPEN, native: native };
-                            WindowsAcquireResult { ok: true, guest: (len as i64) + 3i64, new_len: len + 1u64 }
+                            slots[byte_length] = WindowsHandleSlot { state: WIN_HANDLE_OPEN, native: native };
+                            WindowsAcquireResult {
+                                ok: true,
+                                guest: (byte_length as i64) + 3i64,
+                                new_len: byte_length + 1u64
+                            }
                         }
                     }
                 }
@@ -533,29 +541,29 @@ public machine windows_acquire_handle(
 
 public machine windows_close_handle(
     slots: @mutable [WindowsHandleSlot],
-    len: u64,
+    byte_length: u64,
     guest: i64,
     succeeded: bool8
 )
-    requires len <= slots.length {
+    requires byte_length <= slots.length {
     transition (guest < 3i64) {
         true -> {},
         false -> {
-            let idx: u64 = (guest - 3i64) as u64;
-            transition (idx >= len) {
+            let index: u64 = (guest - 3i64) as u64;
+            transition (index >= byte_length) {
                 true -> {},
                 false -> {
                     // Only open handles transition on close; `WIN_HANDLE_UNCERTAIN`
                     // tombstones stay permanently quarantined and empty slots remain empty.
-                    transition (slots[idx].state == WIN_HANDLE_OPEN) {
+                    transition (slots[index].state == WIN_HANDLE_OPEN) {
                         false -> {},
                         true -> {
                             transition (succeeded) {
                                 true -> {
-                                    slots[idx] = WindowsHandleSlot { state: WIN_HANDLE_EMPTY, native: 0i64 };
+                                    slots[index] = WindowsHandleSlot { state: WIN_HANDLE_EMPTY, native: 0i64 };
                                 },
                                 false -> {
-                                    slots[idx] = WindowsHandleSlot { state: WIN_HANDLE_UNCERTAIN, native: 0i64 };
+                                    slots[index] = WindowsHandleSlot { state: WIN_HANDLE_UNCERTAIN, native: 0i64 };
                                 }
                             }
                         }
@@ -612,18 +620,18 @@ public machine wasi_init_fds(
 
 public machine wasi_fd_kind(
     fds: @[u8],
-    len: u64,
+    byte_length: u64,
     fd: u32
 ) -> u8
-    requires len <= fds.length {
+    requires byte_length <= fds.length {
     transition (fd < 3u32) {
         true -> WASI_FD_CLOSED,
         false -> {
-            let idx: u64 = (fd - 3u32) as u64;
-            transition (idx >= len) {
+            let index: u64 = (fd - 3u32) as u64;
+            transition (index >= byte_length) {
                 true -> WASI_FD_CLOSED,
                 false -> {
-                    let kind: u8 = fds[idx];
+                    let kind: u8 = fds[index];
                     match kind == WASI_FD_PREOPEN || kind == WASI_FD_FILE || kind == WASI_FD_DIR {
                         true -> kind,
                         false -> WASI_FD_CLOSED
@@ -636,41 +644,45 @@ public machine wasi_fd_kind(
 
 public machine wasi_alloc_fd(
     fds: @mutable [u8],
-    len: u64,
+    byte_length: u64,
     kind: u8
 ) -> WasiFdAllocResult
-    requires len <= fds.length && fds.length <= 1048576u64
+    requires byte_length <= fds.length && fds.length <= 1048576u64
     ensures result.new_len <= fds.length {
-    transition (len == 0u64 || len >= fds.length || (kind != WASI_FD_FILE && kind != WASI_FD_DIR)) {
-        true -> WasiFdAllocResult { ok: false, fd: 0u32, new_len: len },
+    transition (byte_length == 0u64 || byte_length >= fds.length || (kind != WASI_FD_FILE && kind != WASI_FD_DIR)) {
+        true -> WasiFdAllocResult { ok: false, fd: 0u32, new_len: byte_length },
         false -> {
-            fds[len] = kind;
-            WasiFdAllocResult { ok: true, fd: (len as u32) + 3u32, new_len: len + 1u64 }
+            fds[byte_length] = kind;
+            WasiFdAllocResult {
+                ok: true,
+                fd: (byte_length as u32) + 3u32,
+                new_len: byte_length + 1u64
+            }
         }
     }
 }
 
 public machine wasi_close_fd(
     fds: @mutable [u8],
-    len: u64,
+    byte_length: u64,
     fd: u32
 ) -> bool8
-    requires len <= fds.length {
+    requires byte_length <= fds.length {
     transition (fd == 3u32) {
-        true -> len > 0u64 && fds[0u64] == WASI_FD_PREOPEN,
+        true -> byte_length > 0u64 && fds[0u64] == WASI_FD_PREOPEN,
         false -> {
             transition (fd < 3u32) {
                 true -> false,
                 false -> {
-                    let idx: u64 = (fd - 3u32) as u64;
-                    transition (idx >= len) {
+                    let index: u64 = (fd - 3u32) as u64;
+                    transition (index >= byte_length) {
                         true -> false,
                         false -> {
-                            let prev: u8 = fds[idx];
+                            let prev: u8 = fds[index];
                             transition (prev == WASI_FD_FILE || prev == WASI_FD_DIR) {
                                 false -> false,
                                 true -> {
-                                    fds[idx] = WASI_FD_CLOSED;
+                                    fds[index] = WASI_FD_CLOSED;
                                     true
                                 }
                             }
@@ -684,34 +696,38 @@ public machine wasi_close_fd(
 
 public machine wasi_alloc_pollable(
     pollables: @mutable [WasiPollableSlot],
-    len: u64,
+    byte_length: u64,
     duration_ns: u64
 ) -> WasiPollableAllocResult
-    requires len <= pollables.length && pollables.length <= 1048576u64
+    requires byte_length <= pollables.length && pollables.length <= 1048576u64
     ensures result.new_len <= pollables.length {
-    transition (len >= pollables.length) {
-        true -> WasiPollableAllocResult { ok: false, id: 0u32, new_len: len },
+    transition (byte_length >= pollables.length) {
+        true -> WasiPollableAllocResult { ok: false, id: 0u32, new_len: byte_length },
         false -> {
-            pollables[len] = WasiPollableSlot { live: true, duration_ns: duration_ns };
-            WasiPollableAllocResult { ok: true, id: (len as u32) + 1u32, new_len: len + 1u64 }
+            pollables[byte_length] = WasiPollableSlot { live: true, duration_ns: duration_ns };
+            WasiPollableAllocResult {
+                ok: true,
+                id: (byte_length as u32) + 1u32,
+                new_len: byte_length + 1u64
+            }
         }
     }
 }
 
 public machine wasi_get_pollable(
     pollables: @[WasiPollableSlot],
-    len: u64,
+    byte_length: u64,
     id: u32
 ) -> WasiPollableLookup
-    requires len <= pollables.length {
+    requires byte_length <= pollables.length {
     transition (id == 0u32) {
         true -> WasiPollableLookup { live: false, duration_ns: 0u64 },
         false -> {
-            let idx: u64 = (id - 1u32) as u64;
-            transition (idx >= len) {
+            let index: u64 = (id - 1u32) as u64;
+            transition (index >= byte_length) {
                 true -> WasiPollableLookup { live: false, duration_ns: 0u64 },
                 false -> {
-                    let slot: WasiPollableSlot = pollables[idx];
+                    let slot: WasiPollableSlot = pollables[index];
                     WasiPollableLookup { live: slot.live, duration_ns: slot.duration_ns }
                 }
             }
@@ -721,18 +737,18 @@ public machine wasi_get_pollable(
 
 public machine wasi_drop_pollable(
     pollables: @mutable [WasiPollableSlot],
-    len: u64,
+    byte_length: u64,
     id: u32
 )
-    requires len <= pollables.length {
+    requires byte_length <= pollables.length {
     transition (id == 0u32) {
         true -> {},
         false -> {
-            let idx: u64 = (id - 1u32) as u64;
-            transition (idx >= len) {
+            let index: u64 = (id - 1u32) as u64;
+            transition (index >= byte_length) {
                 true -> {},
                 false -> {
-                    pollables[idx] = WasiPollableSlot { live: false, duration_ns: 0u64 };
+                    pollables[index] = WasiPollableSlot { live: false, duration_ns: 0u64 };
                 }
             }
         }

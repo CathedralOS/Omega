@@ -511,21 +511,22 @@ public machine validate_scalar_loan_writeback_batch(
         transition index < buffers.length {
             false -> SCALAR_LOAN_OK,
             true -> {
-                let buf: ScalarBufferSnapshot = buffers[index];
+                let buffer: ScalarBufferSnapshot = buffers[index];
                 let bind: ScalarLoanBindingSnapshot = bindings[index];
-                let stored_scalar_eq: bool8 = buf.has_stored_scalar == bind.has_stored_scalar && (!buf.has_stored_scalar || buf.stored_scalar_type_id == bind.stored_scalar_type_id);
-                let encoding_eq: bool8 = buf.has_encoding == bind.has_encoding && (!buf.has_encoding || buf.encoding_id == bind.encoding_id);
-                let fits_ok: bool8 = !bind.has_stored_scalar || buf.fits_stored_scalar;
-                let shared_unchanged: bool8 = bind.access != ACCESS_SHARED_BORROW || buf.value_hash == bind.original_value_hash;
+                let stored_scalar_eq: bool8 = buffer.has_stored_scalar == bind.has_stored_scalar && (!buffer.has_stored_scalar || buffer.stored_scalar_type_id == bind.stored_scalar_type_id);
+                let encoding_eq: bool8 = buffer.has_encoding == bind.has_encoding && (!buffer.has_encoding || buffer.encoding_id == bind.encoding_id);
+                let fits_ok: bool8 = !bind.has_stored_scalar || buffer.fits_stored_scalar;
+                let shared_unchanged: bool8 = bind.access != ACCESS_SHARED_BORROW || buffer.value_hash == bind.original_value_hash;
                 let expected_hash: u64 = match bind.direct_original {
-                    true -> buf.value_hash,
+                    true -> buffer.value_hash,
                     false -> bind.original_value_hash
                 };
-                let live_ok: bool8 = (!bind.direct_original || buf.has_original_storage) && bind.current_storage_value_hash == expected_hash;
+                let live_ok: bool8 = (!bind.direct_original || buffer.has_original_storage) && bind.current_storage_value_hash == expected_hash;
                 let access_ok: bool8 = bind.access == ACCESS_SHARED_BORROW || bind.access == ACCESS_MUTABLE_BORROW;
-                let pair_ok: bool8 = access_ok && buf.identity_token == bind.identity_token && buf.argument_index == bind.argument_index && buf.field_path_hash == bind.field_path_hash
-                    && buf.access == bind.access && buf.scalar_type_id == bind.scalar_type_id && buf.belongs_to_type && stored_scalar_eq && encoding_eq
-                    && fits_ok && shared_unchanged && buf.satisfies_source_restriction && live_ok;
+                let pair_ok: bool8 = access_ok && buffer.identity_token == bind.identity_token && buffer.argument_index == bind.argument_index
+                    && buffer.field_path_hash == bind.field_path_hash && buffer.access == bind.access && buffer.scalar_type_id == bind.scalar_type_id
+                    && buffer.belongs_to_type && stored_scalar_eq && encoding_eq && fits_ok && shared_unchanged && buffer.satisfies_source_restriction
+                    && live_ok;
                 match pair_ok {
                     false -> SCALAR_LOAN_ERR_MALFORMED,
                     true -> scan_pairs(buffers, bindings, index + 1u64)

@@ -162,9 +162,9 @@ machine sift_down_rows_slice(
             };
             transition best > root && end - best < end - root && row_lt_full(rows[root], rows[best]) {
                 true -> {
-                    let tmp: AcceptanceRow = rows[root];
+                    let temporary: AcceptanceRow = rows[root];
                     rows[root] = rows[best];
-                    rows[best] = tmp;
+                    rows[best] = temporary;
                     sift_down_rows_slice(rows, best, end)
                 },
                 false -> {}
@@ -176,15 +176,15 @@ machine sift_down_rows_slice(
 
 machine build_heap_rows_slice(
     rows: @mutable [AcceptanceRow],
-    n: u64,
-    pos: u64
+    count: u64,
+    position: u64
 )
-    requires n <= rows.length && pos <= n
-    terminates by pos {
-    transition (pos > 0u64) {
+    requires count <= rows.length && position <= count
+    terminates by position {
+    transition (position > 0u64) {
         true -> {
-            sift_down_rows_slice(rows, pos - 1u64, n);
-            build_heap_rows_slice(rows, n, pos - 1u64)
+            sift_down_rows_slice(rows, position - 1u64, count);
+            build_heap_rows_slice(rows, count, position - 1u64)
         },
         false -> {}
     }
@@ -199,9 +199,9 @@ machine drain_heap_rows_slice(
     transition (end > 1u64) {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: AcceptanceRow = rows[0u64];
+            let temporary: AcceptanceRow = rows[0u64];
             rows[0u64] = rows[last];
-            rows[last] = tmp;
+            rows[last] = temporary;
             sift_down_rows_slice(rows, 0u64, last);
             drain_heap_rows_slice(rows, last)
         },
@@ -225,22 +225,22 @@ machine sort_rows_slice(
 
 machine count_runtime_consent_slice_loop(
     rows: @[AcceptanceRow],
-    idx: u64,
+    index: u64,
     count: u64,
-    acc: u64
+    accumulator: u64
 ) -> u64
-    requires count <= rows.length && idx <= count && acc <= idx
-    terminates by count - idx {
-    transition (idx < count) {
+    requires count <= rows.length && index <= count && accumulator <= index
+    terminates by count - index {
+    transition (index < count) {
         true -> {
-            let r: AcceptanceRow = rows[idx];
-            let inc: u64 = row_requires_runtime_consent(r.kind);
+            let row: AcceptanceRow = rows[index];
+            let inc: u64 = row_requires_runtime_consent(row.kind);
             transition (inc == 1u64) {
-                true -> count_runtime_consent_slice_loop(rows, idx + 1u64, count, acc + 1u64),
-                false -> count_runtime_consent_slice_loop(rows, idx + 1u64, count, acc)
+                true -> count_runtime_consent_slice_loop(rows, index + 1u64, count, accumulator + 1u64),
+                false -> count_runtime_consent_slice_loop(rows, index + 1u64, count, accumulator)
             }
         },
-        false -> acc
+        false -> accumulator
     }
 }
 
@@ -286,20 +286,20 @@ public machine project_acceptance_rows_in_slice(
 machine check_native_bindings_slice_loop(
     bindings: @[NativeBindingRow],
     offset: u64,
-    idx: u64,
+    index: u64,
     count: u64,
     expected_target: u64,
     expected_pkg: u64
 ) -> u64
-    requires offset <= bindings.length && count <= bindings.length - offset && idx <= count
-    terminates by count - idx {
-    transition (idx < count) {
+    requires offset <= bindings.length && count <= bindings.length - offset && index <= count
+    terminates by count - index {
+    transition (index < count) {
         true -> {
-            let slot: u64 = offset + idx;
-            let b: NativeBindingRow = bindings[slot];
-            transition (b.target_name_id != expected_target || b.supplier_package_id != expected_pkg || b.eval_valid != 1u64) {
+            let slot: u64 = offset + index;
+            let right: NativeBindingRow = bindings[slot];
+            transition (right.target_name_id != expected_target || right.supplier_package_id != expected_pkg || right.eval_valid != 1u64) {
                 true -> ERR_OCCURRENCE_COVERAGE,
-                false -> check_native_bindings_slice_loop(bindings, offset, idx + 1u64, count, expected_target, expected_pkg)
+                false -> check_native_bindings_slice_loop(bindings, offset, index + 1u64, count, expected_target, expected_pkg)
             }
         },
         false -> LOCK_OK

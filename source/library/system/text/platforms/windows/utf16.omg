@@ -20,21 +20,21 @@ public machine to_utf8(
 machine encode(
     units: @[u16],
     output: @mutable [u8],
-    pos: u64,
+    position: u64,
     written: u64,
     fuel: u64
 ) -> Conversion
     terminates by fuel {
     transition {
-        pos == units.length -> {
+        position == units.length -> {
             transition written <= output.length {
                 true -> Conversion::Ok { length: written },
                 false -> Conversion::InsufficientStorage { required: written }
             }
         },
-        pos < units.length && fuel > 0 && written <= 18446744073709551611u64 -> {
-            let first: u32 = units[pos] as u32;
-            let next: u64 = pos + 1;
+        position < units.length && fuel > 0 && written <= 18446744073709551611u64 -> {
+            let first: u32 = units[position] as u32;
+            let next: u64 = position + 1;
             transition {
                 first < 55296 || first > 57343 -> {
                     let size: u64 = put_scalar(output, written, first);
@@ -60,12 +60,12 @@ machine encode(
 
 machine put_byte(
     output: @mutable [u8],
-    pos: u64,
+    position: u64,
     byte: u32
 ) {
-    transition pos < output.length {
+    transition position < output.length {
         true -> {
-            output[pos] = |numeric|::narrow_u32_to_u8_wrapping(byte);
+            output[position] = |numeric|::narrow_u32_to_u8_wrapping(byte);
         },
         false -> {}
     }
@@ -73,32 +73,32 @@ machine put_byte(
 
 machine put_scalar(
     output: @mutable [u8],
-    pos: u64,
+    position: u64,
     point: u32
 ) -> u64
-    requires pos <= 18446744073709551611u64
+    requires position <= 18446744073709551611u64
     ensures result >= 1 && result <= 4 {
     transition {
         point < 128 -> {
-            put_byte(output, pos, point);
+            put_byte(output, position, point);
             1
         },
         point < 2048 -> {
-            put_byte(output, pos, 192 + point / 64);
-            put_byte(output, pos + 1, 128 + point % 64);
+            put_byte(output, position, 192 + point / 64);
+            put_byte(output, position + 1, 128 + point % 64);
             2
         },
         point < 65536 -> {
-            put_byte(output, pos, 224 + point / 4096);
-            put_byte(output, pos + 1, 128 + (point / 64) % 64);
-            put_byte(output, pos + 2, 128 + point % 64);
+            put_byte(output, position, 224 + point / 4096);
+            put_byte(output, position + 1, 128 + (point / 64) % 64);
+            put_byte(output, position + 2, 128 + point % 64);
             3
         },
         _ -> {
-            put_byte(output, pos, 240 + point / 262144);
-            put_byte(output, pos + 1, 128 + (point / 4096) % 64);
-            put_byte(output, pos + 2, 128 + (point / 64) % 64);
-            put_byte(output, pos + 3, 128 + point % 64);
+            put_byte(output, position, 240 + point / 262144);
+            put_byte(output, position + 1, 128 + (point / 4096) % 64);
+            put_byte(output, position + 2, 128 + (point / 64) % 64);
+            put_byte(output, position + 3, 128 + point % 64);
             4
         }
     }

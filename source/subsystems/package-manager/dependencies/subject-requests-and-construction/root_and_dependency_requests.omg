@@ -146,14 +146,14 @@ public machine budget_charge(
     budget: @mutable RecoveryBudget,
     bytes: u64
 ) -> u64 {
-    let cur: u64 = budget.owned_bytes;
+    let current: u64 = budget.owned_bytes;
     let max_b: u64 = budget.maximum_bytes;
-    transition (cur <= max_b) {
+    transition (current <= max_b) {
         true -> {
-            let rem: u64 = max_b - cur;
-            transition (bytes <= rem) {
+            let remaining: u64 = max_b - current;
+            transition (bytes <= remaining) {
                 true -> {
-                    budget.owned_bytes = cur + bytes;
+                    budget.owned_bytes = current + bytes;
                     VALID_OK
                 },
                 false -> {
@@ -268,10 +268,10 @@ public machine resolution_matches_lineage(
 }
 
 public machine validate_identity_string(
-    len: u64,
+    length: u64,
     maximum_identity_bytes: u64
 ) -> u64 {
-    transition (len == 0u64 || len > maximum_identity_bytes) {
+    transition (length == 0u64 || length > maximum_identity_bytes) {
         true -> {
             ERR_IDENTITY_BYTES_BOUNDS
         },
@@ -282,10 +282,10 @@ public machine validate_identity_string(
 }
 
 public machine validate_request_bytes(
-    len: u64,
+    length: u64,
     maximum_request_bytes: u64
 ) -> u64 {
-    transition (len > maximum_request_bytes) {
+    transition (length > maximum_request_bytes) {
         true -> {
             ERR_REQUEST_BYTES_LIMIT
         },
@@ -325,10 +325,10 @@ public machine validate_source_lineage(
     let utf8_ok: u64 = lineage.utf8_valid;
     transition (kind == LINEAGE_GITHUB) {
         true -> {
-            let r0: u64 = validate_identity_string(s0, maximum_identity_bytes);
-            transition (r0 != VALID_OK) {
+            let first_value: u64 = validate_identity_string(s0, maximum_identity_bytes);
+            transition (first_value != VALID_OK) {
                 true -> {
-                    r0
+                    first_value
                 },
                 false -> {
                     validate_identity_string(s1, maximum_identity_bytes)
@@ -506,16 +506,16 @@ public machine charge_git_request(
     git_req_valid: u64,
     budget: @mutable RecoveryBudget
 ) -> u64 {
-    let r0: u64 = budget_charge(budget, recovery_bytes);
-    transition (r0 != VALID_OK) {
+    let first_value: u64 = budget_charge(budget, recovery_bytes);
+    transition (first_value != VALID_OK) {
         true -> {
-            r0
+            first_value
         },
         false -> {
-            let r1: u64 = budget_copy_string(budget, locator_len);
-            transition (r1 != VALID_OK) {
+            let second_value: u64 = budget_copy_string(budget, locator_len);
+            transition (second_value != VALID_OK) {
                 true -> {
-                    r1
+                    second_value
                 },
                 false -> {
                     let r2: u64 = budget_copy_string(budget, revision_len);
@@ -729,10 +729,10 @@ public machine validate_dependency_request(
                     ERR_DEP_EMPTY_ALIAS
                 },
                 false -> {
-                    let r0: u64 = validate_request_bytes(request.primary_len, maximum_request_bytes);
-                    transition (r0 != VALID_OK) {
+                    let first_value: u64 = validate_request_bytes(request.primary_len, maximum_request_bytes);
+                    transition (first_value != VALID_OK) {
                         true -> {
-                            r0
+                            first_value
                         },
                         false -> {
                             transition (request.kind == DEP_REQ_GIT) {

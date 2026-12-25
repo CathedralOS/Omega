@@ -1653,10 +1653,10 @@ asm machine vcvttps2dq(
 }
 
 public machine mm_neg_ps(
-    a: @|reg|::M128
+    left: @|reg|::M128
 ) -> |reg|::M128 {
     mutable output: [f32; 4];
-    vnegps(@write output, a);
+    vnegps(@write output, left);
     |reg|::M128 { lanes: output }
 }
 

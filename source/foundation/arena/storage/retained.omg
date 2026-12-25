@@ -461,8 +461,8 @@ machine check_dense_gen_loop(
     match page_index < count {
         false -> true,
         true -> {
-            let p: RetainedPageMeta = pages[page_index];
-            match p.live_count == p.len && (p.len == 0u64 || (p.fresh_generation == target_gen && p.max_generation == target_gen)) {
+            let position: RetainedPageMeta = pages[page_index];
+            match position.live_count == position.len && (position.len == 0u64 || (position.fresh_generation == target_gen && position.max_generation == target_gen)) {
                 true -> check_dense_gen_loop(pages, count, target_gen, page_index + 1u64),
                 false -> false
             }
@@ -507,29 +507,30 @@ machine validate_pages_scan(
                 total_retired: retired_acc
             },
         true -> {
-            let p: RetainedPageMeta = pages[page_index];
-            match p.start == expected_start && p.len > 0u64 && p.live_count <= p.len && p.fresh_generation > 0u32 && p.max_generation >= p.fresh_generation {
+            let position: RetainedPageMeta = pages[page_index];
+            match position.start == expected_start && position.len > 0u64 && position.live_count <= position.len && position.fresh_generation > 0u32
+                    && position.max_generation >= position.fresh_generation {
                 false -> ValidatePagesResult {
                         status: RET_ERR_INVALID_PAGE,
                         expected_start: expected_start,
                         total_retired: retired_acc
                     },
                 true ->
-                    match p.len <= U32_MAX_U64 - expected_start {
+                    match position.len <= U32_MAX_U64 - expected_start {
                         false -> ValidatePagesResult {
                                 status: RET_ERR_OVERFLOW,
                                 expected_start: expected_start,
                                 total_retired: retired_acc
                             },
                         true -> {
-                            let page_retired: u64 = p.len - p.live_count;
+                            let page_retired: u64 = position.len - position.live_count;
                             match page_retired <= U32_MAX_U64 - retired_acc {
                                 false -> ValidatePagesResult {
                                         status: RET_ERR_OVERFLOW,
                                         expected_start: expected_start,
                                         total_retired: retired_acc
                                     },
-                                true -> validate_pages_scan(pages, count, page_index + 1u64, expected_start + p.len, retired_acc + page_retired)
+                                true -> validate_pages_scan(pages, count, page_index + 1u64, expected_start + position.len, retired_acc + page_retired)
                             }
                         }
                     }
@@ -650,20 +651,21 @@ public machine shared_page_prefix_end(
         lc: u64,
         rp: @[RetainedPageMeta],
         rc: u64,
-        idx: u64,
-        acc: u64
+        index: u64,
+        accumulator: u64
     ) -> u64
-        requires idx <= lc && lc <= lp.length && rc <= rp.length && acc <= U32_MAX_U64
+        requires index <= lc && lc <= lp.length && rc <= rp.length && accumulator <= U32_MAX_U64
         ensures result <= U32_MAX_U64
-        terminates by lc - idx {
-        transition idx < lc && idx < rc {
-            false -> acc,
+        terminates by lc - index {
+        transition index < lc && index < rc {
+            false -> accumulator,
             true -> {
-                let a: RetainedPageMeta = lp[idx];
-                let b: RetainedPageMeta = rp[idx];
-                match a.start == acc && b.start == acc && a.len == b.len && a.page_identity != 0u64 && a.page_identity == b.page_identity && a.len <= U32_MAX_U64 - acc {
-                    true -> scan_shared(lp, lc, rp, rc, idx + 1u64, acc + a.len),
-                    false -> acc
+                let left: RetainedPageMeta = lp[index];
+                let right: RetainedPageMeta = rp[index];
+                match left.start == accumulator && right.start == accumulator && left.len == right.len && left.page_identity != 0u64 && left.page_identity == right.page_identity
+                        && left.len <= U32_MAX_U64 - accumulator {
+                    true -> scan_shared(lp, lc, rp, rc, index + 1u64, accumulator + left.len),
+                    false -> accumulator
                 }
             }
         }

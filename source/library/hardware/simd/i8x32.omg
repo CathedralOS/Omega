@@ -430,12 +430,12 @@ public machine cmp_ne(
 }
 
 public machine select(
-    m: @|mask|::Mask<u8, 32>,
+    member: @|mask|::Mask<u8, 32>,
     when_true: @|simd|::Lanes<i8, 32>,
     when_false: @|simd|::Lanes<i8, 32>
 ) -> |simd|::Lanes<i8, 32>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Avx2) {
-    let bits: |simd|::Lanes<u8, 32> = |simd|::Lanes { values: m.lanes };
+    let bits: |simd|::Lanes<u8, 32> = |simd|::Lanes { values: member.lanes };
     let predicate: |simd|::Lanes<i8, 32> = from_u8x32(@bits);
     let selected: |simd|::Lanes<i8, 32> = bit_and(@predicate, when_true);
     let remaining: |simd|::Lanes<i8, 32> = bit_and_not(@predicate, when_false);

@@ -197,11 +197,11 @@ public MacosArm64PosixNetworkIo satisfies |darwin_net|::DarwinPosixNetworkIo {
         fd: i32,
         buffer: @mutable [u8],
         flags: i32,
-        src: @mutable [u8; 28],
+        source: @mutable [u8; 28],
         addrlen: @mutable u32
     ) -> i64
         reaches |authority|::NetworkReceive {
-        PosixNetworkDarwinArm64::recvfrom(fd, buffer, flags, src, addrlen)
+        PosixNetworkDarwinArm64::recvfrom(fd, buffer, flags, source, addrlen)
     }
 
     machine shutdown(

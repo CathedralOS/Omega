@@ -182,170 +182,170 @@ public machine stat_record_size(
 }
 
 machine zero_bytes(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires idx <= buf.length
-    terminates by buf.length - idx {
+    requires index <= buffer.length
+    terminates by buffer.length - index {
     transition {
-        idx >= count || idx >= buf.length -> {},
-        count - idx >= 8u64 && buf.length - idx >= 8u64 -> {
-            |byte_obs|::store_u64_le(buf, idx, 0u64);
-            zero_bytes(buf, count, idx + 8u64)
+        index >= count || index >= buffer.length -> {},
+        count - index >= 8u64 && buffer.length - index >= 8u64 -> {
+            |byte_obs|::store_u64_le(buffer, index, 0u64);
+            zero_bytes(buffer, count, index + 8u64)
         },
-        count - idx >= 4u64 && buf.length - idx >= 4u64 -> {
-            |byte_obs|::store_u32_le(buf, idx, 0u32);
-            zero_bytes(buf, count, idx + 4u64)
+        count - index >= 4u64 && buffer.length - index >= 4u64 -> {
+            |byte_obs|::store_u32_le(buffer, index, 0u32);
+            zero_bytes(buffer, count, index + 4u64)
         },
         _ -> {
-            buf[idx] = 0u8;
-            zero_bytes(buf, count, idx + 1u64)
+            buffer[index] = 0u8;
+            zero_bytes(buffer, count, index + 1u64)
         }
     }
 }
 
 machine copy_bytes_loop(
-    dst: @mutable [u8],
-    src: @[u8],
-    idx: u64
+    destination: @mutable [u8],
+    source: @[u8],
+    index: u64
 )
-    requires idx <= src.length
-    terminates by src.length - idx {
+    requires index <= source.length
+    terminates by source.length - index {
     transition {
-        idx >= src.length || idx >= dst.length -> {},
-        src.length - idx >= 8u64 && dst.length - idx >= 8u64 -> {
-            |byte_obs|::store_u64_le(dst, idx, |byte_obs|::load_u64_le(src, idx));
-            copy_bytes_loop(dst, src, idx + 8u64)
+        index >= source.length || index >= destination.length -> {},
+        source.length - index >= 8u64 && destination.length - index >= 8u64 -> {
+            |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
+            copy_bytes_loop(destination, source, index + 8u64)
         },
-        src.length - idx >= 4u64 && dst.length - idx >= 4u64 -> {
-            |byte_obs|::store_u32_le(dst, idx, |byte_obs|::load_u32_le(src, idx));
-            copy_bytes_loop(dst, src, idx + 4u64)
+        source.length - index >= 4u64 && destination.length - index >= 4u64 -> {
+            |byte_obs|::store_u32_le(destination, index, |byte_obs|::load_u32_le(source, index));
+            copy_bytes_loop(destination, source, index + 4u64)
         },
         _ -> {
-            dst[idx] = src[idx];
-            copy_bytes_loop(dst, src, idx + 1u64)
+            destination[index] = source[index];
+            copy_bytes_loop(destination, source, index + 1u64)
         }
     }
 }
 
 machine put_slice_at(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
-    src: @[u8],
+    source: @[u8],
     _idx: u64
 ) {
-    transition src.length <= buf.length {
+    transition source.length <= buffer.length {
         false -> {},
         true -> {
-            transition offset <= buf.length - src.length {
+            transition offset <= buffer.length - source.length {
                 false -> {},
-                true -> copy_bytes_loop(@mutable buf[offset..offset + src.length], src, 0u64)
+                true -> copy_bytes_loop(@mutable buffer[offset..offset + source.length], source, 0u64)
             }
         }
     }
 }
 
 machine put_u16(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u16
 ) {
-    let b: [u8; 2] = |cb|::u16_to_le_bytes(value);
-    put_slice_at(buf, offset, @b[..], 0u64);
+    let bytes: [u8; 2] = |cb|::u16_to_le_bytes(value);
+    put_slice_at(buffer, offset, @bytes[..], 0u64);
 }
 
 machine put_u32(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u32
 ) {
-    let b: [u8; 4] = |cb|::u32_to_le_bytes(value);
-    put_slice_at(buf, offset, @b[..], 0u64);
+    let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
+    put_slice_at(buffer, offset, @bytes[..], 0u64);
 }
 
 machine put_u64(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: u64
 ) {
-    let b: [u8; 8] = |cb|::u64_to_le_bytes(value);
-    put_slice_at(buf, offset, @b[..], 0u64);
+    let bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
+    put_slice_at(buffer, offset, @bytes[..], 0u64);
 }
 
 machine put_i64(
-    buf: @mutable [u8],
+    buffer: @mutable [u8],
     offset: u64,
     value: i64
 ) {
-    let b: [u8; 8] = |cb|::i64_to_le_bytes(value);
-    put_slice_at(buf, offset, @b[..], 0u64);
+    let bytes: [u8; 8] = |cb|::i64_to_le_bytes(value);
+    put_slice_at(buffer, offset, @bytes[..], 0u64);
 }
 
 // Mirrors `PrivateLinuxFilesystem::stat` exact field layouts across all 3 ABIs.
 public machine encode_stat_record(
     abi: u8,
     st: StatInput,
-    buf: @mutable [u8]
+    buffer: @mutable [u8]
 ) -> i64 {
     let needed: u64 = stat_record_size(abi);
-    transition needed == 0u64 || buf.length < needed {
+    transition needed == 0u64 || buffer.length < needed {
         true -> EINVAL,
         false -> {
-            zero_bytes(buf, needed, 0u64);
+            zero_bytes(buffer, needed, 0u64);
             match abi {
                 1u8 -> {
                     // LinuxArm64 (128 bytes)
-                    put_u64(buf, 8u64, st.inode);
-                    put_u32(buf, 16u64, st.mode);
-                    put_u32(buf, 20u64, (st.links & 4294967295u64) as u32);
-                    put_u32(buf, 24u64, st.uid);
-                    put_u32(buf, 28u64, st.gid);
-                    put_i64(buf, 48u64, st.size);
-                    put_u32(buf, 56u64, PAGE_SIZE as u32);
-                    put_i64(buf, 64u64, st.blocks);
-                    put_i64(buf, 72u64, st.accessed_sec);
-                    put_i64(buf, 80u64, st.accessed_nsec);
-                    put_i64(buf, 88u64, st.modified_sec);
-                    put_i64(buf, 96u64, st.modified_nsec);
-                    put_i64(buf, 104u64, st.changed_sec);
-                    put_i64(buf, 112u64, st.changed_nsec);
+                    put_u64(buffer, 8u64, st.inode);
+                    put_u32(buffer, 16u64, st.mode);
+                    put_u32(buffer, 20u64, (st.links & 4294967295u64) as u32);
+                    put_u32(buffer, 24u64, st.uid);
+                    put_u32(buffer, 28u64, st.gid);
+                    put_i64(buffer, 48u64, st.size);
+                    put_u32(buffer, 56u64, PAGE_SIZE as u32);
+                    put_i64(buffer, 64u64, st.blocks);
+                    put_i64(buffer, 72u64, st.accessed_sec);
+                    put_i64(buffer, 80u64, st.accessed_nsec);
+                    put_i64(buffer, 88u64, st.modified_sec);
+                    put_i64(buffer, 96u64, st.modified_nsec);
+                    put_i64(buffer, 104u64, st.changed_sec);
+                    put_i64(buffer, 112u64, st.changed_nsec);
                 },
                 2u8 -> {
                     // DarwinArm64 LP64 (144 bytes)
-                    put_u16(buf, 4u64, (st.mode & 65535u32) as u16);
-                    put_u16(buf, 6u64, (st.links & 65535u64) as u16);
-                    put_u64(buf, 8u64, st.inode);
-                    put_u32(buf, 16u64, st.uid);
-                    put_u32(buf, 20u64, st.gid);
-                    put_i64(buf, 32u64, st.accessed_sec);
-                    put_i64(buf, 40u64, st.accessed_nsec);
-                    put_i64(buf, 48u64, st.modified_sec);
-                    put_i64(buf, 56u64, st.modified_nsec);
-                    put_i64(buf, 64u64, st.changed_sec);
-                    put_i64(buf, 72u64, st.changed_nsec);
-                    put_i64(buf, 80u64, st.changed_sec);
-                    put_i64(buf, 88u64, st.changed_nsec);
-                    put_i64(buf, 96u64, st.size);
-                    put_i64(buf, 104u64, st.blocks);
-                    put_u32(buf, 112u64, PAGE_SIZE as u32);
+                    put_u16(buffer, 4u64, (st.mode & 65535u32) as u16);
+                    put_u16(buffer, 6u64, (st.links & 65535u64) as u16);
+                    put_u64(buffer, 8u64, st.inode);
+                    put_u32(buffer, 16u64, st.uid);
+                    put_u32(buffer, 20u64, st.gid);
+                    put_i64(buffer, 32u64, st.accessed_sec);
+                    put_i64(buffer, 40u64, st.accessed_nsec);
+                    put_i64(buffer, 48u64, st.modified_sec);
+                    put_i64(buffer, 56u64, st.modified_nsec);
+                    put_i64(buffer, 64u64, st.changed_sec);
+                    put_i64(buffer, 72u64, st.changed_nsec);
+                    put_i64(buffer, 80u64, st.changed_sec);
+                    put_i64(buffer, 88u64, st.changed_nsec);
+                    put_i64(buffer, 96u64, st.size);
+                    put_i64(buffer, 104u64, st.blocks);
+                    put_u32(buffer, 112u64, PAGE_SIZE as u32);
                 },
                 _ -> {
                     // LinuxX64 (144 bytes)
-                    put_u64(buf, 8u64, st.inode);
-                    put_u64(buf, 16u64, st.links);
-                    put_u32(buf, 24u64, st.mode);
-                    put_u32(buf, 28u64, st.uid);
-                    put_u32(buf, 32u64, st.gid);
-                    put_i64(buf, 48u64, st.size);
-                    put_i64(buf, 56u64, PAGE_SIZE as i64);
-                    put_i64(buf, 64u64, st.blocks);
-                    put_i64(buf, 72u64, st.accessed_sec);
-                    put_i64(buf, 80u64, st.accessed_nsec);
-                    put_i64(buf, 88u64, st.modified_sec);
-                    put_i64(buf, 96u64, st.modified_nsec);
-                    put_i64(buf, 104u64, st.changed_sec);
-                    put_i64(buf, 112u64, st.changed_nsec);
+                    put_u64(buffer, 8u64, st.inode);
+                    put_u64(buffer, 16u64, st.links);
+                    put_u32(buffer, 24u64, st.mode);
+                    put_u32(buffer, 28u64, st.uid);
+                    put_u32(buffer, 32u64, st.gid);
+                    put_i64(buffer, 48u64, st.size);
+                    put_i64(buffer, 56u64, PAGE_SIZE as i64);
+                    put_i64(buffer, 64u64, st.blocks);
+                    put_i64(buffer, 72u64, st.accessed_sec);
+                    put_i64(buffer, 80u64, st.accessed_nsec);
+                    put_i64(buffer, 88u64, st.modified_sec);
+                    put_i64(buffer, 96u64, st.modified_nsec);
+                    put_i64(buffer, 104u64, st.changed_sec);
+                    put_i64(buffer, 112u64, st.changed_nsec);
                 }
             };
             0i64
@@ -354,26 +354,26 @@ public machine encode_stat_record(
 }
 
 machine align_up_8(
-    n: u64
+    count: u64
 ) -> u64 {
-    transition n <= 1048576u64 {
-        false -> n,
-        true -> ((n + 7u64) / 8u64) * 8u64
+    transition count <= 1048576u64 {
+        false -> count,
+        true -> ((count + 7u64) / 8u64) * 8u64
     }
 }
 
 machine dirent_name_has_forbidden_byte(
     name: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= name.length
-    terminates by name.length - idx {
-    transition idx < name.length {
+    requires index <= name.length
+    terminates by name.length - index {
+    transition index < name.length {
         false -> false,
         true ->
-            match name[idx] == 0u8 || name[idx] == 47u8 {
+            match name[index] == 0u8 || name[index] == 47u8 {
                 true -> true,
-                false -> dirent_name_has_forbidden_byte(name, idx + 1u64)
+                false -> dirent_name_has_forbidden_byte(name, index + 1u64)
             }
     }
 }
@@ -384,7 +384,7 @@ public machine encode_linux_dirent64(
     next_offset: i64,
     kind: u8,
     name: @[u8],
-    buf: @mutable [u8]
+    buffer: @mutable [u8]
 ) -> DirentWriteResult {
     transition name.length == 0u64 || dirent_name_has_forbidden_byte(name, 0u64) {
         true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
@@ -393,15 +393,15 @@ public machine encode_linux_dirent64(
                 true -> DirentWriteResult { errno: ENAMETOOLONG, bytes_written: 0u64 },
                 false -> {
                     let rec_len: u64 = align_up_8(20u64 + name.length);
-                    transition rec_len < 24u64 || rec_len > 512u64 || rec_len > buf.length {
+                    transition rec_len < 24u64 || rec_len > 512u64 || rec_len > buffer.length {
                         true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
                         false -> {
-                            zero_bytes(buf, rec_len, 0u64);
-                            put_u64(buf, 0u64, inode);
-                            put_i64(buf, 8u64, next_offset);
-                            put_u16(buf, 16u64, rec_len as u16);
-                            buf[18u64] = kind;
-                            put_slice_at(buf, 19u64, name, 0u64);
+                            zero_bytes(buffer, rec_len, 0u64);
+                            put_u64(buffer, 0u64, inode);
+                            put_i64(buffer, 8u64, next_offset);
+                            put_u16(buffer, 16u64, rec_len as u16);
+                            buffer[18u64] = kind;
+                            put_slice_at(buffer, 19u64, name, 0u64);
                             DirentWriteResult { errno: 0i64, bytes_written: rec_len }
                         }
                     }
@@ -418,7 +418,7 @@ public machine encode_darwin_dirent64(
     next_offset: u64,
     kind: u8,
     name: @[u8],
-    buf: @mutable [u8]
+    buffer: @mutable [u8]
 ) -> DirentWriteResult {
     transition name.length == 0u64 || dirent_name_has_forbidden_byte(name, 0u64) {
         true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
@@ -427,16 +427,16 @@ public machine encode_darwin_dirent64(
                 true -> DirentWriteResult { errno: ENAMETOOLONG, bytes_written: 0u64 },
                 false -> {
                     let rec_len: u64 = align_up_8(22u64 + name.length);
-                    transition rec_len < 24u64 || rec_len > 512u64 || rec_len > buf.length {
+                    transition rec_len < 24u64 || rec_len > 512u64 || rec_len > buffer.length {
                         true -> DirentWriteResult { errno: EINVAL, bytes_written: 0u64 },
                         false -> {
-                            zero_bytes(buf, rec_len, 0u64);
-                            put_u64(buf, 0u64, inode);
-                            put_u64(buf, 8u64, next_offset);
-                            put_u16(buf, 16u64, rec_len as u16);
-                            put_u16(buf, 18u64, name.length as u16);
-                            buf[20u64] = kind;
-                            put_slice_at(buf, 21u64, name, 0u64);
+                            zero_bytes(buffer, rec_len, 0u64);
+                            put_u64(buffer, 0u64, inode);
+                            put_u64(buffer, 8u64, next_offset);
+                            put_u16(buffer, 16u64, rec_len as u16);
+                            put_u16(buffer, 18u64, name.length as u16);
+                            buffer[20u64] = kind;
+                            put_slice_at(buffer, 21u64, name, 0u64);
                             DirentWriteResult { errno: 0i64, bytes_written: rec_len }
                         }
                     }
@@ -448,16 +448,16 @@ public machine encode_darwin_dirent64(
 
 machine skip_slashes(
     input: @[u8],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= input.length
-    terminates by input.length - idx {
-    transition idx < input.length {
-        false -> idx,
+    requires index <= input.length
+    terminates by input.length - index {
+    transition index < input.length {
+        false -> index,
         true -> {
-            transition input[idx] == 47u8 {
-                true -> skip_slashes(input, idx + 1u64),
-                false -> idx
+            transition input[index] == 47u8 {
+                true -> skip_slashes(input, index + 1u64),
+                false -> index
             }
         }
     }
@@ -465,16 +465,16 @@ machine skip_slashes(
 
 machine scan_component_end(
     input: @[u8],
-    idx: u64
+    index: u64
 ) -> u64
-    requires idx <= input.length
-    terminates by input.length - idx {
-    transition idx < input.length {
-        false -> idx,
+    requires index <= input.length
+    terminates by input.length - index {
+    transition index < input.length {
+        false -> index,
         true -> {
-            transition input[idx] == 47u8 {
-                true -> idx,
-                false -> scan_component_end(input, idx + 1u64)
+            transition input[index] == 47u8 {
+                true -> index,
+                false -> scan_component_end(input, index + 1u64)
             }
         }
     }
@@ -526,15 +526,15 @@ machine append_norm_component(
 
 machine norm_loop(
     input: @[u8],
-    idx: u64,
+    index: u64,
     out: @mutable [u8],
     out_len: u64,
     comp_starts: @mutable [u64],
     depth: u64
 ) -> PathNormResult
-    requires idx <= input.length
-    terminates by input.length - idx {
-    let start: u64 = skip_slashes(input, idx);
+    requires index <= input.length
+    terminates by input.length - index {
+    let start: u64 = skip_slashes(input, index);
     transition start >= input.length {
         true -> {
             transition out_len == 0u64 {
@@ -556,7 +556,7 @@ machine norm_loop(
                 false -> PathNormResult { errno: EINVAL, out_len: 0u64 },
                 true -> {
                     let clen: u64 = end - start;
-                    transition clen <= 255u64 && input.length - end < input.length - idx {
+                    transition clen <= 255u64 && input.length - end < input.length - index {
                         false -> PathNormResult { errno: ENAMETOOLONG, out_len: 0u64 },
                         true -> {
                             let is_dot: bool8 = clen == 1u64 && input[start] == 46u8;
@@ -598,16 +598,16 @@ machine norm_loop(
 
 machine path_contains_nul_loop(
     input: @[u8],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= input.length
-    terminates by input.length - idx {
-    transition idx < input.length {
+    requires index <= input.length
+    terminates by input.length - index {
+    transition index < input.length {
         false -> false,
         true ->
-            match input[idx] == 0u8 {
+            match input[index] == 0u8 {
                 true -> true,
-                false -> path_contains_nul_loop(input, idx + 1u64)
+                false -> path_contains_nul_loop(input, index + 1u64)
             }
     }
 }

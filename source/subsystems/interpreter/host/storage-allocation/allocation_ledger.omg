@@ -120,10 +120,10 @@ public machine host_range_overlaps(
                                     match last_index <= 1u64 {
                                         true -> last < end,
                                         false -> {
-                                            let pos: u64 = host_lower_bound(hosts, host_count, start, 1u64, last_index - 1u64);
-                                            match pos < host_count && pos < hosts.length {
+                                            let position: u64 = host_lower_bound(hosts, host_count, start, 1u64, last_index - 1u64);
+                                            match position < host_count && position < hosts.length {
                                                 false -> false,
-                                                true -> hosts[pos] < end
+                                                true -> hosts[position] < end
                                             }
                                         }
                                     }
@@ -167,10 +167,10 @@ public machine is_host_address(
                                                     match address > last || last_index <= 1u64 {
                                                         true -> false,
                                                         false -> {
-                                                            let pos: u64 = host_lower_bound(hosts, host_count, address, 1u64, last_index - 1u64);
-                                                            match pos < host_count && pos < hosts.length {
+                                                            let position: u64 = host_lower_bound(hosts, host_count, address, 1u64, last_index - 1u64);
+                                                            match position < host_count && position < hosts.length {
                                                                 false -> false,
-                                                                true -> hosts[pos] == address
+                                                                true -> hosts[position] == address
                                                             }
                                                         }
                                                     }
@@ -186,16 +186,16 @@ public machine is_host_address(
 }
 
 machine shift_u64_right(
-    buf: @mutable [u64],
+    buffer: @mutable [u64],
     from: u64,
-    idx: u64
+    index: u64
 )
-    terminates by idx {
-    transition idx > from && idx < buf.length {
+    terminates by index {
+    transition index > from && index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = buf[idx - 1u64];
-            shift_u64_right(buf, from, idx - 1u64)
+            buffer[index] = buffer[index - 1u64];
+            shift_u64_right(buffer, from, index - 1u64)
         }
     }
 }
@@ -234,16 +234,16 @@ public machine admit_host_address(
                                                             match last_index <= 1u64 {
                                                                 true -> insert_host_address(state, hosts, 1u64, address),
                                                                 false -> {
-                                                                    let pos: u64 = host_lower_bound(
+                                                                    let position: u64 = host_lower_bound(
                                                                         @hosts[..],
                                                                         state.host_count,
                                                                         address,
                                                                         1u64,
                                                                         last_index - 1u64
                                                                     );
-                                                                    match pos < state.host_count && pos < hosts.length && hosts[pos] == address {
+                                                                    match position < state.host_count && position < hosts.length && hosts[position] == address {
                                                                         true -> HostAdmitResult { err: LEDGER_OK, state: state },
-                                                                        false -> insert_host_address(state, hosts, pos, address)
+                                                                        false -> insert_host_address(state, hosts, position, address)
                                                                     }
                                                                 }
                                                             }
@@ -261,7 +261,7 @@ public machine admit_host_address(
 machine insert_host_address(
     state: LedgerState,
     hosts: @mutable [u64],
-    pos: u64,
+    position: u64,
     address: u64
 ) -> HostAdmitResult {
     let in_heap_span: bool8 = address >= 16u64 && address < state.next_address;
@@ -269,11 +269,11 @@ machine insert_host_address(
     transition in_heap_span || in_wasm_span {
         true -> HostAdmitResult { err: LEDGER_ERR_IN_EMULATED_SPAN, state: state },
         false -> {
-            transition state.host_count < hosts.length && state.host_count < 1048576u64 && pos <= state.host_count {
+            transition state.host_count < hosts.length && state.host_count < 1048576u64 && position <= state.host_count {
                 false -> HostAdmitResult { err: LEDGER_ERR_CAPACITY, state: state },
                 true -> {
-                    shift_u64_right(hosts, pos, state.host_count);
-                    hosts[pos] = address;
+                    shift_u64_right(hosts, position, state.host_count);
+                    hosts[position] = address;
                     HostAdmitResult {
                         err: LEDGER_OK,
                         state: LedgerState {
@@ -370,7 +370,7 @@ public machine backing_for_range(
                 true -> miss,
                 false -> {
                     let last_index: u64 = alloc_count - 1u64;
-                    let idx: u64 = match last_index == 0u64 {
+                    let entry_index: u64 = match last_index == 0u64 {
                         true -> 0u64,
                         false ->
                             match base >= allocs[last_index].address {
@@ -388,17 +388,17 @@ public machine backing_for_range(
                                     }
                             }
                     };
-                    transition idx < alloc_count && idx < allocs.length {
+                    transition entry_index < alloc_count && entry_index < allocs.length {
                         false -> miss,
                         true -> {
-                            let a: AllocationEntry = allocs[idx];
-                            transition a.address <= 18446744073709551615u64 - a.length {
+                            let left: AllocationEntry = allocs[entry_index];
+                            transition left.address <= 18446744073709551615u64 - left.length {
                                 false -> miss,
                                 true -> {
-                                    let a_end: u64 = a.address + a.length;
-                                    let fits: bool8 = (a.address == base && length <= a.length) || (base < a_end && end <= a_end);
+                                    let a_end: u64 = left.address + left.length;
+                                    let fits: bool8 = (left.address == base && length <= left.length) || (base < a_end && end <= a_end);
                                     match fits {
-                                        true -> RangeLookupResult { found: true, index: idx },
+                                        true -> RangeLookupResult { found: true, index: entry_index },
                                         false -> miss
                                     }
                                 }
@@ -412,16 +412,16 @@ public machine backing_for_range(
 }
 
 machine shift_alloc_right(
-    buf: @mutable [AllocationEntry],
+    buffer: @mutable [AllocationEntry],
     from: u64,
-    idx: u64
+    index: u64
 )
-    terminates by idx {
-    transition idx > from && idx < buf.length {
+    terminates by index {
+    transition index > from && index < buffer.length {
         false -> {},
         true -> {
-            buf[idx] = buf[idx - 1u64];
-            shift_alloc_right(buf, from, idx - 1u64)
+            buffer[index] = buffer[index - 1u64];
+            shift_alloc_right(buffer, from, index - 1u64)
         }
     }
 }
@@ -506,12 +506,12 @@ public machine allocate(
                                     transition state.alloc_count < allocs.length && state.alloc_count < 1048576u64 {
                                         false -> AllocateResult { err: LEDGER_ERR_CAPACITY, address: 0u64, state: state },
                                         true -> {
-                                            let pos: u64 = find_alloc_insert_pos(@allocs[..], state.alloc_count, address);
-                                            transition pos <= state.alloc_count {
+                                            let position: u64 = find_alloc_insert_pos(@allocs[..], state.alloc_count, address);
+                                            transition position <= state.alloc_count {
                                                 false -> AllocateResult { err: LEDGER_ERR_CAPACITY, address: 0u64, state: state },
                                                 true -> {
-                                                    shift_alloc_right(allocs, pos, state.alloc_count);
-                                                    allocs[pos] = AllocationEntry {
+                                                    shift_alloc_right(allocs, position, state.alloc_count);
+                                                    allocs[position] = AllocationEntry {
                                                         address: address,
                                                         length: length,
                                                         issuer: issuer,
@@ -597,12 +597,12 @@ public machine wasm_grow_pages(
                                             transition state.alloc_count < allocs.length && state.alloc_count < 1048576u64 {
                                                 false -> WasmGrowResult { err: LEDGER_ERR_CAPACITY, old_pages: -1i64, state: state },
                                                 true -> {
-                                                    let pos: u64 = find_alloc_insert_pos(@allocs[..], state.alloc_count, address);
-                                                    transition pos <= state.alloc_count {
+                                                    let position: u64 = find_alloc_insert_pos(@allocs[..], state.alloc_count, address);
+                                                    transition position <= state.alloc_count {
                                                         false -> WasmGrowResult { err: LEDGER_ERR_CAPACITY, old_pages: -1i64, state: state },
                                                         true -> {
-                                                            shift_alloc_right(allocs, pos, state.alloc_count);
-                                                            allocs[pos] = AllocationEntry {
+                                                            shift_alloc_right(allocs, position, state.alloc_count);
+                                                            allocs[position] = AllocationEntry {
                                                                 address: address,
                                                                 length: length,
                                                                 issuer: issuer,
@@ -706,18 +706,18 @@ public machine release(
             match alloc_count <= allocs.length {
                 false -> LEDGER_ERR_UNKNOWN_FREE,
                 true -> {
-                    let pos: u64 = find_alloc_exact(@allocs[..], alloc_count, address);
-                    transition pos < alloc_count && pos < allocs.length {
+                    let position: u64 = find_alloc_exact(@allocs[..], alloc_count, address);
+                    transition position < alloc_count && position < allocs.length {
                         false -> LEDGER_ERR_UNKNOWN_FREE,
                         true -> {
-                            let entry: AllocationEntry = allocs[pos];
+                            let entry: AllocationEntry = allocs[position];
                             transition entry.address != address {
                                 true -> LEDGER_ERR_UNKNOWN_FREE,
                                 false -> {
                                     transition entry.retired {
                                         true -> LEDGER_ERR_DOUBLE_FREE,
                                         false -> {
-                                            allocs[pos] = AllocationEntry {
+                                            allocs[position] = AllocationEntry {
                                                 address: entry.address,
                                                 length: entry.length,
                                                 issuer: entry.issuer,
@@ -747,11 +747,11 @@ public machine release_mapping(
     match alloc_count <= allocs.length {
         false -> LEDGER_ERR_UNKNOWN_FREE,
         true -> {
-            let pos: u64 = find_alloc_exact(@allocs[..], alloc_count, address);
-            transition pos < alloc_count && pos < allocs.length {
+            let position: u64 = find_alloc_exact(@allocs[..], alloc_count, address);
+            transition position < alloc_count && position < allocs.length {
                 false -> LEDGER_ERR_UNKNOWN_FREE,
                 true -> {
-                    let entry: AllocationEntry = allocs[pos];
+                    let entry: AllocationEntry = allocs[position];
                     transition entry.address != address {
                         true -> LEDGER_ERR_UNKNOWN_FREE,
                         false -> {
@@ -761,7 +761,7 @@ public machine release_mapping(
                                     transition entry.retired {
                                         true -> LEDGER_ERR_DOUBLE_FREE,
                                         false -> {
-                                            allocs[pos] = AllocationEntry {
+                                            allocs[position] = AllocationEntry {
                                                 address: entry.address,
                                                 length: entry.length,
                                                 issuer: entry.issuer,

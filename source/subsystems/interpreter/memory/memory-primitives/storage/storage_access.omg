@@ -103,59 +103,59 @@ public machine ordering_valid_cmpxchg_failure(
 }
 
 public machine validate_operation_ordering(
-    op: u8,
+    operation: u8,
     ord1: u8,
     ord2: u8
 ) -> bool8 {
     transition {
-        op <= OP_COMPOUND_MUTATION -> true,
-        op == OP_ATOMIC_LOAD -> ordering_valid_for_load(ord1),
-        op == OP_ATOMIC_STORE -> ordering_valid_for_store(ord1),
-        op == OP_ATOMIC_RMW -> ord1 <= ORD_SEQ_CST,
-        op == OP_ATOMIC_CMPXCHG -> ordering_valid_cmpxchg_failure(ord1, ord2),
+        operation <= OP_COMPOUND_MUTATION -> true,
+        operation == OP_ATOMIC_LOAD -> ordering_valid_for_load(ord1),
+        operation == OP_ATOMIC_STORE -> ordering_valid_for_store(ord1),
+        operation == OP_ATOMIC_RMW -> ord1 <= ORD_SEQ_CST,
+        operation == OP_ATOMIC_CMPXCHG -> ordering_valid_cmpxchg_failure(ord1, ord2),
         _ -> false
     }
 }
 
 public machine operation_requires_exclusive(
-    op: u8
+    operation: u8
 ) -> bool8 {
-    op == OP_TAKE || op == OP_WRITE || op == OP_SWAP || op == OP_COMPOUND_MUTATION
+    operation == OP_TAKE || operation == OP_WRITE || operation == OP_SWAP || operation == OP_COMPOUND_MUTATION
 }
 
 public machine permission_admits_op(
     perms: FieldPermissions,
-    op: u8
+    operation: u8
 ) -> bool8 {
-    transition (op == OP_READ) {
+    transition (operation == OP_READ) {
         true -> perms.read,
         false -> {
-            transition (op == OP_TAKE) {
+            transition (operation == OP_TAKE) {
                 true -> perms.take,
                 false -> {
-                    transition (op == OP_WRITE) {
+                    transition (operation == OP_WRITE) {
                         true -> perms.write,
                         false -> {
-                            transition (op == OP_SWAP) {
+                            transition (operation == OP_SWAP) {
                                 true -> {
                                     perms.observation == OBS_STABLE && perms.swap
                                 },
                                 false -> {
-                                    transition (op == OP_COMPOUND_MUTATION) {
+                                    transition (operation == OP_COMPOUND_MUTATION) {
                                         true -> {
                                             perms.observation == OBS_STABLE && perms.read && perms.write
                                         },
                                         false -> {
-                                            transition (op == OP_ATOMIC_LOAD) {
+                                            transition (operation == OP_ATOMIC_LOAD) {
                                                 true -> perms.atomic_load,
                                                 false -> {
-                                                    transition (op == OP_ATOMIC_STORE) {
+                                                    transition (operation == OP_ATOMIC_STORE) {
                                                         true -> perms.atomic_store,
                                                         false -> {
-                                                            transition (op == OP_ATOMIC_RMW) {
+                                                            transition (operation == OP_ATOMIC_RMW) {
                                                                 true -> perms.atomic_rmw,
                                                                 false -> {
-                                                                    op == OP_ATOMIC_CMPXCHG && perms.atomic_cmpxchg
+                                                                    operation == OP_ATOMIC_CMPXCHG && perms.atomic_cmpxchg
                                                                 }
                                                             }
                                                         }
@@ -179,16 +179,16 @@ public machine authorize_descriptor(
     perms: FieldPermissions,
     current_borrow: u8,
     source_loan: u8,
-    op: u8,
+    operation: u8,
     ord1: u8,
     ord2: u8
 ) -> u8 {
-    transition (!validate_operation_ordering(op, ord1, ord2)) {
+    transition (!validate_operation_ordering(operation, ord1, ord2)) {
         true -> AUTH_INVALID_ORDERING,
         false -> {
             let polarities_valid: bool8 = current_borrow <= POLARITY_EXCLUSIVE && source_loan <= POLARITY_EXCLUSIVE;
-            let borrow_ok: bool8 = polarities_valid && (!operation_requires_exclusive(op) || (current_borrow == POLARITY_EXCLUSIVE && source_loan == POLARITY_EXCLUSIVE));
-            transition (borrow_ok && perms.observation <= OBS_VOLATILE && permission_admits_op(perms, op)) {
+            let borrow_ok: bool8 = polarities_valid && (!operation_requires_exclusive(operation) || (current_borrow == POLARITY_EXCLUSIVE && source_loan == POLARITY_EXCLUSIVE));
+            transition (borrow_ok && perms.observation <= OBS_VOLATILE && permission_admits_op(perms, operation)) {
                 true -> AUTH_OK,
                 false -> AUTH_DENIED
             }

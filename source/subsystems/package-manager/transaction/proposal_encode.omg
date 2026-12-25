@@ -1046,11 +1046,11 @@ machine measure_proposal_refresh_section(
     transition header.has_refresh_selection {
         false -> measure_row_str(remaining, "refresh", "all"),
         true -> {
-            let r1: ProposalBudget = measure_row_str(remaining, "refresh", "selected");
-            transition r1.fits {
-                false -> r1,
+            let second_value: ProposalBudget = measure_row_str(remaining, "refresh", "selected");
+            transition second_value.fits {
+                false -> second_value,
                 true -> {
-                    let r2: ProposalBudget = measure_row_u64(r1.remaining, "refresh-count", refresh_keys.length);
+                    let r2: ProposalBudget = measure_row_u64(second_value.remaining, "refresh-count", refresh_keys.length);
                     transition r2.fits {
                         false -> r2,
                         true -> measure_refresh_keys_loop(r2.remaining, refresh_keys.length, 0u64)

@@ -243,12 +243,12 @@ public machine saved_program_outcome_exit_status(
 
 public machine append_u64_dec(
     out: @mutable [u8],
-    pos: u64,
+    position: u64,
     value: u64
 ) -> |summary|::SummaryWriteResult
-    requires pos <= out.length
+    requires position <= out.length
     ensures result.written <= out.length {
-    |summary|::append_u64_dec(out, pos, value)
+    |summary|::append_u64_dec(out, position, value)
 }
 
 public machine format_type_shape(

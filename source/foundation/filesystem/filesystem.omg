@@ -58,7 +58,7 @@ public machine valid_components(
 }
 
 public machine mappings_insert_slice(
-    h: @mutable |dm|::DirectoryMappingsHeader,
+    handle: @mutable |dm|::DirectoryMappingsHeader,
     entries: @mutable [|dm|::MountEntry],
     pool: @mutable [u8],
     guest: @[u8],
@@ -67,29 +67,29 @@ public machine mappings_insert_slice(
     reject_colon: bool8
 ) -> u8
     reaches none {
-    |dm|::mappings_insert_slice(h, entries, pool, guest, backing_id, access, reject_colon)
+    |dm|::mappings_insert_slice(handle, entries, pool, guest, backing_id, access, reject_colon)
 }
 
 public machine mappings_resolve_entry_slice(
-    h: @|dm|::DirectoryMappingsHeader,
+    handle: @|dm|::DirectoryMappingsHeader,
     entries: @[|dm|::MountEntry],
     pool: @[u8],
     path: @[u8],
     reject_colon: bool8
 ) -> |dm|::ResolveResult
     reaches none {
-    |dm|::mappings_resolve_entry_slice(h, entries, pool, path, reject_colon)
+    |dm|::mappings_resolve_entry_slice(handle, entries, pool, path, reject_colon)
 }
 
 public machine mappings_resolve_file_slice(
-    h: @|dm|::DirectoryMappingsHeader,
+    handle: @|dm|::DirectoryMappingsHeader,
     entries: @[|dm|::MountEntry],
     pool: @[u8],
     path: @[u8],
     reject_colon: bool8
 ) -> |dm|::ResolveResult
     reaches none {
-    |dm|::mappings_resolve_file_slice(h, entries, pool, path, reject_colon)
+    |dm|::mappings_resolve_file_slice(handle, entries, pool, path, reject_colon)
 }
 
 public machine mappings_remount_slice(

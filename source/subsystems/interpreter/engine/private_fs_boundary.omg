@@ -215,19 +215,19 @@ machine with_one_path_exec(
 
 machine copy_out_into_buf(
     vm: @|st|::InterpreterState,
-    dst: @mutable |dyn|::DynamicBuffer<u8>,
+    destination: @mutable |dyn|::DynamicBuffer<u8>,
     count: u64
 ) -> bool8
     reaches |vmem|::OsPageMemory {
-    transition |dyn|::ensure_len_zeroed_in_place::<u8>(dst, count) {
+    transition |dyn|::ensure_len_zeroed_in_place::<u8>(destination, count) {
         false -> false,
         true -> {
-            let src: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
-            let out: @mutable [u8] = |dyn|::as_mut_slice::<u8>(dst);
-            transition count <= src.length && count <= out.length {
+            let source: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
+            let out: @mutable [u8] = |dyn|::as_mut_slice::<u8>(destination);
+            transition count <= source.length && count <= out.length {
                 false -> false,
                 true -> {
-                    copy_bytes_loop(out, src, count, 0u64);
+                    copy_bytes_loop(out, source, count, 0u64);
                     true
                 }
             }
@@ -236,19 +236,19 @@ machine copy_out_into_buf(
 }
 
 machine copy_bytes_loop(
-    dst: @mutable [u8],
-    src: @[u8],
+    destination: @mutable [u8],
+    source: @[u8],
     count: u64,
     cursor: u64
 )
-    requires count <= dst.length && count <= src.length && cursor <= count
+    requires count <= destination.length && count <= source.length && cursor <= count
     terminates by count - cursor
     reaches none {
     transition cursor >= count {
         true -> {},
         false -> {
-            dst[cursor] = src[cursor];
-            copy_bytes_loop(dst, src, count, cursor + 1u64)
+            destination[cursor] = source[cursor];
+            copy_bytes_loop(destination, source, count, cursor + 1u64)
         }
     }
 }
@@ -262,14 +262,14 @@ machine dispatch_one_path(
     path_len: u64
 ) -> i64
     reaches |vmem|::OsPageMemory {
-    let a0: i32 = scalar_i32(vm, 0u64);
-    let a1: i64 = scalar_i64(vm, 1u64);
+    let first_arg: i32 = scalar_i32(vm, 0u64);
+    let second_arg: i64 = scalar_i64(vm, 1u64);
     let a2: i64 = scalar_i64(vm, 2u64);
     let a3: i64 = scalar_i64(vm, 3u64);
     let path_ro: @[u8] = |dyn|::as_slice::<u8>(path_buf);
     transition path_len <= path_ro.length {
         false -> 0i64 - |pfs|::EINVAL,
-        true -> dispatch_one_path_slot(@mutable vm.private_fs, host_kind, scalar_count, a0, a1, a2, a3, @path_ro[0u64..path_len])
+        true -> dispatch_one_path_slot(@mutable vm.private_fs, host_kind, scalar_count, first_arg, second_arg, a2, a3, @path_ro[0u64..path_len])
     }
 }
 
@@ -277,19 +277,19 @@ machine dispatch_one_path_slot(
     filesystem: @mutable |pfs|::PrivateFilesystem,
     host_kind: u8,
     scalar_count: u64,
-    a0: i32,
-    a1: i64,
+    first_arg: i32,
+    second_arg: i64,
     a2: i64,
     a3: i64,
     path: @[u8]
 ) -> i64
     reaches |vmem|::OsPageMemory {
     match {
-        host_kind == |bounds|::HOST_BOUNDARY_FS_OPENAT && scalar_count >= 3u64 -> |pfs|::openat(filesystem, a0, path, a1, a2),
-        host_kind == |bounds|::HOST_BOUNDARY_FS_MKDIRAT && scalar_count >= 2u64 -> |pfs|::mkdirat(filesystem, a0, path, a1),
-        host_kind == |bounds|::HOST_BOUNDARY_FS_UNLINKAT && scalar_count >= 2u64 -> |pfs|::unlinkat(filesystem, a0, path, a1),
-        host_kind == |bounds|::HOST_BOUNDARY_FS_FCHMODAT && scalar_count >= 2u64 -> |pfs|::fchmodat(filesystem, a0, path, a1),
-        host_kind == |bounds|::HOST_BOUNDARY_FS_FCHOWNAT && scalar_count >= 4u64 -> |pfs|::fchownat(filesystem, a0, path, a1, a2, a3),
+        host_kind == |bounds|::HOST_BOUNDARY_FS_OPENAT && scalar_count >= 3u64 -> |pfs|::openat(filesystem, first_arg, path, second_arg, a2),
+        host_kind == |bounds|::HOST_BOUNDARY_FS_MKDIRAT && scalar_count >= 2u64 -> |pfs|::mkdirat(filesystem, first_arg, path, second_arg),
+        host_kind == |bounds|::HOST_BOUNDARY_FS_UNLINKAT && scalar_count >= 2u64 -> |pfs|::unlinkat(filesystem, first_arg, path, second_arg),
+        host_kind == |bounds|::HOST_BOUNDARY_FS_FCHMODAT && scalar_count >= 2u64 -> |pfs|::fchmodat(filesystem, first_arg, path, second_arg),
+        host_kind == |bounds|::HOST_BOUNDARY_FS_FCHOWNAT && scalar_count >= 4u64 -> |pfs|::fchownat(filesystem, first_arg, path, second_arg, a2, a3),
         _ -> 0i64 - |pfs|::EINVAL
     }
 }
@@ -308,7 +308,7 @@ machine exec_path_into_output(
     let path_place: |st|::PlaceBinding = place_at(vm, 0u64);
     let out_place: |st|::PlaceBinding = place_at(vm, 1u64);
     let out_id: u64 = place_id_at(vm, 1u64);
-    let cap: u64 = place_capacity(out_place);
+    let capacity: u64 = place_capacity(out_place);
     let writable: bool8 = out_place.access != |tags|::ACCESS_SHARED_BORROW && out_place.kind != |st|::PLACE_BYTES_SEMANTIC && out_id != 0u64;
     transition structural_count >= 2u64 && writable && |st|::stage_place_bytes_to_out(semantic, vm, path_place, false) {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 113u8 }),
@@ -319,10 +319,10 @@ machine exec_path_into_output(
                 |dyn|::CreateOutcome::Ok { buffer as init_buf } -> {
                     mutable path_buf: |dyn|::DynamicBuffer<u8> = move init_buf;
                     let copied: bool8 = copy_out_into_buf(vm, @mutable path_buf, path_len);
-                    let ensured: bool8 = copied && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, cap);
+                    let ensured: bool8 = copied && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, capacity);
                     let result: i64 = match ensured {
                         false -> 0i64 - |pfs|::EINVAL,
-                        true -> run_path_into_out_buf(vm, host_kind, scalar_count, @path_buf, path_len, cap)
+                        true -> run_path_into_out_buf(vm, host_kind, scalar_count, @path_buf, path_len, capacity)
                     };
                     |dyn|::release::<u8>(move path_buf);
                     finish_buffer_write(vm, out_place, out_id, has_sres, sres_id, sres_ty, result)
@@ -338,16 +338,17 @@ machine run_path_into_out_buf(
     scalar_count: u64,
     path_buf: @|dyn|::DynamicBuffer<u8>,
     path_len: u64,
-    cap: u64
+    capacity: u64
 ) -> i64
     reaches |vmem|::OsPageMemory {
-    let a0: i32 = scalar_i32(vm, 0u64);
-    let a1: i64 = scalar_i64(vm, 1u64);
+    let first_arg: i32 = scalar_i32(vm, 0u64);
+    let second_arg: i64 = scalar_i64(vm, 1u64);
     let path_ro: @[u8] = |dyn|::as_slice::<u8>(path_buf);
     let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.out_buf);
-    transition path_len <= path_ro.length && cap <= out_mut.length {
+    transition path_len <= path_ro.length && capacity <= out_mut.length {
         false -> 0i64 - |pfs|::EINVAL,
-        true -> run_path_into_out_slot(@vm.private_fs, host_kind, scalar_count, a0, a1, @path_ro[0u64..path_len], @mutable out_mut[0u64..cap])
+        true ->
+            run_path_into_out_slot(@vm.private_fs, host_kind, scalar_count, first_arg, second_arg, @path_ro[0u64..path_len], @mutable out_mut[0u64..capacity])
     }
 }
 
@@ -355,28 +356,28 @@ machine run_path_into_out_slot(
     filesystem: @|pfs|::PrivateFilesystem,
     host_kind: u8,
     scalar_count: u64,
-    a0: i32,
-    a1: i64,
+    first_arg: i32,
+    second_arg: i64,
     path: @[u8],
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> i64
     reaches |vmem|::OsPageMemory {
     match {
-        host_kind == |bounds|::HOST_BOUNDARY_FS_READLINKAT && scalar_count >= 1u64 -> |pfs|::readlinkat(filesystem, a0, path, dst),
+        host_kind == |bounds|::HOST_BOUNDARY_FS_READLINKAT && scalar_count >= 1u64 -> |pfs|::readlinkat(filesystem, first_arg, path, destination),
         host_kind == |bounds|::HOST_BOUNDARY_FS_NEWFSTATAT && scalar_count >= 2u64 -> {
-            let res: i64 = |pfs|::newfstatat(filesystem, a0, path, dst, a1);
+            let outcome: i64 = |pfs|::newfstatat(filesystem, first_arg, path, destination, second_arg);
             let ext: u64 = |pfs|::metadata_extent(filesystem);
-            match res == 0i64 {
+            match outcome == 0i64 {
                 true ->
                     match ext <= 9223372036854775807u64 {
                         true -> ext as i64,
                         false -> 0i64
                     },
-                false -> res
+                false -> outcome
             }
         },
         host_kind == |bounds|::HOST_BOUNDARY_FS_REALPATH -> {
-            let rp: |pfs|::RealpathOutcome = |pfs|::realpath(filesystem, path, dst);
+            let rp: |pfs|::RealpathOutcome = |pfs|::realpath(filesystem, path, destination);
             match rp.errno != 0i64 {
                 true -> 0i64 -% rp.errno,
                 false ->
@@ -432,14 +433,24 @@ machine run_two_path_op(
     second_len: u64
 ) -> i64
     reaches |vmem|::OsPageMemory {
-    let a0: i32 = scalar_i32(vm, 0u64);
-    let a1: i32 = scalar_i32(vm, 1u64);
+    let first_arg: i32 = scalar_i32(vm, 0u64);
+    let second_arg: i32 = scalar_i32(vm, 1u64);
     let a2: i64 = scalar_i64(vm, 2u64);
     let first_ro: @[u8] = |dyn|::as_slice::<u8>(first_buf);
     let second_ro: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
     transition first_len <= first_ro.length && second_len <= second_ro.length {
         false -> 0i64 - |pfs|::EINVAL,
-        true -> run_two_path_slot(@mutable vm.private_fs, host_kind, scalar_count, a0, a1, a2, @first_ro[0u64..first_len], @second_ro[0u64..second_len])
+        true ->
+            run_two_path_slot(
+                @mutable vm.private_fs,
+                host_kind,
+                scalar_count,
+                first_arg,
+                second_arg,
+                a2,
+                @first_ro[0u64..first_len],
+                @second_ro[0u64..second_len]
+            )
     }
 }
 
@@ -447,17 +458,17 @@ machine run_two_path_slot(
     filesystem: @mutable |pfs|::PrivateFilesystem,
     host_kind: u8,
     scalar_count: u64,
-    a0: i32,
-    a1: i32,
+    first_arg: i32,
+    second_arg: i32,
     a2: i64,
     first: @[u8],
     second: @[u8]
 ) -> i64
     reaches |vmem|::OsPageMemory {
     match {
-        host_kind == |bounds|::HOST_BOUNDARY_FS_RENAMEAT && scalar_count >= 2u64 -> |pfs|::renameat(filesystem, a0, first, a1, second),
-        host_kind == |bounds|::HOST_BOUNDARY_FS_LINKAT && scalar_count >= 3u64 -> |pfs|::linkat(filesystem, a0, first, a1, second, a2),
-        host_kind == |bounds|::HOST_BOUNDARY_FS_SYMLINKAT && scalar_count >= 1u64 -> |pfs|::symlinkat(filesystem, first, a0, second),
+        host_kind == |bounds|::HOST_BOUNDARY_FS_RENAMEAT && scalar_count >= 2u64 -> |pfs|::renameat(filesystem, first_arg, first, second_arg, second),
+        host_kind == |bounds|::HOST_BOUNDARY_FS_LINKAT && scalar_count >= 3u64 -> |pfs|::linkat(filesystem, first_arg, first, second_arg, second, a2),
+        host_kind == |bounds|::HOST_BOUNDARY_FS_SYMLINKAT && scalar_count >= 1u64 -> |pfs|::symlinkat(filesystem, first, first_arg, second),
         _ -> 0i64 - |pfs|::EINVAL
     }
 }
@@ -474,19 +485,19 @@ machine exec_fd_read_op(
     reaches |vmem|::OsPageMemory {
     let out_place: |st|::PlaceBinding = place_at(vm, 0u64);
     let out_id: u64 = place_id_at(vm, 0u64);
-    let cap: u64 = place_capacity(out_place);
+    let capacity: u64 = place_capacity(out_place);
     let writable: bool8 = out_place.access != |tags|::ACCESS_SHARED_BORROW && out_place.kind != |st|::PLACE_BYTES_SEMANTIC && out_id != 0u64;
-    transition scalar_count >= 1u64 && structural_count >= 1u64 && writable && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, cap) {
+    transition scalar_count >= 1u64 && structural_count >= 1u64 && writable && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, capacity) {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 115u8 }),
         true -> {
             let fd: i32 = scalar_i32(vm, 0u64);
             let arg1: i64 = scalar_i64(vm, 1u64);
             let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.out_buf);
-            transition cap <= out_mut.length {
+            transition capacity <= out_mut.length {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 115u8 }),
                 true -> {
-                    let dst: @mutable [u8] = @mutable out_mut[0u64..cap];
-                    let result: i64 = dispatch_fd_read(@mutable vm.private_fs, host_kind, scalar_count, fd, arg1, dst);
+                    let destination: @mutable [u8] = @mutable out_mut[0u64..capacity];
+                    let result: i64 = dispatch_fd_read(@mutable vm.private_fs, host_kind, scalar_count, fd, arg1, destination);
                     finish_buffer_write(vm, out_place, out_id, has_sres, sres_id, sres_ty, result)
                 }
             }
@@ -500,15 +511,15 @@ machine dispatch_fd_read(
     scalar_count: u64,
     fd: i32,
     arg1: i64,
-    dst: @mutable [u8]
+    destination: @mutable [u8]
 ) -> i64
     reaches |vmem|::OsPageMemory {
     match {
-        host_kind == |bounds|::HOST_BOUNDARY_FS_READ -> |pfs|::read(filesystem, fd, dst),
-        host_kind == |bounds|::HOST_BOUNDARY_FS_PREAD64 && scalar_count >= 2u64 -> |pfs|::pread64(filesystem, fd, dst, arg1),
-        host_kind == |bounds|::HOST_BOUNDARY_FS_GETDENTS64 -> |pfs|::getdents64(filesystem, fd, dst),
+        host_kind == |bounds|::HOST_BOUNDARY_FS_READ -> |pfs|::read(filesystem, fd, destination),
+        host_kind == |bounds|::HOST_BOUNDARY_FS_PREAD64 && scalar_count >= 2u64 -> |pfs|::pread64(filesystem, fd, destination, arg1),
+        host_kind == |bounds|::HOST_BOUNDARY_FS_GETDENTS64 -> |pfs|::getdents64(filesystem, fd, destination),
         host_kind == |bounds|::HOST_BOUNDARY_FS_FSTAT -> {
-            let st_res: i64 = |pfs|::fstat(filesystem, fd, dst);
+            let st_res: i64 = |pfs|::fstat(filesystem, fd, destination);
             let ext: u64 = |pfs|::metadata_extent(filesystem);
             match st_res == 0i64 {
                 true ->

@@ -87,20 +87,20 @@ machine admit_regions_loop(
     permitted_reach: u64,
     regions: @[ResourceRegion],
     count: u64,
-    idx: u64
+    index: u64
 ) -> u8
-    requires idx <= regions.length
-    terminates by regions.length - idx {
-    transition (idx >= count || idx >= regions.length) {
+    requires index <= regions.length
+    terminates by regions.length - index {
+    transition (index >= count || index >= regions.length) {
         true -> SA_OK,
         false -> {
-            let r: ResourceRegion = regions[idx];
-            transition (r.length == 0u64 || r.offset > U64_MAX_VALUE - r.length || r.offset + r.length > grant_length) {
+            let register: ResourceRegion = regions[index];
+            transition (register.length == 0u64 || register.offset > U64_MAX_VALUE - register.length || register.offset + register.length > grant_length) {
                 true -> SA_ERR_REGION_OUT_OF_BOUNDS,
                 false -> {
-                    transition (!mask_contains_all(permitted_reach, r.reach_mask)) {
+                    transition (!mask_contains_all(permitted_reach, register.reach_mask)) {
                         true -> SA_ERR_REACH_EXCEEDS_GRANT,
-                        false -> admit_regions_loop(grant_length, permitted_reach, regions, count, idx + 1u64)
+                        false -> admit_regions_loop(grant_length, permitted_reach, regions, count, index + 1u64)
                     }
                 }
             }

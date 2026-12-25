@@ -204,22 +204,7 @@ public machine bit_not(
     input: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16> {
     let ones: [u8; 16] = [
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8,
-        255u8
+        255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8
     ];
     mutable values: [u8; 16];
     bit_not_vpxor(@write values, input, @ones);
@@ -308,11 +293,11 @@ asm machine vpsubusb(
 }
 
 public machine select(
-    m: @|mask|::Mask<u8, 16>,
+    member: @|mask|::Mask<u8, 16>,
     when_true: @|simd|::Lanes<u8, 16>,
     when_false: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16> {
-    |mask|::select_u8x16(m, when_true, when_false)
+    |mask|::select_u8x16(member, when_true, when_false)
 }
 
 public machine cmp_eq(
@@ -346,22 +331,7 @@ public machine cmp_gt(
     right: @|simd|::Lanes<u8, 16>
 ) -> |mask|::Mask<u8, 16> {
     let bias: [u8; 16] = [
-        128u8,
-        128u8,
-        128u8,
-        128u8,
-        128u8,
-        128u8,
-        128u8,
-        128u8,
-        128u8,
-        128u8,
-        128u8,
-        128u8,
-        128u8,
-        128u8,
-        128u8,
-        128u8
+        128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8, 128u8
     ];
     mutable biased_left: [u8; 16];
     mutable biased_right: [u8; 16];
@@ -522,7 +492,7 @@ public machine shift_elements_left(
     count: u64
 ) -> |simd|::Lanes<u8, 16>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
-    let idx: [u8; 16] = [
+    let index: [u8; 16] = [
         shift_left_index(0u64, count),
         shift_left_index(1u64, count),
         shift_left_index(2u64, count),
@@ -541,7 +511,7 @@ public machine shift_elements_left(
         shift_left_index(15u64, count)
     ];
     mutable out: [u8; 16];
-    shift_elements_left_vpshufb(@write out, input, @idx);
+    shift_elements_left_vpshufb(@write out, input, @index);
     |simd|::Lanes { values: out }
 }
 
@@ -560,7 +530,7 @@ public machine shift_elements_right(
     count: u64
 ) -> |simd|::Lanes<u8, 16>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
-    let idx: [u8; 16] = [
+    let index: [u8; 16] = [
         shift_right_index(0u64, count),
         shift_right_index(1u64, count),
         shift_right_index(2u64, count),
@@ -579,7 +549,7 @@ public machine shift_elements_right(
         shift_right_index(15u64, count)
     ];
     mutable out: [u8; 16];
-    shift_elements_left_vpshufb(@write out, input, @idx);
+    shift_elements_left_vpshufb(@write out, input, @index);
     |simd|::Lanes { values: out }
 }
 
@@ -721,27 +691,27 @@ public machine rotate_elements_left(
     count: u64
 ) -> |simd|::Lanes<u8, 16>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
-    let c: u64 = count & 15u64;
-    let idx: [u8; 16] = [
-        ((0u64 + c) & 15u64) as u8,
-        ((1u64 + c) & 15u64) as u8,
-        ((2u64 + c) & 15u64) as u8,
-        ((3u64 + c) & 15u64) as u8,
-        ((4u64 + c) & 15u64) as u8,
-        ((5u64 + c) & 15u64) as u8,
-        ((6u64 + c) & 15u64) as u8,
-        ((7u64 + c) & 15u64) as u8,
-        ((8u64 + c) & 15u64) as u8,
-        ((9u64 + c) & 15u64) as u8,
-        ((10u64 + c) & 15u64) as u8,
-        ((11u64 + c) & 15u64) as u8,
-        ((12u64 + c) & 15u64) as u8,
-        ((13u64 + c) & 15u64) as u8,
-        ((14u64 + c) & 15u64) as u8,
-        ((15u64 + c) & 15u64) as u8
+    let third: u64 = count & 15u64;
+    let index: [u8; 16] = [
+        ((0u64 + third) & 15u64) as u8,
+        ((1u64 + third) & 15u64) as u8,
+        ((2u64 + third) & 15u64) as u8,
+        ((3u64 + third) & 15u64) as u8,
+        ((4u64 + third) & 15u64) as u8,
+        ((5u64 + third) & 15u64) as u8,
+        ((6u64 + third) & 15u64) as u8,
+        ((7u64 + third) & 15u64) as u8,
+        ((8u64 + third) & 15u64) as u8,
+        ((9u64 + third) & 15u64) as u8,
+        ((10u64 + third) & 15u64) as u8,
+        ((11u64 + third) & 15u64) as u8,
+        ((12u64 + third) & 15u64) as u8,
+        ((13u64 + third) & 15u64) as u8,
+        ((14u64 + third) & 15u64) as u8,
+        ((15u64 + third) & 15u64) as u8
     ];
     mutable out: [u8; 16];
-    shift_elements_left_vpshufb(@write out, input, @idx);
+    shift_elements_left_vpshufb(@write out, input, @index);
     |simd|::Lanes { values: out }
 }
 
@@ -750,27 +720,27 @@ public machine rotate_elements_right(
     count: u64
 ) -> |simd|::Lanes<u8, 16>
     crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Ssse3) {
-    let c: u64 = 16u64 - (count & 15u64);
-    let idx: [u8; 16] = [
-        ((0u64 + c) & 15u64) as u8,
-        ((1u64 + c) & 15u64) as u8,
-        ((2u64 + c) & 15u64) as u8,
-        ((3u64 + c) & 15u64) as u8,
-        ((4u64 + c) & 15u64) as u8,
-        ((5u64 + c) & 15u64) as u8,
-        ((6u64 + c) & 15u64) as u8,
-        ((7u64 + c) & 15u64) as u8,
-        ((8u64 + c) & 15u64) as u8,
-        ((9u64 + c) & 15u64) as u8,
-        ((10u64 + c) & 15u64) as u8,
-        ((11u64 + c) & 15u64) as u8,
-        ((12u64 + c) & 15u64) as u8,
-        ((13u64 + c) & 15u64) as u8,
-        ((14u64 + c) & 15u64) as u8,
-        ((15u64 + c) & 15u64) as u8
+    let third: u64 = 16u64 - (count & 15u64);
+    let index: [u8; 16] = [
+        ((0u64 + third) & 15u64) as u8,
+        ((1u64 + third) & 15u64) as u8,
+        ((2u64 + third) & 15u64) as u8,
+        ((3u64 + third) & 15u64) as u8,
+        ((4u64 + third) & 15u64) as u8,
+        ((5u64 + third) & 15u64) as u8,
+        ((6u64 + third) & 15u64) as u8,
+        ((7u64 + third) & 15u64) as u8,
+        ((8u64 + third) & 15u64) as u8,
+        ((9u64 + third) & 15u64) as u8,
+        ((10u64 + third) & 15u64) as u8,
+        ((11u64 + third) & 15u64) as u8,
+        ((12u64 + third) & 15u64) as u8,
+        ((13u64 + third) & 15u64) as u8,
+        ((14u64 + third) & 15u64) as u8,
+        ((15u64 + third) & 15u64) as u8
     ];
     mutable out: [u8; 16];
-    shift_elements_left_vpshufb(@write out, input, @idx);
+    shift_elements_left_vpshufb(@write out, input, @index);
     |simd|::Lanes { values: out }
 }
 
@@ -825,15 +795,15 @@ asm machine vumaxv_u8x16(
 public machine reduce_and(
     input: @|simd|::Lanes<u8, 16>
 ) -> u8 {
-    let a0: u8 = input.values[0] & input.values[1];
-    let a1: u8 = input.values[2] & input.values[3];
+    let first_arg: u8 = input.values[0] & input.values[1];
+    let second_arg: u8 = input.values[2] & input.values[3];
     let a2: u8 = input.values[4] & input.values[5];
     let a3: u8 = input.values[6] & input.values[7];
     let a4: u8 = input.values[8] & input.values[9];
     let a5: u8 = input.values[10] & input.values[11];
     let a6: u8 = input.values[12] & input.values[13];
     let a7: u8 = input.values[14] & input.values[15];
-    let b0: u8 = a0 & a1;
+    let b0: u8 = first_arg & second_arg;
     let b1: u8 = a2 & a3;
     let b2: u8 = a4 & a5;
     let b3: u8 = a6 & a7;
@@ -843,15 +813,15 @@ public machine reduce_and(
 public machine reduce_or(
     input: @|simd|::Lanes<u8, 16>
 ) -> u8 {
-    let a0: u8 = input.values[0] | input.values[1];
-    let a1: u8 = input.values[2] | input.values[3];
+    let first_arg: u8 = input.values[0] | input.values[1];
+    let second_arg: u8 = input.values[2] | input.values[3];
     let a2: u8 = input.values[4] | input.values[5];
     let a3: u8 = input.values[6] | input.values[7];
     let a4: u8 = input.values[8] | input.values[9];
     let a5: u8 = input.values[10] | input.values[11];
     let a6: u8 = input.values[12] | input.values[13];
     let a7: u8 = input.values[14] | input.values[15];
-    let b0: u8 = a0 | a1;
+    let b0: u8 = first_arg | second_arg;
     let b1: u8 = a2 | a3;
     let b2: u8 = a4 | a5;
     let b3: u8 = a6 | a7;
@@ -861,15 +831,15 @@ public machine reduce_or(
 public machine reduce_xor(
     input: @|simd|::Lanes<u8, 16>
 ) -> u8 {
-    let a0: u8 = input.values[0] ^ input.values[1];
-    let a1: u8 = input.values[2] ^ input.values[3];
+    let first_arg: u8 = input.values[0] ^ input.values[1];
+    let second_arg: u8 = input.values[2] ^ input.values[3];
     let a2: u8 = input.values[4] ^ input.values[5];
     let a3: u8 = input.values[6] ^ input.values[7];
     let a4: u8 = input.values[8] ^ input.values[9];
     let a5: u8 = input.values[10] ^ input.values[11];
     let a6: u8 = input.values[12] ^ input.values[13];
     let a7: u8 = input.values[14] ^ input.values[15];
-    let b0: u8 = a0 ^ a1;
+    let b0: u8 = first_arg ^ second_arg;
     let b1: u8 = a2 ^ a3;
     let b2: u8 = a4 ^ a5;
     let b3: u8 = a6 ^ a7;
@@ -895,10 +865,10 @@ asm machine vcast_u64x2_to_u8x16(
 }
 
 public machine low_u64(
-    v: @|simd|::Lanes<u8, 16>
+    value: @|simd|::Lanes<u8, 16>
 ) -> u64 {
     mutable pair: [u64; 2];
-    vcast_u8x16_to_u64x2(@write pair, v);
+    vcast_u8x16_to_u64x2(@write pair, value);
     pair[0]
 }
 
@@ -911,10 +881,10 @@ asm machine vcast_u8x16_to_u64x2(
 }
 
 public machine high_u64(
-    v: @|simd|::Lanes<u8, 16>
+    value: @|simd|::Lanes<u8, 16>
 ) -> u64 {
     mutable pair: [u64; 2];
-    vcast_u8x16_to_u64x2(@write pair, v);
+    vcast_u8x16_to_u64x2(@write pair, value);
     pair[1]
 }
 

@@ -171,16 +171,16 @@ machine select(
 // execution order, including repeated execution of the same request.
 machine rows_non_decreasing(
     rows: @[|policy|::AuthoredFormationRow],
-    idx: u64
+    index: u64
 ) -> bool8
-    requires idx <= rows.length
-    terminates by rows.length - idx {
-    match rows.length <= 1 || idx >= rows.length - 1 {
+    requires index <= rows.length
+    terminates by rows.length - index {
+    match rows.length <= 1 || index >= rows.length - 1 {
         true -> true,
         false ->
-            match |policy|::occurrence_key_less(rows[idx + 1].occurrence, rows[idx].occurrence) {
+            match |policy|::occurrence_key_less(rows[index + 1].occurrence, rows[index].occurrence) {
                 true -> false,
-                false -> rows_non_decreasing(rows, idx + 1)
+                false -> rows_non_decreasing(rows, index + 1)
             }
     }
 }
@@ -225,9 +225,9 @@ machine sift_down_row_order(
                     match row_order_less(rows, order[root] as u64, order[best] as u64) {
                         false -> {},
                         true -> {
-                            let tmp: u16 = order[root];
+                            let temporary: u16 = order[root];
                             order[root] = order[best];
-                            order[best] = tmp;
+                            order[best] = temporary;
                             sift_down_row_order(rows, order, heap_len, best, steps_left - 1)
                         }
                     }
@@ -241,17 +241,17 @@ machine heapify_row_order_loop(
     rows: @[|policy|::AuthoredFormationRow],
     order: @mutable [u16],
     heap_len: u64,
-    rem: u64
+    remaining: u64
 )
     requires heap_len <= order.length
-    requires rem <= heap_len
-    terminates by rem {
-    match rem == 0 {
+    requires remaining <= heap_len
+    terminates by remaining {
+    match remaining == 0 {
         true -> {},
         false -> {
-            let idx: u64 = rem - 1;
-            sift_down_row_order(rows, order, heap_len, idx, heap_len);
-            heapify_row_order_loop(rows, order, heap_len, idx)
+            let index: u64 = remaining - 1;
+            sift_down_row_order(rows, order, heap_len, index, heap_len);
+            heapify_row_order_loop(rows, order, heap_len, index)
         }
     }
 }
@@ -281,18 +281,18 @@ machine init_row_perm_loop(
     pos_of_orig: @mutable [u16],
     orig_at_pos: @mutable [u16],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= 512 && count <= order.length && count <= pos_of_orig.length && count <= orig_at_pos.length && idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires count <= 512 && count <= order.length && count <= pos_of_orig.length && count <= orig_at_pos.length && index <= count
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            let id: u16 = idx as u16;
-            order[idx] = id;
-            pos_of_orig[idx] = id;
-            orig_at_pos[idx] = id;
-            init_row_perm_loop(order, pos_of_orig, orig_at_pos, count, idx + 1)
+            let id: u16 = index as u16;
+            order[index] = id;
+            pos_of_orig[index] = id;
+            orig_at_pos[index] = id;
+            init_row_perm_loop(order, pos_of_orig, orig_at_pos, count, index + 1)
         }
     }
 }
@@ -303,33 +303,33 @@ machine apply_row_perm_loop(
     pos_of_orig: @mutable [u16],
     orig_at_pos: @mutable [u16],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= 512 && count <= rows.length && count <= order.length && count <= pos_of_orig.length && count <= orig_at_pos.length && idx <= count
-    terminates by count - idx {
-    match idx == count {
+    requires count <= 512 && count <= rows.length && count <= order.length && count <= pos_of_orig.length && count <= orig_at_pos.length && index <= count
+    terminates by count - index {
+    match index == count {
         true -> {},
         false -> {
-            let target_orig: u64 = order[idx] as u64;
+            let target_orig: u64 = order[index] as u64;
             match target_orig < count {
                 false -> {},
                 true -> {
                     let src_pos: u64 = pos_of_orig[target_orig] as u64;
-                    match src_pos == idx || src_pos >= count {
-                        true -> apply_row_perm_loop(rows, order, pos_of_orig, orig_at_pos, count, idx + 1),
+                    match src_pos == index || src_pos >= count {
+                        true -> apply_row_perm_loop(rows, order, pos_of_orig, orig_at_pos, count, index + 1),
                         false -> {
-                            let cur_orig: u64 = orig_at_pos[idx] as u64;
+                            let cur_orig: u64 = orig_at_pos[index] as u64;
                             match cur_orig < count {
                                 false -> {},
                                 true -> {
-                                    let tmp: |policy|::AuthoredFormationRow = rows[idx];
-                                    rows[idx] = rows[src_pos];
-                                    rows[src_pos] = tmp;
-                                    orig_at_pos[idx] = target_orig as u16;
+                                    let temporary: |policy|::AuthoredFormationRow = rows[index];
+                                    rows[index] = rows[src_pos];
+                                    rows[src_pos] = temporary;
+                                    orig_at_pos[index] = target_orig as u16;
                                     orig_at_pos[src_pos] = cur_orig as u16;
-                                    pos_of_orig[target_orig] = idx as u16;
+                                    pos_of_orig[target_orig] = index as u16;
                                     pos_of_orig[cur_orig] = src_pos as u16;
-                                    apply_row_perm_loop(rows, order, pos_of_orig, orig_at_pos, count, idx + 1)
+                                    apply_row_perm_loop(rows, order, pos_of_orig, orig_at_pos, count, index + 1)
                                 }
                             }
                         }
@@ -478,20 +478,18 @@ public machine admit_pages<'a>(
     mutable events: [|policy|::ExecutedDeclarationEvent; 512];
     // A conditional call has an authored site even when it never runs.
     // Rejoin every returned event to its own site, in execution order.
-    let n: u64 = session.groups.count;
+    let total_count: u64 = session.groups.count;
     let mapped: bool8 = match input {
         |product_pages|::Input::Single -> indices.length == 0,
         |product_pages|::Input::Batch { pages } ->
-            pages.count > 0 && pages.count <= pages.files.length && n <= indices.length && n <= session.groups.rows.length && ordered(
-                @indices[..n],
-                pages.count,
-                0,
-                0
-            )
+            pages.count > 0 && pages.count <= pages.files.length && total_count <= indices.length && total_count <= session.groups.rows.length
+                && ordered(@indices[..total_count], pages.count, 0, 0)
     };
     transition {
-        n == 0 || n != session.host.roots.group_count || !|group_imports|::owns_imports(session, build) -> refused(|policy|::DECL_ACTIVATION_MISSING),
-        n > session.groups.rows.length || n > rows.length || n > events.length || n > output.length -> refused(|policy|::DECL_CAPACITY_EXCEEDED),
+        total_count == 0 || total_count != session.host.roots.group_count || !|group_imports|::owns_imports(session, build) ->
+            refused(|policy|::DECL_ACTIVATION_MISSING),
+        total_count > session.groups.rows.length || total_count > rows.length || total_count > events.length || total_count > output.length ->
+            refused(|policy|::DECL_CAPACITY_EXCEEDED),
         !|types|::is_ok(typed) || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation == 0 || (roots.tables.text.sources[0].text_len as u64) != build.source.len ->
             refused(|policy|::DECL_FORMATION_MISSING),
         !mapped || !same_entry(product_pool, file, @product.resolved) -> refused(|policy|::DECL_OPERAND_INVALID),
@@ -516,15 +514,20 @@ public machine admit_pages<'a>(
                 input,
                 indices,
                 parsed_scratch,
-                @mutable rows[..n],
-                @mutable events[..n],
+                @mutable rows[..total_count],
+                @mutable events[..total_count],
                 0
             );
             transition status == |policy|::DECL_OK {
                 false -> refused(status),
                 true -> {
-                    sort_rows_stable(@mutable rows[..n]);
-                    |policy|::admit_test_groups(|tickets|::returned_to(@session.host.roots, session.groups.owner) == true, @rows[..n], @events[..n], output)
+                    sort_rows_stable(@mutable rows[..total_count]);
+                    |policy|::admit_test_groups(
+                        |tickets|::returned_to(@session.host.roots, session.groups.owner) == true,
+                        @rows[..total_count],
+                        @events[..total_count],
+                        output
+                    )
                 }
             }
         }

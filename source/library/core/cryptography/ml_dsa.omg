@@ -229,9 +229,9 @@ machine poly_add_in_place(
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
-                let a: u32 = accumulator.coeffs[coeff_index] % 8380417u32;
-                let b: u32 = other.coeffs[coeff_index] % 8380417u32;
-                accumulator.coeffs[coeff_index] = add_mod_q(a, b);
+                let left: u32 = accumulator.coeffs[coeff_index] % 8380417u32;
+                let right: u32 = other.coeffs[coeff_index] % 8380417u32;
+                accumulator.coeffs[coeff_index] = add_mod_q(left, right);
                 add_loop(accumulator, other, coeff_index + 1u64)
             },
             _ -> {}
@@ -256,9 +256,9 @@ machine poly_sub_in_place(
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
-                let a: u32 = accumulator.coeffs[coeff_index] % 8380417u32;
-                let b: u32 = other.coeffs[coeff_index] % 8380417u32;
-                accumulator.coeffs[coeff_index] = sub_mod_q(a, b);
+                let left: u32 = accumulator.coeffs[coeff_index] % 8380417u32;
+                let right: u32 = other.coeffs[coeff_index] % 8380417u32;
+                accumulator.coeffs[coeff_index] = sub_mod_q(left, right);
                 sub_loop(accumulator, other, coeff_index + 1u64)
             },
             _ -> {}
@@ -285,10 +285,10 @@ machine poly_pointwise_mul_acc(
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
-                let a: u32 = left.coeffs[coeff_index] % 8380417u32;
-                let b: u32 = right.coeffs[coeff_index] % 8380417u32;
-                let cur: u32 = accumulator.coeffs[coeff_index] % 8380417u32;
-                accumulator.coeffs[coeff_index] = add_mod_q(cur, mul_mod_q(a, b));
+                let first: u32 = left.coeffs[coeff_index] % 8380417u32;
+                let second: u32 = right.coeffs[coeff_index] % 8380417u32;
+                let current: u32 = accumulator.coeffs[coeff_index] % 8380417u32;
+                accumulator.coeffs[coeff_index] = add_mod_q(current, mul_mod_q(first, second));
                 mul_loop(left, right, accumulator, coeff_index + 1u64)
             },
             _ -> {}
@@ -313,9 +313,9 @@ machine poly_pointwise_mul_in_place(
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
-                let a: u32 = accumulator.coeffs[coeff_index] % 8380417u32;
-                let b: u32 = other.coeffs[coeff_index] % 8380417u32;
-                accumulator.coeffs[coeff_index] = mul_mod_q(a, b);
+                let left: u32 = accumulator.coeffs[coeff_index] % 8380417u32;
+                let right: u32 = other.coeffs[coeff_index] % 8380417u32;
+                accumulator.coeffs[coeff_index] = mul_mod_q(left, right);
                 mul_loop(accumulator, other, coeff_index + 1u64)
             },
             _ -> {}
@@ -559,11 +559,11 @@ machine decompose(
     requires value < 8380417u32
     ensures result.low_mod_q < 8380417u32
     reaches none {
-    let rem: u32 = value % TWO_GAMMA2;
+    let remaining: u32 = value % TWO_GAMMA2;
     let base_high: u32 = value / TWO_GAMMA2;
-    match rem > GAMMA2 {
+    match remaining > GAMMA2 {
         true -> {
-            let neg_r0: u32 = TWO_GAMMA2 - rem;
+            let neg_r0: u32 = TWO_GAMMA2 - remaining;
             let next_high: u32 = base_high + 1u32;
             match next_high == 16u32 {
                 true -> DecomposeResult {
@@ -583,16 +583,16 @@ machine decompose(
                 true ->
                     DecomposeResult {
                         high_bits: 0u32,
-                        low_mod_q: match rem == 0u32 {
+                        low_mod_q: match remaining == 0u32 {
                             true -> 8380416u32,
-                            false -> rem - 1u32
+                            false -> remaining - 1u32
                         },
-                        low_positive: rem > 1u32
+                        low_positive: remaining > 1u32
                     },
                 false -> DecomposeResult {
                         high_bits: base_high,
-                        low_mod_q: rem,
-                        low_positive: rem > 0u32
+                        low_mod_q: remaining,
+                        low_positive: remaining > 0u32
                     }
             }
         }
@@ -606,9 +606,9 @@ machine make_hint_coeff(
 ) -> bool8
     requires z_coeff < 8380417u32 && r_coeff < 8380417u32
     reaches none {
-    let r1: u32 = decompose(r_coeff).high_bits;
-    let v1: u32 = decompose(add_mod_q(r_coeff, z_coeff)).high_bits;
-    r1 != v1
+    let second_value: u32 = decompose(r_coeff).high_bits;
+    let right_value: u32 = decompose(add_mod_q(r_coeff, z_coeff)).high_bits;
+    second_value != right_value
 }
 
 // Algorithm 40: UseHint(h, r) for m = 16.
@@ -620,14 +620,14 @@ machine use_hint_coeff(
     ensures result < 16u32
     reaches none {
     let dec: DecomposeResult = decompose(r_coeff);
-    let r1: u32 = dec.high_bits % 16u32;
+    let second_value: u32 = dec.high_bits % 16u32;
     match hint != 0u8 {
         true ->
             match dec.low_positive {
-                true -> (r1 + 1u32) % 16u32,
-                false -> (r1 + 15u32) % 16u32
+                true -> (second_value + 1u32) % 16u32,
+                false -> (second_value + 15u32) % 16u32
             },
-        false -> r1
+        false -> second_value
     }
 }
 
@@ -784,20 +784,25 @@ machine sample_in_ball(
         sponge: @mutable |sha3|::Sponge,
         output: @mutable Poly,
         signs: u64,
-        pos: u64
+        cursor_position: u64
     )
-        requires sponge.rate > 0u64 && sponge.rate <= 200u64 && sponge.position <= sponge.rate && sponge.squeezing && pos >= 207u64 && pos <= 256u64
+        requires sponge.rate > 0u64
+            && sponge.rate <= 200u64
+            && sponge.position <= sponge.rate
+            && sponge.squeezing
+            && cursor_position >= 207u64
+            && cursor_position <= 256u64
         reaches none
         terminates? {
-        transition pos < 256u64 {
+        transition cursor_position < 256u64 {
             true -> {
-                let target: u64 = squeeze_le(sponge, pos);
-                output.coeffs[pos] = output.coeffs[target];
+                let target: u64 = squeeze_le(sponge, cursor_position);
+                output.coeffs[cursor_position] = output.coeffs[target];
                 output.coeffs[target] = match (signs & 1u64) == 0u64 {
                     true -> 1u32,
                     false -> 8380416u32
                 };
-                ball_loop(sponge, output, signs >> 1u64, pos + 1u64)
+                ball_loop(sponge, output, signs >> 1u64, cursor_position + 1u64)
             },
             _ -> {}
         }
@@ -1184,9 +1189,9 @@ machine expand_mask(
                 |sha3|::absorb_byte(@mutable sponge, (counter & 0xffu64) as u8);
                 |sha3|::absorb_byte(@mutable sponge, ((counter >> 8u64) & 0xffu64) as u8);
                 |sha3|::finalize(@mutable sponge);
-                mutable buf: [u8; 640];
-                |sha3|::squeeze(@mutable sponge, @mutable buf[..]);
-                unpack_z_poly(@buf[..], @mutable y_vec.polys[poly_index]);
+                mutable buffer: [u8; 640];
+                |sha3|::squeeze(@mutable sponge, @mutable buffer[..]);
+                unpack_z_poly(@buffer[..], @mutable y_vec.polys[poly_index]);
                 poly_loop(rho_double_prime, kappa, y_vec, poly_index + 1u64)
             },
             _ -> {}
@@ -1416,9 +1421,9 @@ public machine keygen_internal(
         terminates by coeff_index -> |nat|::Nat::IncreasingTo(256u64) {
         transition coeff_index < 256u64 {
             true -> {
-                let res: Power2RoundResult = power2_round(t_and_t1.coeffs[coeff_index] % 8380417u32);
-                t_and_t1.coeffs[coeff_index] = res.high_bits;
-                dst_t0.coeffs[coeff_index] = res.low_biased;
+                let outcome: Power2RoundResult = power2_round(t_and_t1.coeffs[coeff_index] % 8380417u32);
+                t_and_t1.coeffs[coeff_index] = outcome.high_bits;
+                dst_t0.coeffs[coeff_index] = outcome.low_biased;
                 split_poly_in_place(t_and_t1, dst_t0, coeff_index + 1u64)
             },
             _ -> {}
@@ -1449,7 +1454,7 @@ machine sign_with_mu(
     attempt_loop(sk, mu, @rho_double_prime, @table, signature, 0u64)
 
     machine ntt_l(
-        vec: @mutable PolyVecL,
+        vector: @mutable PolyVecL,
         table: @NttTable,
         poly_index: u64
     )
@@ -1458,8 +1463,8 @@ machine sign_with_mu(
         terminates by poly_index -> |nat|::Nat::IncreasingTo(5u64) {
         transition poly_index < 5u64 {
             true -> {
-                ntt(@mutable vec.polys[poly_index], table);
-                ntt_l(vec, table, poly_index + 1u64)
+                ntt(@mutable vector.polys[poly_index], table);
+                ntt_l(vector, table, poly_index + 1u64)
             },
             _ -> {}
         }
@@ -1875,7 +1880,7 @@ machine verify_with_mu(
     }
 
     machine ntt_l(
-        vec: @mutable PolyVecL,
+        vector: @mutable PolyVecL,
         table: @NttTable,
         poly_index: u64
     )
@@ -1884,8 +1889,8 @@ machine verify_with_mu(
         terminates by poly_index -> |nat|::Nat::IncreasingTo(5u64) {
         transition poly_index < 5u64 {
             true -> {
-                ntt(@mutable vec.polys[poly_index], table);
-                ntt_l(vec, table, poly_index + 1u64)
+                ntt(@mutable vector.polys[poly_index], table);
+                ntt_l(vector, table, poly_index + 1u64)
             },
             _ -> {}
         }

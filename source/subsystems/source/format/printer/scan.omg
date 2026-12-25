@@ -44,50 +44,50 @@ public machine is_ident(
 public machine is_machine_clause_keyword(
     source: @[u8],
     start: u64,
-    len: u64
+    length: u64
 ) -> bool8 {
-    transition len {
+    transition length {
         5 -> {
             let kw_word: [u8; 5] = "where";
-            |stream|::span_eq_bytes(source, start, len, @kw_word[..])
+            |stream|::span_eq_bytes(source, start, length, @kw_word[..])
         },
         6 -> {
             let kw_word: [u8; 6] = "blocks";
-            |stream|::span_eq_bytes(source, start, len, @kw_word[..])
+            |stream|::span_eq_bytes(source, start, length, @kw_word[..])
         },
         7 -> {
             let kw_opt0: [u8; 7] = "ensures";
             let kw_opt1: [u8; 7] = "reaches";
             let kw_opt2: [u8; 7] = "invokes";
             let kw_opt3: [u8; 7] = "crashes";
-            |stream|::span_eq_bytes(source, start, len, @kw_opt0[..]) || |stream|::span_eq_bytes(source, start, len, @kw_opt1[..]) || |stream|::span_eq_bytes(
+            |stream|::span_eq_bytes(source, start, length, @kw_opt0[..]) || |stream|::span_eq_bytes(source, start, length, @kw_opt1[..]) || |stream|::span_eq_bytes(
                 source,
                 start,
-                len,
+                length,
                 @kw_opt2[..]
-            ) || |stream|::span_eq_bytes(source, start, len, @kw_opt3[..])
+            ) || |stream|::span_eq_bytes(source, start, length, @kw_opt3[..])
         },
         8 -> {
             let kw_opt0: [u8; 8] = "requires";
             let kw_opt1: [u8; 8] = "suspends";
             let kw_opt2: [u8; 8] = "clobbers";
             let kw_opt3: [u8; 8] = "outcomes";
-            |stream|::span_eq_bytes(source, start, len, @kw_opt0[..]) || |stream|::span_eq_bytes(source, start, len, @kw_opt1[..]) || |stream|::span_eq_bytes(
+            |stream|::span_eq_bytes(source, start, length, @kw_opt0[..]) || |stream|::span_eq_bytes(source, start, length, @kw_opt1[..]) || |stream|::span_eq_bytes(
                 source,
                 start,
-                len,
+                length,
                 @kw_opt2[..]
-            ) || |stream|::span_eq_bytes(source, start, len, @kw_opt3[..])
+            ) || |stream|::span_eq_bytes(source, start, length, @kw_opt3[..])
         },
         9 -> {
             let kw_opt0: [u8; 9] = "registers";
             let kw_opt1: [u8; 9] = "selectors";
-            |stream|::span_eq_bytes(source, start, len, @kw_opt0[..]) || |stream|::span_eq_bytes(source, start, len, @kw_opt1[..])
+            |stream|::span_eq_bytes(source, start, length, @kw_opt0[..]) || |stream|::span_eq_bytes(source, start, length, @kw_opt1[..])
         },
         10 -> {
             let kw_opt0: [u8; 10] = "terminates";
             let kw_opt1: [u8; 10] = "same_stack";
-            |stream|::span_eq_bytes(source, start, len, @kw_opt0[..]) || |stream|::span_eq_bytes(source, start, len, @kw_opt1[..])
+            |stream|::span_eq_bytes(source, start, length, @kw_opt0[..]) || |stream|::span_eq_bytes(source, start, length, @kw_opt1[..])
         },
         _ -> false
     }
@@ -96,20 +96,20 @@ public machine is_machine_clause_keyword(
 public machine is_decl_clause_keyword(
     source: @[u8],
     start: u64,
-    len: u64
+    length: u64
 ) -> bool8 {
-    transition len {
+    transition length {
         6 -> {
             let kw_word: [u8; 6] = "access";
-            |stream|::span_eq_bytes(source, start, len, @kw_word[..])
+            |stream|::span_eq_bytes(source, start, length, @kw_word[..])
         },
         7 -> {
             let kw_word: [u8; 7] = "ensures";
-            |stream|::span_eq_bytes(source, start, len, @kw_word[..])
+            |stream|::span_eq_bytes(source, start, length, @kw_word[..])
         },
         8 -> {
             let kw_word: [u8; 8] = "requires";
-            |stream|::span_eq_bytes(source, start, len, @kw_word[..])
+            |stream|::span_eq_bytes(source, start, length, @kw_word[..])
         },
         _ -> false
     }
@@ -118,11 +118,11 @@ public machine is_decl_clause_keyword(
 machine is_keyword_like_space_before_paren(
     source: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8 {
-    transition start <= source.length && len <= source.length - start {
+    transition start <= source.length && byte_length <= source.length - start {
         false -> false,
-        true -> check_paren_word(@source[start..start + len])
+        true -> check_paren_word(@source[start..start + byte_length])
     }
 
     machine check_paren_word(
@@ -164,11 +164,11 @@ machine is_keyword_like_space_before_paren(
 machine is_keyword_like_space_before_bracket(
     source: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8 {
-    transition start <= source.length && len <= source.length - start {
+    transition start <= source.length && byte_length <= source.length - start {
         false -> false,
-        true -> check_bracket_word(@source[start..start + len])
+        true -> check_bracket_word(@source[start..start + byte_length])
     }
 
     machine check_bracket_word(
@@ -204,9 +204,9 @@ machine is_keyword_like_space_before_bracket(
 machine starts_ascii_upper(
     source: @[u8],
     start: u64,
-    len: u64
+    byte_length: u64
 ) -> bool8 {
-    transition len > 0 && start < source.length {
+    transition byte_length > 0 && start < source.length {
         true -> {
             let first_byte: u8 = source[start];
             first_byte >= 65 && first_byte <= 90
@@ -455,24 +455,24 @@ public machine compute_generic_brackets(
     machine is_decl_header_ident(
         source: @[u8],
         start: u64,
-        len: u64
+        length: u64
     ) -> bool8 {
-        transition len {
+        transition length {
             5 -> {
                 let kw_trait: [u8; 5] = "trait";
-                |stream|::span_eq_bytes(source, start, len, @kw_trait[..])
+                |stream|::span_eq_bytes(source, start, length, @kw_trait[..])
             },
             6 -> {
                 let kw_domain: [u8; 6] = "domain";
-                |stream|::span_eq_bytes(source, start, len, @kw_domain[..])
+                |stream|::span_eq_bytes(source, start, length, @kw_domain[..])
             },
             7 -> {
                 let kw_measure: [u8; 7] = "measure";
-                |stream|::span_eq_bytes(source, start, len, @kw_measure[..])
+                |stream|::span_eq_bytes(source, start, length, @kw_measure[..])
             },
             11 -> {
                 let kw_proposition: [u8; 11] = "proposition";
-                |stream|::span_eq_bytes(source, start, len, @kw_proposition[..])
+                |stream|::span_eq_bytes(source, start, length, @kw_proposition[..])
             },
             _ -> false
         }
@@ -481,46 +481,42 @@ public machine compute_generic_brackets(
     machine is_decl_header_stop_ident(
         source: @[u8],
         start: u64,
-        len: u64
+        length: u64
     ) -> bool8 {
-        transition len {
+        transition length {
             2 -> {
                 let kw_in: [u8; 2] = "in";
-                |stream|::span_eq_bytes(source, start, len, @kw_in[..])
+                |stream|::span_eq_bytes(source, start, length, @kw_in[..])
             },
             5 -> {
                 let kw_where: [u8; 5] = "where";
-                |stream|::span_eq_bytes(source, start, len, @kw_where[..])
+                |stream|::span_eq_bytes(source, start, length, @kw_where[..])
             },
             6 -> {
                 let kw_access: [u8; 6] = "access";
                 let kw_blocks: [u8; 6] = "blocks";
-                |stream|::span_eq_bytes(source, start, len, @kw_access[..]) || |stream|::span_eq_bytes(source, start, len, @kw_blocks[..])
+                |stream|::span_eq_bytes(source, start, length, @kw_access[..]) || |stream|::span_eq_bytes(source, start, length, @kw_blocks[..])
             },
             7 -> {
                 let kw_ensures: [u8; 7] = "ensures";
                 let kw_reaches: [u8; 7] = "reaches";
                 let kw_invokes: [u8; 7] = "invokes";
                 let kw_crashes: [u8; 7] = "crashes";
-                |stream|::span_eq_bytes(source, start, len, @kw_ensures[..]) || |stream|::span_eq_bytes(source, start, len, @kw_reaches[..]) || |stream|::span_eq_bytes(
-                    source,
-                    start,
-                    len,
-                    @kw_invokes[..]
-                ) || |stream|::span_eq_bytes(source, start, len, @kw_crashes[..])
+                |stream|::span_eq_bytes(source, start, length, @kw_ensures[..]) || |stream|::span_eq_bytes(source, start, length, @kw_reaches[..])
+                    || |stream|::span_eq_bytes(source, start, length, @kw_invokes[..]) || |stream|::span_eq_bytes(source, start, length, @kw_crashes[..])
             },
             8 -> {
                 let kw_requires: [u8; 8] = "requires";
                 let kw_suspends: [u8; 8] = "suspends";
-                |stream|::span_eq_bytes(source, start, len, @kw_requires[..]) || |stream|::span_eq_bytes(source, start, len, @kw_suspends[..])
+                |stream|::span_eq_bytes(source, start, length, @kw_requires[..]) || |stream|::span_eq_bytes(source, start, length, @kw_suspends[..])
             },
             9 -> {
                 let kw_satisfies: [u8; 9] = "satisfies";
-                |stream|::span_eq_bytes(source, start, len, @kw_satisfies[..])
+                |stream|::span_eq_bytes(source, start, length, @kw_satisfies[..])
             },
             10 -> {
                 let kw_terminates: [u8; 10] = "terminates";
-                |stream|::span_eq_bytes(source, start, len, @kw_terminates[..])
+                |stream|::span_eq_bytes(source, start, length, @kw_terminates[..])
             },
             _ -> false
         }
@@ -645,13 +641,17 @@ public machine compute_generic_brackets(
         machine is_valid_ident_after_gt(
             source: @[u8],
             start: u64,
-            len: u64
+            length: u64
         ) -> bool8 {
             let kw_in: [u8; 2] = "in";
             let kw_satisfies: [u8; 9] = "satisfies";
             let kw_access: [u8; 6] = "access";
-            starts_ascii_upper(source, start, len) || is_machine_clause_keyword(source, start, len) || |stream|::span_eq_bytes(source, start, len, @kw_in[..])
-                || |stream|::span_eq_bytes(source, start, len, @kw_satisfies[..]) || |stream|::span_eq_bytes(source, start, len, @kw_access[..])
+            starts_ascii_upper(source, start, length) || is_machine_clause_keyword(source, start, length) || |stream|::span_eq_bytes(
+                source,
+                start,
+                length,
+                @kw_in[..]
+            ) || |stream|::span_eq_bytes(source, start, length, @kw_satisfies[..]) || |stream|::span_eq_bytes(source, start, length, @kw_access[..])
         }
     }
 }
@@ -817,11 +817,11 @@ public machine needs_space(
         machine is_unary_prev_ident(
             source: @[u8],
             start: u64,
-            len: u64
+            byte_length: u64
         ) -> bool8 {
-            transition start <= source.length && len <= source.length - start {
+            transition start <= source.length && byte_length <= source.length - start {
                 false -> false,
-                true -> check_unary_word(@source[start..start + len])
+                true -> check_unary_word(@source[start..start + byte_length])
             }
 
             machine check_unary_word(
@@ -1400,14 +1400,14 @@ public machine find_decl_body_or_semi(
 public machine detect_machine_decl(
     source: @[u8],
     tokens: @[|stream|::CodeToken],
-    pos: u64,
+    position: u64,
     end: u64
 ) -> u64 {
     let kw_boundary: [u8; 8] = "boundary";
     let kw_asm: [u8; 3] = "asm";
-    let after_public: u64 = match pos < end && pos < tokens.length && tok_kind(tokens, pos) == |stream|::FK_KW_PUBLIC {
-        true -> pos + 1,
-        _ -> pos
+    let after_public: u64 = match position < end && position < tokens.length && tok_kind(tokens, position) == |stream|::FK_KW_PUBLIC {
+        true -> position + 1,
+        _ -> position
     };
     let after_boundary: u64 = match after_public < end && is_ident(source, tokens, after_public, @kw_boundary[..]) {
         true -> after_public + 1,
@@ -1428,7 +1428,7 @@ public machine is_decl_with_block(
     source: @[u8],
     tokens: @[|stream|::CodeToken],
     delim_match: @[u32],
-    pos: u64,
+    position: u64,
     end: u64
 ) -> bool8 {
     let kw_boundary: [u8; 8] = "boundary";
@@ -1437,9 +1437,9 @@ public machine is_decl_with_block(
     let kw_proof: [u8; 5] = "proof";
     let kw_lemma: [u8; 5] = "lemma";
     let kw_satisfies: [u8; 9] = "satisfies";
-    let after_public: u64 = match pos < end && tok_kind(tokens, pos) == |stream|::FK_KW_PUBLIC {
-        true -> pos + 1,
-        _ -> pos
+    let after_public: u64 = match position < end && tok_kind(tokens, position) == |stream|::FK_KW_PUBLIC {
+        true -> position + 1,
+        _ -> position
     };
     let after_boundary: u64 = match after_public < end && is_ident(source, tokens, after_public, @kw_boundary[..]) {
         true -> after_public + 1,
@@ -1460,16 +1460,16 @@ public machine is_decl_with_block(
                 after_boundary,
                 @kw_lemma[..]
             );
-            let delim_pos: u64 = find_decl_body_or_semi(tokens, delim_match, pos, end);
+            let delim_pos: u64 = find_decl_body_or_semi(tokens, delim_match, position, end);
             let opens_brace: bool8 = delim_pos > 0 && tok_kind(tokens, delim_pos - 1) == |stream|::FK_LBRACE;
             match {
                 !opens_brace -> false,
-                is_decl_kw -> find_top_level(tokens, delim_match, pos, delim_pos - 1, |stream|::FK_EQ) == 0,
+                is_decl_kw -> find_top_level(tokens, delim_match, position, delim_pos - 1, |stream|::FK_EQ) == 0,
                 _ ->
-                    has_top_level_ident(source, tokens, delim_match, pos, delim_pos - 1, @kw_satisfies[..]) && find_top_level(
+                    has_top_level_ident(source, tokens, delim_match, position, delim_pos - 1, @kw_satisfies[..]) && find_top_level(
                         tokens,
                         delim_match,
-                        pos,
+                        position,
                         delim_pos - 1,
                         |stream|::FK_EQ
                     ) == 0
@@ -1963,11 +1963,11 @@ public machine split_header_clauses(
             _ -> true
         };
         let final_top: u64 = $top;
-        let len: u64 = match final_top >= base {
+        let length: u64 = match final_top >= base {
             true -> final_top - base,
             _ -> 0
         };
-        SplitSpan { base: base, len: len, ok: ok }
+        SplitSpan { base: base, len: length, ok: ok }
     }
 
     machine scan_header_clauses(
@@ -2144,11 +2144,11 @@ public machine split_decl_clauses(
                     _ -> true
                 };
                 let final_top: u64 = $top;
-                let len: u64 = match final_top >= base {
+                let byte_length: u64 = match final_top >= base {
                     true -> final_top - base,
                     _ -> 0
                 };
-                SplitSpan { base: base, len: len, ok: ok }
+                SplitSpan { base: base, len: byte_length, ok: ok }
             }
         }
     }
@@ -2181,11 +2181,11 @@ public machine split_comma_list(
             _ -> true
         };
         let final_top: u64 = $top;
-        let len: u64 = match final_top >= base {
+        let length: u64 = match final_top >= base {
             true -> final_top - base,
             _ -> 0
         };
-        SplitSpan { base: base, len: len, ok: ok }
+        SplitSpan { base: base, len: length, ok: ok }
     }
 
     machine scan_comma_items(
@@ -2281,30 +2281,30 @@ machine finish_transition_arms(
     ok: bool8
 ) -> SplitSpan {
     let final_top: u64 = $top;
-    let len: u64 = match final_top >= base {
+    let length: u64 = match final_top >= base {
         true -> final_top - base,
         _ -> 0
     };
-    SplitSpan { base: base, len: len, ok: ok }
+    SplitSpan { base: base, len: length, ok: ok }
 }
 
 machine scan_transition_arms(
     tokens: @[|stream|::CodeToken],
     delim_match: @[u32],
-    pos: u64,
+    position: u64,
     end: u64,
     scratch: @mutable [ListItem],
     top: @mutable u64,
     base: u64
 ) -> SplitSpan
-    requires pos <= end
-    terminates by end - pos {
-    transition pos < end {
+    requires position <= end
+    terminates by end - position {
+    transition position < end {
         true -> {
-            let arrow_pos: u64 = find_top_level(tokens, delim_match, pos, end, |stream|::FK_ARROW);
+            let arrow_pos: u64 = find_top_level(tokens, delim_match, position, end, |stream|::FK_ARROW);
             transition arrow_pos == 0 {
                 true -> {
-                    let ok: bool8 = push_item(scratch, top, pos, end, 0);
+                    let ok: bool8 = push_item(scratch, top, position, end, 0);
                     finish_transition_arms(top, base, ok)
                 },
                 _ -> {
@@ -2319,8 +2319,8 @@ machine scan_transition_arms(
                             let rbrace: u64 = rbrace_pos - 1;
                             let has_comma: bool8 = rbrace + 1 < end && tok_kind(tokens, rbrace + 1) == |stream|::FK_COMMA && rbrace + 1 < 4294967294u64;
                             let ok: bool8 = match has_comma {
-                                true -> push_item(scratch, top, pos, rbrace + 1, rbrace + 2),
-                                _ -> push_item(scratch, top, pos, rbrace + 1, 0)
+                                true -> push_item(scratch, top, position, rbrace + 1, rbrace + 2),
+                                _ -> push_item(scratch, top, position, rbrace + 1, 0)
                             };
                             transition ok {
                                 true -> {
@@ -2328,7 +2328,7 @@ machine scan_transition_arms(
                                         true -> rbrace + 2,
                                         _ -> rbrace + 1
                                     };
-                                    transition next_pos <= end && end - next_pos < end - pos {
+                                    transition next_pos <= end && end - next_pos < end - position {
                                         true -> scan_transition_arms(tokens, delim_match, next_pos, end, scratch, top, base),
                                         _ -> finish_transition_arms(top, base, true)
                                     }
@@ -2341,11 +2341,11 @@ machine scan_transition_arms(
                             transition comma_pos > 0 && comma_pos <= end {
                                 true -> {
                                     let comma: u64 = comma_pos - 1;
-                                    let ok: bool8 = push_item(scratch, top, pos, comma, comma_pos);
+                                    let ok: bool8 = push_item(scratch, top, position, comma, comma_pos);
                                     transition ok {
                                         true -> {
                                             let next_pos: u64 = comma + 1;
-                                            transition next_pos <= end && end - next_pos < end - pos {
+                                            transition next_pos <= end && end - next_pos < end - position {
                                                 true -> scan_transition_arms(tokens, delim_match, next_pos, end, scratch, top, base),
                                                 _ -> finish_transition_arms(top, base, true)
                                             }
@@ -2354,7 +2354,7 @@ machine scan_transition_arms(
                                     }
                                 },
                                 _ -> {
-                                    let ok: bool8 = push_item(scratch, top, pos, end, 0);
+                                    let ok: bool8 = push_item(scratch, top, position, end, 0);
                                     finish_transition_arms(top, base, ok)
                                 }
                             }

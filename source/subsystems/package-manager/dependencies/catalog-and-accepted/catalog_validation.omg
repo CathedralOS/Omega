@@ -82,30 +82,30 @@ data CoordinateSearchResult [copy] {
 }
 
 machine bool_to_u64(
-    v: bool8
+    value: bool8
 ) -> u64 {
-    transition v {
+    transition value {
         true -> 1u64,
         false -> 0u64
     }
 }
 
 machine coord_strictly_before(
-    a: CatalogDepRow,
-    b: CatalogDepRow
+    left: CatalogDepRow,
+    right: CatalogDepRow
 ) -> bool8 {
-    transition a.observer_id != b.observer_id {
-        true -> a.observer_id < b.observer_id,
+    transition left.observer_id != right.observer_id {
+        true -> left.observer_id < right.observer_id,
         false -> {
             // Option<usize> ordering: None < Some(_)
-            let a_prep_tag: u64 = bool_to_u64(a.has_preparation);
-            let b_prep_tag: u64 = bool_to_u64(b.has_preparation);
+            let a_prep_tag: u64 = bool_to_u64(left.has_preparation);
+            let b_prep_tag: u64 = bool_to_u64(right.has_preparation);
             transition a_prep_tag != b_prep_tag {
                 true -> a_prep_tag < b_prep_tag,
                 false -> {
-                    transition a.has_preparation && a.prep_ordinal != b.prep_ordinal {
-                        true -> a.prep_ordinal < b.prep_ordinal,
-                        false -> a.purpose < b.purpose || (a.purpose == b.purpose && a.ordinal < b.ordinal)
+                    transition left.has_preparation && left.prep_ordinal != right.prep_ordinal {
+                        true -> left.prep_ordinal < right.prep_ordinal,
+                        false -> left.purpose < right.purpose || (left.purpose == right.purpose && left.ordinal < right.ordinal)
                     }
                 }
             }
@@ -118,18 +118,18 @@ machine has_anchored_member_slice_loop(
     src_len: u64,
     lineage: u64,
     resolution_id: u64,
-    idx: u64
+    index: u64
 ) -> bool8
-    requires src_len <= sources.length && idx <= src_len
-    terminates by src_len - idx {
-    transition idx < src_len {
+    requires src_len <= sources.length && index <= src_len
+    terminates by src_len - index {
+    transition index < src_len {
         false -> false,
         true -> {
-            let s: SourceCustodyEntry = sources[idx];
-            let hit: bool8 = s.is_member_nav && s.lineage == lineage && s.resolution_id == resolution_id;
+            let slice: SourceCustodyEntry = sources[index];
+            let hit: bool8 = slice.is_member_nav && slice.lineage == lineage && slice.resolution_id == resolution_id;
             transition hit {
                 true -> true,
-                false -> has_anchored_member_slice_loop(sources, src_len, lineage, resolution_id, idx + 1u64)
+                false -> has_anchored_member_slice_loop(sources, src_len, lineage, resolution_id, index + 1u64)
             }
         }
     }
@@ -181,18 +181,18 @@ machine has_adjacent_custody_conflict_slice_loop(
 }
 
 machine copy_sources_slice_loop(
-    src: @[SourceCustodyEntry],
-    dst: @mutable [SourceCustodyEntry],
+    source: @[SourceCustodyEntry],
+    destination: @mutable [SourceCustodyEntry],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= source.length && count <= destination.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            dst[idx] = src[idx];
-            copy_sources_slice_loop(src, dst, count, idx + 1u64)
+            destination[index] = source[index];
+            copy_sources_slice_loop(source, destination, count, index + 1u64)
         }
     }
 }
@@ -221,9 +221,9 @@ machine sift_down_sources_slice(
             };
             transition best > root && end - best < end - root && items[root].key_id < items[best].key_id {
                 true -> {
-                    let tmp: SourceCustodyEntry = items[root];
+                    let temporary: SourceCustodyEntry = items[root];
                     items[root] = items[best];
-                    items[best] = tmp;
+                    items[best] = temporary;
                     sift_down_sources_slice(items, best, end)
                 },
                 false -> {}
@@ -235,15 +235,15 @@ machine sift_down_sources_slice(
 
 machine build_sources_heap_slice(
     items: @mutable [SourceCustodyEntry],
-    n: u64,
-    pos: u64
+    count: u64,
+    position: u64
 )
-    requires n <= items.length && pos <= n
-    terminates by pos {
-    transition pos > 0u64 {
+    requires count <= items.length && position <= count
+    terminates by position {
+    transition position > 0u64 {
         true -> {
-            sift_down_sources_slice(items, pos - 1u64, n);
-            build_sources_heap_slice(items, n, pos - 1u64)
+            sift_down_sources_slice(items, position - 1u64, count);
+            build_sources_heap_slice(items, count, position - 1u64)
         },
         false -> {}
     }
@@ -258,9 +258,9 @@ machine drain_sources_heap_slice(
     transition end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
-            let tmp: SourceCustodyEntry = items[0u64];
+            let temporary: SourceCustodyEntry = items[0u64];
             items[0u64] = items[last];
-            items[last] = tmp;
+            items[last] = temporary;
             sift_down_sources_slice(items, 0u64, last);
             drain_sources_heap_slice(items, last)
         },
@@ -270,13 +270,13 @@ machine drain_sources_heap_slice(
 
 machine heapsort_sources_slice(
     items: @mutable [SourceCustodyEntry],
-    n: u64
+    count: u64
 )
-    requires n <= items.length {
-    transition n > 1u64 {
+    requires count <= items.length {
+    transition count > 1u64 {
         true -> {
-            build_sources_heap_slice(items, n, n / 2u64);
-            drain_sources_heap_slice(items, n);
+            build_sources_heap_slice(items, count, count / 2u64);
+            drain_sources_heap_slice(items, count);
         },
         false -> {}
     }
@@ -320,18 +320,18 @@ machine check_custody_conflict_with_scratch(
 
 machine check_prev_dep_slice(
     deps: @[CatalogDepRow],
-    idx: u64,
-    cur: CatalogDepRow
+    index: u64,
+    current: CatalogDepRow
 ) -> u64 {
-    transition idx == 0u64 || idx >= deps.length {
+    transition index == 0u64 || index >= deps.length {
         true -> CAT_OK,
         false -> {
-            let prev: CatalogDepRow = deps[idx - 1u64];
-            transition !coord_strictly_before(prev, cur) {
+            let prev: CatalogDepRow = deps[index - 1u64];
+            transition !coord_strictly_before(prev, current) {
                 true -> CAT_ERR_ORDER,
                 false -> {
-                    let bad_succ: bool8 = prev.observer_id == cur.observer_id && prev.has_preparation && cur.has_preparation && prev.prep_ordinal == cur.prep_ordinal
-                        && prev.prep_successor != cur.prep_successor;
+                    let bad_succ: bool8 = prev.observer_id == current.observer_id && prev.has_preparation && current.has_preparation && prev.prep_ordinal == current.prep_ordinal
+                        && prev.prep_successor != current.prep_successor;
                     transition bad_succ {
                         true -> CAT_ERR_PREP_SUCCESSOR,
                         false -> CAT_OK
@@ -343,7 +343,7 @@ machine check_prev_dep_slice(
 }
 
 machine check_observer_and_ledger_slice(
-    d: CatalogDepRow,
+    depth: CatalogDepRow,
     sources: @[SourceCustodyEntry],
     src_len: u64,
     has_previous_anchored_workspace: bool8,
@@ -351,17 +351,17 @@ machine check_observer_and_ledger_slice(
     previous_anchored_resolution_id: u64
 ) -> u64
     requires src_len <= sources.length {
-    transition d.observer_kind == OBS_WORKSPACE {
+    transition depth.observer_kind == OBS_WORKSPACE {
         true -> {
             // Pre-check Git resolution before scanning for anchored member (matching Rust backport).
-            transition !d.observer_resolution_is_git {
+            transition !depth.observer_resolution_is_git {
                 true -> CAT_ERR_UNANCHORED_GIT_ROOT,
                 false -> {
-                    let matches_previous: bool8 = has_previous_anchored_workspace && previous_anchored_lineage == d.observer_lineage && previous_anchored_resolution_id == d.observer_resolution_id;
+                    let matches_previous: bool8 = has_previous_anchored_workspace && previous_anchored_lineage == depth.observer_lineage && previous_anchored_resolution_id == depth.observer_resolution_id;
                     transition matches_previous {
                         true -> CAT_OK,
                         false -> {
-                            transition has_anchored_member_slice_loop(sources, src_len, d.observer_lineage, d.observer_resolution_id, 0u64) {
+                            transition has_anchored_member_slice_loop(sources, src_len, depth.observer_lineage, depth.observer_resolution_id, 0u64) {
                                 true -> CAT_OK,
                                 false -> CAT_ERR_UNANCHORED_GIT_ROOT
                             }
@@ -371,11 +371,11 @@ machine check_observer_and_ledger_slice(
             }
         },
         false -> {
-            transition d.observer_kind != OBS_MEMBER {
+            transition depth.observer_kind != OBS_MEMBER {
                 true -> CAT_ERR_PROVIDER_SHAPE,
                 false -> {
                     // Only un-prepared member observations must match complete dependency ledger.
-                    transition !d.has_preparation && !d.member_ledger_matches {
+                    transition !depth.has_preparation && !depth.member_ledger_matches {
                         true -> CAT_ERR_LEDGER_DISAGREE,
                         false -> CAT_OK
                     }
@@ -409,27 +409,27 @@ machine validate_deps_slice_loop(
     subject_target: u64,
     max_pkgs: u64,
     max_reqs: u64,
-    idx: u64,
+    index: u64,
     acc_pkgs: u64,
     acc_reqs: u64,
     has_previous_anchored_workspace: bool8,
     previous_anchored_lineage: u64,
     previous_anchored_resolution_id: u64
 ) -> u64
-    requires dep_len <= deps.length && src_len <= sources.length && idx <= dep_len
-    terminates by dep_len - idx {
-    transition idx < dep_len {
+    requires dep_len <= deps.length && src_len <= sources.length && index <= dep_len
+    terminates by dep_len - index {
+    transition index < dep_len {
         false -> CAT_OK,
         true -> {
-            let d: CatalogDepRow = deps[idx];
-            let shape_ok: bool8 = !d.provider_has_nested_catalog && d.provider_target == subject_target && d.provider_root_role == ROLE_PACKAGE
-                && d.purpose <= 1u64;
+            let depth: CatalogDepRow = deps[index];
+            let shape_ok: bool8 = !depth.provider_has_nested_catalog && depth.provider_target == subject_target && depth.provider_root_role == ROLE_PACKAGE
+                && depth.purpose <= 1u64;
             transition !shape_ok {
                 true -> CAT_ERR_PROVIDER_SHAPE,
                 false -> {
                     let after_one_pkg: CheckedAddResult = checked_add_within_limit(acc_pkgs, 1u64, max_pkgs);
                     let next_pkgs_res: CheckedAddResult = match after_one_pkg.ok {
-                        true -> checked_add_within_limit(after_one_pkg.value, d.provider_pkg_count, max_pkgs),
+                        true -> checked_add_within_limit(after_one_pkg.value, depth.provider_pkg_count, max_pkgs),
                         false -> CheckedAddResult { ok: false, value: 0u64 }
                     };
                     transition !next_pkgs_res.ok {
@@ -437,7 +437,7 @@ machine validate_deps_slice_loop(
                         false -> {
                             let after_one_req: CheckedAddResult = checked_add_within_limit(acc_reqs, 1u64, max_reqs);
                             let next_reqs_res: CheckedAddResult = match after_one_req.ok {
-                                true -> checked_add_within_limit(after_one_req.value, d.provider_req_count, max_reqs),
+                                true -> checked_add_within_limit(after_one_req.value, depth.provider_req_count, max_reqs),
                                 false -> CheckedAddResult { ok: false, value: 0u64 }
                             };
                             transition !next_reqs_res.ok {
@@ -445,12 +445,12 @@ machine validate_deps_slice_loop(
                                 false -> {
                                     let next_pkgs: u64 = next_pkgs_res.value;
                                     let next_reqs: u64 = next_reqs_res.value;
-                                    let order_err: u64 = check_prev_dep_slice(deps, idx, d);
+                                    let order_err: u64 = check_prev_dep_slice(deps, index, depth);
                                     transition order_err != CAT_OK {
                                         true -> order_err,
                                         false -> {
                                             let obs_err: u64 = check_observer_and_ledger_slice(
-                                                d,
+                                                depth,
                                                 sources,
                                                 src_len,
                                                 has_previous_anchored_workspace,
@@ -460,7 +460,7 @@ machine validate_deps_slice_loop(
                                             transition obs_err != CAT_OK {
                                                 true -> obs_err,
                                                 false -> {
-                                                    transition d.observer_kind == OBS_WORKSPACE {
+                                                    transition depth.observer_kind == OBS_WORKSPACE {
                                                         true ->
                                                             validate_deps_slice_loop(
                                                                 deps,
@@ -470,12 +470,12 @@ machine validate_deps_slice_loop(
                                                                 subject_target,
                                                                 max_pkgs,
                                                                 max_reqs,
-                                                                idx + 1u64,
+                                                                index + 1u64,
                                                                 next_pkgs,
                                                                 next_reqs,
                                                                 true,
-                                                                d.observer_lineage,
-                                                                d.observer_resolution_id
+                                                                depth.observer_lineage,
+                                                                depth.observer_resolution_id
                                                             ),
                                                         false ->
                                                             validate_deps_slice_loop(
@@ -486,7 +486,7 @@ machine validate_deps_slice_loop(
                                                                 subject_target,
                                                                 max_pkgs,
                                                                 max_reqs,
-                                                                idx + 1u64,
+                                                                index + 1u64,
                                                                 next_pkgs,
                                                                 next_reqs,
                                                                 has_previous_anchored_workspace,
@@ -530,7 +530,7 @@ public machine validate_catalog_dependencies_with_scratch(
                     transition dep_len == 0u64 {
                         true -> CAT_OK,
                         false -> {
-                            let err: u64 = validate_deps_slice_loop(
+                            let error: u64 = validate_deps_slice_loop(
                                 deps,
                                 dep_len,
                                 sources,
@@ -545,8 +545,8 @@ public machine validate_catalog_dependencies_with_scratch(
                                 0u64,
                                 0u64
                             );
-                            transition err != CAT_OK {
-                                true -> err,
+                            transition error != CAT_OK {
+                                true -> error,
                                 false -> check_custody_conflict_with_scratch(sources, src_len, sorted_sources_scratch)
                             }
                         }
@@ -790,18 +790,18 @@ machine project_catalog_dependencies_slice_loop(
 }
 
 machine copy_projected_slice_loop(
-    src: @[ProjectedCatalogDependency],
-    dst: @mutable [ProjectedCatalogDependency],
+    source: @[ProjectedCatalogDependency],
+    destination: @mutable [ProjectedCatalogDependency],
     count: u64,
-    idx: u64
+    index: u64
 )
-    requires count <= src.length && count <= dst.length && idx <= count
-    terminates by count - idx {
-    transition idx < count {
+    requires count <= source.length && count <= destination.length && index <= count
+    terminates by count - index {
+    transition index < count {
         false -> {},
         true -> {
-            dst[idx] = src[idx];
-            copy_projected_slice_loop(src, dst, count, idx + 1u64)
+            destination[index] = source[index];
+            copy_projected_slice_loop(source, destination, count, index + 1u64)
         }
     }
 }

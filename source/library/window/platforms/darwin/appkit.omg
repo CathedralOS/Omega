@@ -37,8 +37,8 @@ public data Window {
 // The content rectangle uses AppKit client units. Frame decorations belong to AppKit.
 public machine open<const Count: u64>(
     title: @[u8; Count],
-    x: i32,
-    y: i32,
+    first_value: i32,
+    second_value: i32,
     width: i32,
     height: i32,
     visible: bool8
@@ -46,13 +46,13 @@ public machine open<const Count: u64>(
     requires Count > 0
     requires title[Count - 1] == 0
     reaches |native_execution|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
-    open_with_minimum::<Count>(title, x, y, width, height, ClientSize { .. }, visible)
+    open_with_minimum::<Count>(title, first_value, second_value, width, height, ClientSize { .. }, visible)
 }
 
 public machine open_with_minimum<const Count: u64>(
     title: @[u8; Count],
-    x: i32,
-    y: i32,
+    first_value: i32,
+    second_value: i32,
     width: i32,
     height: i32,
     minimum: ClientSize,
@@ -62,8 +62,8 @@ public machine open_with_minimum<const Count: u64>(
     requires title[Count - 1] == 0
     reaches |native_execution|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     _ = |cocoa|::AppKit::load();
-    let origin_x: f64 = |float_operations|::F64::from_i32(x);
-    let origin_y: f64 = |float_operations|::F64::from_i32(y);
+    let origin_x: f64 = |float_operations|::F64::from_i32(first_value);
+    let origin_y: f64 = |float_operations|::F64::from_i32(second_value);
     let client_width: f64 = |float_operations|::F64::from_i32(width);
     let client_height: f64 = |float_operations|::F64::from_i32(height);
     mutable class_handle: u64 = |cocoa|::macos_objc_class("NSApplication");

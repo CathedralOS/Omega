@@ -302,16 +302,16 @@ public machine relocate_element_view_descriptor(
 
 machine validate_immutable_seq_step(
     elements: @[ImmutableElemSpec],
-    idx: u64
+    index: u64
 ) -> u32
-    requires idx <= elements.length
-    terminates by elements.length - idx {
-    match idx == elements.length {
+    requires index <= elements.length
+    terminates by elements.length - index {
+    match index == elements.length {
         true -> EVC_OK,
         false -> {
-            let e: ImmutableElemSpec = elements[idx];
-            match e.segment_empty && e.qualifications_empty && e.projected_qualifications_empty {
-                true -> validate_immutable_seq_step(elements, idx + 1u64),
+            let entry: ImmutableElemSpec = elements[index];
+            match entry.segment_empty && entry.qualifications_empty && entry.projected_qualifications_empty {
+                true -> validate_immutable_seq_step(elements, index + 1u64),
                 false -> EVC_ERR_MALFORMED
             }
         }
@@ -342,8 +342,8 @@ public machine view_indexed_position(
     match has_fixed_index && view.window_start <= view.window_end {
         false -> IndexedPositionOutcome { status: EVC_ERR_MALFORMED, position: 0u64 },
         true -> {
-            let len: u64 = view.window_end - view.window_start;
-            match index < len && view.window_start <= |bsb|::BSB_U64_MAX - index {
+            let length: u64 = view.window_end - view.window_start;
+            match index < length && view.window_start <= |bsb|::BSB_U64_MAX - index {
                 true -> IndexedPositionOutcome { status: EVC_OK, position: view.window_start + index },
                 false -> IndexedPositionOutcome { status: EVC_ERR_MALFORMED, position: 0u64 }
             }
@@ -386,12 +386,13 @@ public machine admit_structural_element_access(
             match !writing && view.access == |bsb|::BSB_ACCESS_SHARED_BORROW {
                 false -> fail,
                 true -> {
-                    let pos: IndexedPositionOutcome = view_indexed_position(view, has_fixed_index, index);
-                    match pos.status == EVC_OK {
-                        true -> StructuralAccessOutcome {
+                    let cursor_position: IndexedPositionOutcome = view_indexed_position(view, has_fixed_index, index);
+                    match cursor_position.status == EVC_OK {
+                        true ->
+                            StructuralAccessOutcome {
                                 status: EVC_OK,
                                 route_kind: EVC_ROUTE_IMMUTABLE_SEQUENCE,
-                                selected_position: pos.position
+                                selected_position: cursor_position.position
                             },
                         false -> fail
                     }
@@ -401,12 +402,12 @@ public machine admit_structural_element_access(
             match evc_admits_referent(requested, view.access) {
                 false -> fail,
                 true -> {
-                    let pos: IndexedPositionOutcome = view_indexed_position(view, has_fixed_index, index);
-                    match pos.status == EVC_OK {
+                    let scan_position: IndexedPositionOutcome = view_indexed_position(view, has_fixed_index, index);
+                    match scan_position.status == EVC_OK {
                         true -> StructuralAccessOutcome {
                                 status: EVC_OK,
                                 route_kind: EVC_ROUTE_PROVIDER_ELEMENTS,
-                                selected_position: pos.position
+                                selected_position: scan_position.position
                             },
                         false -> fail
                     }
@@ -427,12 +428,12 @@ public machine admit_structural_element_access(
                                 false -> fail
                             },
                         false -> {
-                            let pos: IndexedPositionOutcome = view_indexed_position(view, has_fixed_index, index);
-                            match pos.status == EVC_OK {
+                            let byte_position: IndexedPositionOutcome = view_indexed_position(view, has_fixed_index, index);
+                            match byte_position.status == EVC_OK {
                                 true -> StructuralAccessOutcome {
                                         status: EVC_OK,
                                         route_kind: EVC_ROUTE_STRUCTURAL,
-                                        selected_position: pos.position
+                                        selected_position: byte_position.position
                                     },
                                 false -> fail
                             }
@@ -468,8 +469,8 @@ public machine admit_captured_storage_home(
             }
         },
         view.backing_kind == EVC_BACKING_REPRESENTATION -> {
-            let len: u64 = element_view_len(view);
-            match has_fixed_index && suffix_empty && element_index < len {
+            let length: u64 = element_view_len(view);
+            match has_fixed_index && suffix_empty && element_index < length {
                 true -> CapturedHomeOutcome { status: EVC_OK, has_home: false, selected_position: 0u64 },
                 false -> fail
             }
@@ -517,15 +518,15 @@ public machine view_owned_multiplicity(
     is_unqualified_view_shape: bool8,
     declared_owned_mult: u32
 ) -> OwnedMultiplicityOutcome {
-    let acc: u32 = view.access;
+    let accumulator: u32 = view.access;
     transition {
-        acc == |bsb|::BSB_ACCESS_SHARED_BORROW && view.backing_kind == EVC_BACKING_IMMUTABLE_SEQUENCE && is_unqualified_view_shape ->
+        accumulator == |bsb|::BSB_ACCESS_SHARED_BORROW && view.backing_kind == EVC_BACKING_IMMUTABLE_SEQUENCE && is_unqualified_view_shape ->
             match declared_owned_mult == |bsb|::BSB_MULT_UNRESTRICTED || declared_owned_mult == |bsb|::BSB_MULT_AFFINE {
                 true -> OwnedMultiplicityOutcome { valid: true, multiplicity: declared_owned_mult },
                 false -> OwnedMultiplicityOutcome { valid: false, multiplicity: 0u32 }
             },
-        acc == |bsb|::BSB_ACCESS_SHARED_BORROW -> OwnedMultiplicityOutcome { valid: true, multiplicity: |bsb|::BSB_MULT_UNRESTRICTED },
-        acc == |bsb|::BSB_ACCESS_MUTABLE_BORROW -> OwnedMultiplicityOutcome { valid: true, multiplicity: |bsb|::BSB_MULT_AFFINE },
+        accumulator == |bsb|::BSB_ACCESS_SHARED_BORROW -> OwnedMultiplicityOutcome { valid: true, multiplicity: |bsb|::BSB_MULT_UNRESTRICTED },
+        accumulator == |bsb|::BSB_ACCESS_MUTABLE_BORROW -> OwnedMultiplicityOutcome { valid: true, multiplicity: |bsb|::BSB_MULT_AFFINE },
         _ -> OwnedMultiplicityOutcome { valid: false, multiplicity: 0u32 }
     }
 }
@@ -618,8 +619,8 @@ public machine view_subslice(
     match view.window_start <= view.window_end && start <= end {
         false -> fail,
         true -> {
-            let len: u64 = view.window_end - view.window_start;
-            match end <= len && evc_admits_referent(access, view.access) && view.window_start <= |bsb|::BSB_U64_MAX - end && view.window_start <= |bsb|::BSB_U64_MAX - start {
+            let length: u64 = view.window_end - view.window_start;
+            match end <= length && evc_admits_referent(access, view.access) && view.window_start <= |bsb|::BSB_U64_MAX - end && view.window_start <= |bsb|::BSB_U64_MAX - start {
                 false -> fail,
                 true ->
                     SubsliceViewOutcome {
@@ -664,18 +665,19 @@ public machine admit_scalar_storage_access(
     match evc_admits_referent(requested, view.access) {
         false -> fail,
         true -> {
-            let pos: IndexedPositionOutcome = view_indexed_position(view, has_fixed_index, index);
-            match pos.status == EVC_OK {
+            let cursor_position: IndexedPositionOutcome = view_indexed_position(view, has_fixed_index, index);
+            match cursor_position.status == EVC_OK {
                 false -> fail,
                 true -> {
                     let bk: u32 = view.backing_kind;
                     transition {
                         bk == EVC_BACKING_IMMUTABLE_SEQUENCE ->
                             match !writing && view.access == |bsb|::BSB_ACCESS_SHARED_BORROW {
-                                true -> StructuralAccessOutcome {
+                                true ->
+                                    StructuralAccessOutcome {
                                         status: EVC_OK,
                                         route_kind: EVC_ROUTE_IMMUTABLE_SEQUENCE,
-                                        selected_position: pos.position
+                                        selected_position: cursor_position.position
                                     },
                                 false -> fail
                             },
@@ -683,27 +685,29 @@ public machine admit_scalar_storage_access(
                             StructuralAccessOutcome {
                                 status: EVC_OK,
                                 route_kind: EVC_ROUTE_PROVIDER_ELEMENTS,
-                                selected_position: pos.position
+                                selected_position: cursor_position.position
                             },
                         bk == EVC_BACKING_REPRESENTATION ->
                             match suffix_empty {
-                                true -> StructuralAccessOutcome {
+                                true ->
+                                    StructuralAccessOutcome {
                                         status: EVC_OK,
                                         route_kind: EVC_ROUTE_REPRESENTATION,
-                                        selected_position: pos.position
+                                        selected_position: cursor_position.position
                                     },
                                 false -> fail
                             },
-                        view.has_home -> StructuralAccessOutcome {
+                        view.has_home ->
+                            StructuralAccessOutcome {
                                 status: EVC_OK,
                                 route_kind: EVC_ROUTE_HOME_DIRECT,
-                                selected_position: pos.position
+                                selected_position: cursor_position.position
                             },
                         bk == EVC_BACKING_STRUCTURAL ->
                             StructuralAccessOutcome {
                                 status: EVC_OK,
                                 route_kind: EVC_ROUTE_STRUCTURAL,
-                                selected_position: pos.position
+                                selected_position: cursor_position.position
                             },
                         _ -> fail
                     }
@@ -751,8 +755,8 @@ public machine plan_element_view_write(
         route_kind: EVC_ROUTE_NONE,
         selected_position: 0u64
     };
-    let len: u64 = element_view_len(spec.view);
-    match spec.result_is_unit && spec.scalar_belongs_to_type && spec.view.access == |bsb|::BSB_ACCESS_MUTABLE_BORROW && len == spec.claimed_length
+    let length: u64 = element_view_len(spec.view);
+    match spec.result_is_unit && spec.scalar_belongs_to_type && spec.view.access == |bsb|::BSB_ACCESS_MUTABLE_BORROW && length == spec.claimed_length
             && spec.index < spec.claimed_length {
         false -> fail,
         true -> {
@@ -795,8 +799,8 @@ public machine plan_element_view_read(
         route_kind: EVC_ROUTE_NONE,
         selected_position: 0u64
     };
-    let len: u64 = element_view_len(spec.view);
-    match spec.has_scalar_result && |bso|::bso_access_covers(spec.view.access, |bsb|::BSB_ACCESS_SHARED_BORROW) && len == spec.claimed_length
+    let length: u64 = element_view_len(spec.view);
+    match spec.has_scalar_result && |bso|::bso_access_covers(spec.view.access, |bsb|::BSB_ACCESS_SHARED_BORROW) && length == spec.claimed_length
             && spec.index < spec.claimed_length && spec.result_scalar_matches_and_belongs {
         false -> fail,
         true -> {
@@ -868,9 +872,9 @@ public machine admit_element_view_fixed_array(
     let fail: SubsliceViewOutcome = SubsliceViewOutcome { status: EVC_ERR_MALFORMED, view: spec.view };
     let reading_borrow: bool8 = spec.access == |bsb|::BSB_ACCESS_SHARED_BORROW || spec.access == |bsb|::BSB_ACCESS_MUTABLE_BORROW;
     let source_ok: bool8 = (spec.source_is_element_view && spec.view.has_descriptor_home && spec.source_element_matches) || spec.source_is_borrowed_byte_view;
-    let len: u64 = element_view_len(spec.view);
+    let length: u64 = element_view_len(spec.view);
     let ok: bool8 = spec.has_structural_result && reading_borrow && spec.result_multiplicity == |bsb|::BSB_MULT_AFFINE && spec.declared_extent_matches
-        && source_ok && len == spec.claimed_length && spec.claimed_length == spec.extent && |bso|::bso_access_covers(spec.view.access, spec.access)
+        && source_ok && length == spec.claimed_length && spec.claimed_length == spec.extent && |bso|::bso_access_covers(spec.view.access, spec.access)
         && spec.source_qualifications_empty && spec.result_qualifications_empty && spec.result_projected_empty && spec.result_establishments_empty
         && spec.result_claims_empty && !spec.destination_already_live && !spec.destination_has_live_affine_discard;
     match ok {
@@ -889,11 +893,11 @@ public machine admit_element_view_subslice(
         true -> |bsb|::BSB_ACCESS_SHARED_BORROW,
         false -> |bsb|::BSB_ACCESS_MUTABLE_BORROW
     };
-    let len: u64 = element_view_len(spec.view);
+    let length: u64 = element_view_len(spec.view);
     let prev_ok: bool8 = spec.prev_slot_kind == EVC_PREV_EMPTY || (spec.prev_slot_kind == EVC_PREV_COMPATIBLE_VIEW && spec.prev_slot_compatible);
-    let projected_subset_ok: bool8 = len == 0u64 || spec.result_projected_subset_of_source;
+    let projected_subset_ok: bool8 = length == 0u64 || spec.result_projected_subset_of_source;
     let ok: bool8 = spec.has_structural_result && spec.view.has_descriptor_home && mult_valid && !spec.result_slot_equals_source_slot && spec.producer_matches_slot_and_type
-        && len == spec.claimed_length && spec.same_element_and_ceiling_ok && |bso|::bso_access_covers(spec.view.access, access) && spec.source_qualifications_empty
+        && length == spec.claimed_length && spec.same_element_and_ceiling_ok && |bso|::bso_access_covers(spec.view.access, access) && spec.source_qualifications_empty
         && projected_subset_ok && spec.result_qualifications_empty && spec.all_result_projected_are_element_membership && spec.result_establishments_empty
         && spec.result_is_element_view && spec.result_claims_empty && !spec.source_is_claimed && !spec.result_is_claimed && !spec.result_has_live_affine_discard
         && prev_ok;

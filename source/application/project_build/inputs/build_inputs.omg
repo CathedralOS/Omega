@@ -297,18 +297,18 @@ public machine implicit_member(
     }
 
     machine copy_prefix(
-        src: @[u8],
-        dst: @mutable [u8],
+        source: @[u8],
+        destination: @mutable [u8],
         index: u64,
         limit: u64
     )
-        requires index <= limit && limit <= src.length && limit <= dst.length
+        requires index <= limit && limit <= source.length && limit <= destination.length
         terminates by limit - index {
         transition index < limit {
             false -> {},
             true -> {
-                dst[index] = src[index];
-                copy_prefix(src, dst, index + 1, limit)
+                destination[index] = source[index];
+                copy_prefix(source, destination, index + 1, limit)
             }
         }
     }
@@ -322,22 +322,24 @@ machine lookup(
     path: @[u8],
     start: u64,
     component: u64,
-    pos: u64,
+    position: u64,
     walk: @mutable [u8],
     walk_len: u64
 ) -> Member
     reaches |auth|::FilesystemMetadataQuery
-    requires start <= component && component <= pos && pos <= path.length && start <= walk_len && walk_len <= walk.length && walk.length == 4096
+    requires start <= component && component <= position && position <= path.length && start <= walk_len && walk_len <= walk.length && walk.length == 4096
     blocks?
     terminates? {
     let windows: bool8 = path.length > 0 && path[0] != 47u8;
     transition {
-        pos < path.length && path[pos] != 47u8 && !(windows && path[pos] == 92u8) -> blocks? lookup(path, start, component, pos + 1, walk, walk_len),
-        |policy|::excluded_from_capture(|policy|::POLICY_LOCAL_PACKAGE, component - start, @path[component..pos]) -> Member::Absent { length: pos - start },
+        position < path.length && path[position] != 47u8 && !(windows && path[position] == 92u8) ->
+            blocks? lookup(path, start, component, position + 1, walk, walk_len),
+        |policy|::excluded_from_capture(|policy|::POLICY_LOCAL_PACKAGE, component - start, @path[component..position]) ->
+            Member::Absent { length: position - start },
         _ -> {
-            let seg_len: u64 = pos - component;
-            let is_parent: bool8 = seg_len == 2 && pos >= 2 && component <= pos - 2 && path[component] == 46u8 && path[component + 1] == 46u8;
-            let is_dot: bool8 = seg_len == 1 && component < pos && path[component] == 46u8;
+            let seg_len: u64 = position - component;
+            let is_parent: bool8 = seg_len == 2 && position >= 2 && component <= position - 2 && path[component] == 46u8 && path[component + 1] == 46u8;
+            let is_dot: bool8 = seg_len == 1 && component < position && path[component] == 46u8;
             let next_len: u64 = match {
                 is_dot -> walk_len,
                 is_parent -> pop_component(@walk[..], start, walk_len, windows),
@@ -349,13 +351,14 @@ machine lookup(
                     transition blocks? |staged|::metadata(@walk[..next_len]) {
                         |fs|::MetadataResult::Error { kind } ->
                             match kind {
-                                |fs|::ErrorKind::NotFound -> Member::Absent { length: pos - start },
+                                |fs|::ErrorKind::NotFound -> Member::Absent { length: position - start },
                                 _ -> Member::Unsupported
                             },
                         |fs|::MetadataResult::Ok { meta } -> {
                             transition {
-                                pos < path.length && |fs|::metadata_is_dir(@meta) -> blocks? lookup(path, start, pos + 1, pos + 1, walk, next_len),
-                                pos < path.length -> Member::Absent { length: pos - start },
+                                position < path.length && |fs|::metadata_is_dir(@meta) ->
+                                    blocks? lookup(path, start, position + 1, position + 1, walk, next_len),
+                                position < path.length -> Member::Absent { length: position - start },
                                 |fs|::metadata_is_file(@meta) -> Member::File,
                                 _ -> Member::Unsupported
                             }
@@ -369,74 +372,78 @@ machine lookup(
     machine pop_component(
         walk: @[u8],
         start: u64,
-        len: u64,
+        byte_length: u64,
         windows: bool8
     ) -> u64
-        requires start <= len && len <= walk.length
-        terminates by len - start {
-        transition len <= start {
+        requires start <= byte_length && byte_length <= walk.length
+        terminates by byte_length - start {
+        transition byte_length <= start {
             true -> start,
             false -> {
-                let ch: u8 = walk[len - 1];
+                let ch: u8 = walk[byte_length - 1];
                 match ch == 47u8 || (windows && ch == 92u8) {
-                    true -> len - 1,
-                    false -> pop_component(walk, start, len - 1, windows)
+                    true -> byte_length - 1,
+                    false -> pop_component(walk, start, byte_length - 1, windows)
                 }
             }
         }
     }
 
     machine append_component(
-        src: @[u8],
+        source: @[u8],
         comp: u64,
         seg_len: u64,
-        dst: @mutable [u8],
+        destination: @mutable [u8],
         start: u64,
-        len: u64,
+        byte_length: u64,
         windows: bool8
     ) -> u64
-        requires comp <= src.length && seg_len <= src.length - comp && start <= len && len <= dst.length && dst.length == 4096 {
-        transition len > start {
+        requires comp <= source.length
+            && seg_len <= source.length - comp
+            && start <= byte_length
+            && byte_length <= destination.length
+            && destination.length == 4096 {
+        transition byte_length > start {
             true -> {
-                transition len < dst.length && seg_len <= dst.length - (len + 1) {
+                transition byte_length < destination.length && seg_len <= destination.length - (byte_length + 1) {
                     false -> 4097,
                     true -> {
-                        dst[len] = match windows {
+                        destination[byte_length] = match windows {
                             true -> 92u8,
                             false -> 47u8
                         };
-                        let write_start: u64 = len + 1;
-                        copy_seg(src, comp, dst, write_start, 0, seg_len);
+                        let write_start: u64 = byte_length + 1;
+                        copy_seg(source, comp, destination, write_start, 0, seg_len);
                         write_start + seg_len
                     }
                 }
             },
             false -> {
-                transition seg_len <= dst.length - len {
+                transition seg_len <= destination.length - byte_length {
                     false -> 4097,
                     true -> {
-                        copy_seg(src, comp, dst, len, 0, seg_len);
-                        len + seg_len
+                        copy_seg(source, comp, destination, byte_length, 0, seg_len);
+                        byte_length + seg_len
                     }
                 }
             }
         }
 
         machine copy_seg(
-            src: @[u8],
+            source: @[u8],
             comp: u64,
-            dst: @mutable [u8],
+            destination: @mutable [u8],
             out: u64,
             offset: u64,
             count: u64
         )
-            requires offset <= count && comp <= src.length && count <= src.length - comp && out <= dst.length && count <= dst.length - out
+            requires offset <= count && comp <= source.length && count <= source.length - comp && out <= destination.length && count <= destination.length - out
             terminates by count - offset {
             transition offset < count {
                 false -> {},
                 true -> {
-                    dst[out + offset] = src[comp + offset];
-                    copy_seg(src, comp, dst, out, offset + 1, count)
+                    destination[out + offset] = source[comp + offset];
+                    copy_seg(source, comp, destination, out, offset + 1, count)
                 }
             }
         }

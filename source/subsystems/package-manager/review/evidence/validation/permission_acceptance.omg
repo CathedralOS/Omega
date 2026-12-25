@@ -53,87 +53,87 @@ machine text_range_valid(
 }
 
 machine digest_cmp(
-    a: [u8; 32],
-    b: [u8; 32]
+    left_slice: [u8; 32],
+    bytes: [u8; 32]
 ) -> u8
     reaches none {
-    cmp(a, b, 0u64)
+    cmp(left_slice, bytes, 0u64)
 
     machine cmp(
-        a: [u8; 32],
-        b: [u8; 32],
-        i: u64
+        left_slice: [u8; 32],
+        bytes: [u8; 32],
+        index: u64
     ) -> u8
-        requires i <= 32u64
+        requires index <= 32u64
         reaches none
-        terminates by 32u64 - i {
+        terminates by 32u64 - index {
         transition {
-            i >= 32u64 -> 0u8,
-            a[i] < b[i] -> 1u8,
-            a[i] > b[i] -> 2u8,
-            _ -> cmp(a, b, i + 1u64)
+            index >= 32u64 -> 0u8,
+            left_slice[index] < bytes[index] -> 1u8,
+            left_slice[index] > bytes[index] -> 2u8,
+            _ -> cmp(left_slice, bytes, index + 1u64)
         }
     }
 }
 
 machine bytes_cmp(
-    a: @[u8],
-    b: @[u8]
+    left_slice: @[u8],
+    bytes: @[u8]
 ) -> u8
     reaches none {
-    cmp(a, b, 0u64)
+    cmp(left_slice, bytes, 0u64)
 
     machine cmp(
-        a: @[u8],
-        b: @[u8],
-        i: u64
+        left_slice: @[u8],
+        bytes: @[u8],
+        index: u64
     ) -> u8
-        requires i <= a.length && i <= b.length
+        requires index <= left_slice.length && index <= bytes.length
         reaches none
-        terminates by a.length - i {
+        terminates by left_slice.length - index {
         transition {
-            i >= a.length ->
-                match a.length < b.length {
+            index >= left_slice.length ->
+                match left_slice.length < bytes.length {
                     true -> 1u8,
                     _ -> 0u8
                 },
-            i >= b.length -> 2u8,
-            a[i] < b[i] -> 1u8,
-            a[i] > b[i] -> 2u8,
-            _ -> cmp(a, b, i + 1u64)
+            index >= bytes.length -> 2u8,
+            left_slice[index] < bytes[index] -> 1u8,
+            left_slice[index] > bytes[index] -> 2u8,
+            _ -> cmp(left_slice, bytes, index + 1u64)
         }
     }
 }
 
 machine text_cmp(
     pool_a: @[u8],
-    a: |pr|::TextRange,
+    left: |pr|::TextRange,
     pool_b: @[u8],
-    b: |pr|::TextRange
+    right: |pr|::TextRange
 ) -> u8
     reaches none {
-    match a.start <= MAX_POOL_LEN && a.len <= MAX_POOL_LEN && a.start + a.len <= pool_a.length && b.start <= MAX_POOL_LEN && b.len <= MAX_POOL_LEN
-            && b.start + b.len <= pool_b.length {
+    match left.start <= MAX_POOL_LEN && left.len <= MAX_POOL_LEN && left.start + left.len <= pool_a.length && right.start <= MAX_POOL_LEN && right.len <= MAX_POOL_LEN
+            && right.start + right.len <= pool_b.length {
         true -> {
-            let a_end: u64 = a.start + a.len;
-            let b_end: u64 = b.start + b.len;
-            bytes_cmp(@pool_a[a.start..a_end], @pool_b[b.start..b_end])
+            let a_end: u64 = left.start + left.len;
+            let b_end: u64 = right.start + right.len;
+            bytes_cmp(@pool_a[left.start..a_end], @pool_b[right.start..b_end])
         },
         _ -> TEXT_CMP_INVALID
     }
 }
 
 machine row_cmp(
-    a: AcceptedPermissionRow,
+    left: AcceptedPermissionRow,
     pool_a: @[u8],
-    b: AcceptedPermissionRow,
+    right: AcceptedPermissionRow,
     pool_b: @[u8]
 ) -> u8
     reaches none {
-    let dk: u8 = digest_cmp(a.key_digest, b.key_digest);
+    let dk: u8 = digest_cmp(left.key_digest, right.key_digest);
     match dk != 0u8 {
         true -> dk,
-        false -> text_cmp(pool_a, a.canonical_text, pool_b, b.canonical_text)
+        false -> text_cmp(pool_a, left.canonical_text, pool_b, right.canonical_text)
     }
 }
 
@@ -296,15 +296,15 @@ public machine compare_permission_rows(
     machine accepted_rows_valid(
         rows: @[AcceptedPermissionRow],
         pool_len: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= rows.length
+        requires index <= rows.length
         reaches none
-        terminates by rows.length - i {
-        transition i < rows.length {
+        terminates by rows.length - index {
+        transition index < rows.length {
             true ->
-                match text_range_valid(rows[i].canonical_text, pool_len) {
-                    true -> accepted_rows_valid(rows, pool_len, i + 1u64),
+                match text_range_valid(rows[index].canonical_text, pool_len) {
+                    true -> accepted_rows_valid(rows, pool_len, index + 1u64),
                     false -> false
                 },
             _ -> true
@@ -315,21 +315,21 @@ public machine compare_permission_rows(
         cands: @[|pr|::PackagePolicyRow],
         key_pool_len: u64,
         text_pool_len: u64,
-        i: u64
+        index: u64
     ) -> bool8
-        requires i <= cands.length
+        requires index <= cands.length
         reaches none
-        terminates by cands.length - i {
-        transition i < cands.length {
+        terminates by cands.length - index {
+        transition index < cands.length {
             true -> {
-                let row: |pr|::PackagePolicyRow = cands[i];
+                let row: |pr|::PackagePolicyRow = cands[index];
                 let kind_ok: bool8 = row.kind <= |pr|::ROW_KIND_PUBLIC_MATHEMATICAL_DEFINITION;
                 let spans_ok: bool8 = !|pr|::row_kind_requires_runtime_consent(row.kind) || (text_range_valid(row.key_bytes, key_pool_len) && text_range_valid(
                     row.canonical_text,
                     text_pool_len
                 ));
                 match kind_ok && spans_ok {
-                    true -> candidate_rows_valid(cands, key_pool_len, text_pool_len, i + 1u64),
+                    true -> candidate_rows_valid(cands, key_pool_len, text_pool_len, index + 1u64),
                     false -> false
                 }
             },
@@ -340,16 +340,16 @@ public machine compare_permission_rows(
     machine is_rows_sorted(
         rows: @[AcceptedPermissionRow],
         pool: @[u8],
-        i: u64
+        index: u64
     ) -> bool8
-        requires i >= 1u64 && i <= rows.length
+        requires index >= 1u64 && index <= rows.length
         reaches none
-        terminates by rows.length - i {
-        transition i < rows.length {
+        terminates by rows.length - index {
+        transition index < rows.length {
             true ->
-                match row_cmp(rows[i - 1u64], pool, rows[i], pool) >= 2u8 {
+                match row_cmp(rows[index - 1u64], pool, rows[index], pool) >= 2u8 {
                     true -> false,
-                    false -> is_rows_sorted(rows, pool, i + 1u64)
+                    false -> is_rows_sorted(rows, pool, index + 1u64)
                 },
             _ -> true
         }
@@ -373,12 +373,12 @@ public machine compare_permission_rows(
                     true -> false,
                     false -> {
                         let mid: u64 = lo + half;
-                        let rem: u64 = span - half;
+                        let remaining: u64 = span - half;
                         let cmp: u8 = row_cmp(accepted[mid], acc_pool, cand, cand_pool);
                         match {
                             cmp == TEXT_CMP_INVALID -> false,
                             cmp == 0u8 -> true,
-                            cmp == 1u8 && rem >= 1u64 -> accepted_contains_sorted(accepted, acc_pool, cand, cand_pool, mid + 1u64, rem - 1u64),
+                            cmp == 1u8 && remaining >= 1u64 -> accepted_contains_sorted(accepted, acc_pool, cand, cand_pool, mid + 1u64, remaining - 1u64),
                             cmp == 1u8 -> false,
                             _ -> accepted_contains_sorted(accepted, acc_pool, cand, cand_pool, lo, half)
                         }
@@ -393,16 +393,16 @@ public machine compare_permission_rows(
         acc_pool: @[u8],
         cand: AcceptedPermissionRow,
         cand_pool: @[u8],
-        pos: u64
+        position: u64
     ) -> bool8
-        requires pos <= accepted.length
+        requires position <= accepted.length
         reaches none
-        terminates by accepted.length - pos {
-        transition pos < accepted.length {
+        terminates by accepted.length - position {
+        transition position < accepted.length {
             true ->
-                match row_cmp(accepted[pos], acc_pool, cand, cand_pool) == 0u8 {
+                match row_cmp(accepted[position], acc_pool, cand, cand_pool) == 0u8 {
                     true -> true,
-                    false -> accepted_contains(accepted, acc_pool, cand, cand_pool, pos + 1u64)
+                    false -> accepted_contains(accepted, acc_pool, cand, cand_pool, position + 1u64)
                 },
             _ -> false
         }
@@ -416,16 +416,16 @@ public machine compare_permission_rows(
         key_pool: @[u8],
         cand_pool: @[u8],
         out: @mutable [AcceptedPermissionRow],
-        idx: u64,
+        index: u64,
         written: u64,
         unacc_count: u64,
         first_unacc: u64
     ) -> CollectResult
-        requires idx <= cands.length && written <= out.length && unacc_count <= idx
+        requires index <= cands.length && written <= out.length && unacc_count <= index
         ensures result.written <= out.length
         reaches none
-        terminates by cands.length - idx {
-        match idx >= cands.length {
+        terminates by cands.length - index {
+        match index >= cands.length {
             true ->
                 CollectResult {
                     invalid_span: false,
@@ -435,10 +435,10 @@ public machine compare_permission_rows(
                     first_unaccepted_idx: first_unacc
                 },
             false -> {
-                let row: |pr|::PackagePolicyRow = cands[idx];
+                let row: |pr|::PackagePolicyRow = cands[index];
                 match {
                     !|pr|::row_kind_requires_runtime_consent(row.kind) ->
-                        collect_consent_rows(accepted, acc_pool, acc_sorted, cands, key_pool, cand_pool, out, idx + 1u64, written, unacc_count, first_unacc),
+                        collect_consent_rows(accepted, acc_pool, acc_sorted, cands, key_pool, cand_pool, out, index + 1u64, written, unacc_count, first_unacc),
                     written >= out.length ->
                         CollectResult {
                             invalid_span: false,
@@ -472,7 +472,7 @@ public machine compare_permission_rows(
                                     false -> unacc_count + 1u64
                                 };
                                 let next_first: u64 = match !found && unacc_count == 0u64 {
-                                    true -> idx,
+                                    true -> index,
                                     false -> first_unacc
                                 };
                                 collect_consent_rows(
@@ -483,7 +483,7 @@ public machine compare_permission_rows(
                                     key_pool,
                                     cand_pool,
                                     out,
-                                    idx + 1u64,
+                                    index + 1u64,
                                     written + 1u64,
                                     next_unacc,
                                     next_first
@@ -497,17 +497,17 @@ public machine compare_permission_rows(
     }
 
     machine copy_accepted(
-        src: @[AcceptedPermissionRow],
-        dst: @mutable [AcceptedPermissionRow],
-        i: u64
+        source: @[AcceptedPermissionRow],
+        destination: @mutable [AcceptedPermissionRow],
+        index: u64
     )
-        requires src.length <= dst.length && i <= src.length
+        requires source.length <= destination.length && index <= source.length
         reaches none
-        terminates by src.length - i {
-        transition i < src.length {
+        terminates by source.length - index {
+        transition index < source.length {
             true -> {
-                dst[i] = src[i];
-                copy_accepted(src, dst, i + 1u64)
+                destination[index] = source[index];
+                copy_accepted(source, destination, index + 1u64)
             },
             _ -> {}
         }
@@ -574,19 +574,19 @@ public machine compare_permission_rows(
     }
 
     machine rows_equal(
-        a: @[AcceptedPermissionRow],
+        left_slice: @[AcceptedPermissionRow],
         pool_a: @[u8],
-        b: @[AcceptedPermissionRow],
+        bytes: @[AcceptedPermissionRow],
         pool_b: @[u8],
-        i: u64
+        index: u64
     ) -> bool8
-        requires a.length == b.length && i <= a.length
+        requires left_slice.length == bytes.length && index <= left_slice.length
         reaches none
-        terminates by a.length - i {
-        transition i < a.length {
+        terminates by left_slice.length - index {
+        transition index < left_slice.length {
             true ->
-                match row_cmp(a[i], pool_a, b[i], pool_b) == 0u8 {
-                    true -> rows_equal(a, pool_a, b, pool_b, i + 1u64),
+                match row_cmp(left_slice[index], pool_a, bytes[index], pool_b) == 0u8 {
+                    true -> rows_equal(left_slice, pool_a, bytes, pool_b, index + 1u64),
                     false -> false
                 },
             _ -> true

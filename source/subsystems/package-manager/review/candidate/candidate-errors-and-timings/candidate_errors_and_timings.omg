@@ -171,10 +171,10 @@ public machine timing_end_requested(
 public machine timing_enter_stage(
     state: @mutable TimingNestingState
 ) -> u64 {
-    let cur: u64 = state.active_depth;
-    let next: u64 = match cur < 18446744073709551615u64 {
-        true -> cur + 1u64,
-        false -> cur
+    let current: u64 = state.active_depth;
+    let next: u64 = match current < 18446744073709551615u64 {
+        true -> current + 1u64,
+        false -> current
     };
     state.active_depth = next;
     next
@@ -183,9 +183,9 @@ public machine timing_enter_stage(
 public machine timing_exit_stage(
     state: @mutable TimingNestingState
 ) -> TimingExitDecision {
-    let cur: u64 = state.active_depth;
-    let remaining: u64 = match cur > 0u64 {
-        true -> cur - 1u64,
+    let current: u64 = state.active_depth;
+    let remaining: u64 = match current > 0u64 {
+        true -> current - 1u64,
         false -> 0u64
     };
     state.active_depth = remaining;
