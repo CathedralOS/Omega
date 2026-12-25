@@ -115,268 +115,91 @@ public data CallExpressionInput [copy] {
     lowered_to_boundary: bool8;
 }
 
+machine route_outcome(
+    status: u64,
+    route: u64
+) -> CallRouteResult {
+    CallRouteResult {
+        status: status,
+        route: route,
+        boundary_slot: 0u64,
+        attached_interrupt: false,
+        designated_build_selection: false
+    }
+}
+
 public machine classify_call_mode(
     mode: CallModeInput
 ) -> CallRouteResult {
     let static_dispatch: bool8 = mode.has_authored_machine_app || mode.has_installed_interrupt || mode.has_static_req_dispatch || mode.has_static_machine_param;
-    match mode.has_runtime_call {
-        true ->
-            match mode.target_valid || mode.machine_arg_count > 0u64 || mode.evidence_arg_count > 0u64 || static_dispatch {
-                true ->
-                    CallRouteResult {
-                        status: CS_ERR_FOREIGN,
-                        route: ROUTE_NONE,
-                        boundary_slot: 0u64,
-                        attached_interrupt: false,
-                        designated_build_selection: false
-                    },
-                false ->
-                    CallRouteResult {
-                        status: CS_OK,
-                        route: ROUTE_RUNTIME_CALL,
-                        boundary_slot: 0u64,
-                        attached_interrupt: false,
-                        designated_build_selection: false
-                    }
-            },
-        false ->
-            match mode.evidence_arg_count == 0u64 && !(mode.is_expression && mode.expr_receiver_valid) && mode.math_application_matched {
-                true ->
-                    CallRouteResult {
-                        status: CS_OK,
-                        route: ROUTE_MATH_APPLICATION,
-                        boundary_slot: 0u64,
-                        attached_interrupt: false,
-                        designated_build_selection: false
-                    },
-                false -> CallRouteResult {
-                        status: CS_OK,
-                        route: ROUTE_NONE,
-                        boundary_slot: 0u64,
-                        attached_interrupt: false,
-                        designated_build_selection: false
-                    }
-            }
+    match {
+        mode.has_runtime_call && (mode.target_valid || mode.machine_arg_count > 0u64 || mode.evidence_arg_count > 0u64 || static_dispatch) ->
+            route_outcome(CS_ERR_FOREIGN, ROUTE_NONE),
+        mode.has_runtime_call -> route_outcome(CS_OK, ROUTE_RUNTIME_CALL),
+        mode.evidence_arg_count == 0u64 && !(mode.is_expression && mode.expr_receiver_valid) && mode.math_application_matched ->
+            route_outcome(CS_OK, ROUTE_MATH_APPLICATION),
+        _ -> route_outcome(CS_OK, ROUTE_NONE)
     }
 }
 
 public machine route_call_statement(
     call: CallStatementInput
 ) -> CallRouteResult {
-    let err_foreign: CallRouteResult = CallRouteResult {
-        status: CS_ERR_FOREIGN,
-        route: ROUTE_NONE,
-        boundary_slot: 0u64,
-        attached_interrupt: false,
-        designated_build_selection: false
+    let err_foreign: CallRouteResult = route_outcome(CS_ERR_FOREIGN, ROUTE_NONE);
+    let err_violation: CallRouteResult = route_outcome(CS_ERR_VIOLATION, ROUTE_NONE);
+    let err_unserved: CallRouteResult = route_outcome(CS_ERR_UNSERVED, ROUTE_NONE);
+    let is_addr_of_machine: bool8 = call.target_valid && call.is_address_of && call.receiver_len == 0u64 && call.evidence_arg_count == 0u64 && call.machine_arg_count > 0u64;
+    let mode_res: CallRouteResult = classify_call_mode(call.mode);
+    let attach_intr: bool8 = call.has_installed_interrupt && !(call.checking_generic_entry && !call.interrupt_prepared);
+    let has_receiver: bool8 = call.receiver_root_symbol != 0u64 || call.receiver_symbol != 0u64 || call.receiver_len > 0u64;
+    // Single boundary-slot computation; skipped when named target is already selected.
+    let slot: u64 = match !call.has_named_target && call.receiver_root_symbol == call.receiver_symbol && call.receiver_len == 1u64 && call.names_requirement {
+        true -> call.receiver_symbol,
+        false -> 0u64
     };
-    let err_violation: CallRouteResult = CallRouteResult {
-        status: CS_ERR_VIOLATION,
-        route: ROUTE_NONE,
-        boundary_slot: 0u64,
-        attached_interrupt: false,
-        designated_build_selection: false
-    };
-    let err_unserved: CallRouteResult = CallRouteResult {
-        status: CS_ERR_UNSERVED,
-        route: ROUTE_NONE,
-        boundary_slot: 0u64,
-        attached_interrupt: false,
-        designated_build_selection: false
-    };
-
-    match call.target_valid && call.is_address_of && call.receiver_len == 0u64 && call.evidence_arg_count == 0u64 && call.machine_arg_count > 0u64 {
-        true ->
-            match call.machine_arg_count == 1u64 && call.runtime_arg_count == 0u64 {
-                true ->
-                    CallRouteResult {
-                        status: CS_OK,
-                        route: ROUTE_ADDRESS_OF_MACHINE,
-                        boundary_slot: 0u64,
-                        attached_interrupt: false,
-                        designated_build_selection: false
-                    },
-                false -> err_violation
-            },
-        false -> {
-            let mode_res: CallRouteResult = classify_call_mode(call.mode);
-            match mode_res.status != CS_OK || mode_res.route != ROUTE_NONE {
-                true -> mode_res,
-                false ->
-                    match call.has_static_req_dispatch {
-                        true ->
-                            CallRouteResult {
-                                status: CS_OK,
-                                route: ROUTE_REQUIREMENT_CALL,
-                                boundary_slot: 0u64,
-                                attached_interrupt: false,
-                                designated_build_selection: false
-                            },
-                        false ->
-                            match call.has_reflected_field_origin {
-                                true -> err_foreign,
-                                false ->
-                                    match call.has_installed_interrupt && !call.is_static_interrupt_install {
-                                        true -> err_foreign,
-                                        false -> {
-                                            let attach_intr: bool8 = call.has_installed_interrupt && !(call.checking_generic_entry && !call.interrupt_prepared);
-                                            match call.binding_is_generic {
-                                                true ->
-                                                    CallRouteResult {
-                                                        status: CS_OK,
-                                                        route: ROUTE_GENERIC_BINDING,
-                                                        boundary_slot: 0u64,
-                                                        attached_interrupt: false,
-                                                        designated_build_selection: false
-                                                    },
-                                                false -> {
-                                                    let has_receiver: bool8 = call.receiver_root_symbol != 0u64 || call.receiver_symbol != 0u64
-                                                        || call.receiver_len > 0u64;
-                                                    // Single boundary-slot computation; skipped when named target is already selected.
-                                                    let slot: u64 = match !call.has_named_target && call.receiver_root_symbol == call.receiver_symbol
-                                                            && call.receiver_len == 1u64 && call.names_requirement {
-                                                        true -> call.receiver_symbol,
-                                                        false -> 0u64
-                                                    };
-                                                    let qualified: bool8 = call.has_named_target || slot != 0u64;
-                                                    match has_receiver && !qualified {
-                                                        true -> err_violation,
-                                                        false ->
-                                                            match call.evidence_arg_count > 0u64 {
-                                                                true -> err_unserved,
-                                                                false ->
-                                                                    match attach_intr && !call.lowered_to_boundary {
-                                                                        true -> err_foreign,
-                                                                        false ->
-                                                                            CallRouteResult {
-                                                                                status: CS_OK,
-                                                                                route: match call.has_named_target {
-                                                                                    true -> ROUTE_NAMED_CALL,
-                                                                                    false -> ROUTE_SELECTED_IN_SLOT
-                                                                                },
-                                                                                boundary_slot: slot,
-                                                                                attached_interrupt: attach_intr,
-                                                                                designated_build_selection: false
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
-                    }
+    let qualified: bool8 = call.has_named_target || slot != 0u64;
+    match {
+        is_addr_of_machine && call.machine_arg_count == 1u64 && call.runtime_arg_count == 0u64 -> route_outcome(CS_OK, ROUTE_ADDRESS_OF_MACHINE),
+        is_addr_of_machine -> err_violation,
+        mode_res.status != CS_OK || mode_res.route != ROUTE_NONE -> mode_res,
+        call.has_static_req_dispatch -> route_outcome(CS_OK, ROUTE_REQUIREMENT_CALL),
+        call.has_reflected_field_origin -> err_foreign,
+        call.has_installed_interrupt && !call.is_static_interrupt_install -> err_foreign,
+        call.binding_is_generic -> route_outcome(CS_OK, ROUTE_GENERIC_BINDING),
+        has_receiver && !qualified -> err_violation,
+        call.evidence_arg_count > 0u64 -> err_unserved,
+        attach_intr && !call.lowered_to_boundary -> err_foreign,
+        _ ->
+            CallRouteResult {
+                status: CS_OK,
+                route: match call.has_named_target {
+                    true -> ROUTE_NAMED_CALL,
+                    false -> ROUTE_SELECTED_IN_SLOT
+                },
+                boundary_slot: slot,
+                attached_interrupt: attach_intr,
+                designated_build_selection: false
             }
-        }
     }
 }
 
 public machine route_call_expression(
     call: CallExpressionInput
 ) -> CallRouteResult {
-    let err_foreign: CallRouteResult = CallRouteResult {
-        status: CS_ERR_FOREIGN,
-        route: ROUTE_NONE,
-        boundary_slot: 0u64,
-        attached_interrupt: false,
-        designated_build_selection: false
-    };
-    let err_violation: CallRouteResult = CallRouteResult {
-        status: CS_ERR_VIOLATION,
-        route: ROUTE_NONE,
-        boundary_slot: 0u64,
-        attached_interrupt: false,
-        designated_build_selection: false
-    };
-    let err_unserved: CallRouteResult = CallRouteResult {
-        status: CS_ERR_UNSERVED,
-        route: ROUTE_NONE,
-        boundary_slot: 0u64,
-        attached_interrupt: false,
-        designated_build_selection: false
-    };
-
-    match call.layout_query_kind == LAYOUT_LOCATION_ALIGNMENT {
-        true ->
-            CallRouteResult {
-                status: CS_OK,
-                route: ROUTE_LOCATION_ALIGNMENT,
-                boundary_slot: 0u64,
-                attached_interrupt: false,
-                designated_build_selection: false
-            },
-        false ->
-            match call.layout_query_kind == LAYOUT_OTHER {
-                true ->
-                    CallRouteResult {
-                        status: CS_OK,
-                        route: ROUTE_LAYOUT_QUERY,
-                        boundary_slot: 0u64,
-                        attached_interrupt: false,
-                        designated_build_selection: false
-                    },
-                false ->
-                    match call.has_native_code_layout {
-                        true ->
-                            CallRouteResult {
-                                status: CS_OK,
-                                route: ROUTE_NATIVE_CODE_LAYOUT,
-                                boundary_slot: 0u64,
-                                attached_interrupt: false,
-                                designated_build_selection: false
-                            },
-                        false ->
-                            match call.target_valid && call.is_address_of && !call.receiver_valid && call.evidence_arg_count == 0u64 {
-                                true ->
-                                    match call.machine_arg_count == 0u64 {
-                                        true ->
-                                            CallRouteResult {
-                                                status: CS_OK,
-                                                route: ROUTE_ADDRESS_OF_STORAGE,
-                                                boundary_slot: 0u64,
-                                                attached_interrupt: false,
-                                                designated_build_selection: false
-                                            },
-                                        false ->
-                                            match call.machine_arg_count == 1u64 && call.runtime_arg_count == 0u64 {
-                                                true ->
-                                                    CallRouteResult {
-                                                        status: CS_OK,
-                                                        route: ROUTE_ADDRESS_OF_MACHINE,
-                                                        boundary_slot: 0u64,
-                                                        attached_interrupt: false,
-                                                        designated_build_selection: false
-                                                    },
-                                                false -> err_violation
-                                            }
-                                    },
-                                false ->
-                                    match call.is_assembly {
-                                        true ->
-                                            CallRouteResult {
-                                                status: CS_OK,
-                                                route: ROUTE_ASSEMBLY,
-                                                boundary_slot: 0u64,
-                                                attached_interrupt: false,
-                                                designated_build_selection: false
-                                            },
-                                        false ->
-                                            match !call.checking_generic_entry && call.is_descriptor_control {
-                                                true ->
-                                                    CallRouteResult {
-                                                        status: CS_OK,
-                                                        route: ROUTE_DESCRIPTOR_CONTROL,
-                                                        boundary_slot: 0u64,
-                                                        attached_interrupt: false,
-                                                        designated_build_selection: false
-                                                    },
-                                                false -> route_call_expression_post_mode(call, err_foreign, err_violation, err_unserved)
-                                            }
-                                    }
-                            }
-                    }
-            }
+    let err_foreign: CallRouteResult = route_outcome(CS_ERR_FOREIGN, ROUTE_NONE);
+    let err_violation: CallRouteResult = route_outcome(CS_ERR_VIOLATION, ROUTE_NONE);
+    let err_unserved: CallRouteResult = route_outcome(CS_ERR_UNSERVED, ROUTE_NONE);
+    let is_addr_of: bool8 = call.target_valid && call.is_address_of && !call.receiver_valid && call.evidence_arg_count == 0u64;
+    match {
+        call.layout_query_kind == LAYOUT_LOCATION_ALIGNMENT -> route_outcome(CS_OK, ROUTE_LOCATION_ALIGNMENT),
+        call.layout_query_kind == LAYOUT_OTHER -> route_outcome(CS_OK, ROUTE_LAYOUT_QUERY),
+        call.has_native_code_layout -> route_outcome(CS_OK, ROUTE_NATIVE_CODE_LAYOUT),
+        is_addr_of && call.machine_arg_count == 0u64 -> route_outcome(CS_OK, ROUTE_ADDRESS_OF_STORAGE),
+        is_addr_of && call.machine_arg_count == 1u64 && call.runtime_arg_count == 0u64 -> route_outcome(CS_OK, ROUTE_ADDRESS_OF_MACHINE),
+        is_addr_of -> err_violation,
+        call.is_assembly -> route_outcome(CS_OK, ROUTE_ASSEMBLY),
+        !call.checking_generic_entry && call.is_descriptor_control -> route_outcome(CS_OK, ROUTE_DESCRIPTOR_CONTROL),
+        _ -> route_call_expression_post_mode(call, err_foreign, err_violation, err_unserved)
     }
 }
 
@@ -387,61 +210,15 @@ machine route_call_expression_post_mode(
     err_unserved: CallRouteResult
 ) -> CallRouteResult {
     let mode_res: CallRouteResult = classify_call_mode(call.mode);
-    match mode_res.status != CS_OK || mode_res.route != ROUTE_NONE {
-        true -> mode_res,
-        false ->
-            match call.is_carrier_or_bounds_query {
-                true -> err_violation,
-                false ->
-                    match call.is_declaration_query {
-                        true ->
-                            CallRouteResult {
-                                status: CS_OK,
-                                route: ROUTE_DECLARATION_QUERY,
-                                boundary_slot: 0u64,
-                                attached_interrupt: false,
-                                designated_build_selection: false
-                            },
-                        false ->
-                            match call.is_borrow_factory {
-                                true ->
-                                    CallRouteResult {
-                                        status: CS_OK,
-                                        route: ROUTE_BORROW_FACTORY,
-                                        boundary_slot: 0u64,
-                                        attached_interrupt: false,
-                                        designated_build_selection: false
-                                    },
-                                false ->
-                                    match call.has_installed_interrupt && !call.is_static_interrupt_install {
-                                        true -> err_foreign,
-                                        false ->
-                                            match call.has_static_req_dispatch {
-                                                true ->
-                                                    CallRouteResult {
-                                                        status: CS_OK,
-                                                        route: ROUTE_REQUIREMENT_CALL,
-                                                        boundary_slot: 0u64,
-                                                        attached_interrupt: false,
-                                                        designated_build_selection: false
-                                                    },
-                                                false ->
-                                                    match call.binding_is_generic {
-                                                        true ->
-                                                            CallRouteResult {
-                                                                status: CS_OK,
-                                                                route: ROUTE_GENERIC_BINDING,
-                                                                boundary_slot: 0u64,
-                                                                attached_interrupt: false,
-                                                                designated_build_selection: false
-                                                            },
-                                                        false -> route_call_expression_closed(call, err_foreign, err_violation, err_unserved)
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        mode_res.status != CS_OK || mode_res.route != ROUTE_NONE -> mode_res,
+        call.is_carrier_or_bounds_query -> err_violation,
+        call.is_declaration_query -> route_outcome(CS_OK, ROUTE_DECLARATION_QUERY),
+        call.is_borrow_factory -> route_outcome(CS_OK, ROUTE_BORROW_FACTORY),
+        call.has_installed_interrupt && !call.is_static_interrupt_install -> err_foreign,
+        call.has_static_req_dispatch -> route_outcome(CS_OK, ROUTE_REQUIREMENT_CALL),
+        call.binding_is_generic -> route_outcome(CS_OK, ROUTE_GENERIC_BINDING),
+        _ -> route_call_expression_closed(call, err_foreign, err_violation, err_unserved)
     }
 }
 
@@ -451,68 +228,37 @@ machine route_call_expression_closed(
     err_violation: CallRouteResult,
     err_unserved: CallRouteResult
 ) -> CallRouteResult {
-    match call.has_private_layout_op && !call.private_layout_is_sealed_core {
-        true -> err_foreign,
-        false ->
-            match call.has_private_layout_op && !call.is_layout_policy_publication && !call.private_placement_owner_ok {
-                true -> err_violation,
-                false ->
-                    match call.has_quotient_op {
-                        true ->
-                            CallRouteResult {
-                                status: CS_OK,
-                                route: ROUTE_QUOTIENT_OP,
-                                boundary_slot: 0u64,
-                                attached_interrupt: false,
-                                designated_build_selection: false
-                            },
-                        false -> {
-                            // Lazy boundary slot: skipped when named target is already selected.
-                            let boundary_slot: u64 = match !call.has_named_target && call.receiver_valid && call.receiver_is_name_requirement {
-                                true -> call.receiver_symbol,
-                                false -> 0u64
-                            };
-                            let qualified: bool8 = call.has_named_target || call.no_runtime_receiver_for_target || boundary_slot != 0u64;
-                            let req_bad_app: bool8 = call.has_requirement_app && !call.has_named_target && (!call.authored_machine_app_valid || !call.applied_req_scope_present);
-                            let use_abstract_service: bool8 = call.has_requirement_app && !call.has_named_target && call.is_rigid_or_alternative
-                                && call.checking_generic_entry && !call.has_closed_req_app && !call.has_build_selection;
-                            let req_scope_mismatch: bool8 = call.has_requirement_app && !call.has_named_target && !use_abstract_service && !call.req_scope_matches_contract;
-                            match req_bad_app || req_scope_mismatch || call.has_exact_coercion_target {
-                                true -> err_foreign,
-                                false ->
-                                    match call.receiver_valid && !qualified {
-                                        true -> err_violation,
-                                        false ->
-                                            match call.evidence_arg_count > 0u64 {
-                                                true -> err_unserved,
-                                                false -> {
-                                                    let attach_intr: bool8 = call.has_installed_interrupt && !(call.checking_generic_entry && !call.interrupt_prepared);
-                                                    match attach_intr && !call.lowered_to_boundary {
-                                                        true -> err_foreign,
-                                                        false -> {
-                                                            let route: u64 = match use_abstract_service {
-                                                                true -> ROUTE_ABSTRACT_SERVICE,
-                                                                false ->
-                                                                    match call.has_named_target {
-                                                                        true -> ROUTE_NAMED_CALL,
-                                                                        false -> ROUTE_SELECTED_IN_SLOT
-                                                                    }
-                                                            };
-                                                            CallRouteResult {
-                                                                status: CS_OK,
-                                                                route: route,
-                                                                boundary_slot: boundary_slot,
-                                                                attached_interrupt: attach_intr,
-                                                                designated_build_selection: call.has_build_selection
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    }
-                            }
-                        }
-                    }
+    // Lazy boundary slot: skipped when named target is already selected.
+    let boundary_slot: u64 = match !call.has_named_target && call.receiver_valid && call.receiver_is_name_requirement {
+        true -> call.receiver_symbol,
+        false -> 0u64
+    };
+    let qualified: bool8 = call.has_named_target || call.no_runtime_receiver_for_target || boundary_slot != 0u64;
+    let req_bad_app: bool8 = call.has_requirement_app && !call.has_named_target && (!call.authored_machine_app_valid || !call.applied_req_scope_present);
+    let use_abstract_service: bool8 = call.has_requirement_app && !call.has_named_target && call.is_rigid_or_alternative && call.checking_generic_entry
+        && !call.has_closed_req_app && !call.has_build_selection;
+    let req_scope_mismatch: bool8 = call.has_requirement_app && !call.has_named_target && !use_abstract_service && !call.req_scope_matches_contract;
+    let attach_intr: bool8 = call.has_installed_interrupt && !(call.checking_generic_entry && !call.interrupt_prepared);
+    let route: u64 = match {
+        use_abstract_service -> ROUTE_ABSTRACT_SERVICE,
+        call.has_named_target -> ROUTE_NAMED_CALL,
+        _ -> ROUTE_SELECTED_IN_SLOT
+    };
+    match {
+        call.has_private_layout_op && !call.private_layout_is_sealed_core -> err_foreign,
+        call.has_private_layout_op && !call.is_layout_policy_publication && !call.private_placement_owner_ok -> err_violation,
+        call.has_quotient_op -> route_outcome(CS_OK, ROUTE_QUOTIENT_OP),
+        req_bad_app || req_scope_mismatch || call.has_exact_coercion_target -> err_foreign,
+        call.receiver_valid && !qualified -> err_violation,
+        call.evidence_arg_count > 0u64 -> err_unserved,
+        attach_intr && !call.lowered_to_boundary -> err_foreign,
+        _ ->
+            CallRouteResult {
+                status: CS_OK,
+                route: route,
+                boundary_slot: boundary_slot,
+                attached_interrupt: attach_intr,
+                designated_build_selection: call.has_build_selection
             }
     }
 }

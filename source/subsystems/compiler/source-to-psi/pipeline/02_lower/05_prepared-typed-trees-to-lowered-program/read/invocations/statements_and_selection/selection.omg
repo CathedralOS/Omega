@@ -132,38 +132,20 @@ public machine validate_requirement_call(
     input: RequirementCallInput
 ) -> RequirementCallResult {
     let err_foreign: RequirementCallResult = RequirementCallResult { status: |st|::CS_ERR_FOREIGN, resolved_target: 0u64 };
-    match input.conflicting_metadata {
-        true -> err_foreign,
-        false ->
-            match input.has_evidence_arguments {
-                true -> RequirementCallResult { status: |st|::CS_ERR_UNSERVED, resolved_target: 0u64 },
-                false ->
-                    match !input.requirement_valid || input.evidence_parameter == 0u64 || !input.reg_op_valid {
-                        true -> err_foreign,
-                        false -> {
-                            let binding_bad: bool8 = input.has_authored_binding && (input.binding_selected != input.binding_original || input.binding_original != input.reg_op_symbol);
-                            match input.reg_op_parent != input.evidence_parameter || !input.declared_req_matches || binding_bad {
-                                true -> err_foreign,
-                                false ->
-                                    match input.realization_machine == 0u64 || !input.caller_valid {
-                                        true -> err_foreign,
-                                        false ->
-                                            match input.realization_state == input.call_target {
-                                                true -> RequirementCallResult {
-                                                        status: |st|::CS_OK,
-                                                        resolved_target: input.realization_machine
-                                                    },
-                                                false ->
-                                                    match input.value_arg_count > 0u64 && input.target_template_state == input.realization_state {
-                                                        true -> RequirementCallResult { status: |st|::CS_OK, resolved_target: input.call_target },
-                                                        false -> err_foreign
-                                                    }
-                                            }
-                                    }
-                            }
-                        }
-                    }
-            }
+    let binding_bad: bool8 = input.has_authored_binding && (input.binding_selected != input.binding_original || input.binding_original != input.reg_op_symbol);
+    match {
+        input.conflicting_metadata -> err_foreign,
+        input.has_evidence_arguments -> RequirementCallResult { status: |st|::CS_ERR_UNSERVED, resolved_target: 0u64 },
+        !input.requirement_valid || input.evidence_parameter == 0u64 || !input.reg_op_valid -> err_foreign,
+        input.reg_op_parent != input.evidence_parameter || !input.declared_req_matches || binding_bad -> err_foreign,
+        input.realization_machine == 0u64 || !input.caller_valid -> err_foreign,
+        input.realization_state == input.call_target -> RequirementCallResult {
+                status: |st|::CS_OK,
+                resolved_target: input.realization_machine
+            },
+        input.value_arg_count > 0u64 && input.target_template_state == input.realization_state ->
+            RequirementCallResult { status: |st|::CS_OK, resolved_target: input.call_target },
+        _ -> err_foreign
     }
 }
 
