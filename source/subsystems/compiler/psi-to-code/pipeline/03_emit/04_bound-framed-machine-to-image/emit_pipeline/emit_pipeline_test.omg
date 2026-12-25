@@ -11231,3 +11231,223 @@ public machine test_emit_scalar_float_x64_and_a64_with_refusals(
     );
     require_ok(bad_a_reg.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
 }
+
+public machine test_emit_ror32_x64_and_arm64_with_negative_twins(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    let ws: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
+    let code: @mutable [u8] = @mutable bufs.workspace.text_bytes[..];
+    let empty_imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
+    let empty_layout: |bound_ir|::ScalarCallLayout = |bound_ir|::ScalarCallLayout { .. };
+    let init_cur: |text|::EncodeCursor = |text|::EncodeCursor {
+        status: |emitter|::EMIT_OK,
+        site: 0u64,
+        text_len: 0u64,
+        encoded_count: 0u64
+    };
+
+    // Positive x86-64: ror eax, 16 -> [0xC1, 0xC8, 0x10] (no REX.W)
+    let ror16_eax: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ROR_RI,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        shift_amount: 16u8,
+        auxiliary_kind: |machine_forms|::ROR_WIDTH_32,
+        ..
+    };
+    let c_x16: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @ror16_eax,
+        1u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(c_x16.status == |emitter|::EMIT_OK && c_x16.text_len == 3u64);
+    require_ok(code[0u64] == 193u8 && code[1u64] == 200u8 && code[2u64] == 16u8);
+
+    // Positive x86-64: ror r8d, 1 -> [0x41, 0xD1, 0xC8]
+    let ror1_r8d: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ROR_RI,
+        destination_preg: 8u8,
+        source_left_preg: 8u8,
+        shift_amount: 1u8,
+        auxiliary_kind: |machine_forms|::ROR_WIDTH_32,
+        ..
+    };
+    let c_x1: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @ror1_r8d,
+        2u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(c_x1.status == |emitter|::EMIT_OK && c_x1.text_len == 3u64);
+    require_ok(code[0u64] == 65u8 && code[1u64] == 209u8 && code[2u64] == 200u8);
+
+    // Positive x86-64: ror32 shift 0 -> zero-extending mov eax, eax [0x89, 0xC0]
+    let ror0_eax: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ROR_RI,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        shift_amount: 0u8,
+        auxiliary_kind: |machine_forms|::ROR_WIDTH_32,
+        ..
+    };
+    let c_x0: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @ror0_eax,
+        3u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(c_x0.status == |emitter|::EMIT_OK && c_x0.text_len == 2u64);
+    require_ok(code[0u64] == 137u8 && code[1u64] == 192u8);
+
+    // Positive AArch64: ror w0, w0, #16 -> 0x1380_4000 (little-endian: [0x00, 0x40, 0x80, 0x13])
+    let c_a16: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        code,
+        @ror16_eax,
+        4u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(c_a16.status == |emitter|::EMIT_OK && c_a16.text_len == 4u64);
+    require_ok(code[0u64] == 0u8 && code[1u64] == 64u8 && code[2u64] == 128u8 && code[3u64] == 19u8);
+
+    // Positive AArch64: ror w2, w3, #7 -> 0x1383_1C62 (little-endian: [0x62, 0x1C, 0x83, 0x13])
+    let ror7_w2_w3: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ROR_RI,
+        destination_preg: 2u8,
+        source_left_preg: 3u8,
+        shift_amount: 7u8,
+        auxiliary_kind: |machine_forms|::ROR_WIDTH_32,
+        ..
+    };
+    let c_a7: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        code,
+        @ror7_w2_w3,
+        5u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(c_a7.status == |emitter|::EMIT_OK && c_a7.text_len == 4u64);
+    require_ok(code[0u64] == 98u8 && code[1u64] == 28u8 && code[2u64] == 131u8 && code[3u64] == 19u8);
+
+    // Negative twin 1: ror32 with shift == 32 fails closed on both x86-64 and AArch64.
+    let bad_sh: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ROR_RI,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        shift_amount: 32u8,
+        auxiliary_kind: |machine_forms|::ROR_WIDTH_32,
+        ..
+    };
+    let bad_x_sh: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @bad_sh,
+        6u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(bad_x_sh.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+    let bad_a_sh: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        code,
+        @bad_sh,
+        6u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(bad_a_sh.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+
+    // Negative twin 2: unknown ROR width aux == 16 fails closed on both x86-64 and AArch64.
+    let bad_aux: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_ROR_RI,
+        destination_preg: 0u8,
+        source_left_preg: 0u8,
+        shift_amount: 8u8,
+        auxiliary_kind: 16u8,
+        ..
+    };
+    let bad_x_aux: |text|::EncodeCursor = |x86|::encode_x86_64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        empty_layout,
+        code,
+        true,
+        @bad_aux,
+        7u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(bad_x_aux.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+    let bad_a_aux: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        code,
+        @bad_aux,
+        7u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable bufs.workspace.call_patch_offsets[..],
+        @mutable bufs.workspace.calls[..]
+    );
+    require_ok(bad_a_aux.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+}

@@ -19,7 +19,6 @@ use {native_optimization_unit}/graph/proof_and_graph.omg as proof;
 use {psiart_to_admitted_input}/lowering/dense_values.omg as dv;
 use lowering/stack.omg;
 use page_slab.omg;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {native_stack_demand}/model/physical_stack.omg as physical;
 use {native_stack_demand}/stack_demand.omg as demand;
@@ -56,13 +55,7 @@ public const EMIT_OK: u32 = |stage04_emit|::EMIT_OK;
 public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = |stage04_emit|::EMIT_REFUSAL_BUFFER_TOO_SMALL;
 
 public data BoundDynBufs [linear] {
-    functions: |dyn|::DynamicBuffer<|bound_ir|::BoundFunctionEntry>;
-    parameter_moves: |dyn|::DynamicBuffer<|bound_ir|::ParameterMove>;
-    blocks: |dyn|::DynamicBuffer<|bound_ir|::BoundBlockEntry>;
-    instructions: |dyn|::DynamicBuffer<|bound_ir|::BoundInstructionEntry>;
-    terminators: |dyn|::DynamicBuffer<|bound_ir|::BoundTerminatorEntry>;
-    trapping: |dyn|::DynamicBuffer<|bound_ir|::TrappingInteger>;
-    arg_rows: |dyn|::DynamicBuffer<|bound_ir|::CallArgument>;
+    slab: |page_slab|::PageHetero8<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u8>;
 }
 
 public data BoundDynAlloc {
@@ -74,155 +67,30 @@ public machine release_bounddynbufs(
     bufs: BoundDynBufs
 )
     reaches |vm|::OsPageMemory {
-    |dyn|::release::<|bound_ir|::CallArgument>(move bufs.arg_rows);
-    |dyn|::release::<|bound_ir|::TrappingInteger>(move bufs.trapping);
-    |dyn|::release::<|bound_ir|::BoundTerminatorEntry>(move bufs.terminators);
-    |dyn|::release::<|bound_ir|::BoundInstructionEntry>(move bufs.instructions);
-    |dyn|::release::<|bound_ir|::BoundBlockEntry>(move bufs.blocks);
-    |dyn|::release::<|bound_ir|::ParameterMove>(move bufs.parameter_moves);
-    |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move bufs.functions);
+    let BoundDynBufs { slab } = move bufs;
+    |page_slab|::release_hetero8::<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u8>(move slab);
 }
 
 public machine alloc_bounddynbufs(
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|bound_ir|::BoundFunctionEntry>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            BoundDynAlloc::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ok_functions } -> alloc_bounddynbufs_1(move ok_functions)
-    }
-}
-
-machine alloc_bounddynbufs_1(
-    functions: |dyn|::DynamicBuffer<|bound_ir|::BoundFunctionEntry>
-) -> BoundDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|bound_ir|::ParameterMove>(|bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
-            BoundDynAlloc::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ok_parameter_moves } -> alloc_bounddynbufs_2(move functions, move ok_parameter_moves)
-    }
-}
-
-machine alloc_bounddynbufs_2(
-    functions: |dyn|::DynamicBuffer<|bound_ir|::BoundFunctionEntry>,
-    parameter_moves: |dyn|::DynamicBuffer<|bound_ir|::ParameterMove>
-) -> BoundDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|bound_ir|::BoundBlockEntry>(|bound_ir|::MAX_BOUND_BLOCKS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
-            |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
-            BoundDynAlloc::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ok_blocks } -> alloc_bounddynbufs_3(move functions, move parameter_moves, move ok_blocks)
-    }
-}
-
-machine alloc_bounddynbufs_3(
-    functions: |dyn|::DynamicBuffer<|bound_ir|::BoundFunctionEntry>,
-    parameter_moves: |dyn|::DynamicBuffer<|bound_ir|::ParameterMove>,
-    blocks: |dyn|::DynamicBuffer<|bound_ir|::BoundBlockEntry>
-) -> BoundDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|bound_ir|::BoundInstructionEntry>(|bound_ir|::MAX_BOUND_INSTRUCTIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
-            |dyn|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
-            |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
-            BoundDynAlloc::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ok_instructions } -> alloc_bounddynbufs_4(move functions, move parameter_moves, move blocks, move ok_instructions)
-    }
-}
-
-machine alloc_bounddynbufs_4(
-    functions: |dyn|::DynamicBuffer<|bound_ir|::BoundFunctionEntry>,
-    parameter_moves: |dyn|::DynamicBuffer<|bound_ir|::ParameterMove>,
-    blocks: |dyn|::DynamicBuffer<|bound_ir|::BoundBlockEntry>,
-    instructions: |dyn|::DynamicBuffer<|bound_ir|::BoundInstructionEntry>
-) -> BoundDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|bound_ir|::BoundTerminatorEntry>(|bound_ir|::MAX_BOUND_BLOCKS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|bound_ir|::BoundInstructionEntry>(move instructions);
-            |dyn|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
-            |dyn|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
-            |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
-            BoundDynAlloc::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ok_terminators } ->
-            alloc_bounddynbufs_5(move functions, move parameter_moves, move blocks, move instructions, move ok_terminators)
-    }
-}
-
-machine alloc_bounddynbufs_5(
-    functions: |dyn|::DynamicBuffer<|bound_ir|::BoundFunctionEntry>,
-    parameter_moves: |dyn|::DynamicBuffer<|bound_ir|::ParameterMove>,
-    blocks: |dyn|::DynamicBuffer<|bound_ir|::BoundBlockEntry>,
-    instructions: |dyn|::DynamicBuffer<|bound_ir|::BoundInstructionEntry>,
-    terminators: |dyn|::DynamicBuffer<|bound_ir|::BoundTerminatorEntry>
-) -> BoundDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|bound_ir|::TrappingInteger>(|bound_ir|::MAX_BOUND_TRAPPING) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|bound_ir|::BoundTerminatorEntry>(move terminators);
-            |dyn|::release::<|bound_ir|::BoundInstructionEntry>(move instructions);
-            |dyn|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
-            |dyn|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
-            |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
-            BoundDynAlloc::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ok_trapping } ->
-            alloc_bounddynbufs_6(move functions, move parameter_moves, move blocks, move instructions, move terminators, move ok_trapping)
-    }
-}
-
-machine alloc_bounddynbufs_6(
-    functions: |dyn|::DynamicBuffer<|bound_ir|::BoundFunctionEntry>,
-    parameter_moves: |dyn|::DynamicBuffer<|bound_ir|::ParameterMove>,
-    blocks: |dyn|::DynamicBuffer<|bound_ir|::BoundBlockEntry>,
-    instructions: |dyn|::DynamicBuffer<|bound_ir|::BoundInstructionEntry>,
-    terminators: |dyn|::DynamicBuffer<|bound_ir|::BoundTerminatorEntry>,
-    trapping: |dyn|::DynamicBuffer<|bound_ir|::TrappingInteger>
-) -> BoundDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|bound_ir|::CallArgument>(|bound_ir|::MAX_BOUND_INSTRUCTIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|bound_ir|::TrappingInteger>(move trapping);
-            |dyn|::release::<|bound_ir|::BoundTerminatorEntry>(move terminators);
-            |dyn|::release::<|bound_ir|::BoundInstructionEntry>(move instructions);
-            |dyn|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
-            |dyn|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
-            |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
-            BoundDynAlloc::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ok_arg_rows } ->
-            BoundDynAlloc::Ok {
-                bufs: BoundDynBufs {
-                    functions: move functions,
-                    parameter_moves: move parameter_moves,
-                    blocks: move blocks,
-                    instructions: move instructions,
-                    terminators: move terminators,
-                    trapping: move trapping,
-                    arg_rows: move ok_arg_rows
-                }
-            }
+    match |page_slab|::alloc_hetero8::<|bound_ir|::BoundFunctionEntry, |bound_ir|::ParameterMove, |bound_ir|::BoundBlockEntry, |bound_ir|::BoundInstructionEntry, |bound_ir|::BoundTerminatorEntry, |bound_ir|::TrappingInteger, |bound_ir|::CallArgument, u8>(
+            |bound_ir|::MAX_BOUND_FUNCTIONS,
+            |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS,
+            |bound_ir|::MAX_BOUND_BLOCKS,
+            |bound_ir|::MAX_BOUND_INSTRUCTIONS,
+            |bound_ir|::MAX_BOUND_BLOCKS,
+            |bound_ir|::MAX_BOUND_TRAPPING,
+            |bound_ir|::MAX_BOUND_INSTRUCTIONS,
+            1u64
+        ) {
+        |page_slab|::PageHetero8Outcome::Failed -> BoundDynAlloc::Failed,
+        |page_slab|::PageHetero8Outcome::Ok { slab } -> BoundDynAlloc::Ok { bufs: BoundDynBufs { slab: move slab } }
     }
 }
 
 public data SelectedDynBufs [linear] {
-    functions: |dyn|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>;
-    blocks: |dyn|::DynamicBuffer<|selected_ir|::SelectedBlockEntry>;
-    instructions: |dyn|::DynamicBuffer<|selected_ir|::SelectedInstructionEntry>;
-    terminators: |dyn|::DynamicBuffer<|selected_ir|::SelectedTerminatorEntry>;
-    trapping: |dyn|::DynamicBuffer<|selected_ir|::TrappingInteger>;
-    arg_vregs: |dyn|::DynamicBuffer<u64>;
-    arg_param_bits: |dyn|::DynamicBuffer<u16>;
+    slab: |page_slab|::PageHetero8<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>;
 }
 
 public data SelectedDynAlloc {
@@ -234,144 +102,25 @@ public machine release_selecteddynbufs(
     bufs: SelectedDynBufs
 )
     reaches |vm|::OsPageMemory {
-    |dyn|::release::<u16>(move bufs.arg_param_bits);
-    |dyn|::release::<u64>(move bufs.arg_vregs);
-    |dyn|::release::<|selected_ir|::TrappingInteger>(move bufs.trapping);
-    |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move bufs.terminators);
-    |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move bufs.instructions);
-    |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move bufs.blocks);
-    |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move bufs.functions);
+    let SelectedDynBufs { slab } = move bufs;
+    |page_slab|::release_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(move slab);
 }
 
 public machine alloc_selecteddynbufs(
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|selected_ir|::SelectedFunctionEntry>(|selected_ir|::MAX_SELECTED_FUNCTIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            SelectedDynAlloc::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ok_functions } -> alloc_selecteddynbufs_1(move ok_functions)
-    }
-}
-
-machine alloc_selecteddynbufs_1(
-    functions: |dyn|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>
-) -> SelectedDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|selected_ir|::SelectedBlockEntry>(|selected_ir|::MAX_SELECTED_BLOCKS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
-            SelectedDynAlloc::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ok_blocks } -> alloc_selecteddynbufs_2(move functions, move ok_blocks)
-    }
-}
-
-machine alloc_selecteddynbufs_2(
-    functions: |dyn|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>,
-    blocks: |dyn|::DynamicBuffer<|selected_ir|::SelectedBlockEntry>
-) -> SelectedDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|selected_ir|::SelectedInstructionEntry>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
-            |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
-            SelectedDynAlloc::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ok_instructions } -> alloc_selecteddynbufs_3(move functions, move blocks, move ok_instructions)
-    }
-}
-
-machine alloc_selecteddynbufs_3(
-    functions: |dyn|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>,
-    blocks: |dyn|::DynamicBuffer<|selected_ir|::SelectedBlockEntry>,
-    instructions: |dyn|::DynamicBuffer<|selected_ir|::SelectedInstructionEntry>
-) -> SelectedDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|selected_ir|::SelectedTerminatorEntry>(|selected_ir|::MAX_SELECTED_BLOCKS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
-            |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
-            |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
-            SelectedDynAlloc::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ok_terminators } -> alloc_selecteddynbufs_4(move functions, move blocks, move instructions, move ok_terminators)
-    }
-}
-
-machine alloc_selecteddynbufs_4(
-    functions: |dyn|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>,
-    blocks: |dyn|::DynamicBuffer<|selected_ir|::SelectedBlockEntry>,
-    instructions: |dyn|::DynamicBuffer<|selected_ir|::SelectedInstructionEntry>,
-    terminators: |dyn|::DynamicBuffer<|selected_ir|::SelectedTerminatorEntry>
-) -> SelectedDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|selected_ir|::TrappingInteger>(|selected_ir|::MAX_SELECTED_TRAPPING) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
-            |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
-            |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
-            |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
-            SelectedDynAlloc::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ok_trapping } ->
-            alloc_selecteddynbufs_5(move functions, move blocks, move instructions, move terminators, move ok_trapping)
-    }
-}
-
-machine alloc_selecteddynbufs_5(
-    functions: |dyn|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>,
-    blocks: |dyn|::DynamicBuffer<|selected_ir|::SelectedBlockEntry>,
-    instructions: |dyn|::DynamicBuffer<|selected_ir|::SelectedInstructionEntry>,
-    terminators: |dyn|::DynamicBuffer<|selected_ir|::SelectedTerminatorEntry>,
-    trapping: |dyn|::DynamicBuffer<|selected_ir|::TrappingInteger>
-) -> SelectedDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|selected_ir|::TrappingInteger>(move trapping);
-            |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
-            |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
-            |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
-            |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
-            SelectedDynAlloc::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ok_arg_vregs } ->
-            alloc_selecteddynbufs_6(move functions, move blocks, move instructions, move terminators, move trapping, move ok_arg_vregs)
-    }
-}
-
-machine alloc_selecteddynbufs_6(
-    functions: |dyn|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>,
-    blocks: |dyn|::DynamicBuffer<|selected_ir|::SelectedBlockEntry>,
-    instructions: |dyn|::DynamicBuffer<|selected_ir|::SelectedInstructionEntry>,
-    terminators: |dyn|::DynamicBuffer<|selected_ir|::SelectedTerminatorEntry>,
-    trapping: |dyn|::DynamicBuffer<|selected_ir|::TrappingInteger>,
-    arg_vregs: |dyn|::DynamicBuffer<u64>
-) -> SelectedDynAlloc
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u16>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u64>(move arg_vregs);
-            |dyn|::release::<|selected_ir|::TrappingInteger>(move trapping);
-            |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
-            |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
-            |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
-            |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
-            SelectedDynAlloc::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ok_arg_param_bits } ->
-            SelectedDynAlloc::Ok {
-                bufs: SelectedDynBufs {
-                    functions: move functions,
-                    blocks: move blocks,
-                    instructions: move instructions,
-                    terminators: move terminators,
-                    trapping: move trapping,
-                    arg_vregs: move arg_vregs,
-                    arg_param_bits: move ok_arg_param_bits
-                }
-            }
+    match |page_slab|::alloc_hetero8::<|selected_ir|::SelectedFunctionEntry, |selected_ir|::SelectedBlockEntry, |selected_ir|::SelectedInstructionEntry, |selected_ir|::SelectedTerminatorEntry, |selected_ir|::TrappingInteger, u64, u16, u8>(
+            |selected_ir|::MAX_SELECTED_FUNCTIONS,
+            |selected_ir|::MAX_SELECTED_BLOCKS,
+            |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
+            |selected_ir|::MAX_SELECTED_BLOCKS,
+            |selected_ir|::MAX_SELECTED_TRAPPING,
+            |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
+            |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
+            1u64
+        ) {
+        |page_slab|::PageHetero8Outcome::Failed -> SelectedDynAlloc::Failed,
+        |page_slab|::PageHetero8Outcome::Ok { slab } -> SelectedDynAlloc::Ok { bufs: SelectedDynBufs { slab: move slab } }
     }
 }
 
@@ -448,14 +197,7 @@ public machine abi_for_profile(
 // A caller-constructed IR value does not prove artifact admission.
 
 public data BatchProgramBuffers [linear] {
-    bt_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>;
-    bt_blocks: |dyn|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>;
-    bt_terminators: |dyn|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>;
-    bt_operations: |dyn|::DynamicBuffer<|abstract_ir|::AbstractOperationEntry>;
-    bt_arguments: |dyn|::DynamicBuffer<u32>;
-    bt_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>;
-    bt_facts: |dyn|::DynamicBuffer<|proof|::AcceptedObligationFactRecord>;
-    bt_types: |dyn|::DynamicBuffer<u8>;
+    slab: |page_slab|::PageHetero8<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>;
 }
 
 public data BatchProgramBuffersOutcome {
@@ -467,194 +209,30 @@ public machine bt_release(
     bufs: BatchProgramBuffers
 )
     reaches |vm|::OsPageMemory {
-    let BatchProgramBuffers {
-        bt_functions,
-        bt_blocks,
-        bt_terminators,
-        bt_operations,
-        bt_arguments,
-        bt_bindings,
-        bt_facts,
-        bt_types
-    } = move bufs;
-    |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
-    |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
-    |dyn|::release::<|abstract_ir|::AbstractTerminatorEntry>(move bt_terminators);
-    |dyn|::release::<|abstract_ir|::AbstractOperationEntry>(move bt_operations);
-    |dyn|::release::<u32>(move bt_arguments);
-    |dyn|::release::<|abstract_ir|::ScalarBinding>(move bt_bindings);
-    |dyn|::release::<|proof|::AcceptedObligationFactRecord>(move bt_facts);
-    |dyn|::release::<u8>(move bt_types);
+    let BatchProgramBuffers { slab } = move bufs;
+    |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move slab);
 }
 
 public machine bt_alloc(
 ) -> BatchProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractFunctionEntry>(|abstract_ir|::MAX_BATCH_FUNCTIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            BatchProgramBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as bt_functions } -> bt_alloc_1(move bt_functions)
-    }
-}
-
-machine bt_alloc_1(
-    bt_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>
-) -> BatchProgramBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractBlockEntry>(|abstract_ir|::MAX_BATCH_BLOCKS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
-            BatchProgramBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as bt_blocks } -> bt_alloc_2(move bt_functions, move bt_blocks)
-    }
-}
-
-machine bt_alloc_2(
-    bt_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>,
-    bt_blocks: |dyn|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>
-) -> BatchProgramBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractTerminatorEntry>(|abstract_ir|::MAX_BATCH_BLOCKS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
-            |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
-            BatchProgramBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as bt_terminators } -> bt_alloc_3(move bt_functions, move bt_blocks, move bt_terminators)
-    }
-}
-
-machine bt_alloc_3(
-    bt_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>,
-    bt_blocks: |dyn|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>,
-    bt_terminators: |dyn|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>
-) -> BatchProgramBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractOperationEntry>(|abstract_ir|::MAX_BATCH_OPERATIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
-            |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
-            |dyn|::release::<|abstract_ir|::AbstractTerminatorEntry>(move bt_terminators);
-            BatchProgramBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as bt_operations } -> bt_alloc_4(move bt_functions, move bt_blocks, move bt_terminators, move bt_operations)
-    }
-}
-
-machine bt_alloc_4(
-    bt_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>,
-    bt_blocks: |dyn|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>,
-    bt_terminators: |dyn|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>,
-    bt_operations: |dyn|::DynamicBuffer<|abstract_ir|::AbstractOperationEntry>
-) -> BatchProgramBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u32>(|abstract_ir|::MAX_BATCH_ARGUMENTS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
-            |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
-            |dyn|::release::<|abstract_ir|::AbstractTerminatorEntry>(move bt_terminators);
-            |dyn|::release::<|abstract_ir|::AbstractOperationEntry>(move bt_operations);
-            BatchProgramBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as bt_arguments } ->
-            bt_alloc_5(move bt_functions, move bt_blocks, move bt_terminators, move bt_operations, move bt_arguments)
-    }
-}
-
-machine bt_alloc_5(
-    bt_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>,
-    bt_blocks: |dyn|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>,
-    bt_terminators: |dyn|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>,
-    bt_operations: |dyn|::DynamicBuffer<|abstract_ir|::AbstractOperationEntry>,
-    bt_arguments: |dyn|::DynamicBuffer<u32>
-) -> BatchProgramBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|abstract_ir|::ScalarBinding>(|abstract_ir|::MAX_BATCH_BINDINGS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
-            |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
-            |dyn|::release::<|abstract_ir|::AbstractTerminatorEntry>(move bt_terminators);
-            |dyn|::release::<|abstract_ir|::AbstractOperationEntry>(move bt_operations);
-            |dyn|::release::<u32>(move bt_arguments);
-            BatchProgramBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as bt_bindings } ->
-            bt_alloc_6(move bt_functions, move bt_blocks, move bt_terminators, move bt_operations, move bt_arguments, move bt_bindings)
-    }
-}
-
-machine bt_alloc_6(
-    bt_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>,
-    bt_blocks: |dyn|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>,
-    bt_terminators: |dyn|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>,
-    bt_operations: |dyn|::DynamicBuffer<|abstract_ir|::AbstractOperationEntry>,
-    bt_arguments: |dyn|::DynamicBuffer<u32>,
-    bt_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>
-) -> BatchProgramBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|proof|::AcceptedObligationFactRecord>(|abstract_ir|::MAX_BATCH_FACTS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
-            |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
-            |dyn|::release::<|abstract_ir|::AbstractTerminatorEntry>(move bt_terminators);
-            |dyn|::release::<|abstract_ir|::AbstractOperationEntry>(move bt_operations);
-            |dyn|::release::<u32>(move bt_arguments);
-            |dyn|::release::<|abstract_ir|::ScalarBinding>(move bt_bindings);
-            BatchProgramBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as bt_facts } ->
-            bt_alloc_7(move bt_functions, move bt_blocks, move bt_terminators, move bt_operations, move bt_arguments, move bt_bindings, move bt_facts)
-    }
-}
-
-machine bt_alloc_7(
-    bt_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>,
-    bt_blocks: |dyn|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>,
-    bt_terminators: |dyn|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>,
-    bt_operations: |dyn|::DynamicBuffer<|abstract_ir|::AbstractOperationEntry>,
-    bt_arguments: |dyn|::DynamicBuffer<u32>,
-    bt_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>,
-    bt_facts: |dyn|::DynamicBuffer<|proof|::AcceptedObligationFactRecord>
-) -> BatchProgramBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u8>(65536u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move bt_functions);
-            |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move bt_blocks);
-            |dyn|::release::<|abstract_ir|::AbstractTerminatorEntry>(move bt_terminators);
-            |dyn|::release::<|abstract_ir|::AbstractOperationEntry>(move bt_operations);
-            |dyn|::release::<u32>(move bt_arguments);
-            |dyn|::release::<|abstract_ir|::ScalarBinding>(move bt_bindings);
-            |dyn|::release::<|proof|::AcceptedObligationFactRecord>(move bt_facts);
-            BatchProgramBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as bt_types } ->
-            BatchProgramBuffersOutcome::Ok {
-                bufs: BatchProgramBuffers {
-                    bt_functions: move bt_functions,
-                    bt_blocks: move bt_blocks,
-                    bt_terminators: move bt_terminators,
-                    bt_operations: move bt_operations,
-                    bt_arguments: move bt_arguments,
-                    bt_bindings: move bt_bindings,
-                    bt_facts: move bt_facts,
-                    bt_types: move bt_types
-                }
-            }
+    match |page_slab|::alloc_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(
+            |abstract_ir|::MAX_BATCH_FUNCTIONS,
+            |abstract_ir|::MAX_BATCH_BLOCKS,
+            |abstract_ir|::MAX_BATCH_BLOCKS,
+            |abstract_ir|::MAX_BATCH_OPERATIONS,
+            |abstract_ir|::MAX_BATCH_ARGUMENTS,
+            |abstract_ir|::MAX_BATCH_BINDINGS,
+            |abstract_ir|::MAX_BATCH_FACTS,
+            65536u64
+        ) {
+        |page_slab|::PageHetero8Outcome::Failed -> BatchProgramBuffersOutcome::Failed,
+        |page_slab|::PageHetero8Outcome::Ok { slab } -> BatchProgramBuffersOutcome::Ok { bufs: BatchProgramBuffers { slab: move slab } }
     }
 }
 
 data AbstractProgramBuffers [linear] {
-    ab_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>;
-    ab_blocks: |dyn|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>;
-    ab_terminators: |dyn|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>;
-    ab_operations: |dyn|::DynamicBuffer<|abstract_ir|::AbstractOperationEntry>;
-    ab_arguments: |dyn|::DynamicBuffer<u32>;
-    ab_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>;
-    ab_facts: |dyn|::DynamicBuffer<|proof|::AcceptedObligationFactRecord>;
-    ab_types: |dyn|::DynamicBuffer<u8>;
+    slab: |page_slab|::PageHetero8<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>;
 }
 
 data AbstractProgramBuffersOutcome {
@@ -666,182 +244,25 @@ machine ab_release(
     bufs: AbstractProgramBuffers
 )
     reaches |vm|::OsPageMemory {
-    let AbstractProgramBuffers {
-        ab_functions,
-        ab_blocks,
-        ab_terminators,
-        ab_operations,
-        ab_arguments,
-        ab_bindings,
-        ab_facts,
-        ab_types
-    } = move bufs;
-    |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move ab_functions);
-    |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move ab_blocks);
-    |dyn|::release::<|abstract_ir|::AbstractTerminatorEntry>(move ab_terminators);
-    |dyn|::release::<|abstract_ir|::AbstractOperationEntry>(move ab_operations);
-    |dyn|::release::<u32>(move ab_arguments);
-    |dyn|::release::<|abstract_ir|::ScalarBinding>(move ab_bindings);
-    |dyn|::release::<|proof|::AcceptedObligationFactRecord>(move ab_facts);
-    |dyn|::release::<u8>(move ab_types);
+    let AbstractProgramBuffers { slab } = move bufs;
+    |page_slab|::release_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(move slab);
 }
 
 machine ab_alloc(
 ) -> AbstractProgramBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractFunctionEntry>(|abstract_ir|::MAX_ABSTRACT_FUNCTIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            AbstractProgramBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ab_functions } -> ab_alloc_1(move ab_functions)
-    }
-}
-
-machine ab_alloc_1(
-    ab_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>
-) -> AbstractProgramBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractBlockEntry>(|abstract_ir|::MAX_ABSTRACT_BLOCKS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move ab_functions);
-            AbstractProgramBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ab_blocks } -> ab_alloc_2(move ab_functions, move ab_blocks)
-    }
-}
-
-machine ab_alloc_2(
-    ab_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>,
-    ab_blocks: |dyn|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>
-) -> AbstractProgramBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractTerminatorEntry>(|abstract_ir|::MAX_ABSTRACT_BLOCKS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move ab_functions);
-            |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move ab_blocks);
-            AbstractProgramBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ab_terminators } -> ab_alloc_3(move ab_functions, move ab_blocks, move ab_terminators)
-    }
-}
-
-machine ab_alloc_3(
-    ab_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>,
-    ab_blocks: |dyn|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>,
-    ab_terminators: |dyn|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>
-) -> AbstractProgramBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|abstract_ir|::AbstractOperationEntry>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move ab_functions);
-            |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move ab_blocks);
-            |dyn|::release::<|abstract_ir|::AbstractTerminatorEntry>(move ab_terminators);
-            AbstractProgramBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ab_operations } -> ab_alloc_4(move ab_functions, move ab_blocks, move ab_terminators, move ab_operations)
-    }
-}
-
-machine ab_alloc_4(
-    ab_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>,
-    ab_blocks: |dyn|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>,
-    ab_terminators: |dyn|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>,
-    ab_operations: |dyn|::DynamicBuffer<|abstract_ir|::AbstractOperationEntry>
-) -> AbstractProgramBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u32>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move ab_functions);
-            |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move ab_blocks);
-            |dyn|::release::<|abstract_ir|::AbstractTerminatorEntry>(move ab_terminators);
-            |dyn|::release::<|abstract_ir|::AbstractOperationEntry>(move ab_operations);
-            AbstractProgramBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ab_arguments } ->
-            ab_alloc_5(move ab_functions, move ab_blocks, move ab_terminators, move ab_operations, move ab_arguments)
-    }
-}
-
-machine ab_alloc_5(
-    ab_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>,
-    ab_blocks: |dyn|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>,
-    ab_terminators: |dyn|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>,
-    ab_operations: |dyn|::DynamicBuffer<|abstract_ir|::AbstractOperationEntry>,
-    ab_arguments: |dyn|::DynamicBuffer<u32>
-) -> AbstractProgramBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|abstract_ir|::ScalarBinding>(|abstract_ir|::MAX_ABSTRACT_OPERATIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move ab_functions);
-            |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move ab_blocks);
-            |dyn|::release::<|abstract_ir|::AbstractTerminatorEntry>(move ab_terminators);
-            |dyn|::release::<|abstract_ir|::AbstractOperationEntry>(move ab_operations);
-            |dyn|::release::<u32>(move ab_arguments);
-            AbstractProgramBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ab_bindings } ->
-            ab_alloc_6(move ab_functions, move ab_blocks, move ab_terminators, move ab_operations, move ab_arguments, move ab_bindings)
-    }
-}
-
-machine ab_alloc_6(
-    ab_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>,
-    ab_blocks: |dyn|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>,
-    ab_terminators: |dyn|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>,
-    ab_operations: |dyn|::DynamicBuffer<|abstract_ir|::AbstractOperationEntry>,
-    ab_arguments: |dyn|::DynamicBuffer<u32>,
-    ab_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>
-) -> AbstractProgramBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|proof|::AcceptedObligationFactRecord>(|abstract_ir|::MAX_ABSTRACT_FACTS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move ab_functions);
-            |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move ab_blocks);
-            |dyn|::release::<|abstract_ir|::AbstractTerminatorEntry>(move ab_terminators);
-            |dyn|::release::<|abstract_ir|::AbstractOperationEntry>(move ab_operations);
-            |dyn|::release::<u32>(move ab_arguments);
-            |dyn|::release::<|abstract_ir|::ScalarBinding>(move ab_bindings);
-            AbstractProgramBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ab_facts } ->
-            ab_alloc_7(move ab_functions, move ab_blocks, move ab_terminators, move ab_operations, move ab_arguments, move ab_bindings, move ab_facts)
-    }
-}
-
-machine ab_alloc_7(
-    ab_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFunctionEntry>,
-    ab_blocks: |dyn|::DynamicBuffer<|abstract_ir|::AbstractBlockEntry>,
-    ab_terminators: |dyn|::DynamicBuffer<|abstract_ir|::AbstractTerminatorEntry>,
-    ab_operations: |dyn|::DynamicBuffer<|abstract_ir|::AbstractOperationEntry>,
-    ab_arguments: |dyn|::DynamicBuffer<u32>,
-    ab_bindings: |dyn|::DynamicBuffer<|abstract_ir|::ScalarBinding>,
-    ab_facts: |dyn|::DynamicBuffer<|proof|::AcceptedObligationFactRecord>
-) -> AbstractProgramBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u8>(65536u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|abstract_ir|::AbstractFunctionEntry>(move ab_functions);
-            |dyn|::release::<|abstract_ir|::AbstractBlockEntry>(move ab_blocks);
-            |dyn|::release::<|abstract_ir|::AbstractTerminatorEntry>(move ab_terminators);
-            |dyn|::release::<|abstract_ir|::AbstractOperationEntry>(move ab_operations);
-            |dyn|::release::<u32>(move ab_arguments);
-            |dyn|::release::<|abstract_ir|::ScalarBinding>(move ab_bindings);
-            |dyn|::release::<|proof|::AcceptedObligationFactRecord>(move ab_facts);
-            AbstractProgramBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as ab_types } ->
-            AbstractProgramBuffersOutcome::Ok {
-                bufs: AbstractProgramBuffers {
-                    ab_functions: move ab_functions,
-                    ab_blocks: move ab_blocks,
-                    ab_terminators: move ab_terminators,
-                    ab_operations: move ab_operations,
-                    ab_arguments: move ab_arguments,
-                    ab_bindings: move ab_bindings,
-                    ab_facts: move ab_facts,
-                    ab_types: move ab_types
-                }
-            }
+    match |page_slab|::alloc_hetero8::<|abstract_ir|::AbstractFunctionEntry, |abstract_ir|::AbstractBlockEntry, |abstract_ir|::AbstractTerminatorEntry, |abstract_ir|::AbstractOperationEntry, u32, |abstract_ir|::ScalarBinding, |proof|::AcceptedObligationFactRecord, u8>(
+            |abstract_ir|::MAX_ABSTRACT_FUNCTIONS,
+            |abstract_ir|::MAX_ABSTRACT_BLOCKS,
+            |abstract_ir|::MAX_ABSTRACT_BLOCKS,
+            |abstract_ir|::MAX_ABSTRACT_OPERATIONS,
+            |abstract_ir|::MAX_ABSTRACT_OPERATIONS,
+            |abstract_ir|::MAX_ABSTRACT_OPERATIONS,
+            |abstract_ir|::MAX_ABSTRACT_FACTS,
+            65536u64
+        ) {
+        |page_slab|::PageHetero8Outcome::Failed -> AbstractProgramBuffersOutcome::Failed,
+        |page_slab|::PageHetero8Outcome::Ok { slab } -> AbstractProgramBuffersOutcome::Ok { bufs: AbstractProgramBuffers { slab: move slab } }
     }
 }
 
@@ -871,14 +292,14 @@ machine run_canonical_native_pipeline(
             },
         BatchProgramBuffersOutcome::Ok { bufs as raw } -> {
             mutable bufs: BatchProgramBuffers = move raw;
-            let bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry] = |dyn|::as_mut_slice(@mutable bufs.bt_functions);
-            let bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry] = |dyn|::as_mut_slice(@mutable bufs.bt_blocks);
-            let bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry] = |dyn|::as_mut_slice(@mutable bufs.bt_terminators);
-            let bt_operations: @mutable [|abstract_ir|::AbstractOperationEntry] = |dyn|::as_mut_slice(@mutable bufs.bt_operations);
-            let bt_arguments: @mutable [u32] = |dyn|::as_mut_slice(@mutable bufs.bt_arguments);
-            let bt_bindings: @mutable [|abstract_ir|::ScalarBinding] = |dyn|::as_mut_slice(@mutable bufs.bt_bindings);
-            let bt_facts: @mutable [|proof|::AcceptedObligationFactRecord] = |dyn|::as_mut_slice(@mutable bufs.bt_facts);
-            let bt_types: @mutable [u8] = |dyn|::as_mut_slice(@mutable bufs.bt_types);
+            let bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractFunctionEntry>(@mutable bufs.slab.tree.lo.lo.a);
+            let bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractBlockEntry>(@mutable bufs.slab.tree.lo.lo.b);
+            let bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractTerminatorEntry>(@mutable bufs.slab.tree.lo.hi.a);
+            let bt_operations: @mutable [|abstract_ir|::AbstractOperationEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractOperationEntry>(@mutable bufs.slab.tree.lo.hi.b);
+            let bt_arguments: @mutable [u32] = |page_slab|::as_chunk_mut_slice::<u32>(@mutable bufs.slab.tree.hi.lo.a);
+            let bt_bindings: @mutable [|abstract_ir|::ScalarBinding] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable bufs.slab.tree.hi.lo.b);
+            let bt_facts: @mutable [|proof|::AcceptedObligationFactRecord] = |page_slab|::as_chunk_mut_slice::<|proof|::AcceptedObligationFactRecord>(@mutable bufs.slab.tree.hi.hi.a);
+            let bt_types: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable bufs.slab.tree.hi.hi.b);
             let outcome: CanonicalNativeResult = run_canonical_native_pipeline_with_bt(
                 input,
                 ad_types,
@@ -995,13 +416,13 @@ machine run_canonical_native_pipeline_with_bt(
                             },
                         SelectedDynAlloc::Ok { bufs as si_raw } -> {
                             mutable si_b: SelectedDynBufs = move si_raw;
-                            let s_si_fn: @mutable [|selected_ir|::SelectedFunctionEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedFunctionEntry>(@mutable si_b.functions);
-                            let s_si_bl: @mutable [|selected_ir|::SelectedBlockEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedBlockEntry>(@mutable si_b.blocks);
-                            let s_si_in: @mutable [|selected_ir|::SelectedInstructionEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedInstructionEntry>(@mutable si_b.instructions);
-                            let s_si_tm: @mutable [|selected_ir|::SelectedTerminatorEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedTerminatorEntry>(@mutable si_b.terminators);
-                            let s_si_tr: @mutable [|selected_ir|::TrappingInteger] = |dyn|::as_mut_slice::<|selected_ir|::TrappingInteger>(@mutable si_b.trapping);
-                            let s_si_av: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable si_b.arg_vregs);
-                            let s_si_ap: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable si_b.arg_param_bits);
+                            let s_si_fn: @mutable [|selected_ir|::SelectedFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedFunctionEntry>(@mutable si_b.slab.tree.lo.lo.a);
+                            let s_si_bl: @mutable [|selected_ir|::SelectedBlockEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedBlockEntry>(@mutable si_b.slab.tree.lo.lo.b);
+                            let s_si_in: @mutable [|selected_ir|::SelectedInstructionEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedInstructionEntry>(@mutable si_b.slab.tree.lo.hi.a);
+                            let s_si_tm: @mutable [|selected_ir|::SelectedTerminatorEntry] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::SelectedTerminatorEntry>(@mutable si_b.slab.tree.lo.hi.b);
+                            let s_si_tr: @mutable [|selected_ir|::TrappingInteger] = |page_slab|::as_chunk_mut_slice::<|selected_ir|::TrappingInteger>(@mutable si_b.slab.tree.hi.lo.a);
+                            let s_si_av: @mutable [u64] = |page_slab|::as_chunk_mut_slice::<u64>(@mutable si_b.slab.tree.hi.lo.b);
+                            let s_si_ap: @mutable [u16] = |page_slab|::as_chunk_mut_slice::<u16>(@mutable si_b.slab.tree.hi.hi.a);
                             let cnp_si_res: CanonicalNativeResult = match s_si_fn.length == |selected_ir|::MAX_SELECTED_FUNCTIONS && s_si_bl.length == |selected_ir|::MAX_SELECTED_BLOCKS
                                     && s_si_in.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && s_si_tm.length == |selected_ir|::MAX_SELECTED_BLOCKS
                                     && s_si_tr.length == |selected_ir|::MAX_SELECTED_TRAPPING && s_si_av.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -1099,14 +520,14 @@ machine run_wasm_pipeline(
             },
         AbstractProgramBuffersOutcome::Ok { bufs as raw } -> {
             mutable bufs: AbstractProgramBuffers = move raw;
-            let ab_functions: @mutable [|abstract_ir|::AbstractFunctionEntry] = |dyn|::as_mut_slice(@mutable bufs.ab_functions);
-            let ab_blocks: @mutable [|abstract_ir|::AbstractBlockEntry] = |dyn|::as_mut_slice(@mutable bufs.ab_blocks);
-            let ab_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry] = |dyn|::as_mut_slice(@mutable bufs.ab_terminators);
-            let ab_operations: @mutable [|abstract_ir|::AbstractOperationEntry] = |dyn|::as_mut_slice(@mutable bufs.ab_operations);
-            let ab_arguments: @mutable [u32] = |dyn|::as_mut_slice(@mutable bufs.ab_arguments);
-            let ab_bindings: @mutable [|abstract_ir|::ScalarBinding] = |dyn|::as_mut_slice(@mutable bufs.ab_bindings);
-            let ab_facts: @mutable [|proof|::AcceptedObligationFactRecord] = |dyn|::as_mut_slice(@mutable bufs.ab_facts);
-            let ab_types: @mutable [u8] = |dyn|::as_mut_slice(@mutable bufs.ab_types);
+            let ab_functions: @mutable [|abstract_ir|::AbstractFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractFunctionEntry>(@mutable bufs.slab.tree.lo.lo.a);
+            let ab_blocks: @mutable [|abstract_ir|::AbstractBlockEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractBlockEntry>(@mutable bufs.slab.tree.lo.lo.b);
+            let ab_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractTerminatorEntry>(@mutable bufs.slab.tree.lo.hi.a);
+            let ab_operations: @mutable [|abstract_ir|::AbstractOperationEntry] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::AbstractOperationEntry>(@mutable bufs.slab.tree.lo.hi.b);
+            let ab_arguments: @mutable [u32] = |page_slab|::as_chunk_mut_slice::<u32>(@mutable bufs.slab.tree.hi.lo.a);
+            let ab_bindings: @mutable [|abstract_ir|::ScalarBinding] = |page_slab|::as_chunk_mut_slice::<|abstract_ir|::ScalarBinding>(@mutable bufs.slab.tree.hi.lo.b);
+            let ab_facts: @mutable [|proof|::AcceptedObligationFactRecord] = |page_slab|::as_chunk_mut_slice::<|proof|::AcceptedObligationFactRecord>(@mutable bufs.slab.tree.hi.hi.a);
+            let ab_types: @mutable [u8] = |page_slab|::as_chunk_mut_slice::<u8>(@mutable bufs.slab.tree.hi.hi.b);
             let outcome: CanonicalNativeResult = run_wasm_pipeline_with_ab(
                 input,
                 ad_types,
@@ -1472,15 +893,44 @@ machine batch_end(
     }
 }
 
-data CanonicalEmitBuffers [linear] {
-    u64_slab: |page_slab|::PageSlab8<u64>;
-    u8_slab: |page_slab|::PageSlab8<u8>;
-    u32_slab: |page_slab|::PageSlab2<u32>;
-    fns: |dyn|::DynamicBuffer<|physical|::PhysicalStackFunction>;
-    sc: |dyn|::DynamicBuffer<|thk|::SlotCallSite>;
-    calls: |dyn|::DynamicBuffer<|physical|::PhysicalStackCall>;
-    nodes: |dyn|::DynamicBuffer<|demand|::VisitNode>;
-    st: |dyn|::DynamicBuffer<|demand|::DfsFrame>;
+data EmitLoA [linear]
+    requires self.u64s.base == self.base, self.u64s.byte_length > 0u64, self.u8s.byte_length > 0u64, embed(self.u8s.base) == embed(self.u64s.base) + embed(self.u64s.byte_length), embed(self.u64s.byte_length) + embed(self.u8s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    base: address;
+    byte_length: u64;
+    u64s: |page_slab|::ChunkSplit8<u64>;
+    u8s: |page_slab|::ChunkSplit8<u8>;
+}
+
+data EmitLoB [linear]
+    requires self.u32s.base == self.base, self.u32s.byte_length > 0u64, self.st.byte_length > 0u64, embed(self.st.base) == embed(self.u32s.base) + embed(self.u32s.byte_length), embed(self.u32s.byte_length) + embed(self.st.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    base: address;
+    byte_length: u64;
+    u32s: |page_slab|::ChunkSplit2<u32>;
+    st: |page_slab|::SlabChunk<|demand|::DfsFrame>;
+}
+
+data EmitLo [linear]
+    requires self.a.base == self.base, self.a.byte_length > 0u64, self.b.byte_length > 0u64, embed(self.b.base) == embed(self.a.base) + embed(self.a.byte_length), embed(self.a.byte_length) + embed(self.b.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    base: address;
+    byte_length: u64;
+    a: EmitLoA;
+    b: EmitLoB;
+}
+
+data EmitRoot [linear]
+    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    base: address;
+    byte_length: u64;
+    lo: EmitLo;
+    hi: |page_slab|::Chunk4<|physical|::PhysicalStackFunction, |thk|::SlotCallSite, |physical|::PhysicalStackCall, |demand|::VisitNode>;
+}
+
+data CanonicalEmitBuffers [linear]
+    requires self.root.byte_length > 0u64, embed(self.root.byte_length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
+        || embed(self.tail_slack.base) == embed(self.root.base) + embed(self.root.byte_length) {
+    ticket: |vm|::OsPageTicket;
+    tail_slack: |page_slab|::Extent;
+    root: EmitRoot;
 }
 
 data CanonicalEmitAllocOutcome {
@@ -1488,156 +938,161 @@ data CanonicalEmitAllocOutcome {
     case Failed;
 }
 
+machine retire_emit_loa(
+    a: EmitLoA
+) -> |page_slab|::Extent
+    ensures result.base == a.base, result.length == a.byte_length
+    reaches none {
+    let EmitLoA { base as _, byte_length as _, u64s, u8s } = move a;
+    let e0: |page_slab|::Extent = |page_slab|::retire_chunk_split8::<u64>(move u64s);
+    let e1: |page_slab|::Extent = |page_slab|::retire_chunk_split8::<u8>(move u8s);
+    |page_slab|::merge_extents(move e0, move e1)
+}
+
+machine retire_emit_lob(
+    b: EmitLoB
+) -> |page_slab|::Extent
+    ensures result.base == b.base, result.length == b.byte_length
+    reaches none {
+    let EmitLoB { base as _, byte_length as _, u32s, st } = move b;
+    let e0: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<u32>(move u32s);
+    let e1: |page_slab|::Extent = |page_slab|::retire_chunk::<|demand|::DfsFrame>(move st);
+    |page_slab|::merge_extents(move e0, move e1)
+}
+
+machine retire_emit_lo(
+    lo: EmitLo
+) -> |page_slab|::Extent
+    ensures result.base == lo.base, result.length == lo.byte_length
+    reaches none {
+    let EmitLo { base as _, byte_length as _, a, b } = move lo;
+    let e0: |page_slab|::Extent = retire_emit_loa(move a);
+    let e1: |page_slab|::Extent = retire_emit_lob(move b);
+    |page_slab|::merge_extents(move e0, move e1)
+}
+
+machine retire_emit_root(
+    root: EmitRoot
+) -> |page_slab|::Extent
+    ensures result.base == root.base, result.length == root.byte_length
+    reaches none {
+    let EmitRoot { base as _, byte_length as _, lo, hi } = move root;
+    let e0: |page_slab|::Extent = retire_emit_lo(move lo);
+    let e1: |page_slab|::Extent = |page_slab|::retire_chunk4::<|physical|::PhysicalStackFunction, |thk|::SlotCallSite, |physical|::PhysicalStackCall, |demand|::VisitNode>(move hi);
+    |page_slab|::merge_extents(move e0, move e1)
+}
+
 machine release_canonical_emit_buffers(
     bufs: CanonicalEmitBuffers
 )
     reaches |vm|::OsPageMemory {
-    let CanonicalEmitBuffers { u64_slab, u8_slab, u32_slab, fns, sc, calls, nodes, st } = move bufs;
-    |dyn|::release::<|demand|::DfsFrame>(move st);
-    |dyn|::release::<|demand|::VisitNode>(move nodes);
-    |dyn|::release::<|physical|::PhysicalStackCall>(move calls);
-    |dyn|::release::<|thk|::SlotCallSite>(move sc);
-    |dyn|::release::<|physical|::PhysicalStackFunction>(move fns);
-    |page_slab|::release_slab2::<u32>(move u32_slab);
-    |page_slab|::release_slab8::<u8>(move u8_slab);
-    |page_slab|::release_slab8::<u64>(move u64_slab);
+    let CanonicalEmitBuffers { ticket, tail_slack, root } = move bufs;
+    let prefix: |page_slab|::Extent = retire_emit_root(move root);
+    let whole: |page_slab|::Extent = |page_slab|::merge_extents(move prefix, move tail_slack);
+    |page_slab|::deallocate_extent(move ticket, move whole);
 }
 
 machine alloc_canonical_emit_buffers(
 ) -> CanonicalEmitAllocOutcome
     reaches |vm|::OsPageMemory {
-    match |page_slab|::alloc_slab8::<u64>(
-            (|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) + (|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) + (|stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY) + (1u64) + (1u64),
-            (|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) + (|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) + (|stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY),
-            (|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) + (|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY),
-            |stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY,
-            |stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY,
-            (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY),
-            |stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY,
-            1u64
+    let fn_cap: u64 = |stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY;
+    let blk_cap: u64 = |stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY;
+    let br_cap: u64 = |stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY;
+    let patch_cap: u64 = |stage04_emit|::DEFAULT_CALL_PATCH_CAPACITY;
+    let text_cap: u64 = |stage04_emit|::DEFAULT_TEXT_BYTES_CAPACITY;
+    let sig_cap: u64 = |stage04_emit|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY;
+    let cnt_cap: u64 = |stage04_emit|::DEFAULT_CONTAINER_SCRATCH_CAPACITY;
+    let u64_lo: u64 = fn_cap + fn_cap + blk_cap + blk_cap;
+    let u64_hi: u64 = br_cap + br_cap + 1u64 + 1u64;
+    let u64_tot: u64 = u64_lo + u64_hi;
+    let u8_lo: u64 = text_cap + br_cap + br_cap + blk_cap;
+    let u8_hi: u64 = sig_cap + cnt_cap + 1u64 + 1u64;
+    let u8_tot: u64 = u8_lo + u8_hi;
+    let u32_tot: u64 = fn_cap + patch_cap;
+    match |page_slab|::alloc_hetero8::<u64, u8, u32, |demand|::DfsFrame, |physical|::PhysicalStackFunction, |thk|::SlotCallSite, |physical|::PhysicalStackCall, |demand|::VisitNode>(
+            u64_tot,
+            u8_tot,
+            u32_tot,
+            fn_cap,
+            fn_cap,
+            patch_cap,
+            patch_cap,
+            fn_cap
         ) {
-        |page_slab|::PageSlab8Outcome::Failed -> {
-            CanonicalEmitAllocOutcome::Failed
-        },
-        |page_slab|::PageSlab8Outcome::Ok { slab as v_u64_slab } -> {
-            match |page_slab|::alloc_slab8::<u8>(
-                    (|stage04_emit|::DEFAULT_TEXT_BYTES_CAPACITY) + (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY) + (|stage04_emit|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY) + (|stage04_emit|::DEFAULT_CONTAINER_SCRATCH_CAPACITY) + (1u64) + (1u64),
-                    (|stage04_emit|::DEFAULT_TEXT_BYTES_CAPACITY) + (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY) + (|stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY),
-                    (|stage04_emit|::DEFAULT_TEXT_BYTES_CAPACITY) + (|stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY),
-                    |stage04_emit|::DEFAULT_TEXT_BYTES_CAPACITY,
-                    |stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY,
-                    (|stage04_emit|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY) + (|stage04_emit|::DEFAULT_CONTAINER_SCRATCH_CAPACITY),
-                    |stage04_emit|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY,
-                    1u64
-                ) {
-                |page_slab|::PageSlab8Outcome::Failed -> {
-                    |page_slab|::release_slab8::<u64>(move v_u64_slab);
+        |page_slab|::PageHetero8Outcome::Failed -> CanonicalEmitAllocOutcome::Failed,
+        |page_slab|::PageHetero8Outcome::Ok { slab } -> {
+            transition slab.tree.lo.lo.a.page_run.run.count == u64_tot && slab.tree.lo.lo.b.page_run.run.count == u8_tot && slab.tree.lo.hi.a.page_run.run.count == u32_tot {
+                false -> {
+                    |page_slab|::release_hetero8::<u64, u8, u32, |demand|::DfsFrame, |physical|::PhysicalStackFunction, |thk|::SlotCallSite, |physical|::PhysicalStackCall, |demand|::VisitNode>(move slab);
                     CanonicalEmitAllocOutcome::Failed
                 },
-                |page_slab|::PageSlab8Outcome::Ok { slab as v_u8_slab } -> {
-                    match |page_slab|::alloc_slab2::<u32>(
-                            (|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) + (|stage04_emit|::DEFAULT_CALL_PATCH_CAPACITY),
-                            |stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY
-                        ) {
-                        |page_slab|::PageSlab2Outcome::Failed -> {
-                            |page_slab|::release_slab8::<u8>(move v_u8_slab);
-                            |page_slab|::release_slab8::<u64>(move v_u64_slab);
-                            CanonicalEmitAllocOutcome::Failed
-                        },
-                        |page_slab|::PageSlab2Outcome::Ok { slab as v_u32_slab } -> {
-                            alloc_canonical_emit_buffers_s1(move v_u64_slab, move v_u8_slab, move v_u32_slab)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine alloc_canonical_emit_buffers_s1(
-    v_u64_slab: |page_slab|::PageSlab8<u64>,
-    v_u8_slab: |page_slab|::PageSlab8<u8>,
-    v_u32_slab: |page_slab|::PageSlab2<u32>
-) -> CanonicalEmitAllocOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|physical|::PhysicalStackFunction>(|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) {
-        |dyn|::CreateOutcome::Failed -> {
-            |page_slab|::release_slab2::<u32>(move v_u32_slab);
-            |page_slab|::release_slab8::<u8>(move v_u8_slab);
-            |page_slab|::release_slab8::<u64>(move v_u64_slab);
-            CanonicalEmitAllocOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as v_fns } -> {
-            match |dyn|::allocate_zeroed::<|thk|::SlotCallSite>(|stage04_emit|::DEFAULT_CALL_PATCH_CAPACITY) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|physical|::PhysicalStackFunction>(move v_fns);
-                    |page_slab|::release_slab2::<u32>(move v_u32_slab);
-                    |page_slab|::release_slab8::<u8>(move v_u8_slab);
-                    |page_slab|::release_slab8::<u64>(move v_u64_slab);
-                    CanonicalEmitAllocOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as v_sc } -> {
-                    match |dyn|::allocate_zeroed::<|physical|::PhysicalStackCall>(|stage04_emit|::DEFAULT_CALL_PATCH_CAPACITY) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|thk|::SlotCallSite>(move v_sc);
-                            |dyn|::release::<|physical|::PhysicalStackFunction>(move v_fns);
-                            |page_slab|::release_slab2::<u32>(move v_u32_slab);
-                            |page_slab|::release_slab8::<u8>(move v_u8_slab);
-                            |page_slab|::release_slab8::<u64>(move v_u64_slab);
-                            CanonicalEmitAllocOutcome::Failed
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as v_calls } -> {
-                            alloc_canonical_emit_buffers_s2(move v_u64_slab, move v_u8_slab, move v_u32_slab, move v_fns, move v_sc, move v_calls)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine alloc_canonical_emit_buffers_s2(
-    v_u64_slab: |page_slab|::PageSlab8<u64>,
-    v_u8_slab: |page_slab|::PageSlab8<u8>,
-    v_u32_slab: |page_slab|::PageSlab2<u32>,
-    v_fns: |dyn|::DynamicBuffer<|physical|::PhysicalStackFunction>,
-    v_sc: |dyn|::DynamicBuffer<|thk|::SlotCallSite>,
-    v_calls: |dyn|::DynamicBuffer<|physical|::PhysicalStackCall>
-) -> CanonicalEmitAllocOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|demand|::VisitNode>(|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<|physical|::PhysicalStackCall>(move v_calls);
-            |dyn|::release::<|thk|::SlotCallSite>(move v_sc);
-            |dyn|::release::<|physical|::PhysicalStackFunction>(move v_fns);
-            |page_slab|::release_slab2::<u32>(move v_u32_slab);
-            |page_slab|::release_slab8::<u8>(move v_u8_slab);
-            |page_slab|::release_slab8::<u64>(move v_u64_slab);
-            CanonicalEmitAllocOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as v_nodes } -> {
-            match |dyn|::allocate_zeroed::<|demand|::DfsFrame>(|stage04_emit|::DEFAULT_FUNCTION_TABLE_CAPACITY) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|demand|::VisitNode>(move v_nodes);
-                    |dyn|::release::<|physical|::PhysicalStackCall>(move v_calls);
-                    |dyn|::release::<|thk|::SlotCallSite>(move v_sc);
-                    |dyn|::release::<|physical|::PhysicalStackFunction>(move v_fns);
-                    |page_slab|::release_slab2::<u32>(move v_u32_slab);
-                    |page_slab|::release_slab8::<u8>(move v_u8_slab);
-                    |page_slab|::release_slab8::<u64>(move v_u64_slab);
-                    CanonicalEmitAllocOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as v_st } -> {
+                true -> {
+                    let |page_slab|::PageHetero8 { ticket, tail_slack, tree } = move slab;
+                    let |page_slab|::Chunk8 { base as root_base, byte_length as root_len, lo, hi } = move tree;
+                    let |page_slab|::Chunk4 {
+                        base as lo_base,
+                        byte_length as lo_len,
+                        lo as c_loa,
+                        hi as c_lob
+                    } = move lo;
+                    let |page_slab|::Chunk2 {
+                        base as loa_base,
+                        byte_length as loa_len,
+                        a as c_u64,
+                        b as c_u8
+                    } = move c_loa;
+                    let |page_slab|::Chunk2 {
+                        base as lob_base,
+                        byte_length as lob_len,
+                        a as c_u32,
+                        b as c_st
+                    } = move c_lob;
+                    let s_u64: |page_slab|::ChunkSplit8<u64> = |page_slab|::chunk_to_split8::<u64>(
+                        move c_u64,
+                        u64_lo,
+                        fn_cap + fn_cap,
+                        fn_cap,
+                        blk_cap,
+                        br_cap + br_cap,
+                        br_cap,
+                        1u64
+                    );
+                    let s_u8: |page_slab|::ChunkSplit8<u8> = |page_slab|::chunk_to_split8::<u8>(
+                        move c_u8,
+                        u8_lo,
+                        text_cap + br_cap,
+                        text_cap,
+                        br_cap,
+                        sig_cap + cnt_cap,
+                        sig_cap,
+                        1u64
+                    );
+                    let s_u32: |page_slab|::ChunkSplit2<u32> = |page_slab|::chunk_to_split2::<u32>(move c_u32, fn_cap);
                     CanonicalEmitAllocOutcome::Ok {
                         buffers: CanonicalEmitBuffers {
-                            u64_slab: move v_u64_slab,
-                            u8_slab: move v_u8_slab,
-                            u32_slab: move v_u32_slab,
-                            fns: move v_fns,
-                            sc: move v_sc,
-                            calls: move v_calls,
-                            nodes: move v_nodes,
-                            st: move v_st
+                            ticket: move ticket,
+                            tail_slack: move tail_slack,
+                            root: EmitRoot {
+                                base: root_base,
+                                byte_length: root_len,
+                                lo: EmitLo {
+                                    base: lo_base,
+                                    byte_length: lo_len,
+                                    a: EmitLoA {
+                                        base: loa_base,
+                                        byte_length: loa_len,
+                                        u64s: move s_u64,
+                                        u8s: move s_u8
+                                    },
+                                    b: EmitLoB {
+                                        base: lob_base,
+                                        byte_length: lob_len,
+                                        u32s: move s_u32,
+                                        st: move c_st
+                                    }
+                                },
+                                hi: move hi
+                            }
                         }
                     }
                 }
@@ -1891,7 +1346,7 @@ machine compile_batches_dynamic(
             // Alpha emits a tape. The other register targets must produce
             // a checked executable containing the final, relocated text.
             match result.admitted && selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP && (result.target_profile != selected_profile
-                    || !verify_native_executable(result, |page_slab|::as_slice::<u8>(@bufs.u8_slab.tree.lo.ab.left), @image_output[..])) {
+                    || !verify_native_executable(result, |page_slab|::as_slice::<u8>(@bufs.root.lo.a.u8s.tree.lo.ab.left), @image_output[..])) {
                 true -> {
                     workspace.completed = AllocationSummary { .. };
                     result = CanonicalNativeResult {
@@ -2068,13 +1523,13 @@ machine call_compile_batches_checked(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |vm|::OsPageMemory {
-    let s_bf_fn: @mutable [|bound_ir|::BoundFunctionEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundFunctionEntry>(@mutable bf_b.functions);
-    let s_bf_pm: @mutable [|bound_ir|::ParameterMove] = |dyn|::as_mut_slice::<|bound_ir|::ParameterMove>(@mutable bf_b.parameter_moves);
-    let s_bf_bl: @mutable [|bound_ir|::BoundBlockEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundBlockEntry>(@mutable bf_b.blocks);
-    let s_bf_in: @mutable [|bound_ir|::BoundInstructionEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundInstructionEntry>(@mutable bf_b.instructions);
-    let s_bf_tm: @mutable [|bound_ir|::BoundTerminatorEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable bf_b.terminators);
-    let s_bf_tr: @mutable [|bound_ir|::TrappingInteger] = |dyn|::as_mut_slice::<|bound_ir|::TrappingInteger>(@mutable bf_b.trapping);
-    let s_bf_ar: @mutable [|bound_ir|::CallArgument] = |dyn|::as_mut_slice::<|bound_ir|::CallArgument>(@mutable bf_b.arg_rows);
+    let s_bf_fn: @mutable [|bound_ir|::BoundFunctionEntry] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::BoundFunctionEntry>(@mutable bf_b.slab.tree.lo.lo.a);
+    let s_bf_pm: @mutable [|bound_ir|::ParameterMove] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::ParameterMove>(@mutable bf_b.slab.tree.lo.lo.b);
+    let s_bf_bl: @mutable [|bound_ir|::BoundBlockEntry] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::BoundBlockEntry>(@mutable bf_b.slab.tree.lo.hi.a);
+    let s_bf_in: @mutable [|bound_ir|::BoundInstructionEntry] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::BoundInstructionEntry>(@mutable bf_b.slab.tree.lo.hi.b);
+    let s_bf_tm: @mutable [|bound_ir|::BoundTerminatorEntry] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable bf_b.slab.tree.hi.lo.a);
+    let s_bf_tr: @mutable [|bound_ir|::TrappingInteger] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::TrappingInteger>(@mutable bf_b.slab.tree.hi.lo.b);
+    let s_bf_ar: @mutable [|bound_ir|::CallArgument] = |page_slab|::as_chunk_mut_slice::<|bound_ir|::CallArgument>(@mutable bf_b.slab.tree.hi.hi.a);
     call_compile_batches_checked_inner(
         input,
         ad_types,
@@ -2229,25 +1684,25 @@ machine call_compile_batches_checked_inner(
                 bt_bindings,
                 bt_facts,
                 bt_types,
-                |dyn|::as_mut_slice::<|physical|::PhysicalStackFunction>(@mutable bufs.fns),
-                |dyn|::as_mut_slice::<|thk|::SlotCallSite>(@mutable bufs.sc),
-                |dyn|::as_mut_slice::<|physical|::PhysicalStackCall>(@mutable bufs.calls),
-                |dyn|::as_mut_slice::<|demand|::VisitNode>(@mutable bufs.nodes),
-                |dyn|::as_mut_slice::<|demand|::DfsFrame>(@mutable bufs.st),
-                |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.lo.ab.left),
-                |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.lo.ab.right),
-                |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.lo.cd.left),
-                |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.lo.cd.right),
-                |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.hi.ab.left),
-                |page_slab|::as_mut_slice::<u64>(@mutable bufs.u64_slab.tree.hi.ab.right),
-                |page_slab|::as_mut_slice::<u8>(@mutable bufs.u8_slab.tree.lo.ab.right),
-                |page_slab|::as_mut_slice::<u8>(@mutable bufs.u8_slab.tree.lo.cd.left),
-                |page_slab|::as_mut_slice::<u8>(@mutable bufs.u8_slab.tree.lo.cd.right),
-                |page_slab|::as_mut_slice::<u8>(@mutable bufs.u8_slab.tree.hi.ab.left),
-                |page_slab|::as_mut_slice::<u8>(@mutable bufs.u8_slab.tree.hi.ab.right),
-                |page_slab|::as_mut_slice::<u8>(@mutable bufs.u8_slab.tree.lo.ab.left),
-                |page_slab|::as_mut_slice::<u32>(@mutable bufs.u32_slab.tree.left),
-                |page_slab|::as_mut_slice::<u32>(@mutable bufs.u32_slab.tree.right),
+                |page_slab|::as_chunk_mut_slice::<|physical|::PhysicalStackFunction>(@mutable bufs.root.hi.lo.a),
+                |page_slab|::as_chunk_mut_slice::<|thk|::SlotCallSite>(@mutable bufs.root.hi.lo.b),
+                |page_slab|::as_chunk_mut_slice::<|physical|::PhysicalStackCall>(@mutable bufs.root.hi.hi.a),
+                |page_slab|::as_chunk_mut_slice::<|demand|::VisitNode>(@mutable bufs.root.hi.hi.b),
+                |page_slab|::as_chunk_mut_slice::<|demand|::DfsFrame>(@mutable bufs.root.lo.b.st),
+                |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.lo.ab.left),
+                |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.lo.ab.right),
+                |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.lo.cd.left),
+                |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.lo.cd.right),
+                |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.hi.ab.left),
+                |page_slab|::as_mut_slice::<u64>(@mutable bufs.root.lo.a.u64s.tree.hi.ab.right),
+                |page_slab|::as_mut_slice::<u8>(@mutable bufs.root.lo.a.u8s.tree.lo.ab.right),
+                |page_slab|::as_mut_slice::<u8>(@mutable bufs.root.lo.a.u8s.tree.lo.cd.left),
+                |page_slab|::as_mut_slice::<u8>(@mutable bufs.root.lo.a.u8s.tree.lo.cd.right),
+                |page_slab|::as_mut_slice::<u8>(@mutable bufs.root.lo.a.u8s.tree.hi.ab.left),
+                |page_slab|::as_mut_slice::<u8>(@mutable bufs.root.lo.a.u8s.tree.hi.ab.right),
+                |page_slab|::as_mut_slice::<u8>(@mutable bufs.root.lo.a.u8s.tree.lo.ab.left),
+                |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.lo.b.u32s.tree.left),
+                |page_slab|::as_mut_slice::<u32>(@mutable bufs.root.lo.b.u32s.tree.right),
                 image_output,
                 first,
                 limit,

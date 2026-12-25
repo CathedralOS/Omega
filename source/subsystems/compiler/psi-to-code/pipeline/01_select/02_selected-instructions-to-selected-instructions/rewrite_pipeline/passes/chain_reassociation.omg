@@ -533,7 +533,7 @@ machine try_reassociate_imm_chain(
                         shift: clamped_shift
                     }
                 },
-                op1 == |selected_ir|::SEL_OP_ROR_RI && op2 == |selected_ir|::SEL_OP_ROR_RI && s1 < 64u8 && s2 < 64u8 -> {
+                op1 == |selected_ir|::SEL_OP_ROR_RI && op2 == |selected_ir|::SEL_OP_ROR_RI && tracks[mid].imm_def_aux == 0u8 && inst.auxiliary_kind == 0u8 && s1 < 64u8 && s2 < 64u8 -> {
                     let combined_rot: u8 = (((s1 as u64) + (s2 as u64)) & 63u64) as u8;
                     match combined_rot == 0u8 {
                         true -> |ctrack|::ImmReassocResult {
@@ -550,6 +550,26 @@ machine try_reassociate_imm_chain(
                                 src_vreg: base,
                                 imm: 0u64,
                                 shift: combined_rot
+                            }
+                    }
+                },
+                op1 == |selected_ir|::SEL_OP_ROR_RI && op2 == |selected_ir|::SEL_OP_ROR_RI && tracks[mid].imm_def_aux == |selected_ir|::SEL_ROR_WIDTH_32 && inst.auxiliary_kind == |selected_ir|::SEL_ROR_WIDTH_32 && s1 < 32u8 && s2 < 32u8 -> {
+                    let combined_rot32: u8 = (((s1 as u64) + (s2 as u64)) & 31u64) as u8;
+                    match combined_rot32 == 0u8 {
+                        true -> |ctrack|::ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_ZEXT_U32,
+                                src_vreg: base,
+                                imm: 0u64,
+                                shift: 0u8
+                            },
+                        false ->
+                            |ctrack|::ImmReassocResult {
+                                matched: true,
+                                opcode: |selected_ir|::SEL_OP_ROR_RI,
+                                src_vreg: base,
+                                imm: 0u64,
+                                shift: combined_rot32
                             }
                     }
                 },

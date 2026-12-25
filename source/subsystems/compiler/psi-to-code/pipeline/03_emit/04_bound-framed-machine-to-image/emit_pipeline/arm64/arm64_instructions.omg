@@ -582,7 +582,13 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_SHL_RI || operation == |machine_forms|::OP_SHR_U_RI || operation == |machine_forms|::OP_ROR_RI -> {
-            transition destination > 30u8 || lhs > 30u8 || inst.shift_amount >= 64u8 {
+            let is_ror32: bool8 = operation == |machine_forms|::OP_ROR_RI && inst.auxiliary_kind == |machine_forms|::ROR_WIDTH_32;
+            let invalid_ror_aux: bool8 = operation == |machine_forms|::OP_ROR_RI && inst.auxiliary_kind != 0u8 && inst.auxiliary_kind != |machine_forms|::ROR_WIDTH_32;
+            let max_shift: u8 = match is_ror32 {
+                true -> 32u8,
+                false -> 64u8
+            };
+            transition destination > 30u8 || lhs > 30u8 || invalid_ror_aux || inst.shift_amount >= max_shift {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -591,10 +597,12 @@ machine encode_aarch64_instruction(
                     },
                 false -> {
                     let sh: u32 = inst.shift_amount as u32;
-                    let next_len: u64 = match sh == 0u32 && destination == lhs {
+                    let next_len: u64 = match !is_ror32 && sh == 0u32 && destination == lhs {
                         true -> cursor.text_len,
                         false -> {
                             let word: u32 = match {
+                                is_ror32 ->
+                                    |opcodes|::ARM64_OPC_EXTR_W | ((lhs as u32) << 16u32) | (sh << 10u32) | ((lhs as u32) << 5u32) | (destination as u32),
                                 sh == 0u32 -> |opcodes|::ARM64_OPC_ORR_X | ((lhs as u32) << 16u32) | (31u32 << 5u32) | (destination as u32),
                                 operation == |machine_forms|::OP_SHL_RI -> {
                                     let immr: u32 = (64u32 - sh) & 63u32;

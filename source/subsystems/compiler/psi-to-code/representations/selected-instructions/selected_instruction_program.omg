@@ -57,6 +57,7 @@ public const SEL_OP_MUL_RI: u8 = |machine_forms|::OP_MUL_RI;
 public const SEL_OP_TEST_RR: u8 = |machine_forms|::OP_TEST_RR;
 public const SEL_OP_TEST_RI: u8 = |machine_forms|::OP_TEST_RI;
 public const SEL_OP_ROR_RI: u8 = |machine_forms|::OP_ROR_RI;
+public const SEL_ROR_WIDTH_32: u8 = |machine_forms|::ROR_WIDTH_32;
 public const SEL_OP_CSEL: u8 = |machine_forms|::OP_CSEL;
 public const SEL_OP_MNEG: u8 = |machine_forms|::OP_MNEG;
 public const SEL_OP_UBFX: u8 = |machine_forms|::OP_UBFX;

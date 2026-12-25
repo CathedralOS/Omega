@@ -837,6 +837,7 @@ machine rewrite_block_instructions_loop(
                                             tracks[f_dst].imm_def_src = f_sl as u16;
                                             tracks[f_dst].imm_def_imm = f_inst.immediate_value;
                                             tracks[f_dst].imm_def_shift = f_inst.shift_amount;
+                                            tracks[f_dst].imm_def_aux = f_inst.auxiliary_kind;
                                         },
                                         false ->
                                             match |ctrack|::opcode_is_rr_def_trackable(f_op, f_inst.auxiliary_kind) && f_sl < |ctrack|::MAX_REWRITE_VREGS
@@ -1491,12 +1492,17 @@ machine rewrite_block_instructions_loop(
                     //      and AArch64 shifted-ALU fusion), fuse rotate-right `(x >> k) | (x << (64 - k))`
                     //      (or XOR) into `SEL_OP_ROR_RI(x, k)`, and canonicalize `CMP_RI(x, 0)` to `CMP_ZERO(x)`.
                     let rotate_cand: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
-                    match simplify_scalar && !rotate_cand.writes_flags && (rotate_cand.opcode == |selected_ir|::SEL_OP_OR_RR || rotate_cand.opcode == |selected_ir|::SEL_OP_XOR_RR)
-                            && (rotate_cand.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS && (rotate_cand.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
+                    match simplify_scalar && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && !rotate_cand.writes_flags && (rotate_cand.opcode == |selected_ir|::SEL_OP_OR_RR
+                            || rotate_cand.opcode == |selected_ir|::SEL_OP_XOR_RR) && (rotate_cand.source_left_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS
+                            && (rotate_cand.source_right_vreg as u64) < |ctrack|::MAX_REWRITE_VREGS {
                         true -> {
                             let rot_lhs: u64 = (rotate_cand.source_left_vreg as u64);
                             let rot_rhs: u64 = (rotate_cand.source_right_vreg as u64);
-                            match |ctrack|::imm_def_live(tracks, bv_defined, rot_lhs) && |ctrack|::imm_def_live(tracks, bv_defined, rot_rhs) && (tracks[rot_lhs].imm_def_src as u64) == (tracks[rot_rhs].imm_def_src as u64) {
+                            let matched_rot64: bool8 = match |ctrack|::imm_def_live(tracks, bv_defined, rot_lhs) && |ctrack|::imm_def_live(
+                                    tracks,
+                                    bv_defined,
+                                    rot_rhs
+                                ) && (tracks[rot_lhs].imm_def_src as u64) == (tracks[rot_rhs].imm_def_src as u64) {
                                 true -> {
                                     let l_opc: u8 = tracks[rot_lhs].imm_def_opcode;
                                     let r_opc: u8 = tracks[rot_rhs].imm_def_opcode;
@@ -1517,12 +1523,32 @@ machine rewrite_block_instructions_loop(
                                             si_instructions[cursor].source_right_vreg = 0u16;
                                             si_instructions[cursor].immediate_value = 0u64;
                                             si_instructions[cursor].shift_amount = rot_amount;
+                                            si_instructions[cursor].auxiliary_kind = 0u8;
+                                            program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
+                                            true
+                                        },
+                                        false -> false
+                                    }
+                                },
+                                false -> false
+                            };
+                            match matched_rot64 {
+                                true -> {},
+                                false -> {
+                                    let rot32: |ctrack|::Rotate32Match = |cfold|::try_match_rotate32(rot_lhs, rot_rhs, tracks, bv_defined);
+                                    match rot32.matched && rot32.base_vreg < |ctrack|::MAX_REWRITE_VREGS {
+                                        true -> {
+                                            si_instructions[cursor].opcode = |selected_ir|::SEL_OP_ROR_RI;
+                                            si_instructions[cursor].source_left_vreg = rot32.base_vreg as u16;
+                                            si_instructions[cursor].source_right_vreg = 0u16;
+                                            si_instructions[cursor].immediate_value = 0u64;
+                                            si_instructions[cursor].shift_amount = rot32.shift;
+                                            si_instructions[cursor].auxiliary_kind = |selected_ir|::SEL_ROR_WIDTH_32;
                                             program.strength_reductions = |ctrack|::saturating_inc_u64(program.strength_reductions);
                                         },
                                         false -> {}
                                     };
-                                },
-                                false -> {}
+                                }
                             };
                         },
                         false -> {}
@@ -1833,38 +1859,9 @@ machine rewrite_block_instructions_loop(
                                 true -> {
                                     let rhs_vreg: u64 = (shift_alu_cand.source_right_vreg as u64);
                                     let lhs_vreg: u64 = (shift_alu_cand.source_left_vreg as u64);
-                                    let rhs_shift_tag: u8 = match rhs_vreg < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, rhs_vreg) {
-                                        true ->
-                                            match tracks[rhs_vreg].imm_def_opcode {
-                                                |selected_ir|::SEL_OP_SHL_RI -> 1u8,
-                                                |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
-                                                |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
-                                                |selected_ir|::SEL_OP_ROR_RI ->
-                                                    match alu_aux >= 3u8 {
-                                                        true -> 4u8,
-                                                        false -> 0u8
-                                                    },
-                                                _ -> |ctrack|::REWRITE_TAG_NONE
-                                            },
-                                        false -> 0u8
-                                    };
-                                    let lhs_shift_tag: u8 = match alu_aux != 2u8 && lhs_vreg < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(
-                                            tracks,
-                                            bv_defined,
-                                            lhs_vreg
-                                        ) {
-                                        true ->
-                                            match tracks[lhs_vreg].imm_def_opcode {
-                                                |selected_ir|::SEL_OP_SHL_RI -> 1u8,
-                                                |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
-                                                |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
-                                                |selected_ir|::SEL_OP_ROR_RI ->
-                                                    match alu_aux >= 3u8 {
-                                                        true -> 4u8,
-                                                        false -> 0u8
-                                                    },
-                                                _ -> |ctrack|::REWRITE_TAG_NONE
-                                            },
+                                    let rhs_shift_tag: u8 = |a64fuse|::classify_arm64_alu_shift_tag(rhs_vreg, alu_aux, tracks, bv_defined);
+                                    let lhs_shift_tag: u8 = match alu_aux != 2u8 {
+                                        true -> |a64fuse|::classify_arm64_alu_shift_tag(lhs_vreg, alu_aux, tracks, bv_defined),
                                         false -> 0u8
                                     };
                                     match {
@@ -1909,21 +1906,7 @@ machine rewrite_block_instructions_loop(
                                         alu_aux >= 3u8 && alu_aux <= 5u8 && rhs_vreg < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, rhs_vreg) && tracks[rhs_vreg].imm_def_opcode == |selected_ir|::SEL_OP_XOR_RI && tracks[rhs_vreg].imm_def_imm == |ctrack|::ALL_ONES_U64 -> {
                                             // Fuse AArch64 `a & ~b` / `a | ~b` / `a ^ ~b` (and shifted `~(y <<|>>|ror k)`) -> `BIC`/`ORN`/`EON`.
                                             let inner_rhs: u64 = (tracks[rhs_vreg].imm_def_src as u64);
-                                            let inner_tag: u8 = match inner_rhs < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(
-                                                    tracks,
-                                                    bv_defined,
-                                                    inner_rhs
-                                                ) {
-                                                true ->
-                                                    match tracks[inner_rhs].imm_def_opcode {
-                                                        |selected_ir|::SEL_OP_SHL_RI -> 1u8,
-                                                        |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
-                                                        |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
-                                                        |selected_ir|::SEL_OP_ROR_RI -> 4u8,
-                                                        _ -> |ctrack|::REWRITE_TAG_NONE
-                                                    },
-                                                false -> 0u8
-                                            };
+                                            let inner_tag: u8 = |a64fuse|::classify_arm64_logical_shift_tag(inner_rhs, tracks, bv_defined);
                                             si_instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
                                             si_instructions[cursor].auxiliary_kind = alu_aux + 3u8;
                                             si_instructions[cursor].immediate_value = 0u64;
@@ -1941,21 +1924,7 @@ machine rewrite_block_instructions_loop(
                                         },
                                         alu_aux >= 3u8 && alu_aux <= 5u8 && lhs_vreg < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, lhs_vreg) && tracks[lhs_vreg].imm_def_opcode == |selected_ir|::SEL_OP_XOR_RI && tracks[lhs_vreg].imm_def_imm == |ctrack|::ALL_ONES_U64 -> {
                                             let inner_lhs: u64 = (tracks[lhs_vreg].imm_def_src as u64);
-                                            let inner_tag: u8 = match inner_lhs < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(
-                                                    tracks,
-                                                    bv_defined,
-                                                    inner_lhs
-                                                ) {
-                                                true ->
-                                                    match tracks[inner_lhs].imm_def_opcode {
-                                                        |selected_ir|::SEL_OP_SHL_RI -> 1u8,
-                                                        |selected_ir|::SEL_OP_SHR_U_RI -> 2u8,
-                                                        |selected_ir|::SEL_OP_SHR_S_RI -> 3u8,
-                                                        |selected_ir|::SEL_OP_ROR_RI -> 4u8,
-                                                        _ -> |ctrack|::REWRITE_TAG_NONE
-                                                    },
-                                                false -> 0u8
-                                            };
+                                            let inner_tag: u8 = |a64fuse|::classify_arm64_logical_shift_tag(inner_lhs, tracks, bv_defined);
                                             si_instructions[cursor].opcode = |selected_ir|::SEL_OP_SHIFTED_ALU_RR;
                                             si_instructions[cursor].source_left_vreg = (rhs_vreg) as u16;
                                             si_instructions[cursor].auxiliary_kind = alu_aux + 3u8;
@@ -2186,6 +2155,7 @@ machine rewrite_block_instructions_loop(
                                             tracks[(final_inst.destination_vreg as u64)].imm_def_src = final_inst.source_left_vreg as u16;
                                             tracks[(final_inst.destination_vreg as u64)].imm_def_imm = final_inst.immediate_value;
                                             tracks[(final_inst.destination_vreg as u64)].imm_def_shift = final_inst.shift_amount;
+                                            tracks[(final_inst.destination_vreg as u64)].imm_def_aux = final_inst.auxiliary_kind;
                                         },
                                         false -> {}
                                     };
@@ -2662,61 +2632,86 @@ public data RewriteWorkspace {
     reserved: u8;
 }
 
-public data RewriteLocalBuffers [linear] {
-    u16_slab: |page_slab|::PageSlab8<u16>;
-    tracks: |dyn|::DynamicBuffer<|ctrack|::VregTrack>;
+data RewriteLocalTree [linear]
+    requires self.u16s.base == self.base, self.u16s.byte_length > 0u64, self.tracks.byte_length > 0u64, embed(self.tracks.base) == embed(self.u16s.base) + embed(self.u16s.byte_length), embed(self.u16s.byte_length) + embed(self.tracks.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    base: address;
+    byte_length: u64;
+    u16s: |page_slab|::ChunkSplit8<u16>;
+    tracks: |page_slab|::SlabChunk<|ctrack|::VregTrack>;
+}
+
+public data RewriteLocalBuffers [linear]
+    requires self.tree.byte_length > 0u64, embed(self.tree.byte_length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
+        || embed(self.tail_slack.base) == embed(self.tree.base) + embed(self.tree.byte_length) {
+    ticket: |vm|::OsPageTicket;
+    tail_slack: |page_slab|::Extent;
+    tree: RewriteLocalTree;
     incoming: |dyn|::DynamicBuffer<|available|::ConstantFlags>;
 }
 
 data LocalAllocOutcome {
-    case Failed;
     case Ok(bufs: RewriteLocalBuffers);
+    case Failed;
 }
 
 machine release_local_buffers(
     bufs: RewriteLocalBuffers
 )
     reaches |vm|::OsPageMemory {
-    let RewriteLocalBuffers { u16_slab, tracks, incoming } = move bufs;
+    let RewriteLocalBuffers { ticket, tail_slack, tree, incoming } = move bufs;
     |dyn|::release::<|available|::ConstantFlags>(move incoming);
-    |dyn|::release::<|ctrack|::VregTrack>(move tracks);
-    |page_slab|::release_slab8::<u16>(move u16_slab);
+    let RewriteLocalTree { base as _, byte_length as _, u16s, tracks } = move tree;
+    let e_u16: |page_slab|::Extent = |page_slab|::retire_chunk_split8::<u16>(move u16s);
+    let e_tr: |page_slab|::Extent = |page_slab|::retire_chunk::<|ctrack|::VregTrack>(move tracks);
+    let prefix: |page_slab|::Extent = |page_slab|::merge_extents(move e_u16, move e_tr);
+    let whole: |page_slab|::Extent = |page_slab|::merge_extents(move prefix, move tail_slack);
+    |page_slab|::deallocate_extent(move ticket, move whole);
 }
 
 machine alloc_local_buffers(
 ) -> LocalAllocOutcome
     reaches |vm|::OsPageMemory {
-    match |page_slab|::alloc_slab8::<u16>(
-            (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS) + (|selected_ir|::MAX_SELECTED_INSTRUCTIONS) + (1u64) + (1u64) + (1u64),
-            (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS),
-            (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS),
-            |ctrack|::MAX_REWRITE_VREGS,
-            |ctrack|::MAX_REWRITE_VREGS,
-            (|selected_ir|::MAX_SELECTED_INSTRUCTIONS) + (1u64),
-            |selected_ir|::MAX_SELECTED_INSTRUCTIONS,
-            1u64
-        ) {
-        |page_slab|::PageSlab8Outcome::Failed -> {
-            LocalAllocOutcome::Failed
-        },
-        |page_slab|::PageSlab8Outcome::Ok { slab as v_u16_slab } -> {
-            match |dyn|::allocate_zeroed::<|ctrack|::VregTrack>(|ctrack|::MAX_REWRITE_VREGS) {
+    let v: u64 = |ctrack|::MAX_REWRITE_VREGS;
+    let ins: u64 = |selected_ir|::MAX_SELECTED_INSTRUCTIONS;
+    let u16_tot: u64 = v + v + v + v + ins + 1u64 + 1u64 + 1u64;
+    match |page_slab|::alloc_hetero2::<u16, |ctrack|::VregTrack>(u16_tot, v) {
+        |page_slab|::PageHetero2Outcome::Failed -> LocalAllocOutcome::Failed,
+        |page_slab|::PageHetero2Outcome::Ok { slab } -> {
+            match |dyn|::allocate_zeroed::<|available|::ConstantFlags>(|selected_ir|::MAX_SELECTED_BLOCKS) {
                 |dyn|::CreateOutcome::Failed -> {
-                    |page_slab|::release_slab8::<u16>(move v_u16_slab);
+                    |page_slab|::release_hetero2::<u16, |ctrack|::VregTrack>(move slab);
                     LocalAllocOutcome::Failed
                 },
-                |dyn|::CreateOutcome::Ok { buffer as v_tracks } -> {
-                    match |dyn|::allocate_zeroed::<|available|::ConstantFlags>(|selected_ir|::MAX_SELECTED_BLOCKS) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|ctrack|::VregTrack>(move v_tracks);
-                            |page_slab|::release_slab8::<u16>(move v_u16_slab);
+                |dyn|::CreateOutcome::Ok { buffer as v_incoming } -> {
+                    transition slab.tree.a.page_run.run.count == u16_tot {
+                        false -> {
+                            |dyn|::release::<|available|::ConstantFlags>(move v_incoming);
+                            |page_slab|::release_hetero2::<u16, |ctrack|::VregTrack>(move slab);
                             LocalAllocOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as v_incoming } -> {
+                        true -> {
+                            let |page_slab|::PageHetero2 { ticket, tail_slack, tree } = move slab;
+                            let |page_slab|::Chunk2 { base as t_base, byte_length as t_len, a as c_u16, b as c_tr } = move tree;
+                            let s_u16: |page_slab|::ChunkSplit8<u16> = |page_slab|::chunk_to_split8::<u16>(
+                                move c_u16,
+                                v + v + v + v,
+                                v + v,
+                                v,
+                                v,
+                                ins + 1u64,
+                                ins,
+                                1u64
+                            );
                             LocalAllocOutcome::Ok {
                                 bufs: RewriteLocalBuffers {
-                                    u16_slab: move v_u16_slab,
-                                    tracks: move v_tracks,
+                                    ticket: move ticket,
+                                    tail_slack: move tail_slack,
+                                    tree: RewriteLocalTree {
+                                        base: t_base,
+                                        byte_length: t_len,
+                                        u16s: move s_u16,
+                                        tracks: move c_tr
+                                    },
                                     incoming: move v_incoming
                                 }
                             }
@@ -2728,113 +2723,191 @@ machine alloc_local_buffers(
     }
 }
 
-public data RewriteAnalysisBuffers [linear] {
-    u32_slab: |page_slab|::PageSlab2<u32>;
-    u16_slab: |page_slab|::PageSlab2<u16>;
-    bool_slab: |page_slab|::PageSlab2<bool8>;
-    u_defs: |dyn|::DynamicBuffer<|operands|::Definition>;
-    f_blocks: |dyn|::DynamicBuffer<|flags|::Block>;
-    f_prev: |dyn|::DynamicBuffer<u64>;
-    a_defs: |dyn|::DynamicBuffer<|available|::Definition>;
+data RewriteAnaLoA [linear]
+    requires self.u32s.base == self.base, self.u32s.byte_length > 0u64, self.u16s.byte_length > 0u64, embed(self.u16s.base) == embed(self.u32s.base) + embed(self.u32s.byte_length), embed(self.u32s.byte_length) + embed(self.u16s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    base: address;
+    byte_length: u64;
+    u32s: |page_slab|::ChunkSplit2<u32>;
+    u16s: |page_slab|::ChunkSplit2<u16>;
+}
+
+data RewriteAnaLoB [linear]
+    requires self.bools.base == self.base, self.bools.byte_length > 0u64, self.f_prev.byte_length > 0u64, embed(self.f_prev.base) == embed(self.bools.base) + embed(self.bools.byte_length), embed(self.bools.byte_length) + embed(self.f_prev.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    base: address;
+    byte_length: u64;
+    bools: |page_slab|::ChunkSplit2<bool8>;
+    f_prev: |page_slab|::SlabChunk<u64>;
+}
+
+data RewriteAnaLo [linear]
+    requires self.a.base == self.base, self.a.byte_length > 0u64, self.b.byte_length > 0u64, embed(self.b.base) == embed(self.a.base) + embed(self.a.byte_length), embed(self.a.byte_length) + embed(self.b.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    base: address;
+    byte_length: u64;
+    a: RewriteAnaLoA;
+    b: RewriteAnaLoB;
+}
+
+data RewriteAnaRoot [linear]
+    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    base: address;
+    byte_length: u64;
+    lo: RewriteAnaLo;
+    hi: |page_slab|::Chunk4<|operands|::Definition, |flags|::Block, |available|::Definition, u8>;
+}
+
+public data RewriteAnalysisBuffers [linear]
+    requires self.root.byte_length > 0u64, embed(self.root.byte_length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
+        || embed(self.tail_slack.base) == embed(self.root.base) + embed(self.root.byte_length) {
+    ticket: |vm|::OsPageTicket;
+    tail_slack: |page_slab|::Extent;
+    root: RewriteAnaRoot;
     a_input: |dyn|::DynamicBuffer<|available|::Condition>;
 }
 
 data AnalysisAllocOutcome {
-    case Failed;
     case Ok(bufs: RewriteAnalysisBuffers);
+    case Failed;
+}
+
+machine retire_ana_loa(
+    a: RewriteAnaLoA
+) -> |page_slab|::Extent
+    ensures result.base == a.base, result.length == a.byte_length
+    reaches none {
+    let RewriteAnaLoA { base as _, byte_length as _, u32s, u16s } = move a;
+    let e0: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<u32>(move u32s);
+    let e1: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<u16>(move u16s);
+    |page_slab|::merge_extents(move e0, move e1)
+}
+
+machine retire_ana_lob(
+    b: RewriteAnaLoB
+) -> |page_slab|::Extent
+    ensures result.base == b.base, result.length == b.byte_length
+    reaches none {
+    let RewriteAnaLoB { base as _, byte_length as _, bools, f_prev } = move b;
+    let e0: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<bool8>(move bools);
+    let e1: |page_slab|::Extent = |page_slab|::retire_chunk::<u64>(move f_prev);
+    |page_slab|::merge_extents(move e0, move e1)
+}
+
+machine retire_ana_lo(
+    lo: RewriteAnaLo
+) -> |page_slab|::Extent
+    ensures result.base == lo.base, result.length == lo.byte_length
+    reaches none {
+    let RewriteAnaLo { base as _, byte_length as _, a, b } = move lo;
+    let e0: |page_slab|::Extent = retire_ana_loa(move a);
+    let e1: |page_slab|::Extent = retire_ana_lob(move b);
+    |page_slab|::merge_extents(move e0, move e1)
+}
+
+machine retire_ana_root(
+    root: RewriteAnaRoot
+) -> |page_slab|::Extent
+    ensures result.base == root.base, result.length == root.byte_length
+    reaches none {
+    let RewriteAnaRoot { base as _, byte_length as _, lo, hi } = move root;
+    let e0: |page_slab|::Extent = retire_ana_lo(move lo);
+    let e1: |page_slab|::Extent = |page_slab|::retire_chunk4::<|operands|::Definition, |flags|::Block, |available|::Definition, u8>(move hi);
+    |page_slab|::merge_extents(move e0, move e1)
 }
 
 machine release_analysis_buffers(
     bufs: RewriteAnalysisBuffers
 )
     reaches |vm|::OsPageMemory {
-    let RewriteAnalysisBuffers {
-        u32_slab,
-        u16_slab,
-        bool_slab,
-        u_defs,
-        f_blocks,
-        f_prev,
-        a_defs,
-        a_input
-    } = move bufs;
+    let RewriteAnalysisBuffers { ticket, tail_slack, root, a_input } = move bufs;
     |dyn|::release::<|available|::Condition>(move a_input);
-    |dyn|::release::<|available|::Definition>(move a_defs);
-    |dyn|::release::<u64>(move f_prev);
-    |dyn|::release::<|flags|::Block>(move f_blocks);
-    |dyn|::release::<|operands|::Definition>(move u_defs);
-    |page_slab|::release_slab2::<bool8>(move bool_slab);
-    |page_slab|::release_slab2::<u16>(move u16_slab);
-    |page_slab|::release_slab2::<u32>(move u32_slab);
+    let prefix: |page_slab|::Extent = retire_ana_root(move root);
+    let whole: |page_slab|::Extent = |page_slab|::merge_extents(move prefix, move tail_slack);
+    |page_slab|::deallocate_extent(move ticket, move whole);
 }
 
 machine alloc_analysis_buffers(
 ) -> AnalysisAllocOutcome
     reaches |vm|::OsPageMemory {
-    match |page_slab|::alloc_slab2::<u32>(
-            (|selected_ir|::MAX_SELECTED_BLOCKS) + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS),
-            |selected_ir|::MAX_SELECTED_BLOCKS
+    let v: u64 = |ctrack|::MAX_REWRITE_VREGS;
+    let blk: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
+    let ins: u64 = |selected_ir|::MAX_SELECTED_INSTRUCTIONS;
+    let u32_tot: u64 = blk + (2u64 * blk);
+    let u16_tot: u64 = v + v;
+    let bool_tot: u64 = v + blk;
+    match |page_slab|::alloc_hetero8::<u32, u16, bool8, u64, |operands|::Definition, |flags|::Block, |available|::Definition, u8>(
+            u32_tot,
+            u16_tot,
+            bool_tot,
+            2u64 * blk,
+            ins,
+            blk,
+            v,
+            1u64
         ) {
-        |page_slab|::PageSlab2Outcome::Failed -> {
-            AnalysisAllocOutcome::Failed
-        },
-        |page_slab|::PageSlab2Outcome::Ok { slab as v_u32_slab } -> {
-            match |page_slab|::alloc_slab2::<u16>((|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS), |ctrack|::MAX_REWRITE_VREGS) {
-                |page_slab|::PageSlab2Outcome::Failed -> {
-                    |page_slab|::release_slab2::<u32>(move v_u32_slab);
+        |page_slab|::PageHetero8Outcome::Failed -> AnalysisAllocOutcome::Failed,
+        |page_slab|::PageHetero8Outcome::Ok { slab } -> {
+            transition slab.tree.lo.lo.a.page_run.run.count == u32_tot && slab.tree.lo.lo.b.page_run.run.count == u16_tot && slab.tree.lo.hi.a.page_run.run.count == bool_tot {
+                false -> {
+                    |page_slab|::release_hetero8::<u32, u16, bool8, u64, |operands|::Definition, |flags|::Block, |available|::Definition, u8>(move slab);
                     AnalysisAllocOutcome::Failed
                 },
-                |page_slab|::PageSlab2Outcome::Ok { slab as v_u16_slab } -> {
-                    match |page_slab|::alloc_slab2::<bool8>((|ctrack|::MAX_REWRITE_VREGS) + (|selected_ir|::MAX_SELECTED_BLOCKS), |ctrack|::MAX_REWRITE_VREGS) {
-                        |page_slab|::PageSlab2Outcome::Failed -> {
-                            |page_slab|::release_slab2::<u16>(move v_u16_slab);
-                            |page_slab|::release_slab2::<u32>(move v_u32_slab);
-                            AnalysisAllocOutcome::Failed
-                        },
-                        |page_slab|::PageSlab2Outcome::Ok { slab as v_bool_slab } -> {
-                            alloc_analysis_buffers_s1(move v_u32_slab, move v_u16_slab, move v_bool_slab)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine alloc_analysis_buffers_s1(
-    v_u32_slab: |page_slab|::PageSlab2<u32>,
-    v_u16_slab: |page_slab|::PageSlab2<u16>,
-    v_bool_slab: |page_slab|::PageSlab2<bool8>
-) -> AnalysisAllocOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|operands|::Definition>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |page_slab|::release_slab2::<bool8>(move v_bool_slab);
-            |page_slab|::release_slab2::<u16>(move v_u16_slab);
-            |page_slab|::release_slab2::<u32>(move v_u32_slab);
-            AnalysisAllocOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as v_u_defs } -> {
-            match |dyn|::allocate_zeroed::<|flags|::Block>(|selected_ir|::MAX_SELECTED_BLOCKS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|operands|::Definition>(move v_u_defs);
-                    |page_slab|::release_slab2::<bool8>(move v_bool_slab);
-                    |page_slab|::release_slab2::<u16>(move v_u16_slab);
-                    |page_slab|::release_slab2::<u32>(move v_u32_slab);
-                    AnalysisAllocOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as v_f_blocks } -> {
-                    match |dyn|::allocate_zeroed::<u64>(2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) {
+                true -> {
+                    match |dyn|::allocate_zeroed::<|available|::Condition>(blk) {
                         |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|flags|::Block>(move v_f_blocks);
-                            |dyn|::release::<|operands|::Definition>(move v_u_defs);
-                            |page_slab|::release_slab2::<bool8>(move v_bool_slab);
-                            |page_slab|::release_slab2::<u16>(move v_u16_slab);
-                            |page_slab|::release_slab2::<u32>(move v_u32_slab);
+                            |page_slab|::release_hetero8::<u32, u16, bool8, u64, |operands|::Definition, |flags|::Block, |available|::Definition, u8>(move slab);
                             AnalysisAllocOutcome::Failed
                         },
-                        |dyn|::CreateOutcome::Ok { buffer as v_f_prev } -> {
-                            alloc_analysis_buffers_s2(move v_u32_slab, move v_u16_slab, move v_bool_slab, move v_u_defs, move v_f_blocks, move v_f_prev)
+                        |dyn|::CreateOutcome::Ok { buffer as v_a_input } -> {
+                            let |page_slab|::PageHetero8 { ticket, tail_slack, tree } = move slab;
+                            let |page_slab|::Chunk8 { base as root_base, byte_length as root_len, lo, hi } = move tree;
+                            let |page_slab|::Chunk4 {
+                                base as lo_base,
+                                byte_length as lo_len,
+                                lo as c_loa,
+                                hi as c_lob
+                            } = move lo;
+                            let |page_slab|::Chunk2 {
+                                base as loa_base,
+                                byte_length as loa_len,
+                                a as c_u32,
+                                b as c_u16
+                            } = move c_loa;
+                            let |page_slab|::Chunk2 {
+                                base as lob_base,
+                                byte_length as lob_len,
+                                a as c_bool,
+                                b as c_fp
+                            } = move c_lob;
+                            let s_u32: |page_slab|::ChunkSplit2<u32> = |page_slab|::chunk_to_split2::<u32>(move c_u32, blk);
+                            let s_u16: |page_slab|::ChunkSplit2<u16> = |page_slab|::chunk_to_split2::<u16>(move c_u16, v);
+                            let s_bool: |page_slab|::ChunkSplit2<bool8> = |page_slab|::chunk_to_split2::<bool8>(move c_bool, v);
+                            AnalysisAllocOutcome::Ok {
+                                bufs: RewriteAnalysisBuffers {
+                                    ticket: move ticket,
+                                    tail_slack: move tail_slack,
+                                    root: RewriteAnaRoot {
+                                        base: root_base,
+                                        byte_length: root_len,
+                                        lo: RewriteAnaLo {
+                                            base: lo_base,
+                                            byte_length: lo_len,
+                                            a: RewriteAnaLoA {
+                                                base: loa_base,
+                                                byte_length: loa_len,
+                                                u32s: move s_u32,
+                                                u16s: move s_u16
+                                            },
+                                            b: RewriteAnaLoB {
+                                                base: lob_base,
+                                                byte_length: lob_len,
+                                                bools: move s_bool,
+                                                f_prev: move c_fp
+                                            }
+                                        },
+                                        hi: move hi
+                                    },
+                                    a_input: move v_a_input
+                                }
+                            }
                         }
                     }
                 }
@@ -2843,169 +2916,191 @@ machine alloc_analysis_buffers_s1(
     }
 }
 
-machine alloc_analysis_buffers_s2(
-    v_u32_slab: |page_slab|::PageSlab2<u32>,
-    v_u16_slab: |page_slab|::PageSlab2<u16>,
-    v_bool_slab: |page_slab|::PageSlab2<bool8>,
-    v_u_defs: |dyn|::DynamicBuffer<|operands|::Definition>,
-    v_f_blocks: |dyn|::DynamicBuffer<|flags|::Block>,
-    v_f_prev: |dyn|::DynamicBuffer<u64>
-) -> AnalysisAllocOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|available|::Definition>(|ctrack|::MAX_REWRITE_VREGS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release::<u64>(move v_f_prev);
-            |dyn|::release::<|flags|::Block>(move v_f_blocks);
-            |dyn|::release::<|operands|::Definition>(move v_u_defs);
-            |page_slab|::release_slab2::<bool8>(move v_bool_slab);
-            |page_slab|::release_slab2::<u16>(move v_u16_slab);
-            |page_slab|::release_slab2::<u32>(move v_u32_slab);
-            AnalysisAllocOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as v_a_defs } -> {
-            match |dyn|::allocate_zeroed::<|available|::Condition>(|selected_ir|::MAX_SELECTED_BLOCKS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release::<|available|::Definition>(move v_a_defs);
-                    |dyn|::release::<u64>(move v_f_prev);
-                    |dyn|::release::<|flags|::Block>(move v_f_blocks);
-                    |dyn|::release::<|operands|::Definition>(move v_u_defs);
-                    |page_slab|::release_slab2::<bool8>(move v_bool_slab);
-                    |page_slab|::release_slab2::<u16>(move v_u16_slab);
-                    |page_slab|::release_slab2::<u32>(move v_u32_slab);
-                    AnalysisAllocOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as v_a_input } -> {
-                    AnalysisAllocOutcome::Ok {
-                        bufs: RewriteAnalysisBuffers {
-                            u32_slab: move v_u32_slab,
-                            u16_slab: move v_u16_slab,
-                            bool_slab: move v_bool_slab,
-                            u_defs: move v_u_defs,
-                            f_blocks: move v_f_blocks,
-                            f_prev: move v_f_prev,
-                            a_defs: move v_a_defs,
-                            a_input: move v_a_input
-                        }
-                    }
-                }
-            }
-        }
-    }
+data RewriteCfgLoA [linear]
+    requires self.u32s.base == self.base, self.u32s.byte_length > 0u64, self.u16s.byte_length > 0u64, embed(self.u16s.base) == embed(self.u32s.base) + embed(self.u32s.byte_length), embed(self.u32s.byte_length) + embed(self.u16s.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    base: address;
+    byte_length: u64;
+    u32s: |page_slab|::ChunkSplit3<u32>;
+    u16s: |page_slab|::ChunkSplit2<u16>;
 }
 
-public data RewriteCfgBuffers [linear] {
-    u32_slab: |page_slab|::PageSlab3<u32>;
-    u16_slab: |page_slab|::PageSlab2<u16>;
-    u8_slab: |page_slab|::PageSlab2<u8>;
-    bool_slab: |page_slab|::PageSlab4<bool8>;
-    succ_spans: |dyn|::DynamicBuffer<|reachability|::BlockSuccessorSpan>;
+data RewriteCfgLoB [linear]
+    requires self.u8s.base == self.base, self.u8s.byte_length > 0u64, self.bools.byte_length > 0u64, embed(self.bools.base) == embed(self.u8s.base) + embed(self.u8s.byte_length), embed(self.u8s.byte_length) + embed(self.bools.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    base: address;
+    byte_length: u64;
+    u8s: |page_slab|::ChunkSplit2<u8>;
+    bools: |page_slab|::ChunkSplit4<bool8>;
+}
+
+data RewriteCfgLo [linear]
+    requires self.a.base == self.base, self.a.byte_length > 0u64, self.b.byte_length > 0u64, embed(self.b.base) == embed(self.a.base) + embed(self.a.byte_length), embed(self.a.byte_length) + embed(self.b.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    base: address;
+    byte_length: u64;
+    a: RewriteCfgLoA;
+    b: RewriteCfgLoB;
+}
+
+data RewriteCfgRoot [linear]
+    requires self.lo.base == self.base, self.lo.byte_length > 0u64, self.hi.byte_length > 0u64, embed(self.hi.base) == embed(self.lo.base) + embed(self.lo.byte_length), embed(self.lo.byte_length) + embed(self.hi.byte_length) == embed(self.byte_length), embed(self.byte_length) <= 18446744073709551615, embed(self.base) % 16 == 0, embed(self.byte_length) % 16 == 0 {
+    base: address;
+    byte_length: u64;
+    lo: RewriteCfgLo;
+    hi: |page_slab|::Chunk4<|reachability|::BlockSuccessorSpan, u8, u8, u8>;
+}
+
+public data RewriteCfgBuffers [linear]
+    requires self.root.byte_length > 0u64, embed(self.root.byte_length) + embed(self.tail_slack.length) <= 18446744073709551615, self.tail_slack.length == 0u64
+        || embed(self.tail_slack.base) == embed(self.root.base) + embed(self.root.byte_length) {
+    ticket: |vm|::OsPageTicket;
+    tail_slack: |page_slab|::Extent;
+    root: RewriteCfgRoot;
     fw_routes: |dyn|::DynamicBuffer<|jumps|::Route>;
 }
 
 data CfgAllocOutcome {
-    case Failed;
     case Ok(bufs: RewriteCfgBuffers);
+    case Failed;
+}
+
+machine retire_cfg_loa(
+    a: RewriteCfgLoA
+) -> |page_slab|::Extent
+    ensures result.base == a.base, result.length == a.byte_length
+    reaches none {
+    let RewriteCfgLoA { base as _, byte_length as _, u32s, u16s } = move a;
+    let e0: |page_slab|::Extent = |page_slab|::retire_chunk_split3::<u32>(move u32s);
+    let e1: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<u16>(move u16s);
+    |page_slab|::merge_extents(move e0, move e1)
+}
+
+machine retire_cfg_lob(
+    b: RewriteCfgLoB
+) -> |page_slab|::Extent
+    ensures result.base == b.base, result.length == b.byte_length
+    reaches none {
+    let RewriteCfgLoB { base as _, byte_length as _, u8s, bools } = move b;
+    let e0: |page_slab|::Extent = |page_slab|::retire_chunk_split2::<u8>(move u8s);
+    let e1: |page_slab|::Extent = |page_slab|::retire_chunk_split4::<bool8>(move bools);
+    |page_slab|::merge_extents(move e0, move e1)
+}
+
+machine retire_cfg_lo(
+    lo: RewriteCfgLo
+) -> |page_slab|::Extent
+    ensures result.base == lo.base, result.length == lo.byte_length
+    reaches none {
+    let RewriteCfgLo { base as _, byte_length as _, a, b } = move lo;
+    let e0: |page_slab|::Extent = retire_cfg_loa(move a);
+    let e1: |page_slab|::Extent = retire_cfg_lob(move b);
+    |page_slab|::merge_extents(move e0, move e1)
+}
+
+machine retire_cfg_root(
+    root: RewriteCfgRoot
+) -> |page_slab|::Extent
+    ensures result.base == root.base, result.length == root.byte_length
+    reaches none {
+    let RewriteCfgRoot { base as _, byte_length as _, lo, hi } = move root;
+    let e0: |page_slab|::Extent = retire_cfg_lo(move lo);
+    let e1: |page_slab|::Extent = |page_slab|::retire_chunk4::<|reachability|::BlockSuccessorSpan, u8, u8, u8>(move hi);
+    |page_slab|::merge_extents(move e0, move e1)
 }
 
 machine release_cfg_buffers(
     bufs: RewriteCfgBuffers
 )
     reaches |vm|::OsPageMemory {
-    let RewriteCfgBuffers {
-        u32_slab,
-        u16_slab,
-        u8_slab,
-        bool_slab,
-        succ_spans,
-        fw_routes
-    } = move bufs;
+    let RewriteCfgBuffers { ticket, tail_slack, root, fw_routes } = move bufs;
     |dyn|::release::<|jumps|::Route>(move fw_routes);
-    |dyn|::release::<|reachability|::BlockSuccessorSpan>(move succ_spans);
-    |page_slab|::release_slab4::<bool8>(move bool_slab);
-    |page_slab|::release_slab2::<u8>(move u8_slab);
-    |page_slab|::release_slab2::<u16>(move u16_slab);
-    |page_slab|::release_slab3::<u32>(move u32_slab);
+    let prefix: |page_slab|::Extent = retire_cfg_root(move root);
+    let whole: |page_slab|::Extent = |page_slab|::merge_extents(move prefix, move tail_slack);
+    |page_slab|::deallocate_extent(move ticket, move whole);
 }
 
 machine alloc_cfg_buffers(
 ) -> CfgAllocOutcome
     reaches |vm|::OsPageMemory {
-    match |page_slab|::alloc_slab3::<u32>(
-            (|ctrack|::MAX_REWRITE_VREGS) + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS) + (|selected_ir|::MAX_SELECTED_BLOCKS),
-            (|ctrack|::MAX_REWRITE_VREGS) + (2u64 * |selected_ir|::MAX_SELECTED_BLOCKS),
-            |ctrack|::MAX_REWRITE_VREGS
+    let blk: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
+    let fns: u64 = |selected_ir|::MAX_SELECTED_FUNCTIONS;
+    let v: u64 = |ctrack|::MAX_REWRITE_VREGS;
+    let u32_tot: u64 = v + (2u64 * blk) + blk;
+    let u16_tot: u64 = v + v;
+    let u8_tot: u64 = v + v;
+    let bool_tot: u64 = v + v + blk + fns;
+    match |page_slab|::alloc_hetero8::<u32, u16, u8, bool8, |reachability|::BlockSuccessorSpan, u8, u8, u8>(
+            u32_tot,
+            u16_tot,
+            u8_tot,
+            bool_tot,
+            blk,
+            1u64,
+            1u64,
+            1u64
         ) {
-        |page_slab|::PageSlab3Outcome::Failed -> {
-            CfgAllocOutcome::Failed
-        },
-        |page_slab|::PageSlab3Outcome::Ok { slab as v_u32_slab } -> {
-            match |page_slab|::alloc_slab2::<u16>((|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS), |ctrack|::MAX_REWRITE_VREGS) {
-                |page_slab|::PageSlab2Outcome::Failed -> {
-                    |page_slab|::release_slab3::<u32>(move v_u32_slab);
+        |page_slab|::PageHetero8Outcome::Failed -> CfgAllocOutcome::Failed,
+        |page_slab|::PageHetero8Outcome::Ok { slab } -> {
+            transition slab.tree.lo.lo.a.page_run.run.count == u32_tot && slab.tree.lo.lo.b.page_run.run.count == u16_tot && slab.tree.lo.hi.a.page_run.run.count == u8_tot
+                    && slab.tree.lo.hi.b.page_run.run.count == bool_tot {
+                false -> {
+                    |page_slab|::release_hetero8::<u32, u16, u8, bool8, |reachability|::BlockSuccessorSpan, u8, u8, u8>(move slab);
                     CfgAllocOutcome::Failed
                 },
-                |page_slab|::PageSlab2Outcome::Ok { slab as v_u16_slab } -> {
-                    match |page_slab|::alloc_slab2::<u8>((|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS), |ctrack|::MAX_REWRITE_VREGS) {
-                        |page_slab|::PageSlab2Outcome::Failed -> {
-                            |page_slab|::release_slab2::<u16>(move v_u16_slab);
-                            |page_slab|::release_slab3::<u32>(move v_u32_slab);
-                            CfgAllocOutcome::Failed
-                        },
-                        |page_slab|::PageSlab2Outcome::Ok { slab as v_u8_slab } -> {
-                            alloc_cfg_buffers_s1(move v_u32_slab, move v_u16_slab, move v_u8_slab)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine alloc_cfg_buffers_s1(
-    v_u32_slab: |page_slab|::PageSlab3<u32>,
-    v_u16_slab: |page_slab|::PageSlab2<u16>,
-    v_u8_slab: |page_slab|::PageSlab2<u8>
-) -> CfgAllocOutcome
-    reaches |vm|::OsPageMemory {
-    match |page_slab|::alloc_slab4::<bool8>(
-            (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS) + (|selected_ir|::MAX_SELECTED_BLOCKS) + (|selected_ir|::MAX_SELECTED_FUNCTIONS),
-            (|ctrack|::MAX_REWRITE_VREGS) + (|ctrack|::MAX_REWRITE_VREGS),
-            |ctrack|::MAX_REWRITE_VREGS,
-            |selected_ir|::MAX_SELECTED_BLOCKS
-        ) {
-        |page_slab|::PageSlab4Outcome::Failed -> {
-            |page_slab|::release_slab2::<u8>(move v_u8_slab);
-            |page_slab|::release_slab2::<u16>(move v_u16_slab);
-            |page_slab|::release_slab3::<u32>(move v_u32_slab);
-            CfgAllocOutcome::Failed
-        },
-        |page_slab|::PageSlab4Outcome::Ok { slab as v_bool_slab } -> {
-            match |dyn|::allocate_zeroed::<|reachability|::BlockSuccessorSpan>(|selected_ir|::MAX_SELECTED_BLOCKS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |page_slab|::release_slab4::<bool8>(move v_bool_slab);
-                    |page_slab|::release_slab2::<u8>(move v_u8_slab);
-                    |page_slab|::release_slab2::<u16>(move v_u16_slab);
-                    |page_slab|::release_slab3::<u32>(move v_u32_slab);
-                    CfgAllocOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as v_succ_spans } -> {
-                    match |dyn|::allocate_zeroed::<|jumps|::Route>(|selected_ir|::MAX_SELECTED_BLOCKS) {
+                true -> {
+                    match |dyn|::allocate_zeroed::<|jumps|::Route>(blk) {
                         |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<|reachability|::BlockSuccessorSpan>(move v_succ_spans);
-                            |page_slab|::release_slab4::<bool8>(move v_bool_slab);
-                            |page_slab|::release_slab2::<u8>(move v_u8_slab);
-                            |page_slab|::release_slab2::<u16>(move v_u16_slab);
-                            |page_slab|::release_slab3::<u32>(move v_u32_slab);
+                            |page_slab|::release_hetero8::<u32, u16, u8, bool8, |reachability|::BlockSuccessorSpan, u8, u8, u8>(move slab);
                             CfgAllocOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as v_fw_routes } -> {
+                            let |page_slab|::PageHetero8 { ticket, tail_slack, tree } = move slab;
+                            let |page_slab|::Chunk8 { base as root_base, byte_length as root_len, lo, hi } = move tree;
+                            let |page_slab|::Chunk4 {
+                                base as lo_base,
+                                byte_length as lo_len,
+                                lo as c_loa,
+                                hi as c_lob
+                            } = move lo;
+                            let |page_slab|::Chunk2 {
+                                base as loa_base,
+                                byte_length as loa_len,
+                                a as c_u32,
+                                b as c_u16
+                            } = move c_loa;
+                            let |page_slab|::Chunk2 {
+                                base as lob_base,
+                                byte_length as lob_len,
+                                a as c_u8,
+                                b as c_bool
+                            } = move c_lob;
+                            let s_u32: |page_slab|::ChunkSplit3<u32> = |page_slab|::chunk_to_split3::<u32>(move c_u32, v + (2u64 * blk), v);
+                            let s_u16: |page_slab|::ChunkSplit2<u16> = |page_slab|::chunk_to_split2::<u16>(move c_u16, v);
+                            let s_u8: |page_slab|::ChunkSplit2<u8> = |page_slab|::chunk_to_split2::<u8>(move c_u8, v);
+                            let s_bool: |page_slab|::ChunkSplit4<bool8> = |page_slab|::chunk_to_split4::<bool8>(move c_bool, v + v, v, blk);
                             CfgAllocOutcome::Ok {
                                 bufs: RewriteCfgBuffers {
-                                    u32_slab: move v_u32_slab,
-                                    u16_slab: move v_u16_slab,
-                                    u8_slab: move v_u8_slab,
-                                    bool_slab: move v_bool_slab,
-                                    succ_spans: move v_succ_spans,
+                                    ticket: move ticket,
+                                    tail_slack: move tail_slack,
+                                    root: RewriteCfgRoot {
+                                        base: root_base,
+                                        byte_length: root_len,
+                                        lo: RewriteCfgLo {
+                                            base: lo_base,
+                                            byte_length: lo_len,
+                                            a: RewriteCfgLoA {
+                                                base: loa_base,
+                                                byte_length: loa_len,
+                                                u32s: move s_u32,
+                                                u16s: move s_u16
+                                            },
+                                            b: RewriteCfgLoB {
+                                                base: lob_base,
+                                                byte_length: lob_len,
+                                                u8s: move s_u8,
+                                                bools: move s_bool
+                                            }
+                                        },
+                                        hi: move hi
+                                    },
                                     fw_routes: move v_fw_routes
                                 }
                             }
@@ -5145,37 +5240,37 @@ machine run_rewrite_bound_borrowed(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    let tracks: @mutable [|ctrack|::VregTrack] = |dyn|::as_mut_slice::<|ctrack|::VregTrack>(@mutable bufs.local.tracks);
-    let dirty_vregs: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.local.u16_slab.tree.lo.ab.left);
+    let tracks: @mutable [|ctrack|::VregTrack] = |page_slab|::as_chunk_mut_slice::<|ctrack|::VregTrack>(@mutable bufs.local.tree.tracks);
+    let dirty_vregs: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.local.tree.u16s.tree.lo.ab.left);
     let incoming: @mutable [|available|::ConstantFlags] = |dyn|::as_mut_slice::<|available|::ConstantFlags>(@mutable bufs.local.incoming);
-    let bv_expressions: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.local.u16_slab.tree.lo.ab.right);
-    let bv_accesses: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.local.u16_slab.tree.lo.cd.left);
-    let bv_defined: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.local.u16_slab.tree.lo.cd.right);
-    let bv_previous: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.local.u16_slab.tree.hi.ab.left);
-    let u_used: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.analysis.bool_slab.tree.left);
-    let u_head: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.analysis.u16_slab.tree.left);
-    let u_defs: @mutable [|operands|::Definition] = |dyn|::as_mut_slice::<|operands|::Definition>(@mutable bufs.analysis.u_defs);
-    let u_pend: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.analysis.u16_slab.tree.right);
-    let f_blocks: @mutable [|flags|::Block] = |dyn|::as_mut_slice::<|flags|::Block>(@mutable bufs.analysis.f_blocks);
-    let f_prev: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.analysis.f_prev);
-    let f_queue: @mutable [u32] = |page_slab|::as_mut_slice::<u32>(@mutable bufs.analysis.u32_slab.tree.left);
-    let a_defs: @mutable [|available|::Definition] = |dyn|::as_mut_slice::<|available|::Definition>(@mutable bufs.analysis.a_defs);
-    let a_reached: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.analysis.bool_slab.tree.right);
+    let bv_expressions: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.local.tree.u16s.tree.lo.ab.right);
+    let bv_accesses: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.local.tree.u16s.tree.lo.cd.left);
+    let bv_defined: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.local.tree.u16s.tree.lo.cd.right);
+    let bv_previous: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.local.tree.u16s.tree.hi.ab.left);
+    let u_used: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.analysis.root.lo.b.bools.tree.left);
+    let u_head: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.analysis.root.lo.a.u16s.tree.left);
+    let u_defs: @mutable [|operands|::Definition] = |page_slab|::as_chunk_mut_slice::<|operands|::Definition>(@mutable bufs.analysis.root.hi.lo.a);
+    let u_pend: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.analysis.root.lo.a.u16s.tree.right);
+    let f_blocks: @mutable [|flags|::Block] = |page_slab|::as_chunk_mut_slice::<|flags|::Block>(@mutable bufs.analysis.root.hi.lo.b);
+    let f_prev: @mutable [u64] = |page_slab|::as_chunk_mut_slice::<u64>(@mutable bufs.analysis.root.lo.b.f_prev);
+    let f_queue: @mutable [u32] = |page_slab|::as_mut_slice::<u32>(@mutable bufs.analysis.root.lo.a.u32s.tree.left);
+    let a_defs: @mutable [|available|::Definition] = |page_slab|::as_chunk_mut_slice::<|available|::Definition>(@mutable bufs.analysis.root.hi.hi.a);
+    let a_reached: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.analysis.root.lo.b.bools.tree.right);
     let a_input: @mutable [|available|::Condition] = |dyn|::as_mut_slice::<|available|::Condition>(@mutable bufs.analysis.a_input);
-    let a_queue: @mutable [u32] = |page_slab|::as_mut_slice::<u32>(@mutable bufs.analysis.u32_slab.tree.right);
-    let dso_last: @mutable [u32] = |page_slab|::as_mut_slice::<u32>(@mutable bufs.cfg.u32_slab.tree.ab.left);
-    let dso_dirty: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.cfg.u16_slab.tree.left);
-    let dso_is_dirty: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.cfg.bool_slab.tree.ab.left);
-    let succ_spans: @mutable [|reachability|::BlockSuccessorSpan] = |dyn|::as_mut_slice::<|reachability|::BlockSuccessorSpan>(@mutable bufs.cfg.succ_spans);
-    let succ_targets: @mutable [u32] = |page_slab|::as_mut_slice::<u32>(@mutable bufs.cfg.u32_slab.tree.ab.right);
-    let uc_inst: @mutable [u8] = |page_slab|::as_mut_slice::<u8>(@mutable bufs.cfg.u8_slab.tree.left);
-    let uc_term: @mutable [u8] = |page_slab|::as_mut_slice::<u8>(@mutable bufs.cfg.u8_slab.tree.right);
-    let uc_dirty: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.cfg.u16_slab.tree.right);
-    let uc_mark: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.cfg.bool_slab.tree.ab.right);
-    let fw_reach: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.cfg.bool_slab.tree.cd.left);
-    let fw_work: @mutable [u32] = |page_slab|::as_mut_slice::<u32>(@mutable bufs.cfg.u32_slab.tree.c);
+    let a_queue: @mutable [u32] = |page_slab|::as_mut_slice::<u32>(@mutable bufs.analysis.root.lo.a.u32s.tree.right);
+    let dso_last: @mutable [u32] = |page_slab|::as_mut_slice::<u32>(@mutable bufs.cfg.root.lo.a.u32s.tree.ab.left);
+    let dso_dirty: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.cfg.root.lo.a.u16s.tree.left);
+    let dso_is_dirty: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.cfg.root.lo.b.bools.tree.ab.left);
+    let succ_spans: @mutable [|reachability|::BlockSuccessorSpan] = |page_slab|::as_chunk_mut_slice::<|reachability|::BlockSuccessorSpan>(@mutable bufs.cfg.root.hi.lo.a);
+    let succ_targets: @mutable [u32] = |page_slab|::as_mut_slice::<u32>(@mutable bufs.cfg.root.lo.a.u32s.tree.ab.right);
+    let uc_inst: @mutable [u8] = |page_slab|::as_mut_slice::<u8>(@mutable bufs.cfg.root.lo.b.u8s.tree.left);
+    let uc_term: @mutable [u8] = |page_slab|::as_mut_slice::<u8>(@mutable bufs.cfg.root.lo.b.u8s.tree.right);
+    let uc_dirty: @mutable [u16] = |page_slab|::as_mut_slice::<u16>(@mutable bufs.cfg.root.lo.a.u16s.tree.right);
+    let uc_mark: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.cfg.root.lo.b.bools.tree.ab.right);
+    let fw_reach: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.cfg.root.lo.b.bools.tree.cd.left);
+    let fw_work: @mutable [u32] = |page_slab|::as_mut_slice::<u32>(@mutable bufs.cfg.root.lo.a.u32s.tree.c);
     let fw_routes: @mutable [|jumps|::Route] = |dyn|::as_mut_slice::<|jumps|::Route>(@mutable bufs.cfg.fw_routes);
-    let fw_threaded: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.cfg.bool_slab.tree.cd.right);
+    let fw_threaded: @mutable [bool8] = |page_slab|::as_mut_slice::<bool8>(@mutable bufs.cfg.root.lo.b.bools.tree.cd.right);
     let vregs: u64 = |ctrack|::MAX_REWRITE_VREGS;
     let blks: u64 = |selected_ir|::MAX_SELECTED_BLOCKS;
     let insts: u64 = |selected_ir|::MAX_SELECTED_INSTRUCTIONS;
