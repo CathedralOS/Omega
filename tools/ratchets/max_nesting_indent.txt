@@ -364,7 +364,6 @@
 96 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/call-plans/primitive_locals.omg
 76 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-layout/callee_save_storage.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-layout/frame_layout.omg
-112 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-layout/scalar.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol/frame_protocol.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/frame-protocol/physical_stack_demand.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/frame_planning/origins-and-returns/assembly_returns.omg
