@@ -88,6 +88,10 @@ mod conformances;
 mod const_eval;
 #[path = "declarations/declarations.rs"]
 mod declarations;
+#[path = "expressions/destinations.rs"]
+mod destinations;
+#[path = "expressions/domains_and_consts.rs"]
+mod domains_and_consts;
 #[path = "expressions/expressions.rs"]
 mod expressions;
 #[path = "declarations/generics.rs"]
@@ -98,6 +102,8 @@ mod items;
 mod machines;
 #[path = "queries/member_lookup.rs"]
 mod member_lookup;
+#[path = "expressions/openings_and_records.rs"]
+mod openings_and_records;
 #[path = "queries/refusals.rs"]
 mod refusals;
 #[path = "queries/retained_custody.rs"]

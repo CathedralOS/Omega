@@ -306,33 +306,27 @@ public machine validate_synthesized_equality_fields(
                     false -> {
                         let builtin_ok: bool8 = row.field_kind == EQ_FIELD_KIND_PRIMITIVE_NON_FLOAT || row.field_kind == EQ_FIELD_KIND_FLOAT || row.field_kind == EQ_FIELD_KIND_TEXT
                             || row.field_kind == EQ_FIELD_KIND_IMPLICIT_ENUM;
-                        match builtin_ok {
-                            true -> scan_fields(is_evidence, fields, cursor + 1u64, synthesized_children),
-                            false ->
-                                match row.selection_status == EQ_SELECT_AMBIGUOUS {
-                                    true ->
-                                        EqualityValidationOutcome {
-                                            status: EQ_VALIDATE_FIELD_AMBIGUOUS,
-                                            failing_field_index: cursor as u32,
-                                            synthesized_child_count: synthesized_children
-                                        },
-                                    false ->
-                                        match row.selection_status != EQ_SELECT_UNIQUE {
-                                            true ->
-                                                EqualityValidationOutcome {
-                                                    status: EQ_VALIDATE_FIELD_NOT_EQUATABLE,
-                                                    failing_field_index: cursor as u32,
-                                                    synthesized_child_count: synthesized_children
-                                                },
-                                            false -> {
-                                                let next_children: u32 = match row.selection_is_synthesized && synthesized_children < 1048576u32 {
-                                                    true -> synthesized_children + 1u32,
-                                                    false -> synthesized_children
-                                                };
-                                                scan_fields(is_evidence, fields, cursor + 1u64, next_children)
-                                            }
-                                        }
-                                }
+                        match {
+                            builtin_ok -> scan_fields(is_evidence, fields, cursor + 1u64, synthesized_children),
+                            row.selection_status == EQ_SELECT_AMBIGUOUS ->
+                                EqualityValidationOutcome {
+                                    status: EQ_VALIDATE_FIELD_AMBIGUOUS,
+                                    failing_field_index: cursor as u32,
+                                    synthesized_child_count: synthesized_children
+                                },
+                            row.selection_status != EQ_SELECT_UNIQUE ->
+                                EqualityValidationOutcome {
+                                    status: EQ_VALIDATE_FIELD_NOT_EQUATABLE,
+                                    failing_field_index: cursor as u32,
+                                    synthesized_child_count: synthesized_children
+                                },
+                            _ -> {
+                                let next_children: u32 = match row.selection_is_synthesized && synthesized_children < 1048576u32 {
+                                    true -> synthesized_children + 1u32,
+                                    false -> synthesized_children
+                                };
+                                scan_fields(is_evidence, fields, cursor + 1u64, next_children)
+                            }
                         }
                     }
                 }
@@ -368,39 +362,29 @@ public machine plan_expanded_equality_finalization(
                 },
             false -> {
                 let row: ExpandedSelectionRow = rows[cursor];
-                match !row.present {
-                    true -> ExpandedFinalizationPlan {
+                match {
+                    !row.present -> ExpandedFinalizationPlan {
                             status: EQ_FINALIZE_ERR_MISSING,
                             late_bound_count: 0u32,
                             first_late_bound_index: 0u32
                         },
-                    false ->
-                        match !row.is_operator_kind || !row.span_matches {
-                            true -> scan_rows(rows, cursor + 1u64, late_bound_count, first_late_bound),
-                            false ->
-                                match row.target_kind == EQ_SEL_TARGET_BUILTIN_OPERATOR {
-                                    true -> scan_rows(rows, cursor + 1u64, late_bound_count, first_late_bound),
-                                    false ->
-                                        match row.target_kind == EQ_SEL_TARGET_LATE_BOUND_CHECKED_OPERATOR {
-                                            true -> {
-                                                let next_first: u32 = match late_bound_count == 0u32 {
-                                                    true -> cursor as u32,
-                                                    false -> first_late_bound
-                                                };
-                                                let next_count: u32 = match late_bound_count < 1048576u32 {
-                                                    true -> late_bound_count + 1u32,
-                                                    false -> late_bound_count
-                                                };
-                                                scan_rows(rows, cursor + 1u64, next_count, next_first)
-                                            },
-                                            false ->
-                                                ExpandedFinalizationPlan {
-                                                    status: EQ_FINALIZE_ERR_CONFLICT,
-                                                    late_bound_count: 0u32,
-                                                    first_late_bound_index: 0u32
-                                                }
-                                        }
-                                }
+                    !row.is_operator_kind || !row.span_matches || row.target_kind == EQ_SEL_TARGET_BUILTIN_OPERATOR ->
+                        scan_rows(rows, cursor + 1u64, late_bound_count, first_late_bound),
+                    row.target_kind == EQ_SEL_TARGET_LATE_BOUND_CHECKED_OPERATOR -> {
+                        let next_first: u32 = match late_bound_count == 0u32 {
+                            true -> cursor as u32,
+                            false -> first_late_bound
+                        };
+                        let next_count: u32 = match late_bound_count < 1048576u32 {
+                            true -> late_bound_count + 1u32,
+                            false -> late_bound_count
+                        };
+                        scan_rows(rows, cursor + 1u64, next_count, next_first)
+                    },
+                    _ -> ExpandedFinalizationPlan {
+                            status: EQ_FINALIZE_ERR_CONFLICT,
+                            late_bound_count: 0u32,
+                            first_late_bound_index: 0u32
                         }
                 }
             }
