@@ -13,6 +13,7 @@ use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 use {rewrite_selected_pipeline}/rewrite_pipeline.omg as stage02_rewrite;
 use {select_native_pipeline}/select_pipeline.omg as stage01_select;
+use {select_native_pipeline}/hosted_storage.omg as select_storage;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const FRONT_HALF_STAGE_NONE: u8 = 0u8;
@@ -44,7 +45,7 @@ public data FrontHalfWorkspace {
 }
 
 public data FrontHalfBuffers [linear] {
-    select_bufs: |stage01_select|::SelectBuffers;
+    select_bufs: |select_storage|::SelectBuffers;
     rewrite_bufs: |stage02_rewrite|::RewriteBuffers;
 }
 
@@ -56,12 +57,12 @@ public data FrontHalfBuffersOutcome {
 public machine alloc_front_half_buffers(
 ) -> FrontHalfBuffersOutcome
     reaches |vm|::OsPageMemory {
-    match |stage01_select|::alloc_select_buffers() {
-        |stage01_select|::SelectBuffersOutcome::Failed -> FrontHalfBuffersOutcome::Failed,
-        |stage01_select|::SelectBuffersOutcome::Ok { buffers as sel_bufs } ->
+    match |select_storage|::alloc_select_buffers() {
+        |select_storage|::SelectBuffersOutcome::Failed -> FrontHalfBuffersOutcome::Failed,
+        |select_storage|::SelectBuffersOutcome::Ok { buffers as sel_bufs } ->
             match |stage02_rewrite|::alloc_rewrite_buffers() {
                 |stage02_rewrite|::RewriteBuffersOutcome::Failed -> {
-                    |stage01_select|::release_select_buffers(move sel_bufs);
+                    |select_storage|::release_select_buffers(move sel_bufs);
                     FrontHalfBuffersOutcome::Failed
                 },
                 |stage02_rewrite|::RewriteBuffersOutcome::Ok { buffers as rew_bufs } ->
@@ -78,7 +79,7 @@ public machine release_front_half_buffers(
     reaches |vm|::OsPageMemory {
     let FrontHalfBuffers { select_bufs, rewrite_bufs } = move bufs;
     |stage02_rewrite|::release_rewrite_buffers(move rewrite_bufs);
-    |stage01_select|::release_select_buffers(move select_bufs);
+    |select_storage|::release_select_buffers(move select_bufs);
 }
 
 // The stack backend consumes this plan directly. Register targets
@@ -223,7 +224,7 @@ public machine run_batch_with_buffers(
                 true -> input.function_count,
                 false -> ad_fns.length
             };
-            let select_status: u32 = |stage01_select|::select_batch_with_buffers(
+            let select_status: u32 = |select_storage|::select_batch_with_buffers(
                 abstract_batch,
                 @out_functions[..],
                 @out_blocks[..],

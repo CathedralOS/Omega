@@ -27,7 +27,6 @@ use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psiart_to_admitted_input}/psiart_to_admitted_input.omg as admitted_bridge;
 use {select_native_pipeline}/select_pipeline.omg as stage01_select;
-use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public const STAGE_NONE: u8 = 0u8;
 public const STAGE_ADMIT: u8 = 1u8;
@@ -97,7 +96,7 @@ public machine compile_psiart_v4_to_alpha(
     workspace: @mutable AlphaNativeWorkspace,
     image_output: @mutable [u8]
 ) -> AlphaNativeResult
-    reaches |vm|::OsPageMemory {
+    reaches none {
     mutable input_types: [u8; TYPE_POOL_BYTES];
     mutable input_bindings: [|abstract_ir|::ScalarBinding; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
     mutable input_arguments: [u32; |abstract_ir|::MAX_ABSTRACT_OPERATIONS];
@@ -168,7 +167,6 @@ machine decode_artifact(
     input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
     input_operations: @mutable [|abstract_ir|::AdmittedOpInput]
 ) -> |admitted_bridge|::BlockTranslationStatus
-    reaches |vm|::OsPageMemory
     requires input_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
     requires input_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
     requires evidence_indices.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
@@ -215,8 +213,7 @@ machine compile_admitted(
     input_blocks: @[|abstract_ir|::AdmittedBlockInput],
     input_operations: @[|abstract_ir|::AdmittedOpInput],
     image_output: @mutable [u8]
-) -> AlphaNativeResult
-    reaches |vm|::OsPageMemory {
+) -> AlphaNativeResult {
     let total: u64 = workspace.input_program.function_count;
     let limit: u64 = batch_end(
         @workspace.input_program,

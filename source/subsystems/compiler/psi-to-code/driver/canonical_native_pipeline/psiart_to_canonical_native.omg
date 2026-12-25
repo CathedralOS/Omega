@@ -13,6 +13,7 @@ use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {psiart_to_admitted_input}/psiart_to_admitted_input.omg as admitted_bridge;
+use {psiart_to_admitted_input}/hosted_storage.omg as psiart_storage;
 use canonical_native_pipeline.omg as driver;
 use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -582,7 +583,7 @@ machine emit_inspected_program_with_ad(
         ) {
         false -> failed_bridge(BRIDGE_ERR_UNSUPPORTED_SHAPE, 0, profile),
         true -> {
-            let lowered: |admitted_bridge|::BlockTranslationStatus = |admitted_bridge|::lower_input(
+            let lowered: |admitted_bridge|::BlockTranslationStatus = |psiart_storage|::lower_input(
                 profile,
                 program,
                 declarations,
@@ -679,7 +680,7 @@ machine compile_saved_psi_wasm_with_bufs(
                                         ..
                                     },
                                 true ->
-                                    |admitted_bridge|::lower_input(
+                                    |psiart_storage|::lower_input(
                                         request.selected_profile,
                                         @mutable scratch.summary,
                                         declarations,
@@ -814,7 +815,7 @@ public machine compile_program_wasm(
                     let lowered: |admitted_bridge|::BlockTranslationStatus = match ad_ok {
                         false -> |admitted_bridge|::BlockTranslationStatus { ok: false, .. },
                         true ->
-                            |admitted_bridge|::lower_input(
+                            |psiart_storage|::lower_input(
                                 selected_profile,
                                 program,
                                 declarations,
@@ -959,7 +960,7 @@ machine compile_saved_psi_incremental_with_bufs(
                     let lowered: |admitted_bridge|::BlockTranslationStatus = match ad_ok_inc {
                         false -> |admitted_bridge|::BlockTranslationStatus { ok: false, .. },
                         true ->
-                            |admitted_bridge|::lower_input(
+                            |psiart_storage|::lower_input(
                                 profile,
                                 @mutable scratch.summary,
                                 declarations,

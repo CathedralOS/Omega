@@ -33,13 +33,11 @@ use {selected_instruction_program}/selected_functions.omg as sel_funcs;
 use {selected_slp_vectorize}/slp_vectorize.omg as slp_vec;
 use {shifted_alu_fusion}/shifted_alu_fusion.omg as shifted_alu;
 use {target_lowering_control_flow_and_calls}/lowering/terminator.omg as tl_term;
-use {system}/virtual_memory/dynamic_buffer.omg as dyn;
-use {system}/virtual_memory/virtual_memory.omg as vm;
 
-const MAX_TRACKED_VREGS: u64 = |selected_ir|::MAX_SELECTED_VREGS;
+public const MAX_TRACKED_VREGS: u64 = |selected_ir|::MAX_SELECTED_VREGS;
 const X86_IMM32_MAX: u64 = 2147483647u64;
 
-const SELECT_FUNCTION_PAGE_COUNT: u64 = (|selected_ir|::MAX_SELECTED_FUNCTIONS + |sel_funcs|::SF_PAGE_SIZE - 1u64) / |sel_funcs|::SF_PAGE_SIZE;
+public const SELECT_FUNCTION_PAGE_COUNT: u64 = (|selected_ir|::MAX_SELECTED_FUNCTIONS + |sel_funcs|::SF_PAGE_SIZE - 1u64) / |sel_funcs|::SF_PAGE_SIZE;
 
 public data BlockSelectionState {
     selections: |selections|::OptimizationSelections;
@@ -6060,257 +6058,7 @@ machine select_functions_loop(
     }
 }
 
-public data SelectBuffers [linear] {
-    use_owner: |dyn|::DynamicBuffer<u32>;
-    defined: |dyn|::DynamicBuffer<bool8>;
-    count_block: |dyn|::DynamicBuffer<u32>;
-    use_counts: |dyn|::DynamicBuffer<u64>;
-    shift_defs: |dyn|::DynamicBuffer<u64>;
-    shift_uses: |dyn|::DynamicBuffer<u64>;
-    shift_pinned: |dyn|::DynamicBuffer<bool8>;
-    shift_eligible_pos: |dyn|::DynamicBuffer<u64>;
-    shift_last_write: |dyn|::DynamicBuffer<u64>;
-    edge_last_read: |dyn|::DynamicBuffer<u64>;
-    edge_saved_slots: |dyn|::DynamicBuffer<u64>;
-    function_pages: |dyn|::DynamicBuffer<|sel_funcs|::FunctionPageMeta>;
-    function_entries: |dyn|::DynamicBuffer<|sel_funcs|::FunctionSlotRef>;
-}
-
-public data SelectBuffersOutcome {
-    case Ok(buffers: SelectBuffers);
-    case Failed;
-}
-
-public machine release_select_buffers(
-    bufs: SelectBuffers
-)
-    reaches |vm|::OsPageMemory {
-    |dyn|::release::<|sel_funcs|::FunctionSlotRef>(move bufs.function_entries);
-    |dyn|::release::<|sel_funcs|::FunctionPageMeta>(move bufs.function_pages);
-    |dyn|::release::<u64>(move bufs.edge_saved_slots);
-    |dyn|::release::<u64>(move bufs.edge_last_read);
-    |dyn|::release::<u64>(move bufs.shift_last_write);
-    |dyn|::release::<u64>(move bufs.shift_eligible_pos);
-    |dyn|::release::<bool8>(move bufs.shift_pinned);
-    |dyn|::release::<u64>(move bufs.shift_uses);
-    |dyn|::release::<u64>(move bufs.shift_defs);
-    |dyn|::release::<u64>(move bufs.use_counts);
-    |dyn|::release::<u32>(move bufs.count_block);
-    |dyn|::release::<bool8>(move bufs.defined);
-    |dyn|::release::<u32>(move bufs.use_owner);
-}
-
-public machine alloc_select_buffers(
-) -> SelectBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u32>(MAX_TRACKED_VREGS) {
-        |dyn|::CreateOutcome::Failed -> SelectBuffersOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as uo_ok } ->
-            match |dyn|::allocate_zeroed::<bool8>(MAX_TRACKED_VREGS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move uo_ok);
-                    SelectBuffersOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as def_ok } ->
-                    match |dyn|::allocate_zeroed::<u32>(MAX_TRACKED_VREGS) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move def_ok);
-                            |dyn|::release(move uo_ok);
-                            SelectBuffersOutcome::Failed
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as cb_ok } ->
-                            match |dyn|::allocate_zeroed::<u64>(MAX_TRACKED_VREGS) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move cb_ok);
-                                    |dyn|::release(move def_ok);
-                                    |dyn|::release(move uo_ok);
-                                    SelectBuffersOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as uc_ok } -> alloc_select_buffers_p2(move uo_ok, move def_ok, move cb_ok, move uc_ok)
-                            }
-                    }
-            }
-    }
-}
-
-machine alloc_select_buffers_p2(
-    uo_ok: |dyn|::DynamicBuffer<u32>,
-    def_ok: |dyn|::DynamicBuffer<bool8>,
-    cb_ok: |dyn|::DynamicBuffer<u32>,
-    uc_ok: |dyn|::DynamicBuffer<u64>
-) -> SelectBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(MAX_TRACKED_VREGS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release(move uc_ok);
-            |dyn|::release(move cb_ok);
-            |dyn|::release(move def_ok);
-            |dyn|::release(move uo_ok);
-            SelectBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as sd_ok } ->
-            match |dyn|::allocate_zeroed::<u64>(MAX_TRACKED_VREGS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move sd_ok);
-                    |dyn|::release(move uc_ok);
-                    |dyn|::release(move cb_ok);
-                    |dyn|::release(move def_ok);
-                    |dyn|::release(move uo_ok);
-                    SelectBuffersOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as su_ok } ->
-                    match |dyn|::allocate_zeroed::<bool8>(MAX_TRACKED_VREGS) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move su_ok);
-                            |dyn|::release(move sd_ok);
-                            |dyn|::release(move uc_ok);
-                            |dyn|::release(move cb_ok);
-                            |dyn|::release(move def_ok);
-                            |dyn|::release(move uo_ok);
-                            SelectBuffersOutcome::Failed
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as sp_ok } ->
-                            match |dyn|::allocate_zeroed::<u64>(MAX_TRACKED_VREGS) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move sp_ok);
-                                    |dyn|::release(move su_ok);
-                                    |dyn|::release(move sd_ok);
-                                    |dyn|::release(move uc_ok);
-                                    |dyn|::release(move cb_ok);
-                                    |dyn|::release(move def_ok);
-                                    |dyn|::release(move uo_ok);
-                                    SelectBuffersOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as se_ok } ->
-                                    match |dyn|::allocate_zeroed::<u64>(MAX_TRACKED_VREGS) {
-                                        |dyn|::CreateOutcome::Failed -> {
-                                            |dyn|::release(move se_ok);
-                                            |dyn|::release(move sp_ok);
-                                            |dyn|::release(move su_ok);
-                                            |dyn|::release(move sd_ok);
-                                            |dyn|::release(move uc_ok);
-                                            |dyn|::release(move cb_ok);
-                                            |dyn|::release(move def_ok);
-                                            |dyn|::release(move uo_ok);
-                                            SelectBuffersOutcome::Failed
-                                        },
-                                        |dyn|::CreateOutcome::Ok { buffer as sl_ok } ->
-                                            alloc_select_buffers_p3(
-                                                move uo_ok,
-                                                move def_ok,
-                                                move cb_ok,
-                                                move uc_ok,
-                                                move sd_ok,
-                                                move su_ok,
-                                                move sp_ok,
-                                                move se_ok,
-                                                move sl_ok
-                                            )
-                                    }
-                            }
-                    }
-            }
-    }
-}
-
-machine alloc_select_buffers_p3(
-    uo_in: |dyn|::DynamicBuffer<u32>,
-    def_in: |dyn|::DynamicBuffer<bool8>,
-    cb_in: |dyn|::DynamicBuffer<u32>,
-    uc_in: |dyn|::DynamicBuffer<u64>,
-    sd_in: |dyn|::DynamicBuffer<u64>,
-    su_in: |dyn|::DynamicBuffer<u64>,
-    sp_in: |dyn|::DynamicBuffer<bool8>,
-    se_in: |dyn|::DynamicBuffer<u64>,
-    sl_in: |dyn|::DynamicBuffer<u64>
-) -> SelectBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(MAX_TRACKED_VREGS) {
-        |dyn|::CreateOutcome::Failed -> {
-            |dyn|::release(move sl_in);
-            |dyn|::release(move se_in);
-            |dyn|::release(move sp_in);
-            |dyn|::release(move su_in);
-            |dyn|::release(move sd_in);
-            |dyn|::release(move uc_in);
-            |dyn|::release(move cb_in);
-            |dyn|::release(move def_in);
-            |dyn|::release(move uo_in);
-            SelectBuffersOutcome::Failed
-        },
-        |dyn|::CreateOutcome::Ok { buffer as elr_in } ->
-            match |dyn|::allocate_zeroed::<u64>(MAX_TRACKED_VREGS) {
-                |dyn|::CreateOutcome::Failed -> {
-                    |dyn|::release(move elr_in);
-                    |dyn|::release(move sl_in);
-                    |dyn|::release(move se_in);
-                    |dyn|::release(move sp_in);
-                    |dyn|::release(move su_in);
-                    |dyn|::release(move sd_in);
-                    |dyn|::release(move uc_in);
-                    |dyn|::release(move cb_in);
-                    |dyn|::release(move def_in);
-                    |dyn|::release(move uo_in);
-                    SelectBuffersOutcome::Failed
-                },
-                |dyn|::CreateOutcome::Ok { buffer as esv_in } ->
-                    match |dyn|::allocate_zeroed::<|sel_funcs|::FunctionPageMeta>(SELECT_FUNCTION_PAGE_COUNT) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release(move esv_in);
-                            |dyn|::release(move elr_in);
-                            |dyn|::release(move sl_in);
-                            |dyn|::release(move se_in);
-                            |dyn|::release(move sp_in);
-                            |dyn|::release(move su_in);
-                            |dyn|::release(move sd_in);
-                            |dyn|::release(move uc_in);
-                            |dyn|::release(move cb_in);
-                            |dyn|::release(move def_in);
-                            |dyn|::release(move uo_in);
-                            SelectBuffersOutcome::Failed
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as fp_in } ->
-                            match |dyn|::allocate_zeroed::<|sel_funcs|::FunctionSlotRef>(|selected_ir|::MAX_SELECTED_FUNCTIONS) {
-                                |dyn|::CreateOutcome::Failed -> {
-                                    |dyn|::release(move fp_in);
-                                    |dyn|::release(move esv_in);
-                                    |dyn|::release(move elr_in);
-                                    |dyn|::release(move sl_in);
-                                    |dyn|::release(move se_in);
-                                    |dyn|::release(move sp_in);
-                                    |dyn|::release(move su_in);
-                                    |dyn|::release(move sd_in);
-                                    |dyn|::release(move uc_in);
-                                    |dyn|::release(move cb_in);
-                                    |dyn|::release(move def_in);
-                                    |dyn|::release(move uo_in);
-                                    SelectBuffersOutcome::Failed
-                                },
-                                |dyn|::CreateOutcome::Ok { buffer as fe_in } ->
-                                    SelectBuffersOutcome::Ok {
-                                        buffers: SelectBuffers {
-                                            use_owner: move uo_in,
-                                            defined: move def_in,
-                                            count_block: move cb_in,
-                                            use_counts: move uc_in,
-                                            shift_defs: move sd_in,
-                                            shift_uses: move su_in,
-                                            shift_pinned: move sp_in,
-                                            shift_eligible_pos: move se_in,
-                                            shift_last_write: move sl_in,
-                                            edge_last_read: move elr_in,
-                                            edge_saved_slots: move esv_in,
-                                            function_pages: move fp_in,
-                                            function_entries: move fe_in
-                                        }
-                                    }
-                            }
-                    }
-            }
-    }
-}
-
-machine select_slices_with_buffers(
+public machine select_slices(
     admitted: bool8,
     target_arch: u8,
     entry_machine_id: u64,
@@ -6347,7 +6095,19 @@ machine select_slices_with_buffers(
     first: u64,
     limit: u64,
     workspace: @mutable SelectionWorkspace,
-    bufs: @mutable SelectBuffers
+    b_use_owner: @mutable [u32],
+    b_defined: @mutable [bool8],
+    b_count_block: @mutable [u32],
+    b_use_counts: @mutable [u64],
+    b_shift_defs: @mutable [u64],
+    b_shift_uses: @mutable [u64],
+    b_shift_pinned: @mutable [bool8],
+    b_shift_eligible_pos: @mutable [u64],
+    b_shift_last_write: @mutable [u64],
+    b_edge_last_read: @mutable [u64],
+    b_edge_saved_slots: @mutable [u64],
+    b_function_pages: @mutable [|sel_funcs|::FunctionPageMeta],
+    b_function_entries: @mutable [|sel_funcs|::FunctionSlotRef]
 ) -> u32
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
@@ -6420,19 +6180,6 @@ machine select_slices_with_buffers(
                             out_selected.entry_machine_id = entry_machine_id;
                             |sel_funcs|::functions_table_init_header(@mutable workspace.functions_header);
                             workspace.state.selections = selections;
-                            let b_use_owner: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.use_owner);
-                            let b_defined: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.defined);
-                            let b_count_block: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bufs.count_block);
-                            let b_use_counts: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.use_counts);
-                            let b_shift_defs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.shift_defs);
-                            let b_shift_uses: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.shift_uses);
-                            let b_shift_pinned: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable bufs.shift_pinned);
-                            let b_shift_eligible_pos: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.shift_eligible_pos);
-                            let b_shift_last_write: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.shift_last_write);
-                            let b_edge_last_read: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.edge_last_read);
-                            let b_edge_saved_slots: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.edge_saved_slots);
-                            let b_function_pages: @mutable [|sel_funcs|::FunctionPageMeta] = |dyn|::as_mut_slice::<|sel_funcs|::FunctionPageMeta>(@mutable bufs.function_pages);
-                            let b_function_entries: @mutable [|sel_funcs|::FunctionSlotRef] = |dyn|::as_mut_slice::<|sel_funcs|::FunctionSlotRef>(@mutable bufs.function_entries);
                             let status: u32 = match first <= limit && limit <= function_count && limit <= functions.length && function_count <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
                                     && block_count <= blocks.length && block_count <= terminators.length && block_count <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
                                     && operation_count <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS && b_use_owner.length >= MAX_TRACKED_VREGS && b_defined.length >= MAX_TRACKED_VREGS
@@ -6546,7 +6293,6 @@ machine select_slices_with_workspace(
     limit: u64,
     workspace: @mutable SelectionWorkspace
 ) -> u32
-    reaches |vm|::OsPageMemory
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -6554,112 +6300,44 @@ machine select_slices_with_workspace(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    match alloc_select_buffers() {
-        SelectBuffersOutcome::Failed -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
-        SelectBuffersOutcome::Ok { buffers as raw_bufs } -> {
-            mutable bufs: SelectBuffers = move raw_bufs;
-            let status: u32 = select_slices_with_buffers(
-                admitted,
-                target_arch,
-                entry_machine_id,
-                entry,
-                external_imports,
-                literals,
-                functions,
-                function_count,
-                scalar_types,
-                scalar_type_bytes,
-                callee_functions,
-                callee_types,
-                callee_type_bytes,
-                blocks,
-                terminators,
-                block_count,
-                operations,
-                operation_count,
-                binding_rows,
-                binding_count,
-                arg_values,
-                arg_count,
-                fact_rows,
-                fact_count,
-                selections,
-                out_selected,
-                si_functions,
-                si_blocks,
-                si_instructions,
-                si_terminators,
-                si_trapping,
-                si_arg_vregs,
-                si_arg_param_bits,
-                first,
-                limit,
-                workspace,
-                @mutable bufs
-            );
-            release_select_buffers(move bufs);
-            status
-        }
-    }
-}
-
-public machine select_batch_with_buffers(
-    batch: @|abstract_ir|::AbstractBatchProgram,
-    bt_functions: @[|abstract_ir|::AbstractFunctionEntry],
-    bt_blocks: @[|abstract_ir|::AbstractBlockEntry],
-    bt_terminators: @[|abstract_ir|::AbstractTerminatorEntry],
-    bt_operations: @[|abstract_ir|::AbstractOperationEntry],
-    bt_bindings: @[|abstract_ir|::ScalarBinding],
-    bt_arguments: @[u32],
-    bt_facts: @[|proof|::AcceptedObligationFactRecord],
-    bt_types: @[u8],
-    callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
-    callee_types: @|abstract_ir|::ScalarTypePool,
-    callee_type_bytes: @[u8],
-    selections: |selections|::OptimizationSelections,
-    out_selected: @mutable |selected_ir|::SelectedInstructionProgram,
-    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
-    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
-    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
-    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
-    si_trapping: @mutable [|selected_ir|::TrappingInteger],
-    si_arg_vregs: @mutable [u64],
-    si_arg_param_bits: @mutable [u16],
-    workspace: @mutable SelectionWorkspace,
-    bufs: @mutable SelectBuffers
-) -> u32
-    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
-    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-    select_slices_with_buffers(
-        batch.admitted,
-        batch.target_arch,
-        batch.entry_machine_id,
-        batch.entry,
-        @batch.external_imports,
-        @batch.literals,
-        bt_functions,
-        batch.function_count,
-        @batch.scalar_types,
-        bt_types,
+    mutable use_owner_storage: [u32; MAX_TRACKED_VREGS];
+    mutable defined_storage: [bool8; MAX_TRACKED_VREGS];
+    mutable count_block_storage: [u32; MAX_TRACKED_VREGS];
+    mutable use_counts_storage: [u64; MAX_TRACKED_VREGS];
+    mutable shift_defs_storage: [u64; MAX_TRACKED_VREGS];
+    mutable shift_uses_storage: [u64; MAX_TRACKED_VREGS];
+    mutable shift_pinned_storage: [bool8; MAX_TRACKED_VREGS];
+    mutable shift_eligible_pos_storage: [u64; MAX_TRACKED_VREGS];
+    mutable shift_last_write_storage: [u64; MAX_TRACKED_VREGS];
+    mutable edge_last_read_storage: [u64; MAX_TRACKED_VREGS];
+    mutable edge_saved_slots_storage: [u64; MAX_TRACKED_VREGS];
+    mutable function_pages_storage: [|sel_funcs|::FunctionPageMeta; SELECT_FUNCTION_PAGE_COUNT];
+    mutable function_entries_storage: [|sel_funcs|::FunctionSlotRef; |selected_ir|::MAX_SELECTED_FUNCTIONS];
+    select_slices(
+        admitted,
+        target_arch,
+        entry_machine_id,
+        entry,
+        external_imports,
+        literals,
+        functions,
+        function_count,
+        scalar_types,
+        scalar_type_bytes,
         callee_functions,
         callee_types,
         callee_type_bytes,
-        bt_blocks,
-        bt_terminators,
-        batch.block_count,
-        bt_operations,
-        batch.operation_count,
-        bt_bindings,
-        batch.binding_count,
-        bt_arguments,
-        batch.argument_count,
-        bt_facts,
-        batch.fact_count,
+        blocks,
+        terminators,
+        block_count,
+        operations,
+        operation_count,
+        binding_rows,
+        binding_count,
+        arg_values,
+        arg_count,
+        fact_rows,
+        fact_count,
         selections,
         out_selected,
         si_functions,
@@ -6669,10 +6347,22 @@ public machine select_batch_with_buffers(
         si_trapping,
         si_arg_vregs,
         si_arg_param_bits,
-        0u64,
-        batch.function_count,
+        first,
+        limit,
         workspace,
-        bufs
+        @mutable use_owner_storage[..],
+        @mutable defined_storage[..],
+        @mutable count_block_storage[..],
+        @mutable use_counts_storage[..],
+        @mutable shift_defs_storage[..],
+        @mutable shift_uses_storage[..],
+        @mutable shift_pinned_storage[..],
+        @mutable shift_eligible_pos_storage[..],
+        @mutable shift_last_write_storage[..],
+        @mutable edge_last_read_storage[..],
+        @mutable edge_saved_slots_storage[..],
+        @mutable function_pages_storage[..],
+        @mutable function_entries_storage[..]
     )
 }
 
@@ -6700,7 +6390,6 @@ public machine select_batch_with_workspace(
     si_arg_param_bits: @mutable [u16],
     workspace: @mutable SelectionWorkspace
 ) -> u32
-    reaches |vm|::OsPageMemory
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -6771,7 +6460,6 @@ public machine select_range(
     first: u64,
     limit: u64
 ) -> u32
-    reaches |vm|::OsPageMemory
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
@@ -6828,7 +6516,6 @@ public machine select_range_with_workspace(
     limit: u64,
     workspace: @mutable SelectionWorkspace
 ) -> u32
-    reaches |vm|::OsPageMemory
     requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
