@@ -151,13 +151,117 @@ machine span_bytes_eq(
 }
 
 // Collects the first occurrence of each `(source_id, alias)` file qualifier in `names`.
+const QUALIFIER_LINEAR_THRESHOLD: u64 = 16u64;
+const QUALIFIER_HASH_SLOTS: u64 = 1024u64;
+const QUALIFIER_HASH_MASK: u64 = 1023u64;
+const QUALIFIER_HASH_LOAD_LIMIT: u64 = 512u64;
+
 public machine collect_file_qualifiers(
     names: @[ProductOperandName],
     text_pool: @[u8],
     out: @mutable [FileQualifierHit]
 ) -> u64
     ensures result <= out.length {
-    scan(names, text_pool, out, 0u64, 0u64)
+    mutable hash_slots: [u32; QUALIFIER_HASH_SLOTS];
+    scan(names, text_pool, out, @mutable hash_slots[..], false, 0u64, 0u64)
+
+    machine fnv1a_alias(
+        pool: @[u8],
+        source_id: u64,
+        alias: |cu|::TextSpan
+    ) -> u64 {
+        let initial: u64 = (14695981039346656037u64 ^ source_id) *% 1099511628211u64;
+        transition alias.start <= pool.length && alias.len <= pool.length - alias.start {
+            false -> initial,
+            true -> hash_bytes(pool, alias.start, alias.start + alias.len, initial)
+        }
+
+        machine hash_bytes(
+            pool: @[u8],
+            index: u64,
+            end: u64,
+            hash: u64
+        ) -> u64
+            requires index <= end && end <= pool.length
+            terminates by end - index {
+            transition index < end {
+                false -> hash,
+                true -> hash_bytes(pool, index + 1u64, end, (hash ^ (pool[index] as u64)) *% 1099511628211u64)
+            }
+        }
+    }
+
+    machine hash_lookup(
+        out: @[FileQualifierHit],
+        count: u64,
+        pool: @[u8],
+        slots: @[u32],
+        source_id: u64,
+        alias: |cu|::TextSpan,
+        probe: u64,
+        remaining: u64
+    ) -> bool8
+        requires count <= out.length && slots.length == QUALIFIER_HASH_SLOTS
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> false,
+            false -> {
+                let raw: u32 = slots[probe & QUALIFIER_HASH_MASK];
+                transition raw == 0u32 {
+                    true -> false,
+                    false -> {
+                        let idx: u64 = (raw - 1u32) as u64;
+                        transition idx < count && out[idx].source_span.source_id.index == source_id && span_bytes_eq(pool, out[idx].alias, alias) {
+                            true -> true,
+                            false -> hash_lookup(out, count, pool, slots, source_id, alias, (probe +% 1u64) & QUALIFIER_HASH_MASK, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine hash_insert(
+        slots: @mutable [u32],
+        entry_one_based: u32,
+        probe: u64,
+        remaining: u64
+    )
+        requires slots.length == QUALIFIER_HASH_SLOTS
+        terminates by remaining {
+        transition remaining == 0u64 {
+            true -> {},
+            false -> {
+                let slot: u64 = probe & QUALIFIER_HASH_MASK;
+                transition slots[slot] == 0u32 {
+                    true -> {
+                        slots[slot] = entry_one_based;
+                    },
+                    false -> hash_insert(slots, entry_one_based, (probe +% 1u64) & QUALIFIER_HASH_MASK, remaining - 1u64)
+                }
+            }
+        }
+    }
+
+    machine seed_hash(
+        out: @[FileQualifierHit],
+        count: u64,
+        pool: @[u8],
+        slots: @mutable [u32],
+        index: u64
+    )
+        requires count <= out.length && index <= count && slots.length == QUALIFIER_HASH_SLOTS
+        terminates by count - index {
+        transition index < count && index < 4294967295u64 {
+            false -> {},
+            true -> {
+                let hit: FileQualifierHit = out[index];
+                let probe: u64 = fnv1a_alias(pool, hit.source_span.source_id.index, hit.alias);
+                hash_insert(slots, (index + 1u64) as u32, probe, QUALIFIER_HASH_SLOTS);
+                seed_hash(out, count, pool, slots, index + 1u64)
+            }
+        }
+    }
 
     machine already_seen(
         out: @[FileQualifierHit],
@@ -174,10 +278,10 @@ public machine collect_file_qualifiers(
                 let hit: FileQualifierHit = out[position];
                 match hit.source_span.source_id.index == source_id && span_bytes_eq(pool, hit.alias, alias) {
                     true -> true,
-                    _ -> already_seen(out, count, pool, source_id, alias, position + 1u64)
+                    false -> already_seen(out, count, pool, source_id, alias, position + 1u64)
                 }
             },
-            _ -> false
+            false -> false
         }
     }
 
@@ -185,37 +289,81 @@ public machine collect_file_qualifiers(
         names: @[ProductOperandName],
         pool: @[u8],
         out: @mutable [FileQualifierHit],
+        slots: @mutable [u32],
+        hash_active: bool8,
         entry_index: u64,
         written: u64
     ) -> u64
-        requires entry_index <= names.length && written <= out.length
+        requires entry_index <= names.length && written <= out.length && slots.length == QUALIFIER_HASH_SLOTS
         ensures result <= out.length
         terminates by names.length - entry_index {
         transition entry_index < names.length && written < out.length {
+            false -> written,
             true -> {
                 let name: ProductOperandName = names[entry_index];
-                match name.text.len > 0u64 && name.text.start <= MAX_TEXT_POOL && name.text.len <= MAX_TEXT_POOL && name.text.start + name.text.len <= pool.length {
+                transition name.text.len > 0u64 && name.text.start <= MAX_TEXT_POOL && name.text.len <= MAX_TEXT_POOL && name.text.start + name.text.len <= pool.length {
+                    false -> scan(names, pool, out, slots, hash_active, entry_index + 1u64, written),
                     true -> {
                         let end: u64 = name.text.start + name.text.len;
                         let rel: |cu|::TextSpan = parse_file_qualifier_alias(@pool[name.text.start..end]);
-                        match rel.len > 0u64 {
+                        transition rel.len > 0u64 {
+                            false -> scan(names, pool, out, slots, hash_active, entry_index + 1u64, written),
                             true -> {
                                 let abs_alias: |cu|::TextSpan = |cu|::TextSpan { start: name.text.start + rel.start, len: rel.len };
-                                match already_seen(out, written, pool, name.source_span.source_id.index, abs_alias, 0u64) {
-                                    true -> scan(names, pool, out, entry_index + 1u64, written),
-                                    _ -> {
+                                let source_id: u64 = name.source_span.source_id.index;
+                                let use_hash: bool8 = hash_active && written <= QUALIFIER_HASH_LOAD_LIMIT;
+                                let duplicate: bool8 = match use_hash {
+                                    true ->
+                                        hash_lookup(
+                                            @out[..],
+                                            written,
+                                            pool,
+                                            @slots[..],
+                                            source_id,
+                                            abs_alias,
+                                            fnv1a_alias(pool, source_id, abs_alias),
+                                            QUALIFIER_HASH_SLOTS
+                                        ),
+                                    false -> already_seen(@out[..], written, pool, source_id, abs_alias, 0u64)
+                                };
+                                transition duplicate {
+                                    true -> scan(names, pool, out, slots, hash_active, entry_index + 1u64, written),
+                                    false -> {
                                         out[written] = FileQualifierHit { source_span: name.source_span, alias: abs_alias };
-                                        scan(names, pool, out, entry_index + 1u64, written + 1u64)
+                                        let next_written: u64 = written + 1u64;
+                                        let next_active: bool8 = record_hash(out, pool, slots, hash_active, written, next_written, source_id, abs_alias);
+                                        scan(names, pool, out, slots, next_active, entry_index + 1u64, next_written)
                                     }
                                 }
-                            },
-                            _ -> scan(names, pool, out, entry_index + 1u64, written)
+                            }
                         }
-                    },
-                    _ -> scan(names, pool, out, entry_index + 1u64, written)
+                    }
                 }
+            }
+        }
+    }
+
+    machine record_hash(
+        out: @[FileQualifierHit],
+        pool: @[u8],
+        slots: @mutable [u32],
+        hash_active: bool8,
+        written: u64,
+        next_written: u64,
+        source_id: u64,
+        abs_alias: |cu|::TextSpan
+    ) -> bool8
+        requires next_written <= out.length && slots.length == QUALIFIER_HASH_SLOTS {
+        transition {
+            hash_active && next_written <= QUALIFIER_HASH_LOAD_LIMIT && written < 4294967295u64 -> {
+                hash_insert(slots, (written + 1u64) as u32, fnv1a_alias(pool, source_id, abs_alias), QUALIFIER_HASH_SLOTS);
+                true
             },
-            _ -> written
+            !hash_active && next_written == QUALIFIER_LINEAR_THRESHOLD -> {
+                seed_hash(out, next_written, pool, slots, 0u64);
+                true
+            },
+            _ -> hash_active
         }
     }
 }
