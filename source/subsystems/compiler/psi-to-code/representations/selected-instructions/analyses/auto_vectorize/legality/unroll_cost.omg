@@ -15,12 +15,12 @@ public const X86_FEAT_SSSE3: u32 = 1u32;
 public const X86_FEAT_SSE4_1: u32 = 2u32;
 public const X86_FEAT_AVX2: u32 = 4u32;
 
-public data UnrollLayout {
+public data UnrollLayout [copy] {
     vectors: u32;
     paired: bool8;
 }
 
-public data UnrollDemand {
+public data UnrollDemand [copy] {
     x86: bool8;
     wide: bool8;
     loads: u32;
@@ -38,7 +38,7 @@ public data UnrollDemand {
     register_cutoff: bool8;
 }
 
-public data UnrollScore {
+public data UnrollScore [copy] {
     cycles_q4: u32;
     instructions: u32;
 }

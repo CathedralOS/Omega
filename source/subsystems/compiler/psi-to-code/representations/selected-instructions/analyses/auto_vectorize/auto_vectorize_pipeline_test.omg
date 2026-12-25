@@ -1,0 +1,588 @@
+// Unit tests for the full auto-vectorization pipeline (`straight_line`, `x86`,
+// `unroll`, `analyze`, `transform`, and `idioms/abs_diff` loop recognition)
+// including `eacfaf6f` (SAD own-edge work, preheader bindings, Operation-origin
+// `batch_header_id`) and `bc280661` (`PackedStore32{,Indexed}` f32 stores).
+
+use simd_cost.omg as sc;
+use auto_vectorize/model.omg as avmod;
+use auto_vectorize/legality/disjointness.omg as avd;
+use auto_vectorize/legality/unroll_cost.omg as avu;
+use auto_vectorize/idioms/abs_diff.omg as ava;
+use auto_vectorize/straight_line.omg as sl;
+use auto_vectorize/x86.omg;
+use auto_vectorize/unroll.omg;
+use auto_vectorize/analyze.omg;
+use auto_vectorize/transform.omg;
+
+public trait AutoVectorizePipelineTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    cond: bool8
+)
+    crashes? Trap {
+    match cond {
+        true -> ok(),
+        false -> fail()
+    }
+
+    machine ok() {
+    }
+
+    machine fail()
+        crashes? Trap {
+        crash Trap;
+    }
+}
+
+machine full_sl_keys(
+) -> |sl|::StraightLineConstraintKeys {
+    let all_mask: u32 = |sl|::SL_KEY_LOAD_128 | |sl|::SL_KEY_STORE_128 | |sl|::SL_KEY_LOAD_256 | |sl|::SL_KEY_STORE_256 | |sl|::SL_KEY_LOAD_512 | |sl|::SL_KEY_STORE_512 | |sl|::SL_KEY_BROADCAST_GPR | |sl|::SL_KEY_ADD_F32X16 | |sl|::SL_KEY_MUL_F32X16 | |sl|::SL_KEY_TIED_SSE128 | |sl|::SL_KEY_ADD_F32X8 | |sl|::SL_KEY_SUB_F32X8 | |sl|::SL_KEY_MUL_F32X8 | |sl|::SL_KEY_NEON_BINARY;
+    |sl|::StraightLineConstraintKeys {
+        present_mask: all_mask,
+        load_128: 10u32,
+        store_128: 11u32,
+        load_256: 12u32,
+        store_256: 13u32,
+        load_512: 14u32,
+        store_512: 15u32,
+        broadcast_gpr: 16u32,
+        add_f32x16: 17u32,
+        mul_f32x16: 18u32,
+        tied_sse128: 19u32,
+        add_f32x8: 20u32,
+        sub_f32x8: 21u32,
+        mul_f32x8: 22u32,
+        neon_binary: 23u32
+    }
+}
+
+machine full_x86_keys(
+) -> |x86|::X86ConstraintKeys {
+    let all_mask: u32 = |x86|::XK_LOAD_64_ZEXT_IDX | |x86|::XK_FROM_GPR64_ZEXT | |x86|::XK_TIED_SSE128 | |x86|::XK_COPY_128 | |x86|::XK_MAT_ZERO_128 | |x86|::XK_REDUCE_INT | |x86|::XK_BIT_SELECT_128 | |x86|::XK_LOAD_256_IDX | |x86|::XK_STORE_256_IDX | |x86|::XK_LOAD_256 | |x86|::XK_COPY_256 | |x86|::XK_ADD_F32X8 | |x86|::XK_SUB_F32X8 | |x86|::XK_MUL_F32X8 | |x86|::XK_SPLAT_F32X8 | |x86|::XK_MAT_ZERO_256 | |x86|::XK_EXTRACT_128_OF_256 | |x86|::XK_ADD_U32X4 | |x86|::XK_LOAD_512 | |x86|::XK_STORE_512 | |x86|::XK_ADD_F32X16 | |x86|::XK_COPY_512;
+    |x86|::X86ConstraintKeys {
+        present_mask: all_mask,
+        tied_sse128: 100u32,
+        copy_128: 101u32,
+        load_256_idx: 102u32,
+        store_256_idx: 103u32,
+        copy_256: 104u32,
+        add_f32x8: 105u32,
+        sub_f32x8: 106u32,
+        mul_f32x8: 107u32,
+        splat_f32x8: 108u32,
+        load_512: 109u32,
+        store_512: 110u32,
+        add_f32x16: 111u32,
+        copy_512: 112u32,
+        load_256_class: 2u32,
+        load_512_class: 3u32
+    }
+}
+
+public machine test_straight_line_pack_gates_and_forms()
+    satisfies AutoVectorizePipelineTests::run
+    crashes? Trap {
+    let keys: |sl|::StraightLineConstraintKeys = full_sl_keys();
+    let neon: |sl|::StraightLinePack = |sl|::straight_line_pack_new(|avmod|::LOOP_ISA_NEON, 0u32, 16u8, 4u8, keys);
+    require_true(neon.valid && neon.width == |sl|::VEC_WIDTH_128);
+    require_true(|sl|::straight_line_transfer(@neon, 256u32, false).valid);
+    require_true(!|sl|::straight_line_transfer(@neon, 257u32, false).valid);
+    require_true(|sl|::straight_line_broadcast(@neon).form_kind == |sl|::SL_FORM_BROADCAST_128);
+    require_true(|sl|::straight_line_binary(@neon, |sl|::SL_OP_INTEGER_MUL).form_kind == |sl|::SL_FORM_BINARY_NEON);
+
+    let sse2: |sl|::StraightLinePack = |sl|::straight_line_pack_new(|avmod|::LOOP_ISA_X86, |sl|::X86_FEAT_SSE2, 16u8, 4u8, keys);
+    require_true(sse2.valid);
+    require_true(!|sl|::straight_line_binary(@sse2, |sl|::SL_OP_INTEGER_MUL).valid);
+    require_true(|sl|::straight_line_binary(@sse2, |sl|::SL_OP_INTEGER_ADD).form_kind == |sl|::SL_FORM_BINARY_SSE128);
+
+    let sse41: |sl|::StraightLinePack = |sl|::straight_line_pack_new(|avmod|::LOOP_ISA_X86, |sl|::X86_FEAT_SSE2 | |sl|::X86_FEAT_SSE4_1, 16u8, 4u8, keys);
+    require_true(|sl|::straight_line_binary(@sse41, |sl|::SL_OP_INTEGER_MUL).valid);
+
+    let zmm_no_bw: |sl|::StraightLinePack = |sl|::straight_line_pack_new(|avmod|::LOOP_ISA_X86, |sl|::X86_FEAT_AVX512F, 64u8, 1u8, keys);
+    require_true(!zmm_no_bw.valid);
+    let zmm_f32: |sl|::StraightLinePack = |sl|::straight_line_pack_new(|avmod|::LOOP_ISA_X86, |sl|::X86_FEAT_AVX512F, 64u8, 4u8, keys);
+    require_true(zmm_f32.valid);
+    require_true(|sl|::straight_line_binary(@zmm_f32, |sl|::SL_OP_FLOAT32_ADD).form_kind == |sl|::SL_FORM_ADD_F32X16);
+    require_true(|sl|::straight_line_binary(@zmm_f32, |sl|::SL_OP_FLOAT32_MUL).form_kind == |sl|::SL_FORM_MUL_F32X16);
+    require_true(!|sl|::straight_line_binary(@zmm_f32, |sl|::SL_OP_FLOAT32_SUB).valid);
+}
+
+public machine test_x86_planning_opcodes_and_f32_nan_order()
+    satisfies AutoVectorizePipelineTests::run
+    crashes? Trap {
+    let keys: |x86|::X86ConstraintKeys = full_x86_keys();
+    let dag_int: [|x86|::X86DagNode; 2] = [
+        |x86|::X86DagNode {
+            kind: |avmod|::DAG_NODE_LOAD,
+            vector_op: 0u8,
+            diff_op: 0u8,
+            widen_kind: 0u8,
+            broadcast_kind: 0u8,
+            compare_op: 0u8,
+            lane_bytes: 1u8,
+            tap_elements: 0u32
+        },
+        |x86|::X86DagNode {
+            kind: |avmod|::DAG_NODE_BINARY,
+            vector_op: |x86|::X86_BINOP_DIFFERENCE,
+            diff_op: |ava|::ABS_OP_U8X16,
+            widen_kind: 0u8,
+            broadcast_kind: 0u8,
+            compare_op: 0u8,
+            lane_bytes: 1u8,
+            tap_elements: 0u32
+        }
+    ];
+    let zmm_in: |x86|::X86LoopPlanInput = |x86|::X86LoopPlanInput {
+        domain: |avmod|::ElementDomainSpec { kind: |avmod|::DOMAIN_INT, elem_size: 1u8 },
+        has_reduce: false,
+        reduce_has_multiplier: false,
+        widening: false,
+        has_narrow: false,
+        narrow_kind: |x86|::X86_NARROW_WRAPPING,
+        narrow_has_shift: false,
+        has_const_limit: true,
+        const_limit: 128u64,
+        features: |sl|::X86_FEAT_SSE2 | |sl|::X86_FEAT_AVX2 | |sl|::X86_FEAT_AVX512F | |sl|::X86_FEAT_AVX512BW,
+        initial_width: |sl|::VEC_WIDTH_128,
+        initial_load_key: 1u32,
+        initial_store_key: 2u32,
+        initial_indexed: true,
+        xmm_class: 1u32
+    };
+    let zmm_out: |x86|::X86PlanOutcome = |x86|::x86_plan_loop(@zmm_in, @dag_int[..], 2u64, @keys);
+    require_true(zmm_out.accepted && zmm_out.width == |sl|::VEC_WIDTH_512 && !zmm_out.indexed);
+
+    let avx2_in: |x86|::X86LoopPlanInput = |x86|::X86LoopPlanInput {
+        domain: |avmod|::ElementDomainSpec { kind: |avmod|::DOMAIN_INT, elem_size: 1u8 },
+        has_reduce: true,
+        reduce_has_multiplier: false,
+        widening: false,
+        has_narrow: false,
+        narrow_kind: |x86|::X86_NARROW_WRAPPING,
+        narrow_has_shift: false,
+        has_const_limit: true,
+        const_limit: 64u64,
+        features: |sl|::X86_FEAT_SSE2 | |sl|::X86_FEAT_AVX2,
+        initial_width: |sl|::VEC_WIDTH_128,
+        initial_load_key: 1u32,
+        initial_store_key: 2u32,
+        initial_indexed: true,
+        xmm_class: 1u32
+    };
+    let avx2_out: |x86|::X86PlanOutcome = |x86|::x86_plan_loop(@avx2_in, @dag_int[..], 2u64, @keys);
+    require_true(avx2_out.accepted && avx2_out.width == |sl|::VEC_WIDTH_256);
+    require_true(|x86|::x86_is_u8_sad(true, |x86|::X86_BINOP_DIFFERENCE, |ava|::ABS_OP_U8X16));
+    require_true(|x86|::x86_ordered_difference_ops(|ava|::ABS_OP_U8X16, |sl|::VEC_WIDTH_512, @keys).valid);
+    require_true(|x86|::x86_absolute_instruction(|ava|::ABS_OP_WRAPPED_HALFWORDS, |sl|::VEC_WIDTH_256, @keys).opcode == |x86|::X86_AVX2_ABS_I16X16);
+    require_true(|x86|::x86_widen_instruction(|x86|::X86_EXT_SIGNED_HALFWORD, true, @keys).opcode == |x86|::X86_AVX2_WIDEN_I16X8_TO_I32X8);
+
+    // Commutative int add swaps dying right operand; f32 add never commutes (NaN bit-exactness).
+    let dag_comm: [|x86|::X86DagNode; 2] = [
+        |x86|::X86DagNode {
+            kind: |avmod|::DAG_NODE_LOAD,
+            vector_op: 0u8,
+            diff_op: 0u8,
+            widen_kind: 0u8,
+            broadcast_kind: 0u8,
+            compare_op: 0u8,
+            lane_bytes: 4u8,
+            tap_elements: 0u32
+        },
+        |x86|::X86DagNode {
+            kind: |avmod|::DAG_NODE_LOAD,
+            vector_op: 0u8,
+            diff_op: 0u8,
+            widen_kind: 0u8,
+            broadcast_kind: 0u8,
+            compare_op: 0u8,
+            lane_bytes: 4u8,
+            tap_elements: 0u32
+        }
+    ];
+    let last_use: [u64; 2] = [5u64, 1u64];
+    let int_choice: |x86|::X86DestructiveChoice = |x86|::x86_destructive_inputs(
+        @dag_comm[..],
+        @last_use[..],
+        2u64,
+        2u64,
+        |avmod|::VEC_BINOP_ADD_U32X4,
+        0u64,
+        1u64
+    );
+    require_true(int_choice.left == 1u64 && int_choice.right == 0u64 && !int_choice.needs_copy);
+    let f32_choice: |x86|::X86DestructiveChoice = |x86|::x86_destructive_inputs(
+        @dag_comm[..],
+        @last_use[..],
+        2u64,
+        2u64,
+        |avmod|::VEC_BINOP_ADD_F32X4,
+        0u64,
+        1u64
+    );
+    require_true(f32_choice.left == 0u64 && f32_choice.right == 1u64 && f32_choice.needs_copy);
+}
+
+public machine test_eacfaf6f_sad_edge_work_preheader_and_batch_header()
+    satisfies AutoVectorizePipelineTests::run
+    crashes? Trap {
+    let own_work: [|ava|::AbsWorkSettlement; 1] = [|ava|::AbsWorkSettlement { site_kind: |ava|::ABS_SITE_EDGE, site_id: 7u32, units: 1u32 }];
+    let other_work: [|ava|::AbsWorkSettlement; 1] = [|ava|::AbsWorkSettlement { site_kind: |ava|::ABS_SITE_EDGE, site_id: 8u32, units: 1u32 }];
+    let edge_own: |ava|::AbsEdgeDesc = |ava|::AbsEdgeDesc {
+        target_block: 1u32,
+        has_psi_edge: true,
+        psi_edge: 7u32,
+        binding_start: 0u64,
+        binding_count: 0u64,
+        work_start: 0u64,
+        work_count: 1u64,
+        structural_binding_count: 0u64,
+        has_structural_case: false
+    };
+    let edge_no_psi: |ava|::AbsEdgeDesc = |ava|::AbsEdgeDesc {
+        target_block: 1u32,
+        has_psi_edge: false,
+        psi_edge: 7u32,
+        binding_start: 0u64,
+        binding_count: 0u64,
+        work_start: 0u64,
+        work_count: 1u64,
+        structural_binding_count: 0u64,
+        has_structural_case: false
+    };
+    require_true(|ava|::abs_plain_edge(@edge_own, @own_work[..]));
+    require_true(!|ava|::abs_plain_edge(@edge_own, @other_work[..]));
+    require_true(!|ava|::abs_plain_edge(@edge_no_psi, @own_work[..]));
+
+    // Preheader edge allows bindings only for `index` (10) and `carried` (20), refusing others (30).
+    let good_bindings: [|ava|::AbsEdgeBinding; 2] = [
+        |ava|::AbsEdgeBinding {
+            transport_kind: |ava|::ABS_BIND_REGISTERS,
+            argument: 1u32,
+            parameter: 10u32
+        },
+        |ava|::AbsEdgeBinding {
+            transport_kind: |ava|::ABS_BIND_REGISTERS,
+            argument: 2u32,
+            parameter: 20u32
+        }
+    ];
+    let bad_bindings: [|ava|::AbsEdgeBinding; 1] = [|ava|::AbsEdgeBinding { transport_kind: |ava|::ABS_BIND_REGISTERS, argument: 3u32, parameter: 30u32 }];
+    let edges: [|ava|::AbsEdgeDesc; 1] = [|ava|::AbsEdgeDesc { target_block: 1u32, has_psi_edge: true, psi_edge: 7u32, binding_start: 0u64, binding_count: 2u64, work_start: 0u64, work_count: 1u64, structural_binding_count: 0u64, has_structural_case: false }];
+    let blocks: [|ava|::AbsBlockDesc; 2] = [
+        |ava|::AbsBlockDesc {
+            block_id: 0u32,
+            source_block: 0u32,
+            inst_start: 0u64,
+            inst_count: 0u64,
+            term_is_jump: true,
+            term_def_count: 0u8,
+            term_work_ok: true,
+            edge_start: 0u64,
+            edge_count: 1u64
+        },
+        |ava|::AbsBlockDesc {
+            block_id: 1u32,
+            source_block: 1u32,
+            inst_start: 0u64,
+            inst_count: 0u64,
+            term_is_jump: false,
+            term_def_count: 0u8,
+            term_work_ok: true,
+            edge_start: 0u64,
+            edge_count: 0u64
+        }
+    ];
+    let loop_blocks: [u32; 1] = [1u32];
+    let entry_edge: |ava|::AbsEdgeDesc = |ava|::AbsEdgeDesc {
+        target_block: 2u32,
+        has_psi_edge: true,
+        psi_edge: 7u32,
+        binding_start: 0u64,
+        binding_count: 0u64,
+        work_start: 0u64,
+        work_count: 1u64,
+        structural_binding_count: 0u64,
+        has_structural_case: false
+    };
+    let check_in: |ava|::AbsPreheaderCheckInput = |ava|::AbsPreheaderCheckInput {
+        header_block: 1u32,
+        index_vreg: 10u32,
+        has_carried: true,
+        carried_vreg: 20u32,
+        entry_block: 0u32
+    };
+    require_true(|ava|::abs_recognize_loop_check(
+        @blocks[..],
+        2u64,
+        @edges[..],
+        @good_bindings[..],
+        @own_work[..],
+        @loop_blocks[..],
+        1u64,
+        @entry_edge,
+        @check_in,
+        1u8,
+        true,
+        4096u64
+    ));
+    require_true(!|ava|::abs_preheader_bindings_allowed(@edges[0u64], @bad_bindings[..], 10u32, true, 20u32));
+
+    // `eacfaf6f` transform emits a dedicated Operation-origin `batch_header_id` for batched byte sums.
+    mutable out_blocks: [|transform|::TrBlockEmit; 3];
+    mutable out_insts: [|transform|::TrInstEmit; 4];
+    let tr_in: |transform|::TrTransformInput = |transform|::TrTransformInput {
+        header_block: 1u32,
+        header_src_block: 9u32,
+        owner_op: 42u32,
+        x86: false,
+        width: |sl|::VEC_WIDTH_128,
+        domain: |avmod|::ElementDomainSpec { kind: |avmod|::DOMAIN_INT, elem_size: 1u8 },
+        is_reduce: true,
+        has_const_limit: true,
+        const_limit: 4096u64,
+        initial_block_count: 3u64,
+        next_free_block_id: 3u32,
+        next_inst_id: 100u32,
+        jump_key: 55u32
+    };
+    let plan: |transform|::TrTransformBlockPlan = |transform|::tr_plan_and_emit_loop_blocks(@tr_in, @mutable out_blocks[..], @mutable out_insts[..], 0u64);
+    require_true(plan.valid && plan.is_batch_byte_sum && plan.has_batch_header);
+    require_true(plan.batch_header_id == 3u32 && plan.batch_header_origin == |transform|::TR_ORIGIN_OPERATION);
+    require_true(plan.scalar_header_id == 4u32 && plan.vec_guard_id == 5u32);
+    require_true(plan.batch_backedge_target == 3u32 && plan.batch_backedge_target != tr_in.header_block);
+    require_true(plan.emitted_block_count == 3u64 && out_blocks[0u64].origin_kind == |transform|::TR_ORIGIN_OPERATION);
+    require_true(out_blocks[2u64].succ_block == plan.batch_header_id && out_blocks[2u64].succ_role == |transform|::TR_ROLE_OP_CONTINUATION);
+}
+
+public machine test_bc280661_f32_packed_store32_and_unroll_transform()
+    satisfies AutoVectorizePipelineTests::run
+    crashes? Trap {
+    // `bc280661`: PackedStore32Indexed recognized as 4-byte unit-stride element store for f32 loops.
+    let insts: [|analyze|::AvBodyInstRow; 2] = [
+        |analyze|::AvBodyInstRow {
+            inst_id: 1u32,
+            op_tag: |analyze|::AV_OP_F32_ADD,
+            byte_offset: 0u32,
+            byte_size: 4u8,
+            scale: 4u8,
+            operand_count: 3u8,
+            op0: 10u32,
+            op1: 11u32,
+            op2: 12u32,
+            def_vreg: 12u32,
+            has_place: false,
+            place_id: 0u32,
+            imm_signed: false,
+            imm_u64: 0u64,
+            imm_i64: 0i64
+        },
+        |analyze|::AvBodyInstRow {
+            inst_id: 2u32,
+            op_tag: |analyze|::AV_OP_PACKED_STORE_32_INDEXED,
+            byte_offset: 0u32,
+            byte_size: 4u8,
+            scale: 4u8,
+            operand_count: 3u8,
+            op0: 20u32,
+            op1: 5u32,
+            op2: 12u32,
+            def_vreg: 0u32,
+            has_place: true,
+            place_id: 1u32,
+            imm_signed: false,
+            imm_u64: 0u64,
+            imm_i64: 0i64
+        }
+    ];
+    let base_loads: [|analyze|::AvBaseLoadEntry; 1] = [|analyze|::AvBaseLoadEntry { base_vreg: 20u32, base: |avmod|::BasePointerSourceSpec { root_vreg: 20u32, byte_offset: 0u32, kind: |avmod|::BASE_PTR_DIRECT }, place_id: 1u32 }];
+    let addrs: [|analyze|::AvIndexedAddrEntry; 1] = [|analyze|::AvIndexedAddrEntry { addr_vreg: 30u32, base: |avmod|::BasePointerSourceSpec { root_vreg: 20u32, byte_offset: 0u32, kind: |avmod|::BASE_PTR_DIRECT }, place_id: 1u32, shift: 2u8, tap_elements: 0u32 }];
+    let iv_aliases: [u32; 1] = [5u32];
+    let dag_map: [|analyze|::AvDagMapEntry; 1] = [|analyze|::AvDagMapEntry { vreg: 12u32, dag_node: 0u64 }];
+    let params: [|avd|::StructuralParamContract; 2] = [
+        |avd|::StructuralParamContract {
+            place_id: 1u32,
+            access: |avd|::STRUCTURAL_ACCESS_OWNED,
+            has_type_decl: false,
+            type_shape: |avd|::SHAPE_OTHER,
+            has_view_access: false,
+            view_access: 0u8
+        },
+        |avd|::StructuralParamContract {
+            place_id: 2u32,
+            access: |avd|::STRUCTURAL_ACCESS_SHARED_BORROW,
+            has_type_decl: false,
+            type_shape: |avd|::SHAPE_OTHER,
+            has_view_access: false,
+            view_access: 0u8
+        }
+    ];
+    let locals: [u32; 0] = [];
+    let srcs: [u32; 1] = [2u32];
+    let an_in: |analyze|::AvLoopAnalyzeInput = |analyze|::AvLoopAnalyzeInput {
+        header_origin: |analyze|::AV_ORIGIN_SOURCE,
+        pass_kind: |analyze|::AV_PASS_ORDINARY,
+        has_address_offset_key: true,
+        iv_vreg: 5u32,
+        has_structural_contract: true
+    };
+    let an_res: |analyze|::AvLoopAnalyzeResult = |analyze|::analyze_loop_body_stores(
+        @an_in,
+        @insts[..],
+        2u64,
+        @base_loads[..],
+        1u64,
+        @addrs[..],
+        1u64,
+        @iv_aliases[..],
+        1u64,
+        @dag_map[..],
+        1u64,
+        @params[..],
+        @locals[..],
+        @srcs[..]
+    );
+    require_true(an_res.accepted && an_res.destination_bytes == 4u8 && an_res.domain.kind == |avmod|::DOMAIN_FLOAT32);
+
+    // Direct `PackedStore32` with promoted offset also recognized.
+    let direct_insts: [|analyze|::AvBodyInstRow; 1] = [|analyze|::AvBodyInstRow { inst_id: 3u32, op_tag: |analyze|::AV_OP_PACKED_STORE_32, byte_offset: 16u32, byte_size: 4u8, scale: 4u8, operand_count: 2u8, op0: 30u32, op1: 12u32, op2: 0u32, def_vreg: 0u32, has_place: true, place_id: 1u32, imm_signed: false, imm_u64: 0u64, imm_i64: 0i64 }];
+    let an_promo: |analyze|::AvLoopAnalyzeInput = |analyze|::AvLoopAnalyzeInput {
+        header_origin: |analyze|::AV_ORIGIN_OPERATION,
+        pass_kind: |analyze|::AV_PASS_PROMOTED_CONVERSIONS,
+        has_address_offset_key: true,
+        iv_vreg: 5u32,
+        has_structural_contract: true
+    };
+    let promo_res: |analyze|::AvLoopAnalyzeResult = |analyze|::analyze_loop_body_stores(
+        @an_promo,
+        @direct_insts[..],
+        1u64,
+        @base_loads[..],
+        1u64,
+        @addrs[..],
+        1u64,
+        @iv_aliases[..],
+        1u64,
+        @dag_map[..],
+        1u64,
+        @params[..],
+        @locals[..],
+        @srcs[..]
+    );
+    require_true(promo_res.accepted && promo_res.store.base.kind == |avmod|::BASE_PTR_FIELD && promo_res.store.base.byte_offset == 16u32);
+
+    // Select/min/max DAG construction.
+    let mm: |analyze|::AvSelectNodeResult = |analyze|::build_select_dag_node(
+        |analyze|::SEL_COND_U64_LT,
+        0u64,
+        |analyze|::VEXT_ZERO,
+        1u64,
+        |analyze|::VEXT_ZERO,
+        0u64,
+        1u64,
+        1u8
+    );
+    require_true(mm.valid && mm.vector_op == |x86|::X86_BINOP_MIN_U8X16);
+    let bsel: |analyze|::AvSelectNodeResult = |analyze|::build_select_dag_node(
+        |analyze|::SEL_COND_EQ,
+        0u64,
+        |analyze|::VEXT_BOTH,
+        1u64,
+        |analyze|::VEXT_BOTH,
+        2u64,
+        3u64,
+        4u8
+    );
+    require_true(bsel.valid && bsel.dag_kind == |x86|::X86_DAG_SELECT);
+
+    // Unroll demand + layout + finish_map planning.
+    let prof: |sc|::SimdProfile = |sc|::simd_profile_x86_64_zen4();
+    let u_in: |unroll|::UnrollLoopInput = |unroll|::UnrollLoopInput {
+        x86: true,
+        width: |sl|::VEC_WIDTH_128,
+        domain: |avmod|::ElementDomainSpec { kind: |avmod|::DOMAIN_INT, elem_size: 4u8 },
+        widening: false,
+        has_reduce: false,
+        reduce_has_multiplier: false,
+        reduce_is_pair_accum: false,
+        base_entry_count: 2u64,
+        limit_is_register: true,
+        cutoff_is_register: true
+    };
+    let u_dag: [|unroll|::UnrollDagNode; 2] = [
+        |unroll|::UnrollDagNode {
+            kind: |avmod|::DAG_NODE_LOAD,
+            vector_op: 0u8,
+            diff_op: 0u8,
+            widen_kind: 0u8,
+            broadcast_kind: 0u8,
+            lane_bytes: 4u8,
+            lhs: 0u64,
+            rhs: 0u64,
+            when_true: 0u64,
+            when_false: 0u64,
+            operand_count: 0u8
+        },
+        |unroll|::UnrollDagNode {
+            kind: |avmod|::DAG_NODE_BINARY,
+            vector_op: |avmod|::VEC_BINOP_ADD_U32X4,
+            diff_op: 0u8,
+            widen_kind: 0u8,
+            broadcast_kind: 0u8,
+            lane_bytes: 4u8,
+            lhs: 0u64,
+            rhs: 0u64,
+            when_true: 0u64,
+            when_false: 0u64,
+            operand_count: 2u8
+        }
+    ];
+    let u_lu: [u64; 2] = [1u64, 2u64];
+    let dem: |unroll|::UnrollDemandResult = |unroll|::unroll_demand_for_loop(@prof, @u_in, @u_dag[..], @u_lu[..], 2u64);
+    require_true(dem.valid && dem.demand.loads == 1u32 && dem.demand.arithmetic == 1u32);
+    let lay: |avu|::UnrollLayout = |unroll|::unroll_select_group_layout(@prof, @u_in, @u_dag[..], @u_lu[..], 2u64, 4u64, false);
+    require_true(lay.vectors >= 1u32);
+    let fin: |unroll|::MapFinishPlan = |unroll|::unroll_finish_map_plan(@|unroll|::MapFinishInput {
+        has_register_limit: true,
+        limit_vreg: 9u32,
+        iv_vreg: 5u32,
+        check_block_id: 4u32,
+        current_block_count: 4u64,
+        next_free_block_id: 4u32,
+        loop_width: 16u64,
+        owner_op: 77u32,
+        header_source_block: 1u32
+    });
+    require_true(fin.valid && fin.rewind_block_id == 5u32 && fin.rewind_subtract_imm == 16u64);
+
+    // Transform `emit_vector_select` emits 4 ops for AVX2/ZMM and 2 ops for 128-bit.
+    mutable sel_insts: [|transform|::TrInstEmit; 4];
+    mutable sel_vregs: [|transform|::TrVregEmit; 4];
+    let sel_out: |transform|::TrSelectEmitResult = |transform|::tr_emit_vector_select(
+        |sl|::VEC_WIDTH_256,
+        |x86|::X86_CMP_EQ_U32,
+        1u32,
+        2u32,
+        3u32,
+        4u32,
+        2u32,
+        10u32,
+        true,
+        20u32,
+        true,
+        30u32,
+        true,
+        40u32,
+        true,
+        99u32,
+        @mutable sel_insts[..],
+        0u64,
+        @mutable sel_vregs[..],
+        0u64,
+        50u32
+    );
+    require_true(sel_out.ok && sel_out.inst_len == 4u64 && sel_out.vreg_len == 4u64);
+}

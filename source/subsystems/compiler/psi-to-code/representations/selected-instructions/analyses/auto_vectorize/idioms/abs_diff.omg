@@ -488,3 +488,449 @@ public machine abs_diff_accumulate_plan(
         false -> AbsAccumulatePlanResult { ok: false, accumulator: 0u32, normalize_signed: false }
     }
 }
+
+// --- Loop-level absolute-difference / SAD recognizer (`absolute_difference.rs` + `eacfaf6f`) ---
+
+public const ABS_INST_OTHER: u16 = 0u16;
+public const ABS_INST_LOAD8_INDEXED: u16 = 1u16;
+public const ABS_INST_LOAD16_INDEXED: u16 = 2u16;
+public const ABS_INST_LOAD32_INDEXED: u16 = 3u16;
+public const ABS_INST_LOAD_INDEXED: u16 = 4u16;
+public const ABS_INST_STORE_INDEXED: u16 = 5u16;
+public const ABS_INST_WRAPPING_SUB_I64: u16 = 6u16;
+public const ABS_INST_EXACT_SUB_I64: u16 = 7u16;
+public const ABS_INST_SELECT_I64: u16 = 8u16;
+public const ABS_INST_COMPARE_I64: u16 = 9u16;
+public const ABS_INST_COMPARE_I64_ZERO: u16 = 10u16;
+public const ABS_INST_COMPARE_I64_IMM_ZERO: u16 = 11u16;
+public const ABS_INST_COPY_I64: u16 = 12u16;
+public const ABS_INST_MAT_ZERO: u16 = 13u16;
+public const ABS_INST_MAT_ONE: u16 = 14u16;
+public const ABS_INST_WRAPPING_ADD_IMM_1: u16 = 15u16;
+public const ABS_INST_EXACT_ADD_IMM_1: u16 = 16u16;
+public const ABS_INST_WRAPPING_ADD_I64: u16 = 17u16;
+public const ABS_INST_EXACT_ADD_I64: u16 = 18u16;
+public const ABS_INST_EXTEND: u16 = 19u16;
+
+// Provenance settlement site tags for `eacfaf6f` `plain_edge`.
+public const ABS_SITE_OTHER: u8 = 0u8;
+public const ABS_SITE_EDGE: u8 = 1u8;
+
+// SelectedValueTransport tags for preheader/backedge bindings.
+public const ABS_BIND_UNUSED: u8 = 0u8;
+public const ABS_BIND_REGISTERS: u8 = 1u8;
+
+public data AbsWorkSettlement [copy] {
+    site_kind: u8;
+    site_id: u32;
+    units: u32;
+}
+
+public data AbsEdgeBinding [copy] {
+    transport_kind: u8;
+    argument: u32;
+    parameter: u32;
+}
+
+public data AbsEdgeDesc [copy] {
+    target_block: u32;
+    has_psi_edge: bool8;
+    psi_edge: u32;
+    binding_start: u64;
+    binding_count: u64;
+    work_start: u64;
+    work_count: u64;
+    structural_binding_count: u64;
+    has_structural_case: bool8;
+}
+
+public data AbsInstDesc [copy] {
+    inst_id: u32;
+    kind: u16;
+    byte_offset: u32;
+    byte_size: u8;
+    scale: u8;
+    signed: bool8;
+    select_cond: u8;
+    extend_bits: u8;
+    operand_count: u8;
+    op0: u32;
+    op1: u32;
+    op2: u32;
+    def_vreg: u32;
+    def_count: u8;
+    has_any_obligations: bool8;
+    local_obligation_count: u8;
+    local_obligation0: u32;
+    inlined_obligation_count: u8;
+    inlined_machine: u32;
+    has_inlined_machine: bool8;
+    inlined_source_obligation: u32;
+    exact_obligation: u32;
+    work_settles_only_claimed: bool8;
+    has_place: bool8;
+    place_id: u32;
+    owner_op: u32;
+    has_owner_op: bool8;
+}
+
+public data AbsBlockDesc [copy] {
+    block_id: u32;
+    source_block: u32;
+    inst_start: u64;
+    inst_count: u64;
+    term_is_jump: bool8;
+    term_def_count: u8;
+    term_work_ok: bool8;
+    edge_start: u64;
+    edge_count: u64;
+}
+
+public data AbsPreheaderCheckInput [copy] {
+    header_block: u32;
+    index_vreg: u32;
+    has_carried: bool8;
+    carried_vreg: u32;
+    entry_block: u32;
+}
+
+public data AbsByteCutoffPlan [copy] {
+    valid: bool8;
+    batch_limit: u64;
+    tail_subtract: u64;
+    needs_batch_header: bool8;
+}
+
+public machine abs_load_width(
+    kind: u16,
+    byte_offset: u32,
+    byte_size: u8,
+    scale: u8,
+    signed: bool8
+) -> AbsExtensionResult {
+    match kind == ABS_INST_LOAD8_INDEXED {
+        true -> AbsExtensionResult { ok: true, ext: AbsExtension { bits: 8u8, signed: false } },
+        false ->
+            match kind == ABS_INST_LOAD16_INDEXED {
+                true -> AbsExtensionResult { ok: true, ext: AbsExtension { bits: 16u8, signed: false } },
+                false ->
+                    match kind == ABS_INST_LOAD32_INDEXED {
+                        true -> AbsExtensionResult { ok: true, ext: AbsExtension { bits: 32u8, signed: false } },
+                        false ->
+                            match kind == ABS_INST_LOAD_INDEXED && byte_offset == 0u32 && byte_size == scale && (byte_size == 1u8 || byte_size == 2u8
+                                    || byte_size == 4u8) {
+                                true -> AbsExtensionResult {
+                                        ok: true,
+                                        ext: AbsExtension { bits: byte_size * 8u8, signed: signed }
+                                    },
+                                false -> AbsExtensionResult { ok: false, ext: ext_zero() }
+                            }
+                    }
+            }
+    }
+}
+
+public machine abs_admitted_subtraction(
+    inst: @AbsInstDesc
+) -> bool8 {
+    match inst.kind == ABS_INST_WRAPPING_SUB_I64 {
+        true -> !inst.has_any_obligations,
+        false ->
+            match inst.kind == ABS_INST_EXACT_SUB_I64 {
+                false -> false,
+                true ->
+                    match inst.local_obligation_count == 1u8 && inst.inlined_obligation_count == 0u8 {
+                        true -> inst.local_obligation0 == inst.exact_obligation,
+                        false ->
+                            inst.local_obligation_count == 0u8 && inst.inlined_obligation_count == 1u8 && inst.has_inlined_machine && inst.inlined_source_obligation == inst.exact_obligation
+                    }
+            }
+    }
+}
+
+machine work_all_own_edge(
+    work: @[AbsWorkSettlement],
+    start: u64,
+    count: u64,
+    psi_edge: u32,
+    offset: u64
+) -> bool8
+    requires start <= work.length && count <= work.length - start && offset <= count
+    terminates by count - offset {
+    transition offset < count {
+        false -> true,
+        true -> {
+            let settlement: AbsWorkSettlement = work[start + offset];
+            match settlement.units != 0u32 && settlement.site_kind == ABS_SITE_EDGE && settlement.site_id == psi_edge {
+                true -> work_all_own_edge(work, start, count, psi_edge, offset + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// `eacfaf6f`: allow `plain_edge` when non-zero edge work settles only this edge's own `psi_edge`.
+public machine abs_plain_edge(
+    edge: @AbsEdgeDesc,
+    work: @[AbsWorkSettlement]
+) -> bool8 {
+    let struct_ok: bool8 = edge.structural_binding_count == 0u64 && !edge.has_structural_case;
+    match !struct_ok {
+        true -> false,
+        false ->
+            match edge.work_count == 0u64 {
+                true -> true,
+                false ->
+                    match edge.has_psi_edge && edge.work_start <= work.length && edge.work_count <= work.length - edge.work_start {
+                        true -> work_all_own_edge(work, edge.work_start, edge.work_count, edge.psi_edge, 0u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
+// `eacfaf6f`: allow `preheader -> header` register bindings only for `index` and `carried`.
+public machine abs_preheader_bindings_allowed(
+    edge: @AbsEdgeDesc,
+    bindings: @[AbsEdgeBinding],
+    index_vreg: u32,
+    has_carried: bool8,
+    carried_vreg: u32
+) -> bool8 {
+    match edge.structural_binding_count != 0u64 || edge.has_structural_case {
+        true -> false,
+        false ->
+            match edge.binding_start <= bindings.length && edge.binding_count <= bindings.length - edge.binding_start {
+                false -> false,
+                true -> check_bindings(bindings, edge.binding_start, edge.binding_count, index_vreg, has_carried, carried_vreg, 0u64)
+            }
+    }
+
+    machine check_bindings(
+        bindings: @[AbsEdgeBinding],
+        start: u64,
+        count: u64,
+        index_vreg: u32,
+        has_carried: bool8,
+        carried_vreg: u32,
+        offset: u64
+    ) -> bool8
+        requires start <= bindings.length && count <= bindings.length - start && offset <= count
+        terminates by count - offset {
+        transition offset < count {
+            false -> true,
+            true -> {
+                let row: AbsEdgeBinding = bindings[start + offset];
+                match row.transport_kind == ABS_BIND_UNUSED {
+                    true -> check_bindings(bindings, start, count, index_vreg, has_carried, carried_vreg, offset + 1u64),
+                    false ->
+                        match row.transport_kind == ABS_BIND_REGISTERS && (row.parameter == index_vreg || (has_carried && row.parameter == carried_vreg)) {
+                            true -> check_bindings(bindings, start, count, index_vreg, has_carried, carried_vreg, offset + 1u64),
+                            false -> false
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine block_in_set(
+    loop_blocks: @[u32],
+    loop_block_count: u64,
+    block_id: u32,
+    offset: u64
+) -> bool8
+    requires loop_block_count <= loop_blocks.length && offset <= loop_block_count
+    terminates by loop_block_count - offset {
+    transition offset < loop_block_count {
+        false -> false,
+        true ->
+            match loop_blocks[offset] == block_id {
+                true -> true,
+                false -> block_in_set(loop_blocks, loop_block_count, block_id, offset + 1u64)
+            }
+    }
+}
+
+public data AbsPreheaderScanResult [copy] {
+    valid: bool8;
+    found: bool8;
+    block_index: u64;
+    edge_index: u64;
+}
+
+public machine abs_find_unique_preheader_edge(
+    blocks: @[AbsBlockDesc],
+    block_count: u64,
+    edges: @[AbsEdgeDesc],
+    loop_blocks: @[u32],
+    loop_block_count: u64,
+    header_block: u32
+) -> AbsPreheaderScanResult
+    requires block_count <=
+    blocks.length && loop_block_count <= loop_blocks.length {
+    scan_blocks(blocks, block_count, edges, loop_blocks, loop_block_count, header_block, 0u64, false, 0u64, 0u64)
+
+    machine scan_blocks(
+        blocks: @[AbsBlockDesc],
+        block_count: u64,
+        edges: @[AbsEdgeDesc],
+        loop_blocks: @[u32],
+        loop_block_count: u64,
+        header_block: u32,
+        blk_idx: u64,
+        found: bool8,
+        found_blk: u64,
+        found_edge: u64
+    ) -> AbsPreheaderScanResult
+        requires block_count <=
+        blocks.length && loop_block_count <= loop_blocks.length && blk_idx <= block_count
+        terminates by block_count - blk_idx {
+        transition blk_idx < block_count {
+            false -> AbsPreheaderScanResult {
+                    valid: true,
+                    found: found,
+                    block_index: found_blk,
+                    edge_index: found_edge
+                },
+            true -> {
+                let blk: AbsBlockDesc = blocks[blk_idx];
+                match block_in_set(loop_blocks, loop_block_count, blk.block_id, 0u64) {
+                    true -> scan_blocks(blocks, block_count, edges, loop_blocks, loop_block_count, header_block, blk_idx + 1u64, found, found_blk, found_edge),
+                    false ->
+                        match blk.edge_start <= edges.length && blk.edge_count <= edges.length - blk.edge_start {
+                            false -> AbsPreheaderScanResult {
+                                    valid: false,
+                                    found: false,
+                                    block_index: 0u64,
+                                    edge_index: 0u64
+                                },
+                            true -> {
+                                let er: AbsPreheaderScanResult = scan_edges(
+                                    blk,
+                                    edges,
+                                    blk.edge_start,
+                                    blk.edge_count,
+                                    header_block,
+                                    blk_idx,
+                                    found,
+                                    found_blk,
+                                    found_edge,
+                                    0u64
+                                );
+                                match er.valid {
+                                    false -> er,
+                                    true ->
+                                        scan_blocks(
+                                            blocks,
+                                            block_count,
+                                            edges,
+                                            loop_blocks,
+                                            loop_block_count,
+                                            header_block,
+                                            blk_idx + 1u64,
+                                            er.found,
+                                            er.block_index,
+                                            er.edge_index
+                                        )
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_edges(
+        blk: AbsBlockDesc,
+        edges: @[AbsEdgeDesc],
+        start: u64,
+        count: u64,
+        header_block: u32,
+        blk_idx: u64,
+        found: bool8,
+        found_blk: u64,
+        found_edge: u64,
+        offset: u64
+    ) -> AbsPreheaderScanResult
+        requires start <= edges.length && count <= edges.length - start && offset <= count
+        terminates by count - offset {
+        transition offset < count {
+            false -> AbsPreheaderScanResult {
+                    valid: true,
+                    found: found,
+                    block_index: found_blk,
+                    edge_index: found_edge
+                },
+            true -> {
+                let edge_idx: u64 = start + offset;
+                let edge: AbsEdgeDesc = edges[edge_idx];
+                match edge.target_block != header_block {
+                    true -> scan_edges(blk, edges, start, count, header_block, blk_idx, found, found_blk, found_edge, offset + 1u64),
+                    false ->
+                        match blk.block_id == header_block || found || edge.structural_binding_count != 0u64 || edge.has_structural_case || blk.term_def_count != 0u8 {
+                            true -> AbsPreheaderScanResult {
+                                    valid: false,
+                                    found: false,
+                                    block_index: 0u64,
+                                    edge_index: 0u64
+                                },
+                            false -> scan_edges(blk, edges, start, count, header_block, blk_idx, true, blk_idx, edge_idx, offset + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine abs_byte_cutoff_plan(
+    x86: bool8,
+    lane_bytes: u8,
+    has_const_limit: bool8,
+    const_limit: u64,
+    is_reduce: bool8
+) -> AbsByteCutoffPlan {
+    let byte_sum: bool8 = !x86 && lane_bytes == 1u8 && is_reduce;
+    let batch: bool8 = byte_sum && !(has_const_limit && const_limit < BYTE_BATCH + 16u64);
+    AbsByteCutoffPlan {
+        valid: true,
+        batch_limit: BYTE_BATCH,
+        tail_subtract: 15u64,
+        needs_batch_header: batch
+    }
+}
+
+public machine abs_recognize_loop_check(
+    blocks: @[AbsBlockDesc],
+    block_count: u64,
+    edges: @[AbsEdgeDesc],
+    bindings: @[AbsEdgeBinding],
+    work: @[AbsWorkSettlement],
+    loop_blocks: @[u32],
+    loop_block_count: u64,
+    entry_edge: @AbsEdgeDesc,
+    input: @AbsPreheaderCheckInput,
+    lane_bytes: u8,
+    has_const_limit: bool8,
+    const_limit: u64
+) -> bool8
+    requires block_count <=
+    blocks.length && loop_block_count <= loop_blocks.length {
+    let extent: u64 = lane_bytes as u64;
+    let lane_ok: bool8 = lane_bytes == 1u8 || lane_bytes == 2u8 || lane_bytes == 4u8;
+    let limit_ok: bool8 = !has_const_limit || (extent > 0u64 && const_limit >= (16u64 / extent) && const_limit <= (18446744073709551615u64 / extent));
+    match !lane_ok || !limit_ok || !abs_plain_edge(entry_edge, work) || entry_edge.binding_count != 0u64 {
+        true -> false,
+        false -> {
+            let ph: AbsPreheaderScanResult = abs_find_unique_preheader_edge(blocks, block_count, edges, loop_blocks, loop_block_count, input.header_block);
+            match !ph.valid {
+                true -> false,
+                false ->
+                    match ph.found && ph.edge_index < edges.length {
+                        false -> true,
+                        true -> abs_preheader_bindings_allowed(@edges[ph.edge_index], bindings, input.index_vreg, input.has_carried, input.carried_vreg)
+                    }
+            }
+        }
+    }
+}

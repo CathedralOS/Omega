@@ -3,6 +3,7 @@ use dataflow/dataflow_test.omg as dt;
 use auto_vectorize/auto_vectorize_test.omg as avt;
 use analyses_parity_test.omg as apt;
 use loop_optimization/loop_optimization_test.omg as lot;
+use auto_vectorize/auto_vectorize_pipeline_test.omg as avpt;
 
 machine build(
     builder: @mutable BuildPlan
@@ -19,4 +20,5 @@ machine build(
     _ = builder.tests.group::<|avt|::AutoVectorizeAnalysisTests::run>();
     _ = builder.tests.group::<|apt|::AnalysesParityTests::run>();
     _ = builder.tests.group::<|lot|::LoopOptimizationAnalysisTests::run>();
+    _ = builder.tests.group::<|avpt|::AutoVectorizePipelineTests::run>();
 }

@@ -7,10 +7,15 @@
 //   - `legality/memory_index.omg`: loop CFG predecessors, pointer origins, and access-by-instruction maps
 //   - `legality/unroll_cost.omg`: target SIMD unroll layout and x86 width-plan selection
 // - `idioms/`: vectorizable loop idiom recognizers
-//   - `idioms/abs_diff.omg`: absolute-difference select and accumulate planning
+//   - `idioms/abs_diff.omg`: absolute-difference select, accumulate planning, and loop-level SAD recognizer (`eacfaf6f`)
 //   - `idioms/reduction.omg`: reduction recurrence recognition, header forwarding, and finish lowering
 //   - `idioms/saturating.omg`: saturating scale-and-clamp pattern recognition
 //   - `idioms/widening.omg`: widening load/normalize/select DAG fusion and compaction
+// - `straight_line.omg`: straight-line SIMD packing planner sharing loop lane mappings
+// - `x86.omg`: x86-64 SSE/AVX2/AVX-512 width planning, opcode mapping, and destructive SSE scheduling
+// - `unroll.omg`: steady-state vector group-loop demand, layout selection, and map-finish planning
+// - `analyze.omg`: counted scalar loop store/domain analyzer including `PackedStore32{,Indexed}` (`bc280661`)
+// - `transform.omg`: vector loop rewrite emitter with dedicated `Operation`-origin `batch_header_id` (`eacfaf6f`)
 
 use simd_cost.omg as sc;
 use auto_vectorize/legality/disjointness.omg as avd;

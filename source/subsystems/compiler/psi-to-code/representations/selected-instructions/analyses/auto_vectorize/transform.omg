@@ -1,0 +1,696 @@
+// Vector loop rewrite emitter transforming a verified `VectorizableLoop` into
+// guarded single-vector blocks, preheader setup, and an optional handoff to `unroll`.
+// Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/src/auto_vectorize/transform.rs`
+// including `eacfaf6f` (emitting a dedicated `Operation`-origin `batch_header_id` block
+// for batched byte-sum loops so the `OperationContinuation` batch backedge never
+// targets a `SelectedBlockOrigin::Source` header).
+
+use auto_vectorize/model.omg as avmod;
+use auto_vectorize/idioms/abs_diff.omg as ava;
+use auto_vectorize/straight_line.omg as sl;
+use auto_vectorize/x86.omg;
+
+// Block origin tags.
+public const TR_ORIGIN_SOURCE: u8 = 0u8;
+public const TR_ORIGIN_OPERATION: u8 = 1u8;
+
+// Successor role tags.
+public const TR_ROLE_SEMANTIC: u8 = 0u8;
+public const TR_ROLE_OP_CONTINUATION: u8 = 1u8;
+
+// Emitted instruction op tags for `emit_vector_select` and `transform_loop`.
+public const TR_OP_JUMP: u16 = 1u16;
+public const TR_OP_ZMM_BINARY: u16 = 2u16;
+public const TR_OP_ZMM_AND: u16 = 3u16;
+public const TR_OP_ZMM_ANDNOT: u16 = 4u16;
+public const TR_OP_ZMM_OR: u16 = 5u16;
+public const TR_OP_AVX2_CMP: u16 = 6u16;
+public const TR_OP_AVX2_AND: u16 = 7u16;
+public const TR_OP_AVX2_ANDNOT: u16 = 8u16;
+public const TR_OP_AVX2_OR: u16 = 9u16;
+public const TR_OP_VEC128_CMP: u16 = 10u16;
+public const TR_OP_VEC128_BIT_SELECT: u16 = 11u16;
+
+public const TR_MAX_SIB_DISP: u32 = 2147483551u32;
+
+public data TrInstEmit [copy] {
+    inst_id: u32;
+    op_tag: u16;
+    sub_op: u8;
+    constraint_key: u32;
+    operand_count: u8;
+    op0: u32;
+    op1: u32;
+    op2: u32;
+    op3: u32;
+    owner_op: u32;
+}
+
+public data TrVregEmit [copy] {
+    vreg_id: u32;
+    class_id: u32;
+    scalar_bits: u16;
+    origin_inst: u32;
+    origin_operand: u16;
+}
+
+public data TrBlockEmit [copy] {
+    block_id: u32;
+    origin_kind: u8;
+    source_block: u32;
+    owner_op: u32;
+    term_is_jump: bool8;
+    succ_role: u8;
+    succ_block: u32;
+    succ_source_target: u32;
+    succ_owner_op: u32;
+}
+
+public data TrInstAllocResult [copy] {
+    inst_id: u32;
+    next_inst_id: u32;
+}
+
+public data TrVregPushResult [copy] {
+    ok: bool8;
+    vreg_id: u32;
+    vreg_len: u64;
+}
+
+public data TrTapDispResult [copy] {
+    valid: bool8;
+    displacement: i32;
+}
+
+public data TrTapBaseKey [copy] {
+    base: |avmod|::BasePointerSourceSpec;
+    lane_bytes: u8;
+    tap_bytes: u32;
+}
+
+public data TrSelectEmitResult [copy] {
+    ok: bool8;
+    result_vreg: u32;
+    inst_len: u64;
+    vreg_len: u64;
+    next_inst_id: u32;
+}
+
+public data TrTransformInput [copy] {
+    header_block: u32;
+    header_src_block: u32;
+    owner_op: u32;
+    x86: bool8;
+    width: u8;
+    domain: |avmod|::ElementDomainSpec;
+    is_reduce: bool8;
+    has_const_limit: bool8;
+    const_limit: u64;
+    initial_block_count: u64;
+    next_free_block_id: u32;
+    next_inst_id: u32;
+    jump_key: u32;
+}
+
+// Mirrors `eacfaf6f` `transform_loop` block layout:
+// - When `batch` is true, `batch_header_id` holds an `Operation`-origin block targeted by the
+//   batch backedge; original `header_block` keeps `Source` origin and jumps straight to
+//   `batch_header_id` so an `OperationContinuation` edge never targets a `Source` block.
+public data TrTransformBlockPlan [copy] {
+    valid: bool8;
+    vector_bytes: u32;
+    vector_lanes: u64;
+    is_batch_byte_sum: bool8;
+    has_batch_header: bool8;
+    batch_header_id: u32;
+    batch_header_origin: u8;
+    scalar_header_id: u32;
+    vec_guard_id: u32;
+    header_entry_target: u32;
+    header_entry_role: u8;
+    batch_backedge_target: u32;
+    batch_backedge_role: u8;
+    emitted_block_count: u64;
+    next_inst_id: u32;
+}
+
+public machine tr_alloc_inst(
+    next_id: u32
+) -> TrInstAllocResult {
+    TrInstAllocResult { inst_id: next_id, next_inst_id: next_id +| 1u32 }
+}
+
+public machine tr_push_vreg(
+    out_vregs: @mutable [TrVregEmit],
+    vreg_len: u64,
+    class_id: u32,
+    scalar_bits: u16,
+    origin_inst: u32,
+    origin_operand: u16
+) -> TrVregPushResult
+    requires vreg_len <= out_vregs.length
+    ensures result.vreg_len <= out_vregs.length {
+    match vreg_len < out_vregs.length && vreg_len <= 4294967294u64 {
+        false -> TrVregPushResult { ok: false, vreg_id: 0u32, vreg_len: vreg_len },
+        true -> {
+            let new_id: u32 = vreg_len as u32;
+            out_vregs[vreg_len] = TrVregEmit {
+                vreg_id: new_id,
+                class_id: class_id,
+                scalar_bits: scalar_bits,
+                origin_inst: origin_inst,
+                origin_operand: origin_operand
+            };
+            TrVregPushResult { ok: true, vreg_id: new_id, vreg_len: vreg_len + 1u64 }
+        }
+    }
+}
+
+public machine tr_tap_sib_displacement(
+    is_x86: bool8,
+    indexed: bool8,
+    base: |avmod|::BasePointerSourceSpec,
+    tap_bytes: u32
+) -> TrTapDispResult {
+    match !(is_x86 && indexed) {
+        true -> TrTapDispResult { valid: false, displacement: 0i32 },
+        false -> {
+            let base_disp: i32 = |avmod|::base_ptr_sib_displacement(base);
+            match base_disp < 0i32 {
+                true -> TrTapDispResult { valid: false, displacement: 0i32 },
+                false -> {
+                    let base_u: u64 = base_disp as u64;
+                    let total: u64 = base_u + (tap_bytes as u64);
+                    match total <= (TR_MAX_SIB_DISP as u64) {
+                        true -> TrTapDispResult { valid: true, displacement: total as i32 },
+                        false -> TrTapDispResult { valid: false, displacement: 0i32 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine tr_tap_base_key(
+    is_x86: bool8,
+    indexed: bool8,
+    width: u8,
+    base: |avmod|::BasePointerSourceSpec,
+    lane_bytes: u8,
+    tap_bytes: u32
+) -> TrTapBaseKey {
+    let disp: TrTapDispResult = tr_tap_sib_displacement(is_x86, indexed, base, tap_bytes);
+    match tap_bytes == 0u32 || width == |sl|::VEC_WIDTH_512 || disp.valid {
+        true -> TrTapBaseKey { base: base, lane_bytes: lane_bytes, tap_bytes: 0u32 },
+        false -> TrTapBaseKey { base: base, lane_bytes: lane_bytes, tap_bytes: tap_bytes }
+    }
+}
+
+machine fail_select(
+    inst_len: u64,
+    vreg_len: u64,
+    next_inst_id: u32
+) -> TrSelectEmitResult {
+    TrSelectEmitResult {
+        ok: false,
+        result_vreg: 0u32,
+        inst_len: inst_len,
+        vreg_len: vreg_len,
+        next_inst_id: next_inst_id
+    }
+}
+
+public machine tr_emit_vector_select(
+    width: u8,
+    compare_op: u8,
+    cmp_lhs: u32,
+    cmp_rhs: u32,
+    when_true: u32,
+    when_false: u32,
+    vector_class: u32,
+    key_512: u32,
+    has_key_512: bool8,
+    key_256: u32,
+    has_key_256: bool8,
+    cmp_key_128: u32,
+    has_cmp_key_128: bool8,
+    select_key_128: u32,
+    has_select_key_128: bool8,
+    owner_op: u32,
+    out_insts: @mutable [TrInstEmit],
+    inst_len: u64,
+    out_vregs: @mutable [TrVregEmit],
+    vreg_len: u64,
+    next_inst_id: u32
+) -> TrSelectEmitResult
+    requires inst_len <= out_insts.length && vreg_len <= out_vregs.length {
+    match width == |sl|::VEC_WIDTH_512 {
+        true ->
+            match has_key_512 && inst_len <= out_insts.length - 0u64 && out_insts.length >= 4u64 && inst_len <= out_insts.length - 4u64 {
+                false -> fail_select(inst_len, vreg_len, next_inst_id),
+                true ->
+                    emit_four_op_select(
+                        TR_OP_ZMM_BINARY,
+                        TR_OP_ZMM_AND,
+                        TR_OP_ZMM_ANDNOT,
+                        TR_OP_ZMM_OR,
+                        512u16,
+                        compare_op,
+                        key_512,
+                        cmp_lhs,
+                        cmp_rhs,
+                        when_true,
+                        when_false,
+                        vector_class,
+                        owner_op,
+                        out_insts,
+                        inst_len,
+                        out_vregs,
+                        vreg_len,
+                        next_inst_id
+                    )
+            },
+        false ->
+            match width == |sl|::VEC_WIDTH_256 {
+                true ->
+                    match has_key_256 && |x86|::x86_compare_avx2_supported(compare_op) && out_insts.length >= 4u64 && inst_len <= out_insts.length - 4u64 {
+                        false -> fail_select(inst_len, vreg_len, next_inst_id),
+                        true ->
+                            emit_four_op_select(
+                                TR_OP_AVX2_CMP,
+                                TR_OP_AVX2_AND,
+                                TR_OP_AVX2_ANDNOT,
+                                TR_OP_AVX2_OR,
+                                256u16,
+                                compare_op,
+                                key_256,
+                                cmp_lhs,
+                                cmp_rhs,
+                                when_true,
+                                when_false,
+                                vector_class,
+                                owner_op,
+                                out_insts,
+                                inst_len,
+                                out_vregs,
+                                vreg_len,
+                                next_inst_id
+                            )
+                    },
+                false ->
+                    match has_cmp_key_128 && has_select_key_128 && out_insts.length >= 2u64 && inst_len <= out_insts.length - 2u64 {
+                        false -> fail_select(inst_len, vreg_len, next_inst_id),
+                        true ->
+                            emit_two_op_select(
+                                compare_op,
+                                cmp_key_128,
+                                select_key_128,
+                                cmp_lhs,
+                                cmp_rhs,
+                                when_true,
+                                when_false,
+                                vector_class,
+                                owner_op,
+                                out_insts,
+                                inst_len,
+                                out_vregs,
+                                vreg_len,
+                                next_inst_id
+                            )
+                    }
+            }
+    }
+}
+
+machine emit_four_op_select(
+    op_cmp: u16,
+    op_and: u16,
+    op_andnot: u16,
+    op_or: u16,
+    scalar_bits: u16,
+    compare_op: u8,
+    key: u32,
+    cmp_lhs: u32,
+    cmp_rhs: u32,
+    when_true: u32,
+    when_false: u32,
+    vector_class: u32,
+    owner_op: u32,
+    out_insts: @mutable [TrInstEmit],
+    inst_len: u64,
+    out_vregs: @mutable [TrVregEmit],
+    vreg_len: u64,
+    next_inst_id: u32
+) -> TrSelectEmitResult
+    requires out_insts.length >= 4u64 && inst_len <= out_insts.length - 4u64 && vreg_len <= out_vregs.length {
+    let a0: TrInstAllocResult = tr_alloc_inst(next_inst_id);
+    let m: TrVregPushResult = tr_push_vreg(out_vregs, vreg_len, vector_class, scalar_bits, a0.inst_id, 2u16);
+    match !m.ok {
+        true -> fail_select(inst_len, vreg_len, next_inst_id),
+        false -> {
+            let a1: TrInstAllocResult = tr_alloc_inst(a0.next_inst_id);
+            let tp: TrVregPushResult = tr_push_vreg(out_vregs, m.vreg_len, vector_class, scalar_bits, a1.inst_id, 2u16);
+            match !tp.ok {
+                true -> fail_select(inst_len, m.vreg_len, a0.next_inst_id),
+                false -> {
+                    let a2: TrInstAllocResult = tr_alloc_inst(a1.next_inst_id);
+                    let fp: TrVregPushResult = tr_push_vreg(out_vregs, tp.vreg_len, vector_class, scalar_bits, a2.inst_id, 2u16);
+                    match !fp.ok {
+                        true -> fail_select(inst_len, tp.vreg_len, a1.next_inst_id),
+                        false -> {
+                            let a3: TrInstAllocResult = tr_alloc_inst(a2.next_inst_id);
+                            let res: TrVregPushResult = tr_push_vreg(out_vregs, fp.vreg_len, vector_class, scalar_bits, a3.inst_id, 2u16);
+                            match !res.ok {
+                                true -> fail_select(inst_len, fp.vreg_len, a2.next_inst_id),
+                                false -> {
+                                    out_insts[inst_len] = TrInstEmit {
+                                        inst_id: a0.inst_id,
+                                        op_tag: op_cmp,
+                                        sub_op: compare_op,
+                                        constraint_key: key,
+                                        operand_count: 3u8,
+                                        op0: cmp_lhs,
+                                        op1: cmp_rhs,
+                                        op2: m.vreg_id,
+                                        op3: 0u32,
+                                        owner_op: owner_op
+                                    };
+                                    out_insts[inst_len + 1u64] = TrInstEmit {
+                                        inst_id: a1.inst_id,
+                                        op_tag: op_and,
+                                        sub_op: 0u8,
+                                        constraint_key: key,
+                                        operand_count: 3u8,
+                                        op0: m.vreg_id,
+                                        op1: when_true,
+                                        op2: tp.vreg_id,
+                                        op3: 0u32,
+                                        owner_op: owner_op
+                                    };
+                                    out_insts[inst_len + 2u64] = TrInstEmit {
+                                        inst_id: a2.inst_id,
+                                        op_tag: op_andnot,
+                                        sub_op: 0u8,
+                                        constraint_key: key,
+                                        operand_count: 3u8,
+                                        op0: m.vreg_id,
+                                        op1: when_false,
+                                        op2: fp.vreg_id,
+                                        op3: 0u32,
+                                        owner_op: owner_op
+                                    };
+                                    out_insts[inst_len + 3u64] = TrInstEmit {
+                                        inst_id: a3.inst_id,
+                                        op_tag: op_or,
+                                        sub_op: 0u8,
+                                        constraint_key: key,
+                                        operand_count: 3u8,
+                                        op0: tp.vreg_id,
+                                        op1: fp.vreg_id,
+                                        op2: res.vreg_id,
+                                        op3: 0u32,
+                                        owner_op: owner_op
+                                    };
+                                    TrSelectEmitResult {
+                                        ok: true,
+                                        result_vreg: res.vreg_id,
+                                        inst_len: inst_len + 4u64,
+                                        vreg_len: res.vreg_len,
+                                        next_inst_id: a3.next_inst_id
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_two_op_select(
+    compare_op: u8,
+    cmp_key: u32,
+    select_key: u32,
+    cmp_lhs: u32,
+    cmp_rhs: u32,
+    when_true: u32,
+    when_false: u32,
+    vector_class: u32,
+    owner_op: u32,
+    out_insts: @mutable [TrInstEmit],
+    inst_len: u64,
+    out_vregs: @mutable [TrVregEmit],
+    vreg_len: u64,
+    next_inst_id: u32
+) -> TrSelectEmitResult
+    requires out_insts.length >= 2u64 && inst_len <= out_insts.length - 2u64 && vreg_len <= out_vregs.length {
+    let a0: TrInstAllocResult = tr_alloc_inst(next_inst_id);
+    let m: TrVregPushResult = tr_push_vreg(out_vregs, vreg_len, vector_class, 128u16, a0.inst_id, 2u16);
+    match !m.ok {
+        true -> fail_select(inst_len, vreg_len, next_inst_id),
+        false -> {
+            let a1: TrInstAllocResult = tr_alloc_inst(a0.next_inst_id);
+            let res: TrVregPushResult = tr_push_vreg(out_vregs, m.vreg_len, vector_class, 128u16, a1.inst_id, 3u16);
+            match !res.ok {
+                true -> fail_select(inst_len, m.vreg_len, a0.next_inst_id),
+                false -> {
+                    out_insts[inst_len] = TrInstEmit {
+                        inst_id: a0.inst_id,
+                        op_tag: TR_OP_VEC128_CMP,
+                        sub_op: compare_op,
+                        constraint_key: cmp_key,
+                        operand_count: 3u8,
+                        op0: cmp_lhs,
+                        op1: cmp_rhs,
+                        op2: m.vreg_id,
+                        op3: 0u32,
+                        owner_op: owner_op
+                    };
+                    out_insts[inst_len + 1u64] = TrInstEmit {
+                        inst_id: a1.inst_id,
+                        op_tag: TR_OP_VEC128_BIT_SELECT,
+                        sub_op: 0u8,
+                        constraint_key: select_key,
+                        operand_count: 4u8,
+                        op0: m.vreg_id,
+                        op1: when_true,
+                        op2: when_false,
+                        op3: res.vreg_id,
+                        owner_op: owner_op
+                    };
+                    TrSelectEmitResult {
+                        ok: true,
+                        result_vreg: res.vreg_id,
+                        inst_len: inst_len + 2u64,
+                        vreg_len: res.vreg_len,
+                        next_inst_id: a1.next_inst_id
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fail_transform(
+    next_inst_id: u32
+) -> TrTransformBlockPlan {
+    TrTransformBlockPlan {
+        valid: false,
+        vector_bytes: 0u32,
+        vector_lanes: 0u64,
+        is_batch_byte_sum: false,
+        has_batch_header: false,
+        batch_header_id: 0u32,
+        batch_header_origin: TR_ORIGIN_SOURCE,
+        scalar_header_id: 0u32,
+        vec_guard_id: 0u32,
+        header_entry_target: 0u32,
+        header_entry_role: TR_ROLE_SEMANTIC,
+        batch_backedge_target: 0u32,
+        batch_backedge_role: TR_ROLE_SEMANTIC,
+        emitted_block_count: 0u64,
+        next_inst_id: next_inst_id
+    }
+}
+
+// Plans and emits the `eacfaf6f` header/batch-header/scalar-header/vec-guard CFG wiring.
+// When `batch` is true, allocates a dedicated `Operation`-origin `batch_header_id` block
+// so the `OperationContinuation` batch backedge never targets `header_block` (a `Source` block).
+public machine tr_plan_and_emit_loop_blocks(
+    input: @TrTransformInput,
+    out_blocks: @mutable [TrBlockEmit],
+    out_insts: @mutable [TrInstEmit],
+    inst_len: u64
+) -> TrTransformBlockPlan
+    requires inst_len <= out_insts.length {
+    let elem_bytes: u8 = |avmod|::element_domain_elem_size(input.domain);
+    let shift: u8 = |avmod|::element_domain_index_shift(input.domain);
+    let vec_bytes: u32 = match input.width == |sl|::VEC_WIDTH_512 {
+        true -> 64u32,
+        false ->
+            match input.width == |sl|::VEC_WIDTH_256 {
+                true -> 32u32,
+                false -> 16u32
+            }
+    };
+    let cutoff_plan: |ava|::AbsByteCutoffPlan = |ava|::abs_byte_cutoff_plan(
+        input.x86,
+        match shift == 0u8 {
+            true -> 1u8,
+            false -> elem_bytes
+        },
+        input.has_const_limit,
+        input.const_limit,
+        input.is_reduce
+    );
+    let batch: bool8 = cutoff_plan.needs_batch_header;
+    match elem_bytes == 0u8 || input.next_free_block_id > 4294967290u32 || out_blocks.length < 2u64 {
+        true -> fail_transform(input.next_inst_id),
+        false ->
+            match batch && out_blocks.length < 3u64 {
+                true -> fail_transform(input.next_inst_id),
+                false -> {
+                    let vl: u64 = (vec_bytes as u64) / (elem_bytes as u64);
+                    let first_id: u32 = input.next_free_block_id;
+                    let batch_id: u32 = first_id;
+                    let scalar_id: u32 = match batch {
+                        true -> first_id + 1u32,
+                        false -> first_id
+                    };
+                    let guard_id: u32 = scalar_id + 1u32;
+                    let after_jump: u32 = match batch && inst_len < out_insts.length {
+                        true -> {
+                            let alloc: TrInstAllocResult = tr_alloc_inst(input.next_inst_id);
+                            out_insts[inst_len] = TrInstEmit {
+                                inst_id: alloc.inst_id,
+                                op_tag: TR_OP_JUMP,
+                                sub_op: 0u8,
+                                constraint_key: input.jump_key,
+                                operand_count: 0u8,
+                                op0: 0u32,
+                                op1: 0u32,
+                                op2: 0u32,
+                                op3: 0u32,
+                                owner_op: input.owner_op
+                            };
+                            alloc.next_inst_id
+                        },
+                        false -> input.next_inst_id
+                    };
+                    let emitted: u64 = match batch {
+                        true ->
+                            match out_blocks.length >= 3u64 {
+                                true -> emit_batch_blocks(out_blocks, batch_id, scalar_id, guard_id, input.header_src_block, input.owner_op),
+                                false -> 0u64
+                            },
+                        false -> emit_plain_blocks(out_blocks, scalar_id, guard_id, input.header_src_block, input.owner_op)
+                    };
+                    TrTransformBlockPlan {
+                        valid: true,
+                        vector_bytes: vec_bytes,
+                        vector_lanes: vl,
+                        is_batch_byte_sum: batch,
+                        has_batch_header: batch,
+                        batch_header_id: match batch {
+                            true -> batch_id,
+                            false -> 0u32
+                        },
+                        batch_header_origin: TR_ORIGIN_OPERATION,
+                        scalar_header_id: scalar_id,
+                        vec_guard_id: guard_id,
+                        header_entry_target: match batch {
+                            true -> batch_id,
+                            false -> guard_id
+                        },
+                        header_entry_role: TR_ROLE_OP_CONTINUATION,
+                        batch_backedge_target: match batch {
+                            true -> batch_id,
+                            false -> scalar_id
+                        },
+                        batch_backedge_role: TR_ROLE_OP_CONTINUATION,
+                        emitted_block_count: emitted,
+                        next_inst_id: after_jump
+                    }
+                }
+            }
+    }
+}
+
+machine emit_batch_blocks(
+    out_blocks: @mutable [TrBlockEmit],
+    batch_id: u32,
+    scalar_id: u32,
+    guard_id: u32,
+    header_src_block: u32,
+    owner_op: u32
+) -> u64
+    requires out_blocks.length >= 3u64 {
+    out_blocks[0u64] = TrBlockEmit {
+        block_id: batch_id,
+        origin_kind: TR_ORIGIN_OPERATION,
+        source_block: header_src_block,
+        owner_op: owner_op,
+        term_is_jump: false,
+        succ_role: TR_ROLE_OP_CONTINUATION,
+        succ_block: guard_id,
+        succ_source_target: header_src_block,
+        succ_owner_op: owner_op
+    };
+    out_blocks[1u64] = TrBlockEmit {
+        block_id: scalar_id,
+        origin_kind: TR_ORIGIN_OPERATION,
+        source_block: header_src_block,
+        owner_op: owner_op,
+        term_is_jump: false,
+        succ_role: TR_ROLE_SEMANTIC,
+        succ_block: scalar_id,
+        succ_source_target: header_src_block,
+        succ_owner_op: owner_op
+    };
+    out_blocks[2u64] = TrBlockEmit {
+        block_id: guard_id,
+        origin_kind: TR_ORIGIN_OPERATION,
+        source_block: header_src_block,
+        owner_op: owner_op,
+        term_is_jump: true,
+        succ_role: TR_ROLE_OP_CONTINUATION,
+        succ_block: batch_id,
+        succ_source_target: header_src_block,
+        succ_owner_op: owner_op
+    };
+    3u64
+}
+
+machine emit_plain_blocks(
+    out_blocks: @mutable [TrBlockEmit],
+    scalar_id: u32,
+    guard_id: u32,
+    header_src_block: u32,
+    owner_op: u32
+) -> u64
+    requires out_blocks.length >= 2u64 {
+    out_blocks[0u64] = TrBlockEmit {
+        block_id: scalar_id,
+        origin_kind: TR_ORIGIN_OPERATION,
+        source_block: header_src_block,
+        owner_op: owner_op,
+        term_is_jump: false,
+        succ_role: TR_ROLE_SEMANTIC,
+        succ_block: scalar_id,
+        succ_source_target: header_src_block,
+        succ_owner_op: owner_op
+    };
+    out_blocks[1u64] = TrBlockEmit {
+        block_id: guard_id,
+        origin_kind: TR_ORIGIN_OPERATION,
+        source_block: header_src_block,
+        owner_op: owner_op,
+        term_is_jump: true,
+        succ_role: TR_ROLE_OP_CONTINUATION,
+        succ_block: scalar_id,
+        succ_source_target: header_src_block,
+        succ_owner_op: owner_op
+    };
+    2u64
+}
