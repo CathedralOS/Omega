@@ -72,6 +72,8 @@ const GLOBAL_DATA_NAME_SCOPE: u32 = 0;
 
 #[path = "declarations/aliases.rs"]
 mod aliases;
+#[path = "expressions/binding_domains.rs"]
+mod binding_domains;
 #[path = "expressions/bodies.rs"]
 mod bodies;
 #[path = "declarations/build_prelude.rs"]
@@ -90,6 +92,8 @@ mod const_eval;
 mod declarations;
 #[path = "expressions/destinations.rs"]
 mod destinations;
+#[path = "expressions/domain_accounting.rs"]
+mod domain_accounting;
 #[path = "expressions/domains_and_consts.rs"]
 mod domains_and_consts;
 #[path = "expressions/expressions.rs"]
@@ -104,6 +108,10 @@ mod machines;
 mod member_lookup;
 #[path = "expressions/openings_and_records.rs"]
 mod openings_and_records;
+#[path = "expressions/patterns.rs"]
+mod patterns;
+#[path = "expressions/reference_lifetimes.rs"]
+mod reference_lifetimes;
 #[path = "queries/refusals.rs"]
 mod refusals;
 #[path = "queries/retained_custody.rs"]
