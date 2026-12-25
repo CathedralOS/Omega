@@ -438,6 +438,213 @@ fn dce_keeps_obligations_off_conditional_branch_when_host_instruction_survives()
 }
 
 #[test]
+fn dce_does_not_attach_dead_provenance_to_frame_address_instruction() {
+    let env =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let keys = env.selected_keys();
+    let gpr_class = env.constraint(keys.copy_i64).unwrap().operands[0].class;
+    let add_imm_row = env.constraint(keys.add_i64_immediate).unwrap();
+    let frame_addr_key = keys.frame_address.unwrap();
+    let frame_addr_row = env.constraint(frame_addr_key).unwrap();
+    let br_zero_row = env.constraint(keys.conditional_branch).unwrap();
+    let u64_type = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+    let entry_param = VirtualRegisterId(0);
+    let dead_exact = VirtualRegisterId(1);
+    let addr_reg = VirtualRegisterId(2);
+    let slot = LocalStorageSlotId::StructuralBlockParameter {
+        block: BlockId::new(1).unwrap(),
+        place: semantic_vocabulary::PlaceId::new(2).unwrap(),
+    };
+
+    let ob_dead = semantic_vocabulary::ObligationId::new(2).unwrap();
+    let op_dead = semantic_vocabulary::OperationId::new(2).unwrap();
+    let ob_fact = optimization_core::AcceptedObligationFactIdentity::from_canonical_bytes(b"fa");
+    let mut dead_prov = SelectedInstructionProvenance::default();
+    dead_prov.operations.push(op_dead);
+    dead_prov.obligations.push(ob_dead);
+
+    let block0 = SelectedBlock {
+        id: SelectedBlockId(0),
+        origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+        instructions: vec![
+            SelectedInstruction {
+                id: SelectedInstructionId(0),
+                kind: SelectedInstructionKind::ExactAddI64Immediate {
+                    immediate: IntegerValue::Unsigned(1),
+                    obligation: ob_dead,
+                    accepted_fact: ob_fact,
+                },
+                constraint: keys.add_i64_immediate,
+                operands: vec![
+                    op_from(add_imm_row, 0, entry_param),
+                    op_from(add_imm_row, 1, dead_exact),
+                ]
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
+                provenance: dead_prov,
+            },
+            SelectedInstruction {
+                id: SelectedInstructionId(1),
+                kind: SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(slot),
+                    byte_offset: 0,
+                },
+                constraint: frame_addr_key,
+                operands: vec![op_from(frame_addr_row, 0, addr_reg)].into(),
+                implicit_uses: frame_addr_row.implicit_uses.clone().into(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+        ],
+        terminator: SelectedTerminator::ConditionalBranchZero {
+            instruction: SelectedInstruction {
+                id: SelectedInstructionId(2),
+                kind: SelectedInstructionKind::ConditionalBranchZero,
+                constraint: keys.conditional_branch,
+                operands: Default::default(),
+                implicit_uses: br_zero_row.implicit_uses.clone().into(),
+                implicit_defs: br_zero_row.implicit_defs.clone().into(),
+                clobbers: br_zero_row.clobbers.clone().into(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            when_zero: selected_instructions::SelectedSuccessor {
+                role: SelectedSuccessorRole::Semantic,
+                psi_edge: Some(EdgeId::new(1).unwrap()),
+                block: SelectedBlockId(1),
+                source_target: BlockId::new(2).unwrap(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            },
+            when_nonzero: selected_instructions::SelectedSuccessor {
+                role: SelectedSuccessorRole::Semantic,
+                psi_edge: Some(EdgeId::new(2).unwrap()),
+                block: SelectedBlockId(1),
+                source_target: BlockId::new(2).unwrap(),
+                bindings: Vec::new(),
+                structural_bindings: Vec::new(),
+                structural_case: None,
+                work: Vec::new(),
+            },
+        },
+    };
+    let ret_block = SelectedBlock {
+        id: SelectedBlockId(1),
+        origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
+        instructions: Vec::new(),
+        terminator: SelectedTerminator::Return {
+            instruction: SelectedInstruction {
+                id: SelectedInstructionId(3),
+                kind: SelectedInstructionKind::ReturnUnit,
+                constraint: keys.return_unit,
+                operands: vec![SelectedOperand {
+                    operand: 0,
+                    virtual_register: addr_reg,
+                    access: RegisterOperandAccess::Use,
+                    class: gpr_class,
+                    fixed_view: None,
+                    tied_to: None,
+                    early_clobber: false,
+                }]
+                .into(),
+                implicit_uses: Default::default(),
+                implicit_defs: Default::default(),
+                clobbers: Default::default(),
+                provenance: SelectedInstructionProvenance::default(),
+            },
+            psi_return_edge: EdgeId::new(3).unwrap(),
+        },
+    };
+    let vregs = vec![
+        VirtualRegister {
+            id: entry_param,
+            class: gpr_class,
+            scalar_type: u64_type,
+            origin: VirtualRegisterOrigin::EntryParameter {
+                source_value: ValueId::new(1).unwrap(),
+                parameter_index: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: dead_exact,
+            class: gpr_class,
+            scalar_type: u64_type,
+            origin: VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(0),
+                operand: 1,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+        VirtualRegister {
+            id: addr_reg,
+            class: gpr_class,
+            scalar_type: u64_type,
+            origin: VirtualRegisterOrigin::AbiTransport {
+                instruction: SelectedInstructionId(1),
+                place: semantic_vocabulary::PlaceId::new(2).unwrap(),
+                byte_offset: 0,
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        },
+    ];
+    let mut func = SelectedFunction {
+        contracts: std::sync::Arc::new(SelectedFunctionContracts {
+            machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: TerminalPsiProvenance::default(),
+            structural: None,
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            structural_block_parameters: Vec::new(),
+            virtual_registers: vregs,
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: vec![block0, ret_block].into(),
+    };
+
+    super::cleanup::dce_and_copy_prop(
+        &mut func,
+        &super::SlotMap::new(),
+        &super::FlatSet::new(),
+        &super::FlatMap::new(),
+        |_| false,
+        |_| false,
+    );
+
+    let frame_addr = func.blocks[0]
+        .instructions
+        .iter()
+        .find(|inst| matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. }))
+        .expect("FrameAddress anchor must survive DCE");
+    assert_eq!(
+        frame_addr.provenance,
+        SelectedInstructionProvenance::default(),
+        "DCE must never attach dead-instruction provenance onto a FrameAddress custody anchor"
+    );
+    let term_prov =
+        &selected_instructions::terminator_instruction(&func.blocks[0].terminator).provenance;
+    assert_eq!(
+        term_prov.obligations.as_slice(),
+        &[ob_dead],
+        "dead-instruction obligation must fall back to the terminator when only FrameAddress survives"
+    );
+}
+
+#[test]
 fn fuse_packed_reg_ops_fuses_sshr_i16x8_and_sqxtun_into_sqshrun() {
     let env =
         register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
