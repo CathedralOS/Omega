@@ -27,7 +27,7 @@ for `pattern ->`. Under the ratified
 [expression-arm contract](../LANGUAGE.md#8-machines-states-and-transitions),
 arms return expression values directly and forward call results; migrating the
 parser, checker, executor, and reference model is tracked under **OMEGA-D** in
-[TASKS_BOOTSTRAP.md](../../../TASKS_BOOTSTRAP.md). Parse results wrap only the
+GitHub issues. Parse results wrap only the
 AST node with no extra cursor or span copies. This library defines no `main`;
 [`bootstrap/epsilon/interpreter.delta`](../interpreter.delta) appends `main` to
 the packed library. Its receipt, EREQ request format, canonical observations,
@@ -399,7 +399,7 @@ with zero Epsilon output on exhaustion.
 
 New validation here must test the Delta evaluator executing Epsilon; Alpha code
 generation belongs to Omega D and C. Active migration work is tracked in
-[`TASKS_BOOTSTRAP.md`](../../../TASKS_BOOTSTRAP.md).
+GitHub issues.
 
 ## Deletion condition
 

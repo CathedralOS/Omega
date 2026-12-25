@@ -23,4 +23,4 @@ Compiling the CLI itself still requires package builds, richer values and
 runtime services. Earlier self-rebuilds used a separate application and only
 established reproducibility for that application.
 
-[Open work](../../TASKS_BOOTSTRAP.md#interpreted-variant-and-omega-self-hosting) · [Acceptance criteria](../CONTRACT.md)
+[Acceptance criteria](../CONTRACT.md) · [Minimization mandate](../MINIMIZATION.md)
