@@ -885,33 +885,26 @@ public machine compact(
     args: @mutable [u64]
 ) -> u64
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|direct_probe|::DirectProbeSlotU64U32>(REGISTER_PROBE_SLOTS) {
+    match |dyn|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(REGISTER_PROBE_SLOTS) {
         |dyn|::CreateOutcome::Failed -> 0u64,
-        |dyn|::CreateOutcome::Ok { buffer as s_raw } ->
-            match |dyn|::resize_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(move s_raw, REGISTER_PROBE_SLOTS) {
-                |dyn|::GrowOutcome::Failed { buffer as s_kept } -> {
-                    |dyn|::release::<|direct_probe|::DirectProbeSlotU64U32>(move s_kept);
-                    0u64
-                },
-                |dyn|::GrowOutcome::Ok { buffer as s_ok } -> {
-                    mutable s_buf: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move s_ok;
-                    mutable map: Registers;
-                    let outcome: u64 = compact_with_registers(
-                        @mutable map,
-                        |dyn|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable s_buf),
-                        blocks,
-                        first,
-                        count,
-                        records,
-                        callable_parameter,
-                        first_argument,
-                        params,
-                        ops,
-                        args
-                    );
-                    |dyn|::release::<|direct_probe|::DirectProbeSlotU64U32>(move s_buf);
-                    outcome
-                }
-            }
+        |dyn|::CreateOutcome::Ok { buffer as s_ok } -> {
+            mutable s_buf: |dyn|::DynamicBuffer<|direct_probe|::DirectProbeSlotU64U32> = move s_ok;
+            mutable map: Registers;
+            let outcome: u64 = compact_with_registers(
+                @mutable map,
+                |dyn|::as_mut_slice::<|direct_probe|::DirectProbeSlotU64U32>(@mutable s_buf),
+                blocks,
+                first,
+                count,
+                records,
+                callable_parameter,
+                first_argument,
+                params,
+                ops,
+                args
+            );
+            |dyn|::release::<|direct_probe|::DirectProbeSlotU64U32>(move s_buf);
+            outcome
+        }
     }
 }

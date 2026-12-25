@@ -10730,6 +10730,50 @@ public machine test_caller_sized_hosted_rows(
     require_ok(x86_eq_sp.status == |emitter|::EMIT_OK && x86_eq_sp.text_len > x86_eq.text_len);
     let x86_eq_bad: |text|::EncodeCursor = |x86|::encode_x86_64_byte_sequence_equal(code, 16u8, 6u8, 0u8, bse_lc_reg, bse_rc_reg, 2u64, 11u64, init_cur, ws);
     require_ok(x86_eq_bad.status == |emitter|::EMIT_REFUSAL_INVALID_PREG);
+    let a64_utf8_scan: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SCAN_BYTE_SEQUENCE,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: 2u8,
+        auxiliary_kind: 3u8,
+        ..
+    };
+    let a64_utf8_res: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        code,
+        @a64_utf8_scan,
+        12u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable sites[..],
+        @mutable calls[..]
+    );
+    require_ok(a64_utf8_res.status == |emitter|::EMIT_OK && a64_utf8_res.text_len == 656u64 && a64_utf8_res.encoded_count == 1u64);
+    let a64_bad_scan: |bound_ir|::BoundInstructionEntry = |bound_ir|::BoundInstructionEntry {
+        opcode: |machine_forms|::OP_SCAN_BYTE_SEQUENCE,
+        destination_preg: 0u8,
+        source_left_preg: 1u8,
+        source_right_preg: 2u8,
+        auxiliary_kind: 4u8,
+        ..
+    };
+    let a64_bad_scan_res: |text|::EncodeCursor = |arm64|::encode_aarch64_instruction(
+        @empty_imports,
+        @bufs.bound.trapping,
+        @bufs.bf_trapping[..],
+        code,
+        @a64_bad_scan,
+        13u64,
+        init_cur,
+        ws,
+        @mutable bufs.workspace.slot_calls[..],
+        @mutable sites[..],
+        @mutable calls[..]
+    );
+    require_ok(a64_bad_scan_res.status == |emitter|::EMIT_REFUSAL_CODE_ENCODING && a64_bad_scan_res.site == 13u64);
 
     machine leaves(
         functions: @mutable [|physical|::PhysicalStackFunction],

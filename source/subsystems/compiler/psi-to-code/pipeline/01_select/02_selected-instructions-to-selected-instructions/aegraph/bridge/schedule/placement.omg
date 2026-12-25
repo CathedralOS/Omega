@@ -184,18 +184,11 @@ machine release_placementdynbufs(
 machine alloc_placementdynbufs(
 ) -> PlacementDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u32>(1u64) {
+    match |dyn|::allocate_zeroed::<u32>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             PlacementDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_slots } ->
-            match |dyn|::resize_zeroed::<u32>(move raw_slots, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_slots } -> {
-                    |dyn|::release::<u32>(move kept_slots);
-                    PlacementDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_slots } -> alloc_placementdynbufs_1(move ok_slots)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_slots } -> alloc_placementdynbufs_1(move ok_slots)
     }
 }
 
@@ -203,20 +196,12 @@ machine alloc_placementdynbufs_1(
     slots: |dyn|::DynamicBuffer<u32>
 ) -> PlacementDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<bool8>(1u64) {
+    match |dyn|::allocate_zeroed::<bool8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move slots);
             PlacementDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_has_slot } ->
-            match |dyn|::resize_zeroed::<bool8>(move raw_has_slot, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_has_slot } -> {
-                    |dyn|::release::<bool8>(move kept_has_slot);
-                    |dyn|::release::<u32>(move slots);
-                    PlacementDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_has_slot } -> alloc_placementdynbufs_2(move slots, move ok_has_slot)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_has_slot } -> alloc_placementdynbufs_2(move slots, move ok_has_slot)
     }
 }
 
@@ -225,22 +210,13 @@ machine alloc_placementdynbufs_2(
     has_slot: |dyn|::DynamicBuffer<bool8>
 ) -> PlacementDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u32>(1u64) {
+    match |dyn|::allocate_zeroed::<u32>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<bool8>(move has_slot);
             |dyn|::release::<u32>(move slots);
             PlacementDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_work_order } ->
-            match |dyn|::resize_zeroed::<u32>(move raw_work_order, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_work_order } -> {
-                    |dyn|::release::<u32>(move kept_work_order);
-                    |dyn|::release::<bool8>(move has_slot);
-                    |dyn|::release::<u32>(move slots);
-                    PlacementDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_work_order } -> alloc_placementdynbufs_3(move slots, move has_slot, move ok_work_order)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_work_order } -> alloc_placementdynbufs_3(move slots, move has_slot, move ok_work_order)
     }
 }
 
@@ -250,24 +226,14 @@ machine alloc_placementdynbufs_3(
     work_order: |dyn|::DynamicBuffer<u32>
 ) -> PlacementDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<PlacementAction>(1u64) {
+    match |dyn|::allocate_zeroed::<PlacementAction>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move work_order);
             |dyn|::release::<bool8>(move has_slot);
             |dyn|::release::<u32>(move slots);
             PlacementDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_actions } ->
-            match |dyn|::resize_zeroed::<PlacementAction>(move raw_actions, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_actions } -> {
-                    |dyn|::release::<PlacementAction>(move kept_actions);
-                    |dyn|::release::<u32>(move work_order);
-                    |dyn|::release::<bool8>(move has_slot);
-                    |dyn|::release::<u32>(move slots);
-                    PlacementDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_actions } -> alloc_placementdynbufs_4(move slots, move has_slot, move work_order, move ok_actions)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_actions } -> alloc_placementdynbufs_4(move slots, move has_slot, move work_order, move ok_actions)
     }
 }
 
@@ -278,7 +244,7 @@ machine alloc_placementdynbufs_4(
     actions: |dyn|::DynamicBuffer<PlacementAction>
 ) -> PlacementDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<bool8>(1u64) {
+    match |dyn|::allocate_zeroed::<bool8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<PlacementAction>(move actions);
             |dyn|::release::<u32>(move work_order);
@@ -286,19 +252,8 @@ machine alloc_placementdynbufs_4(
             |dyn|::release::<u32>(move slots);
             PlacementDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_producer_visited } ->
-            match |dyn|::resize_zeroed::<bool8>(move raw_producer_visited, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_producer_visited } -> {
-                    |dyn|::release::<bool8>(move kept_producer_visited);
-                    |dyn|::release::<PlacementAction>(move actions);
-                    |dyn|::release::<u32>(move work_order);
-                    |dyn|::release::<bool8>(move has_slot);
-                    |dyn|::release::<u32>(move slots);
-                    PlacementDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_producer_visited } ->
-                    alloc_placementdynbufs_5(move slots, move has_slot, move work_order, move actions, move ok_producer_visited)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_producer_visited } ->
+            alloc_placementdynbufs_5(move slots, move has_slot, move work_order, move actions, move ok_producer_visited)
     }
 }
 
@@ -310,7 +265,7 @@ machine alloc_placementdynbufs_5(
     producer_visited: |dyn|::DynamicBuffer<bool8>
 ) -> PlacementDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u32>(1u64) {
+    match |dyn|::allocate_zeroed::<u32>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<bool8>(move producer_visited);
             |dyn|::release::<PlacementAction>(move actions);
@@ -319,20 +274,8 @@ machine alloc_placementdynbufs_5(
             |dyn|::release::<u32>(move slots);
             PlacementDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_producer_stack } ->
-            match |dyn|::resize_zeroed::<u32>(move raw_producer_stack, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_producer_stack } -> {
-                    |dyn|::release::<u32>(move kept_producer_stack);
-                    |dyn|::release::<bool8>(move producer_visited);
-                    |dyn|::release::<PlacementAction>(move actions);
-                    |dyn|::release::<u32>(move work_order);
-                    |dyn|::release::<bool8>(move has_slot);
-                    |dyn|::release::<u32>(move slots);
-                    PlacementDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_producer_stack } ->
-                    alloc_placementdynbufs_6(move slots, move has_slot, move work_order, move actions, move producer_visited, move ok_producer_stack)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_producer_stack } ->
+            alloc_placementdynbufs_6(move slots, move has_slot, move work_order, move actions, move producer_visited, move ok_producer_stack)
     }
 }
 
@@ -345,7 +288,7 @@ machine alloc_placementdynbufs_6(
     producer_stack: |dyn|::DynamicBuffer<u32>
 ) -> PlacementDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u8>(1u64) {
+    match |dyn|::allocate_zeroed::<u8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move producer_stack);
             |dyn|::release::<bool8>(move producer_visited);
@@ -355,29 +298,16 @@ machine alloc_placementdynbufs_6(
             |dyn|::release::<u32>(move slots);
             PlacementDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_producer_phase } ->
-            match |dyn|::resize_zeroed::<u8>(move raw_producer_phase, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_producer_phase } -> {
-                    |dyn|::release::<u8>(move kept_producer_phase);
-                    |dyn|::release::<u32>(move producer_stack);
-                    |dyn|::release::<bool8>(move producer_visited);
-                    |dyn|::release::<PlacementAction>(move actions);
-                    |dyn|::release::<u32>(move work_order);
-                    |dyn|::release::<bool8>(move has_slot);
-                    |dyn|::release::<u32>(move slots);
-                    PlacementDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_producer_phase } ->
-                    alloc_placementdynbufs_7(
-                        move slots,
-                        move has_slot,
-                        move work_order,
-                        move actions,
-                        move producer_visited,
-                        move producer_stack,
-                        move ok_producer_phase
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_producer_phase } ->
+            alloc_placementdynbufs_7(
+                move slots,
+                move has_slot,
+                move work_order,
+                move actions,
+                move producer_visited,
+                move producer_stack,
+                move ok_producer_phase
+            )
     }
 }
 
@@ -391,7 +321,7 @@ machine alloc_placementdynbufs_7(
     producer_phase: |dyn|::DynamicBuffer<u8>
 ) -> PlacementDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u32>(1u64) {
+    match |dyn|::allocate_zeroed::<u32>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move producer_phase);
             |dyn|::release::<u32>(move producer_stack);
@@ -402,31 +332,17 @@ machine alloc_placementdynbufs_7(
             |dyn|::release::<u32>(move slots);
             PlacementDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_producer_list } ->
-            match |dyn|::resize_zeroed::<u32>(move raw_producer_list, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_producer_list } -> {
-                    |dyn|::release::<u32>(move kept_producer_list);
-                    |dyn|::release::<u8>(move producer_phase);
-                    |dyn|::release::<u32>(move producer_stack);
-                    |dyn|::release::<bool8>(move producer_visited);
-                    |dyn|::release::<PlacementAction>(move actions);
-                    |dyn|::release::<u32>(move work_order);
-                    |dyn|::release::<bool8>(move has_slot);
-                    |dyn|::release::<u32>(move slots);
-                    PlacementDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_producer_list } ->
-                    alloc_placementdynbufs_8(
-                        move slots,
-                        move has_slot,
-                        move work_order,
-                        move actions,
-                        move producer_visited,
-                        move producer_stack,
-                        move producer_phase,
-                        move ok_producer_list
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_producer_list } ->
+            alloc_placementdynbufs_8(
+                move slots,
+                move has_slot,
+                move work_order,
+                move actions,
+                move producer_visited,
+                move producer_stack,
+                move producer_phase,
+                move ok_producer_list
+            )
     }
 }
 
@@ -441,7 +357,7 @@ machine alloc_placementdynbufs_8(
     producer_list: |dyn|::DynamicBuffer<u32>
 ) -> PlacementDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<SearchFrame>(1u64) {
+    match |dyn|::allocate_zeroed::<SearchFrame>(129u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move producer_list);
             |dyn|::release::<u8>(move producer_phase);
@@ -453,34 +369,19 @@ machine alloc_placementdynbufs_8(
             |dyn|::release::<u32>(move slots);
             PlacementDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_search_frames } ->
-            match |dyn|::resize_zeroed::<SearchFrame>(move raw_search_frames, 129u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_search_frames } -> {
-                    |dyn|::release::<SearchFrame>(move kept_search_frames);
-                    |dyn|::release::<u32>(move producer_list);
-                    |dyn|::release::<u8>(move producer_phase);
-                    |dyn|::release::<u32>(move producer_stack);
-                    |dyn|::release::<bool8>(move producer_visited);
-                    |dyn|::release::<PlacementAction>(move actions);
-                    |dyn|::release::<u32>(move work_order);
-                    |dyn|::release::<bool8>(move has_slot);
-                    |dyn|::release::<u32>(move slots);
-                    PlacementDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_search_frames } ->
-                    PlacementDynAlloc::Ok {
-                        bufs: PlacementDynBufs {
-                            slots: move slots,
-                            has_slot: move has_slot,
-                            work_order: move work_order,
-                            actions: move actions,
-                            producer_visited: move producer_visited,
-                            producer_stack: move producer_stack,
-                            producer_phase: move producer_phase,
-                            producer_list: move producer_list,
-                            search_frames: move ok_search_frames
-                        }
-                    }
+        |dyn|::CreateOutcome::Ok { buffer as ok_search_frames } ->
+            PlacementDynAlloc::Ok {
+                bufs: PlacementDynBufs {
+                    slots: move slots,
+                    has_slot: move has_slot,
+                    work_order: move work_order,
+                    actions: move actions,
+                    producer_visited: move producer_visited,
+                    producer_stack: move producer_stack,
+                    producer_phase: move producer_phase,
+                    producer_list: move producer_list,
+                    search_frames: move ok_search_frames
+                }
             }
     }
 }

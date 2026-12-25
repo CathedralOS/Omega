@@ -112,18 +112,11 @@ machine release_noltistilebufs(
 machine alloc_noltistilebufs(
 ) -> NoltisTileAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(1024u64) {
         |dyn|::CreateOutcome::Failed -> {
             NoltisTileAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_covers } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_covers, 1024u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_covers } -> {
-                    |dyn|::release::<u64>(move kept_covers);
-                    NoltisTileAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_covers } -> alloc_noltistilebufs_1(move ok_covers)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_covers } -> alloc_noltistilebufs_1(move ok_covers)
     }
 }
 
@@ -131,22 +124,13 @@ machine alloc_noltistilebufs_1(
     covers: |dyn|::DynamicBuffer<u64>
 ) -> NoltisTileAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move covers);
             NoltisTileAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_pending } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_pending, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_pending } -> {
-                    |dyn|::release::<u64>(move kept_pending);
-                    |dyn|::release::<u64>(move covers);
-                    NoltisTileAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_pending } ->
-                    NoltisTileAlloc::Ok {
-                        bufs: NoltisTileBufs { covers: move covers, pending: move ok_pending }
-                    }
+        |dyn|::CreateOutcome::Ok { buffer as ok_pending } -> NoltisTileAlloc::Ok {
+                bufs: NoltisTileBufs { covers: move covers, pending: move ok_pending }
             }
     }
 }
@@ -176,18 +160,11 @@ machine release_noltisbipbufs(
 machine alloc_noltisbipbufs(
 ) -> NoltisBipAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<i64>(1u64) {
+    match |dyn|::allocate_zeroed::<i64>(1156u64) {
         |dyn|::CreateOutcome::Failed -> {
             NoltisBipAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_capacity } ->
-            match |dyn|::resize_zeroed::<i64>(move raw_capacity, 1156u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_capacity } -> {
-                    |dyn|::release::<i64>(move kept_capacity);
-                    NoltisBipAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_capacity } -> alloc_noltisbipbufs_1(move ok_capacity)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_capacity } -> alloc_noltisbipbufs_1(move ok_capacity)
     }
 }
 
@@ -195,20 +172,12 @@ machine alloc_noltisbipbufs_1(
     capacity: |dyn|::DynamicBuffer<i64>
 ) -> NoltisBipAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<i64>(1u64) {
+    match |dyn|::allocate_zeroed::<i64>(1156u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<i64>(move capacity);
             NoltisBipAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_residual } ->
-            match |dyn|::resize_zeroed::<i64>(move raw_residual, 1156u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_residual } -> {
-                    |dyn|::release::<i64>(move kept_residual);
-                    |dyn|::release::<i64>(move capacity);
-                    NoltisBipAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_residual } -> alloc_noltisbipbufs_2(move capacity, move ok_residual)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_residual } -> alloc_noltisbipbufs_2(move capacity, move ok_residual)
     }
 }
 
@@ -217,22 +186,13 @@ machine alloc_noltisbipbufs_2(
     residual: |dyn|::DynamicBuffer<i64>
 ) -> NoltisBipAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<i64>(move residual);
             |dyn|::release::<i64>(move capacity);
             NoltisBipAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_pending } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_pending, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_pending } -> {
-                    |dyn|::release::<u64>(move kept_pending);
-                    |dyn|::release::<i64>(move residual);
-                    |dyn|::release::<i64>(move capacity);
-                    NoltisBipAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_pending } -> alloc_noltisbipbufs_3(move capacity, move residual, move ok_pending)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_pending } -> alloc_noltisbipbufs_3(move capacity, move residual, move ok_pending)
     }
 }
 
@@ -242,31 +202,21 @@ machine alloc_noltisbipbufs_3(
     pending: |dyn|::DynamicBuffer<u64>
 ) -> NoltisBipAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bo|::OracleVerifyFrameU32>(1u64) {
+    match |dyn|::allocate_zeroed::<|bo|::OracleVerifyFrameU32>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move pending);
             |dyn|::release::<i64>(move residual);
             |dyn|::release::<i64>(move capacity);
             NoltisBipAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_oracle_verify_stack } ->
-            match |dyn|::resize_zeroed::<|bo|::OracleVerifyFrameU32>(move raw_oracle_verify_stack, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_oracle_verify_stack } -> {
-                    |dyn|::release::<|bo|::OracleVerifyFrameU32>(move kept_oracle_verify_stack);
-                    |dyn|::release::<u64>(move pending);
-                    |dyn|::release::<i64>(move residual);
-                    |dyn|::release::<i64>(move capacity);
-                    NoltisBipAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_oracle_verify_stack } ->
-                    NoltisBipAlloc::Ok {
-                        bufs: NoltisBipBufs {
-                            capacity: move capacity,
-                            residual: move residual,
-                            pending: move pending,
-                            oracle_verify_stack: move ok_oracle_verify_stack
-                        }
-                    }
+        |dyn|::CreateOutcome::Ok { buffer as ok_oracle_verify_stack } ->
+            NoltisBipAlloc::Ok {
+                bufs: NoltisBipBufs {
+                    capacity: move capacity,
+                    residual: move residual,
+                    pending: move pending,
+                    oracle_verify_stack: move ok_oracle_verify_stack
+                }
             }
     }
 }
@@ -292,18 +242,11 @@ machine release_noltisforestbufs(
 machine alloc_noltisforestbufs(
 ) -> NoltisForestAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             NoltisForestAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_pending } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_pending, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_pending } -> {
-                    |dyn|::release::<u64>(move kept_pending);
-                    NoltisForestAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_pending } -> alloc_noltisforestbufs_1(move ok_pending)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_pending } -> alloc_noltisforestbufs_1(move ok_pending)
     }
 }
 
@@ -311,25 +254,17 @@ machine alloc_noltisforestbufs_1(
     pending: |dyn|::DynamicBuffer<u64>
 ) -> NoltisForestAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bo|::OracleVerifyFrameU32>(1u64) {
+    match |dyn|::allocate_zeroed::<|bo|::OracleVerifyFrameU32>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move pending);
             NoltisForestAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_oracle_verify_stack } ->
-            match |dyn|::resize_zeroed::<|bo|::OracleVerifyFrameU32>(move raw_oracle_verify_stack, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_oracle_verify_stack } -> {
-                    |dyn|::release::<|bo|::OracleVerifyFrameU32>(move kept_oracle_verify_stack);
-                    |dyn|::release::<u64>(move pending);
-                    NoltisForestAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_oracle_verify_stack } ->
-                    NoltisForestAlloc::Ok {
-                        bufs: NoltisForestBufs {
-                            pending: move pending,
-                            oracle_verify_stack: move ok_oracle_verify_stack
-                        }
-                    }
+        |dyn|::CreateOutcome::Ok { buffer as ok_oracle_verify_stack } ->
+            NoltisForestAlloc::Ok {
+                bufs: NoltisForestBufs {
+                    pending: move pending,
+                    oracle_verify_stack: move ok_oracle_verify_stack
+                }
             }
     }
 }
@@ -3717,40 +3652,28 @@ public machine cover_matching_unit(
     ws: @mutable NoltisCoverWorkspace
 ) -> MatchingResult
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<bool8>(1u64) {
+    match |dyn|::allocate_zeroed::<bool8>(1024u64) {
         |dyn|::CreateOutcome::Failed -> MatchingResult {
                 valid: false,
                 has_core: false,
                 cover_size: 0u64,
                 matching_edges: 0u64
             },
-        |dyn|::CreateOutcome::Ok { buffer as ma_raw } ->
-            match |dyn|::resize_zeroed::<bool8>(move ma_raw, 1024u64) {
-                |dyn|::GrowOutcome::Failed { buffer as ma_kept } -> {
-                    |dyn|::release::<bool8>(move ma_kept);
-                    MatchingResult {
+        |dyn|::CreateOutcome::Ok { buffer as ma_ok } -> {
+            mutable ma_buf: |dyn|::DynamicBuffer<bool8> = move ma_ok;
+            let s_ma: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable ma_buf);
+            let outcome: MatchingResult = match s_ma.length != 1024u64 {
+                true -> MatchingResult {
                         valid: false,
                         has_core: false,
                         cover_size: 0u64,
                         matching_edges: 0u64
-                    }
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ma_ok } -> {
-                    mutable ma_buf: |dyn|::DynamicBuffer<bool8> = move ma_ok;
-                    let s_ma: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable ma_buf);
-                    let outcome: MatchingResult = match s_ma.length != 1024u64 {
-                        true -> MatchingResult {
-                                valid: false,
-                                has_core: false,
-                                cover_size: 0u64,
-                                matching_edges: 0u64
-                            },
-                        false -> cover_matching_unit_with_bufs(vertex_count, edge_count, unit_weight, ws, s_ma)
-                    };
-                    |dyn|::release::<bool8>(move ma_buf);
-                    outcome
-                }
-            }
+                    },
+                false -> cover_matching_unit_with_bufs(vertex_count, edge_count, unit_weight, ws, s_ma)
+            };
+            |dyn|::release::<bool8>(move ma_buf);
+            outcome
+        }
     }
 }
 

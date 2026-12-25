@@ -142,16 +142,9 @@ machine alloc_probe_slots(
     capacity: u64
 ) -> |dyn|::CreateOutcome<|direct_probe|::DirectProbeSlotU64U32>
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|direct_probe|::DirectProbeSlotU64U32>(capacity) {
+    match |dyn|::allocate_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(capacity) {
         |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as raw } ->
-            match |dyn|::resize_zeroed::<|direct_probe|::DirectProbeSlotU64U32>(move raw, capacity) {
-                |dyn|::GrowOutcome::Failed { buffer as kept } -> {
-                    |dyn|::release(move kept);
-                    |dyn|::CreateOutcome::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ready } -> |dyn|::CreateOutcome::Ok { buffer: move ready }
     }
 }
 

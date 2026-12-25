@@ -707,18 +707,11 @@ machine release_tpdynbufs(
 machine alloc_tpdynbufs(
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|provider_selections|::ProviderInstallationSelection>(1u64) {
+    match |dyn|::allocate_zeroed::<|provider_selections|::ProviderInstallationSelection>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_expected_roster } ->
-            match |dyn|::resize_zeroed::<|provider_selections|::ProviderInstallationSelection>(move raw_expected_roster, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_expected_roster } -> {
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move kept_expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_expected_roster } -> alloc_tpdynbufs_1(move ok_expected_roster)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_expected_roster } -> alloc_tpdynbufs_1(move ok_expected_roster)
     }
 }
 
@@ -726,20 +719,12 @@ machine alloc_tpdynbufs_1(
     expected_roster: |dyn|::DynamicBuffer<|provider_selections|::ProviderInstallationSelection>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|provider_selections|::ProviderInstallationSelection>(1u64) {
+    match |dyn|::allocate_zeroed::<|provider_selections|::ProviderInstallationSelection>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sorted_supplied } ->
-            match |dyn|::resize_zeroed::<|provider_selections|::ProviderInstallationSelection>(move raw_sorted_supplied, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sorted_supplied } -> {
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move kept_sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sorted_supplied } -> alloc_tpdynbufs_2(move expected_roster, move ok_sorted_supplied)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sorted_supplied } -> alloc_tpdynbufs_2(move expected_roster, move ok_sorted_supplied)
     }
 }
 
@@ -748,23 +733,13 @@ machine alloc_tpdynbufs_2(
     sorted_supplied: |dyn|::DynamicBuffer<|provider_selections|::ProviderInstallationSelection>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|sync_invocations|::Digest32>(1u64) {
+    match |dyn|::allocate_zeroed::<|sync_invocations|::Digest32>(64u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_folded_preimages } ->
-            match |dyn|::resize_zeroed::<|sync_invocations|::Digest32>(move raw_folded_preimages, 64u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_folded_preimages } -> {
-                    |dyn|::release::<|sync_invocations|::Digest32>(move kept_folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_folded_preimages } ->
-                    alloc_tpdynbufs_3(move expected_roster, move sorted_supplied, move ok_folded_preimages)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_folded_preimages } -> alloc_tpdynbufs_3(move expected_roster, move sorted_supplied, move ok_folded_preimages)
     }
 }
 
@@ -774,25 +749,15 @@ machine alloc_tpdynbufs_3(
     folded_preimages: |dyn|::DynamicBuffer<|sync_invocations|::Digest32>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|provider_selections|::ProjectedRowSlice>(1u64) {
+    match |dyn|::allocate_zeroed::<|provider_selections|::ProjectedRowSlice>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sel_proj_rows } ->
-            match |dyn|::resize_zeroed::<|provider_selections|::ProjectedRowSlice>(move raw_sel_proj_rows, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sel_proj_rows } -> {
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move kept_sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sel_proj_rows } ->
-                    alloc_tpdynbufs_4(move expected_roster, move sorted_supplied, move folded_preimages, move ok_sel_proj_rows)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sel_proj_rows } ->
+            alloc_tpdynbufs_4(move expected_roster, move sorted_supplied, move folded_preimages, move ok_sel_proj_rows)
     }
 }
 
@@ -803,7 +768,7 @@ machine alloc_tpdynbufs_4(
     sel_proj_rows: |dyn|::DynamicBuffer<|provider_selections|::ProjectedRowSlice>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
             |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
@@ -811,19 +776,8 @@ machine alloc_tpdynbufs_4(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sel_proj_positions } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_sel_proj_positions, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sel_proj_positions } -> {
-                    |dyn|::release::<u64>(move kept_sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sel_proj_positions } ->
-                    alloc_tpdynbufs_5(move expected_roster, move sorted_supplied, move folded_preimages, move sel_proj_rows, move ok_sel_proj_positions)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sel_proj_positions } ->
+            alloc_tpdynbufs_5(move expected_roster, move sorted_supplied, move folded_preimages, move sel_proj_rows, move ok_sel_proj_positions)
     }
 }
 
@@ -835,7 +789,7 @@ machine alloc_tpdynbufs_5(
     sel_proj_positions: |dyn|::DynamicBuffer<u64>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u8>(1u64) {
+    match |dyn|::allocate_zeroed::<u8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move sel_proj_positions);
             |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
@@ -844,27 +798,15 @@ machine alloc_tpdynbufs_5(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_inv_visited } ->
-            match |dyn|::resize_zeroed::<u8>(move raw_inv_visited, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_inv_visited } -> {
-                    |dyn|::release::<u8>(move kept_inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_inv_visited } ->
-                    alloc_tpdynbufs_6(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move ok_inv_visited
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_inv_visited } ->
+            alloc_tpdynbufs_6(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move ok_inv_visited
+            )
     }
 }
 
@@ -877,7 +819,7 @@ machine alloc_tpdynbufs_6(
     inv_visited: |dyn|::DynamicBuffer<u8>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move inv_visited);
             |dyn|::release::<u64>(move sel_proj_positions);
@@ -887,29 +829,16 @@ machine alloc_tpdynbufs_6(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_inv_stack } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_inv_stack, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_inv_stack } -> {
-                    |dyn|::release::<u64>(move kept_inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_inv_stack } ->
-                    alloc_tpdynbufs_7(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move ok_inv_stack
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_inv_stack } ->
+            alloc_tpdynbufs_7(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move ok_inv_stack
+            )
     }
 }
 
@@ -923,7 +852,7 @@ machine alloc_tpdynbufs_7(
     inv_stack: |dyn|::DynamicBuffer<u64>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(64u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move inv_stack);
             |dyn|::release::<u8>(move inv_visited);
@@ -934,31 +863,17 @@ machine alloc_tpdynbufs_7(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_inv_slots } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_inv_slots, 64u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_inv_slots } -> {
-                    |dyn|::release::<u64>(move kept_inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_inv_slots } ->
-                    alloc_tpdynbufs_8(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move ok_inv_slots
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_inv_slots } ->
+            alloc_tpdynbufs_8(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move ok_inv_slots
+            )
     }
 }
 
@@ -973,7 +888,7 @@ machine alloc_tpdynbufs_8(
     inv_slots: |dyn|::DynamicBuffer<u64>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|sync_invocations|::SynchronousEntryIdentity>(1u64) {
+    match |dyn|::allocate_zeroed::<|sync_invocations|::SynchronousEntryIdentity>(64u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move inv_slots);
             |dyn|::release::<u64>(move inv_stack);
@@ -985,33 +900,18 @@ machine alloc_tpdynbufs_8(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_inv_entries } ->
-            match |dyn|::resize_zeroed::<|sync_invocations|::SynchronousEntryIdentity>(move raw_inv_entries, 64u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_inv_entries } -> {
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move kept_inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_inv_entries } ->
-                    alloc_tpdynbufs_9(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move ok_inv_entries
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_inv_entries } ->
+            alloc_tpdynbufs_9(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move ok_inv_entries
+            )
     }
 }
 
@@ -1027,7 +927,7 @@ machine alloc_tpdynbufs_9(
     inv_entries: |dyn|::DynamicBuffer<|sync_invocations|::SynchronousEntryIdentity>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|provider_composition|::RequirementSlot>(1u64) {
+    match |dyn|::allocate_zeroed::<|provider_composition|::RequirementSlot>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
             |dyn|::release::<u64>(move inv_slots);
@@ -1040,35 +940,19 @@ machine alloc_tpdynbufs_9(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_req_slots } ->
-            match |dyn|::resize_zeroed::<|provider_composition|::RequirementSlot>(move raw_req_slots, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_req_slots } -> {
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move kept_req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_req_slots } ->
-                    alloc_tpdynbufs_10(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move ok_req_slots
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_req_slots } ->
+            alloc_tpdynbufs_10(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move ok_req_slots
+            )
     }
 }
 
@@ -1085,7 +969,7 @@ machine alloc_tpdynbufs_10(
     req_slots: |dyn|::DynamicBuffer<|provider_composition|::RequirementSlot>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|sync_invocations|::RowFactsSlice>(1u64) {
+    match |dyn|::allocate_zeroed::<|sync_invocations|::RowFactsSlice>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
             |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
@@ -1099,37 +983,20 @@ machine alloc_tpdynbufs_10(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_row_facts } ->
-            match |dyn|::resize_zeroed::<|sync_invocations|::RowFactsSlice>(move raw_row_facts, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_row_facts } -> {
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move kept_row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_row_facts } ->
-                    alloc_tpdynbufs_11(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move ok_row_facts
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_row_facts } ->
+            alloc_tpdynbufs_11(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move ok_row_facts
+            )
     }
 }
 
@@ -1147,7 +1014,7 @@ machine alloc_tpdynbufs_11(
     row_facts: |dyn|::DynamicBuffer<|sync_invocations|::RowFactsSlice>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|sync_invocations|::SynchronousBoundaryTarget>(1u64) {
+    match |dyn|::allocate_zeroed::<|sync_invocations|::SynchronousBoundaryTarget>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
             |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
@@ -1162,39 +1029,21 @@ machine alloc_tpdynbufs_11(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_checked_targets } ->
-            match |dyn|::resize_zeroed::<|sync_invocations|::SynchronousBoundaryTarget>(move raw_checked_targets, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_checked_targets } -> {
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move kept_checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_checked_targets } ->
-                    alloc_tpdynbufs_12(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move ok_checked_targets
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_checked_targets } ->
+            alloc_tpdynbufs_12(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move ok_checked_targets
+            )
     }
 }
 
@@ -1213,7 +1062,7 @@ machine alloc_tpdynbufs_12(
     checked_targets: |dyn|::DynamicBuffer<|sync_invocations|::SynchronousBoundaryTarget>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|sync_invocations|::SynchronousEntryIdentity>(1u64) {
+    match |dyn|::allocate_zeroed::<|sync_invocations|::SynchronousEntryIdentity>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
             |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
@@ -1229,41 +1078,22 @@ machine alloc_tpdynbufs_12(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_checked_entries } ->
-            match |dyn|::resize_zeroed::<|sync_invocations|::SynchronousEntryIdentity>(move raw_checked_entries, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_checked_entries } -> {
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move kept_checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_checked_entries } ->
-                    alloc_tpdynbufs_13(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move ok_checked_entries
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_checked_entries } ->
+            alloc_tpdynbufs_13(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move ok_checked_entries
+            )
     }
 }
 
@@ -1283,7 +1113,7 @@ machine alloc_tpdynbufs_13(
     checked_entries: |dyn|::DynamicBuffer<|sync_invocations|::SynchronousEntryIdentity>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
             |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
@@ -1300,43 +1130,23 @@ machine alloc_tpdynbufs_13(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_fused_row_pos_starts } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_fused_row_pos_starts, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_fused_row_pos_starts } -> {
-                    |dyn|::release::<u64>(move kept_fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_fused_row_pos_starts } ->
-                    alloc_tpdynbufs_14(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move checked_entries,
-                        move ok_fused_row_pos_starts
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_fused_row_pos_starts } ->
+            alloc_tpdynbufs_14(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move checked_entries,
+                move ok_fused_row_pos_starts
+            )
     }
 }
 
@@ -1357,7 +1167,7 @@ machine alloc_tpdynbufs_14(
     fused_row_pos_starts: |dyn|::DynamicBuffer<u64>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move fused_row_pos_starts);
             |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
@@ -1375,45 +1185,24 @@ machine alloc_tpdynbufs_14(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_fused_row_pos_lens } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_fused_row_pos_lens, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_fused_row_pos_lens } -> {
-                    |dyn|::release::<u64>(move kept_fused_row_pos_lens);
-                    |dyn|::release::<u64>(move fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_fused_row_pos_lens } ->
-                    alloc_tpdynbufs_15(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move checked_entries,
-                        move fused_row_pos_starts,
-                        move ok_fused_row_pos_lens
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_fused_row_pos_lens } ->
+            alloc_tpdynbufs_15(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move checked_entries,
+                move fused_row_pos_starts,
+                move ok_fused_row_pos_lens
+            )
     }
 }
 
@@ -1435,7 +1224,7 @@ machine alloc_tpdynbufs_15(
     fused_row_pos_lens: |dyn|::DynamicBuffer<u64>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u8>(1u64) {
+    match |dyn|::allocate_zeroed::<u8>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move fused_row_pos_lens);
             |dyn|::release::<u64>(move fused_row_pos_starts);
@@ -1454,47 +1243,25 @@ machine alloc_tpdynbufs_15(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_fused_row_has_proj } ->
-            match |dyn|::resize_zeroed::<u8>(move raw_fused_row_has_proj, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_fused_row_has_proj } -> {
-                    |dyn|::release::<u8>(move kept_fused_row_has_proj);
-                    |dyn|::release::<u64>(move fused_row_pos_lens);
-                    |dyn|::release::<u64>(move fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_fused_row_has_proj } ->
-                    alloc_tpdynbufs_16(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move checked_entries,
-                        move fused_row_pos_starts,
-                        move fused_row_pos_lens,
-                        move ok_fused_row_has_proj
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_fused_row_has_proj } ->
+            alloc_tpdynbufs_16(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move checked_entries,
+                move fused_row_pos_starts,
+                move fused_row_pos_lens,
+                move ok_fused_row_has_proj
+            )
     }
 }
 
@@ -1517,7 +1284,7 @@ machine alloc_tpdynbufs_16(
     fused_row_has_proj: |dyn|::DynamicBuffer<u8>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move fused_row_has_proj);
             |dyn|::release::<u64>(move fused_row_pos_lens);
@@ -1537,49 +1304,26 @@ machine alloc_tpdynbufs_16(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_fused_positions } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_fused_positions, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_fused_positions } -> {
-                    |dyn|::release::<u64>(move kept_fused_positions);
-                    |dyn|::release::<u8>(move fused_row_has_proj);
-                    |dyn|::release::<u64>(move fused_row_pos_lens);
-                    |dyn|::release::<u64>(move fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_fused_positions } ->
-                    alloc_tpdynbufs_17(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move checked_entries,
-                        move fused_row_pos_starts,
-                        move fused_row_pos_lens,
-                        move fused_row_has_proj,
-                        move ok_fused_positions
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_fused_positions } ->
+            alloc_tpdynbufs_17(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move checked_entries,
+                move fused_row_pos_starts,
+                move fused_row_pos_lens,
+                move fused_row_has_proj,
+                move ok_fused_positions
+            )
     }
 }
 
@@ -1603,7 +1347,7 @@ machine alloc_tpdynbufs_17(
     fused_positions: |dyn|::DynamicBuffer<u64>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(64u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move fused_positions);
             |dyn|::release::<u8>(move fused_row_has_proj);
@@ -1624,51 +1368,27 @@ machine alloc_tpdynbufs_17(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sync_plan_edge_starts } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_sync_plan_edge_starts, 64u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sync_plan_edge_starts } -> {
-                    |dyn|::release::<u64>(move kept_sync_plan_edge_starts);
-                    |dyn|::release::<u64>(move fused_positions);
-                    |dyn|::release::<u8>(move fused_row_has_proj);
-                    |dyn|::release::<u64>(move fused_row_pos_lens);
-                    |dyn|::release::<u64>(move fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sync_plan_edge_starts } ->
-                    alloc_tpdynbufs_18(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move checked_entries,
-                        move fused_row_pos_starts,
-                        move fused_row_pos_lens,
-                        move fused_row_has_proj,
-                        move fused_positions,
-                        move ok_sync_plan_edge_starts
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sync_plan_edge_starts } ->
+            alloc_tpdynbufs_18(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move checked_entries,
+                move fused_row_pos_starts,
+                move fused_row_pos_lens,
+                move fused_row_has_proj,
+                move fused_positions,
+                move ok_sync_plan_edge_starts
+            )
     }
 }
 
@@ -1693,7 +1413,7 @@ machine alloc_tpdynbufs_18(
     sync_plan_edge_starts: |dyn|::DynamicBuffer<u64>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(64u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move sync_plan_edge_starts);
             |dyn|::release::<u64>(move fused_positions);
@@ -1715,53 +1435,28 @@ machine alloc_tpdynbufs_18(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sync_plan_edge_lens } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_sync_plan_edge_lens, 64u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sync_plan_edge_lens } -> {
-                    |dyn|::release::<u64>(move kept_sync_plan_edge_lens);
-                    |dyn|::release::<u64>(move sync_plan_edge_starts);
-                    |dyn|::release::<u64>(move fused_positions);
-                    |dyn|::release::<u8>(move fused_row_has_proj);
-                    |dyn|::release::<u64>(move fused_row_pos_lens);
-                    |dyn|::release::<u64>(move fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sync_plan_edge_lens } ->
-                    alloc_tpdynbufs_19(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move checked_entries,
-                        move fused_row_pos_starts,
-                        move fused_row_pos_lens,
-                        move fused_row_has_proj,
-                        move fused_positions,
-                        move sync_plan_edge_starts,
-                        move ok_sync_plan_edge_lens
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sync_plan_edge_lens } ->
+            alloc_tpdynbufs_19(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move checked_entries,
+                move fused_row_pos_starts,
+                move fused_row_pos_lens,
+                move fused_row_has_proj,
+                move fused_positions,
+                move sync_plan_edge_starts,
+                move ok_sync_plan_edge_lens
+            )
     }
 }
 
@@ -1787,7 +1482,7 @@ machine alloc_tpdynbufs_19(
     sync_plan_edge_lens: |dyn|::DynamicBuffer<u64>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move sync_plan_edge_lens);
             |dyn|::release::<u64>(move sync_plan_edge_starts);
@@ -1810,55 +1505,29 @@ machine alloc_tpdynbufs_19(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sync_plan_edges } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_sync_plan_edges, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sync_plan_edges } -> {
-                    |dyn|::release::<u64>(move kept_sync_plan_edges);
-                    |dyn|::release::<u64>(move sync_plan_edge_lens);
-                    |dyn|::release::<u64>(move sync_plan_edge_starts);
-                    |dyn|::release::<u64>(move fused_positions);
-                    |dyn|::release::<u8>(move fused_row_has_proj);
-                    |dyn|::release::<u64>(move fused_row_pos_lens);
-                    |dyn|::release::<u64>(move fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sync_plan_edges } ->
-                    alloc_tpdynbufs_20(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move checked_entries,
-                        move fused_row_pos_starts,
-                        move fused_row_pos_lens,
-                        move fused_row_has_proj,
-                        move fused_positions,
-                        move sync_plan_edge_starts,
-                        move sync_plan_edge_lens,
-                        move ok_sync_plan_edges
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sync_plan_edges } ->
+            alloc_tpdynbufs_20(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move checked_entries,
+                move fused_row_pos_starts,
+                move fused_row_pos_lens,
+                move fused_row_has_proj,
+                move fused_positions,
+                move sync_plan_edge_starts,
+                move sync_plan_edge_lens,
+                move ok_sync_plan_edges
+            )
     }
 }
 
@@ -1885,7 +1554,7 @@ machine alloc_tpdynbufs_20(
     sync_plan_edges: |dyn|::DynamicBuffer<u64>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(64u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move sync_plan_edges);
             |dyn|::release::<u64>(move sync_plan_edge_lens);
@@ -1909,57 +1578,30 @@ machine alloc_tpdynbufs_20(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sync_plan_row_node_starts } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_sync_plan_row_node_starts, 64u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sync_plan_row_node_starts } -> {
-                    |dyn|::release::<u64>(move kept_sync_plan_row_node_starts);
-                    |dyn|::release::<u64>(move sync_plan_edges);
-                    |dyn|::release::<u64>(move sync_plan_edge_lens);
-                    |dyn|::release::<u64>(move sync_plan_edge_starts);
-                    |dyn|::release::<u64>(move fused_positions);
-                    |dyn|::release::<u8>(move fused_row_has_proj);
-                    |dyn|::release::<u64>(move fused_row_pos_lens);
-                    |dyn|::release::<u64>(move fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sync_plan_row_node_starts } ->
-                    alloc_tpdynbufs_21(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move checked_entries,
-                        move fused_row_pos_starts,
-                        move fused_row_pos_lens,
-                        move fused_row_has_proj,
-                        move fused_positions,
-                        move sync_plan_edge_starts,
-                        move sync_plan_edge_lens,
-                        move sync_plan_edges,
-                        move ok_sync_plan_row_node_starts
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sync_plan_row_node_starts } ->
+            alloc_tpdynbufs_21(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move checked_entries,
+                move fused_row_pos_starts,
+                move fused_row_pos_lens,
+                move fused_row_has_proj,
+                move fused_positions,
+                move sync_plan_edge_starts,
+                move sync_plan_edge_lens,
+                move sync_plan_edges,
+                move ok_sync_plan_row_node_starts
+            )
     }
 }
 
@@ -1987,7 +1629,7 @@ machine alloc_tpdynbufs_21(
     sync_plan_row_node_starts: |dyn|::DynamicBuffer<u64>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(64u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move sync_plan_row_node_starts);
             |dyn|::release::<u64>(move sync_plan_edges);
@@ -2012,59 +1654,31 @@ machine alloc_tpdynbufs_21(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sync_plan_row_node_lens } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_sync_plan_row_node_lens, 64u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sync_plan_row_node_lens } -> {
-                    |dyn|::release::<u64>(move kept_sync_plan_row_node_lens);
-                    |dyn|::release::<u64>(move sync_plan_row_node_starts);
-                    |dyn|::release::<u64>(move sync_plan_edges);
-                    |dyn|::release::<u64>(move sync_plan_edge_lens);
-                    |dyn|::release::<u64>(move sync_plan_edge_starts);
-                    |dyn|::release::<u64>(move fused_positions);
-                    |dyn|::release::<u8>(move fused_row_has_proj);
-                    |dyn|::release::<u64>(move fused_row_pos_lens);
-                    |dyn|::release::<u64>(move fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sync_plan_row_node_lens } ->
-                    alloc_tpdynbufs_22(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move checked_entries,
-                        move fused_row_pos_starts,
-                        move fused_row_pos_lens,
-                        move fused_row_has_proj,
-                        move fused_positions,
-                        move sync_plan_edge_starts,
-                        move sync_plan_edge_lens,
-                        move sync_plan_edges,
-                        move sync_plan_row_node_starts,
-                        move ok_sync_plan_row_node_lens
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sync_plan_row_node_lens } ->
+            alloc_tpdynbufs_22(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move checked_entries,
+                move fused_row_pos_starts,
+                move fused_row_pos_lens,
+                move fused_row_has_proj,
+                move fused_positions,
+                move sync_plan_edge_starts,
+                move sync_plan_edge_lens,
+                move sync_plan_edges,
+                move sync_plan_row_node_starts,
+                move ok_sync_plan_row_node_lens
+            )
     }
 }
 
@@ -2093,7 +1707,7 @@ machine alloc_tpdynbufs_22(
     sync_plan_row_node_lens: |dyn|::DynamicBuffer<u64>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|sync_invocations|::RowEdge>(1u64) {
+    match |dyn|::allocate_zeroed::<|sync_invocations|::RowEdge>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move sync_plan_row_node_lens);
             |dyn|::release::<u64>(move sync_plan_row_node_starts);
@@ -2119,61 +1733,32 @@ machine alloc_tpdynbufs_22(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sync_row_edges } ->
-            match |dyn|::resize_zeroed::<|sync_invocations|::RowEdge>(move raw_sync_row_edges, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sync_row_edges } -> {
-                    |dyn|::release::<|sync_invocations|::RowEdge>(move kept_sync_row_edges);
-                    |dyn|::release::<u64>(move sync_plan_row_node_lens);
-                    |dyn|::release::<u64>(move sync_plan_row_node_starts);
-                    |dyn|::release::<u64>(move sync_plan_edges);
-                    |dyn|::release::<u64>(move sync_plan_edge_lens);
-                    |dyn|::release::<u64>(move sync_plan_edge_starts);
-                    |dyn|::release::<u64>(move fused_positions);
-                    |dyn|::release::<u8>(move fused_row_has_proj);
-                    |dyn|::release::<u64>(move fused_row_pos_lens);
-                    |dyn|::release::<u64>(move fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sync_row_edges } ->
-                    alloc_tpdynbufs_23(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move checked_entries,
-                        move fused_row_pos_starts,
-                        move fused_row_pos_lens,
-                        move fused_row_has_proj,
-                        move fused_positions,
-                        move sync_plan_edge_starts,
-                        move sync_plan_edge_lens,
-                        move sync_plan_edges,
-                        move sync_plan_row_node_starts,
-                        move sync_plan_row_node_lens,
-                        move ok_sync_row_edges
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sync_row_edges } ->
+            alloc_tpdynbufs_23(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move checked_entries,
+                move fused_row_pos_starts,
+                move fused_row_pos_lens,
+                move fused_row_has_proj,
+                move fused_positions,
+                move sync_plan_edge_starts,
+                move sync_plan_edge_lens,
+                move sync_plan_edges,
+                move sync_plan_row_node_starts,
+                move sync_plan_row_node_lens,
+                move ok_sync_row_edges
+            )
     }
 }
 
@@ -2203,7 +1788,7 @@ machine alloc_tpdynbufs_23(
     sync_row_edges: |dyn|::DynamicBuffer<|sync_invocations|::RowEdge>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|sync_invocations|::SynchronousBoundaryTarget>(1u64) {
+    match |dyn|::allocate_zeroed::<|sync_invocations|::SynchronousBoundaryTarget>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|sync_invocations|::RowEdge>(move sync_row_edges);
             |dyn|::release::<u64>(move sync_plan_row_node_lens);
@@ -2230,63 +1815,33 @@ machine alloc_tpdynbufs_23(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sync_authored_targets } ->
-            match |dyn|::resize_zeroed::<|sync_invocations|::SynchronousBoundaryTarget>(move raw_sync_authored_targets, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sync_authored_targets } -> {
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move kept_sync_authored_targets);
-                    |dyn|::release::<|sync_invocations|::RowEdge>(move sync_row_edges);
-                    |dyn|::release::<u64>(move sync_plan_row_node_lens);
-                    |dyn|::release::<u64>(move sync_plan_row_node_starts);
-                    |dyn|::release::<u64>(move sync_plan_edges);
-                    |dyn|::release::<u64>(move sync_plan_edge_lens);
-                    |dyn|::release::<u64>(move sync_plan_edge_starts);
-                    |dyn|::release::<u64>(move fused_positions);
-                    |dyn|::release::<u8>(move fused_row_has_proj);
-                    |dyn|::release::<u64>(move fused_row_pos_lens);
-                    |dyn|::release::<u64>(move fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sync_authored_targets } ->
-                    alloc_tpdynbufs_24(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move checked_entries,
-                        move fused_row_pos_starts,
-                        move fused_row_pos_lens,
-                        move fused_row_has_proj,
-                        move fused_positions,
-                        move sync_plan_edge_starts,
-                        move sync_plan_edge_lens,
-                        move sync_plan_edges,
-                        move sync_plan_row_node_starts,
-                        move sync_plan_row_node_lens,
-                        move sync_row_edges,
-                        move ok_sync_authored_targets
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sync_authored_targets } ->
+            alloc_tpdynbufs_24(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move checked_entries,
+                move fused_row_pos_starts,
+                move fused_row_pos_lens,
+                move fused_row_has_proj,
+                move fused_positions,
+                move sync_plan_edge_starts,
+                move sync_plan_edge_lens,
+                move sync_plan_edges,
+                move sync_plan_row_node_starts,
+                move sync_plan_row_node_lens,
+                move sync_row_edges,
+                move ok_sync_authored_targets
+            )
     }
 }
 
@@ -2317,7 +1872,7 @@ machine alloc_tpdynbufs_24(
     sync_authored_targets: |dyn|::DynamicBuffer<|sync_invocations|::SynchronousBoundaryTarget>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|sync_invocations|::SynchronousEntryIdentity>(1u64) {
+    match |dyn|::allocate_zeroed::<|sync_invocations|::SynchronousEntryIdentity>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move sync_authored_targets);
             |dyn|::release::<|sync_invocations|::RowEdge>(move sync_row_edges);
@@ -2345,65 +1900,34 @@ machine alloc_tpdynbufs_24(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sync_authored_entries } ->
-            match |dyn|::resize_zeroed::<|sync_invocations|::SynchronousEntryIdentity>(move raw_sync_authored_entries, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sync_authored_entries } -> {
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move kept_sync_authored_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move sync_authored_targets);
-                    |dyn|::release::<|sync_invocations|::RowEdge>(move sync_row_edges);
-                    |dyn|::release::<u64>(move sync_plan_row_node_lens);
-                    |dyn|::release::<u64>(move sync_plan_row_node_starts);
-                    |dyn|::release::<u64>(move sync_plan_edges);
-                    |dyn|::release::<u64>(move sync_plan_edge_lens);
-                    |dyn|::release::<u64>(move sync_plan_edge_starts);
-                    |dyn|::release::<u64>(move fused_positions);
-                    |dyn|::release::<u8>(move fused_row_has_proj);
-                    |dyn|::release::<u64>(move fused_row_pos_lens);
-                    |dyn|::release::<u64>(move fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sync_authored_entries } ->
-                    alloc_tpdynbufs_25(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move checked_entries,
-                        move fused_row_pos_starts,
-                        move fused_row_pos_lens,
-                        move fused_row_has_proj,
-                        move fused_positions,
-                        move sync_plan_edge_starts,
-                        move sync_plan_edge_lens,
-                        move sync_plan_edges,
-                        move sync_plan_row_node_starts,
-                        move sync_plan_row_node_lens,
-                        move sync_row_edges,
-                        move sync_authored_targets,
-                        move ok_sync_authored_entries
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sync_authored_entries } ->
+            alloc_tpdynbufs_25(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move checked_entries,
+                move fused_row_pos_starts,
+                move fused_row_pos_lens,
+                move fused_row_has_proj,
+                move fused_positions,
+                move sync_plan_edge_starts,
+                move sync_plan_edge_lens,
+                move sync_plan_edges,
+                move sync_plan_row_node_starts,
+                move sync_plan_row_node_lens,
+                move sync_row_edges,
+                move sync_authored_targets,
+                move ok_sync_authored_entries
+            )
     }
 }
 
@@ -2435,7 +1959,7 @@ machine alloc_tpdynbufs_25(
     sync_authored_entries: |dyn|::DynamicBuffer<|sync_invocations|::SynchronousEntryIdentity>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|sync_invocations|::RowCompositionNode>(1u64) {
+    match |dyn|::allocate_zeroed::<|sync_invocations|::RowCompositionNode>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move sync_authored_entries);
             |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move sync_authored_targets);
@@ -2464,67 +1988,35 @@ machine alloc_tpdynbufs_25(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sync_row_nodes } ->
-            match |dyn|::resize_zeroed::<|sync_invocations|::RowCompositionNode>(move raw_sync_row_nodes, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sync_row_nodes } -> {
-                    |dyn|::release::<|sync_invocations|::RowCompositionNode>(move kept_sync_row_nodes);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move sync_authored_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move sync_authored_targets);
-                    |dyn|::release::<|sync_invocations|::RowEdge>(move sync_row_edges);
-                    |dyn|::release::<u64>(move sync_plan_row_node_lens);
-                    |dyn|::release::<u64>(move sync_plan_row_node_starts);
-                    |dyn|::release::<u64>(move sync_plan_edges);
-                    |dyn|::release::<u64>(move sync_plan_edge_lens);
-                    |dyn|::release::<u64>(move sync_plan_edge_starts);
-                    |dyn|::release::<u64>(move fused_positions);
-                    |dyn|::release::<u8>(move fused_row_has_proj);
-                    |dyn|::release::<u64>(move fused_row_pos_lens);
-                    |dyn|::release::<u64>(move fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sync_row_nodes } ->
-                    alloc_tpdynbufs_26(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move checked_entries,
-                        move fused_row_pos_starts,
-                        move fused_row_pos_lens,
-                        move fused_row_has_proj,
-                        move fused_positions,
-                        move sync_plan_edge_starts,
-                        move sync_plan_edge_lens,
-                        move sync_plan_edges,
-                        move sync_plan_row_node_starts,
-                        move sync_plan_row_node_lens,
-                        move sync_row_edges,
-                        move sync_authored_targets,
-                        move sync_authored_entries,
-                        move ok_sync_row_nodes
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sync_row_nodes } ->
+            alloc_tpdynbufs_26(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move checked_entries,
+                move fused_row_pos_starts,
+                move fused_row_pos_lens,
+                move fused_row_has_proj,
+                move fused_positions,
+                move sync_plan_edge_starts,
+                move sync_plan_edge_lens,
+                move sync_plan_edges,
+                move sync_plan_row_node_starts,
+                move sync_plan_row_node_lens,
+                move sync_row_edges,
+                move sync_authored_targets,
+                move sync_authored_entries,
+                move ok_sync_row_nodes
+            )
     }
 }
 
@@ -2557,7 +2049,7 @@ machine alloc_tpdynbufs_26(
     sync_row_nodes: |dyn|::DynamicBuffer<|sync_invocations|::RowCompositionNode>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u8>(1u64) {
+    match |dyn|::allocate_zeroed::<u8>(64u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|sync_invocations|::RowCompositionNode>(move sync_row_nodes);
             |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move sync_authored_entries);
@@ -2587,69 +2079,36 @@ machine alloc_tpdynbufs_26(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sync_color } ->
-            match |dyn|::resize_zeroed::<u8>(move raw_sync_color, 64u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sync_color } -> {
-                    |dyn|::release::<u8>(move kept_sync_color);
-                    |dyn|::release::<|sync_invocations|::RowCompositionNode>(move sync_row_nodes);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move sync_authored_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move sync_authored_targets);
-                    |dyn|::release::<|sync_invocations|::RowEdge>(move sync_row_edges);
-                    |dyn|::release::<u64>(move sync_plan_row_node_lens);
-                    |dyn|::release::<u64>(move sync_plan_row_node_starts);
-                    |dyn|::release::<u64>(move sync_plan_edges);
-                    |dyn|::release::<u64>(move sync_plan_edge_lens);
-                    |dyn|::release::<u64>(move sync_plan_edge_starts);
-                    |dyn|::release::<u64>(move fused_positions);
-                    |dyn|::release::<u8>(move fused_row_has_proj);
-                    |dyn|::release::<u64>(move fused_row_pos_lens);
-                    |dyn|::release::<u64>(move fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sync_color } ->
-                    alloc_tpdynbufs_27(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move checked_entries,
-                        move fused_row_pos_starts,
-                        move fused_row_pos_lens,
-                        move fused_row_has_proj,
-                        move fused_positions,
-                        move sync_plan_edge_starts,
-                        move sync_plan_edge_lens,
-                        move sync_plan_edges,
-                        move sync_plan_row_node_starts,
-                        move sync_plan_row_node_lens,
-                        move sync_row_edges,
-                        move sync_authored_targets,
-                        move sync_authored_entries,
-                        move sync_row_nodes,
-                        move ok_sync_color
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sync_color } ->
+            alloc_tpdynbufs_27(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move checked_entries,
+                move fused_row_pos_starts,
+                move fused_row_pos_lens,
+                move fused_row_has_proj,
+                move fused_positions,
+                move sync_plan_edge_starts,
+                move sync_plan_edge_lens,
+                move sync_plan_edges,
+                move sync_plan_row_node_starts,
+                move sync_plan_row_node_lens,
+                move sync_row_edges,
+                move sync_authored_targets,
+                move sync_authored_entries,
+                move sync_row_nodes,
+                move ok_sync_color
+            )
     }
 }
 
@@ -2683,7 +2142,7 @@ machine alloc_tpdynbufs_27(
     sync_color: |dyn|::DynamicBuffer<u8>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(64u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move sync_color);
             |dyn|::release::<|sync_invocations|::RowCompositionNode>(move sync_row_nodes);
@@ -2714,71 +2173,37 @@ machine alloc_tpdynbufs_27(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sync_dfs_nodes } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_sync_dfs_nodes, 64u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sync_dfs_nodes } -> {
-                    |dyn|::release::<u64>(move kept_sync_dfs_nodes);
-                    |dyn|::release::<u8>(move sync_color);
-                    |dyn|::release::<|sync_invocations|::RowCompositionNode>(move sync_row_nodes);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move sync_authored_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move sync_authored_targets);
-                    |dyn|::release::<|sync_invocations|::RowEdge>(move sync_row_edges);
-                    |dyn|::release::<u64>(move sync_plan_row_node_lens);
-                    |dyn|::release::<u64>(move sync_plan_row_node_starts);
-                    |dyn|::release::<u64>(move sync_plan_edges);
-                    |dyn|::release::<u64>(move sync_plan_edge_lens);
-                    |dyn|::release::<u64>(move sync_plan_edge_starts);
-                    |dyn|::release::<u64>(move fused_positions);
-                    |dyn|::release::<u8>(move fused_row_has_proj);
-                    |dyn|::release::<u64>(move fused_row_pos_lens);
-                    |dyn|::release::<u64>(move fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sync_dfs_nodes } ->
-                    alloc_tpdynbufs_28(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move checked_entries,
-                        move fused_row_pos_starts,
-                        move fused_row_pos_lens,
-                        move fused_row_has_proj,
-                        move fused_positions,
-                        move sync_plan_edge_starts,
-                        move sync_plan_edge_lens,
-                        move sync_plan_edges,
-                        move sync_plan_row_node_starts,
-                        move sync_plan_row_node_lens,
-                        move sync_row_edges,
-                        move sync_authored_targets,
-                        move sync_authored_entries,
-                        move sync_row_nodes,
-                        move sync_color,
-                        move ok_sync_dfs_nodes
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sync_dfs_nodes } ->
+            alloc_tpdynbufs_28(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move checked_entries,
+                move fused_row_pos_starts,
+                move fused_row_pos_lens,
+                move fused_row_has_proj,
+                move fused_positions,
+                move sync_plan_edge_starts,
+                move sync_plan_edge_lens,
+                move sync_plan_edges,
+                move sync_plan_row_node_starts,
+                move sync_plan_row_node_lens,
+                move sync_row_edges,
+                move sync_authored_targets,
+                move sync_authored_entries,
+                move sync_row_nodes,
+                move sync_color,
+                move ok_sync_dfs_nodes
+            )
     }
 }
 
@@ -2813,7 +2238,7 @@ machine alloc_tpdynbufs_28(
     sync_dfs_nodes: |dyn|::DynamicBuffer<u64>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(64u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move sync_dfs_nodes);
             |dyn|::release::<u8>(move sync_color);
@@ -2845,73 +2270,38 @@ machine alloc_tpdynbufs_28(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sync_dfs_edge_pos } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_sync_dfs_edge_pos, 64u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sync_dfs_edge_pos } -> {
-                    |dyn|::release::<u64>(move kept_sync_dfs_edge_pos);
-                    |dyn|::release::<u64>(move sync_dfs_nodes);
-                    |dyn|::release::<u8>(move sync_color);
-                    |dyn|::release::<|sync_invocations|::RowCompositionNode>(move sync_row_nodes);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move sync_authored_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move sync_authored_targets);
-                    |dyn|::release::<|sync_invocations|::RowEdge>(move sync_row_edges);
-                    |dyn|::release::<u64>(move sync_plan_row_node_lens);
-                    |dyn|::release::<u64>(move sync_plan_row_node_starts);
-                    |dyn|::release::<u64>(move sync_plan_edges);
-                    |dyn|::release::<u64>(move sync_plan_edge_lens);
-                    |dyn|::release::<u64>(move sync_plan_edge_starts);
-                    |dyn|::release::<u64>(move fused_positions);
-                    |dyn|::release::<u8>(move fused_row_has_proj);
-                    |dyn|::release::<u64>(move fused_row_pos_lens);
-                    |dyn|::release::<u64>(move fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sync_dfs_edge_pos } ->
-                    alloc_tpdynbufs_29(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move checked_entries,
-                        move fused_row_pos_starts,
-                        move fused_row_pos_lens,
-                        move fused_row_has_proj,
-                        move fused_positions,
-                        move sync_plan_edge_starts,
-                        move sync_plan_edge_lens,
-                        move sync_plan_edges,
-                        move sync_plan_row_node_starts,
-                        move sync_plan_row_node_lens,
-                        move sync_row_edges,
-                        move sync_authored_targets,
-                        move sync_authored_entries,
-                        move sync_row_nodes,
-                        move sync_color,
-                        move sync_dfs_nodes,
-                        move ok_sync_dfs_edge_pos
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sync_dfs_edge_pos } ->
+            alloc_tpdynbufs_29(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move checked_entries,
+                move fused_row_pos_starts,
+                move fused_row_pos_lens,
+                move fused_row_has_proj,
+                move fused_positions,
+                move sync_plan_edge_starts,
+                move sync_plan_edge_lens,
+                move sync_plan_edges,
+                move sync_plan_row_node_starts,
+                move sync_plan_row_node_lens,
+                move sync_row_edges,
+                move sync_authored_targets,
+                move sync_authored_entries,
+                move sync_row_nodes,
+                move sync_color,
+                move sync_dfs_nodes,
+                move ok_sync_dfs_edge_pos
+            )
     }
 }
 
@@ -2947,7 +2337,7 @@ machine alloc_tpdynbufs_29(
     sync_dfs_edge_pos: |dyn|::DynamicBuffer<u64>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u8>(1u64) {
+    match |dyn|::allocate_zeroed::<u8>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move sync_dfs_edge_pos);
             |dyn|::release::<u64>(move sync_dfs_nodes);
@@ -2980,75 +2370,39 @@ machine alloc_tpdynbufs_29(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sync_visited } ->
-            match |dyn|::resize_zeroed::<u8>(move raw_sync_visited, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sync_visited } -> {
-                    |dyn|::release::<u8>(move kept_sync_visited);
-                    |dyn|::release::<u64>(move sync_dfs_edge_pos);
-                    |dyn|::release::<u64>(move sync_dfs_nodes);
-                    |dyn|::release::<u8>(move sync_color);
-                    |dyn|::release::<|sync_invocations|::RowCompositionNode>(move sync_row_nodes);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move sync_authored_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move sync_authored_targets);
-                    |dyn|::release::<|sync_invocations|::RowEdge>(move sync_row_edges);
-                    |dyn|::release::<u64>(move sync_plan_row_node_lens);
-                    |dyn|::release::<u64>(move sync_plan_row_node_starts);
-                    |dyn|::release::<u64>(move sync_plan_edges);
-                    |dyn|::release::<u64>(move sync_plan_edge_lens);
-                    |dyn|::release::<u64>(move sync_plan_edge_starts);
-                    |dyn|::release::<u64>(move fused_positions);
-                    |dyn|::release::<u8>(move fused_row_has_proj);
-                    |dyn|::release::<u64>(move fused_row_pos_lens);
-                    |dyn|::release::<u64>(move fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sync_visited } ->
-                    alloc_tpdynbufs_30(
-                        move expected_roster,
-                        move sorted_supplied,
-                        move folded_preimages,
-                        move sel_proj_rows,
-                        move sel_proj_positions,
-                        move inv_visited,
-                        move inv_stack,
-                        move inv_slots,
-                        move inv_entries,
-                        move req_slots,
-                        move row_facts,
-                        move checked_targets,
-                        move checked_entries,
-                        move fused_row_pos_starts,
-                        move fused_row_pos_lens,
-                        move fused_row_has_proj,
-                        move fused_positions,
-                        move sync_plan_edge_starts,
-                        move sync_plan_edge_lens,
-                        move sync_plan_edges,
-                        move sync_plan_row_node_starts,
-                        move sync_plan_row_node_lens,
-                        move sync_row_edges,
-                        move sync_authored_targets,
-                        move sync_authored_entries,
-                        move sync_row_nodes,
-                        move sync_color,
-                        move sync_dfs_nodes,
-                        move sync_dfs_edge_pos,
-                        move ok_sync_visited
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sync_visited } ->
+            alloc_tpdynbufs_30(
+                move expected_roster,
+                move sorted_supplied,
+                move folded_preimages,
+                move sel_proj_rows,
+                move sel_proj_positions,
+                move inv_visited,
+                move inv_stack,
+                move inv_slots,
+                move inv_entries,
+                move req_slots,
+                move row_facts,
+                move checked_targets,
+                move checked_entries,
+                move fused_row_pos_starts,
+                move fused_row_pos_lens,
+                move fused_row_has_proj,
+                move fused_positions,
+                move sync_plan_edge_starts,
+                move sync_plan_edge_lens,
+                move sync_plan_edges,
+                move sync_plan_row_node_starts,
+                move sync_plan_row_node_lens,
+                move sync_row_edges,
+                move sync_authored_targets,
+                move sync_authored_entries,
+                move sync_row_nodes,
+                move sync_color,
+                move sync_dfs_nodes,
+                move sync_dfs_edge_pos,
+                move ok_sync_visited
+            )
     }
 }
 
@@ -3085,7 +2439,7 @@ machine alloc_tpdynbufs_30(
     sync_visited: |dyn|::DynamicBuffer<u8>
 ) -> TpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move sync_visited);
             |dyn|::release::<u64>(move sync_dfs_edge_pos);
@@ -3119,78 +2473,41 @@ machine alloc_tpdynbufs_30(
             |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
             TpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sync_stack } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_sync_stack, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sync_stack } -> {
-                    |dyn|::release::<u64>(move kept_sync_stack);
-                    |dyn|::release::<u8>(move sync_visited);
-                    |dyn|::release::<u64>(move sync_dfs_edge_pos);
-                    |dyn|::release::<u64>(move sync_dfs_nodes);
-                    |dyn|::release::<u8>(move sync_color);
-                    |dyn|::release::<|sync_invocations|::RowCompositionNode>(move sync_row_nodes);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move sync_authored_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move sync_authored_targets);
-                    |dyn|::release::<|sync_invocations|::RowEdge>(move sync_row_edges);
-                    |dyn|::release::<u64>(move sync_plan_row_node_lens);
-                    |dyn|::release::<u64>(move sync_plan_row_node_starts);
-                    |dyn|::release::<u64>(move sync_plan_edges);
-                    |dyn|::release::<u64>(move sync_plan_edge_lens);
-                    |dyn|::release::<u64>(move sync_plan_edge_starts);
-                    |dyn|::release::<u64>(move fused_positions);
-                    |dyn|::release::<u8>(move fused_row_has_proj);
-                    |dyn|::release::<u64>(move fused_row_pos_lens);
-                    |dyn|::release::<u64>(move fused_row_pos_starts);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move checked_entries);
-                    |dyn|::release::<|sync_invocations|::SynchronousBoundaryTarget>(move checked_targets);
-                    |dyn|::release::<|sync_invocations|::RowFactsSlice>(move row_facts);
-                    |dyn|::release::<|provider_composition|::RequirementSlot>(move req_slots);
-                    |dyn|::release::<|sync_invocations|::SynchronousEntryIdentity>(move inv_entries);
-                    |dyn|::release::<u64>(move inv_slots);
-                    |dyn|::release::<u64>(move inv_stack);
-                    |dyn|::release::<u8>(move inv_visited);
-                    |dyn|::release::<u64>(move sel_proj_positions);
-                    |dyn|::release::<|provider_selections|::ProjectedRowSlice>(move sel_proj_rows);
-                    |dyn|::release::<|sync_invocations|::Digest32>(move folded_preimages);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move sorted_supplied);
-                    |dyn|::release::<|provider_selections|::ProviderInstallationSelection>(move expected_roster);
-                    TpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sync_stack } ->
-                    TpDynAlloc::Ok {
-                        bufs: TpDynBufs {
-                            expected_roster: move expected_roster,
-                            sorted_supplied: move sorted_supplied,
-                            folded_preimages: move folded_preimages,
-                            sel_proj_rows: move sel_proj_rows,
-                            sel_proj_positions: move sel_proj_positions,
-                            inv_visited: move inv_visited,
-                            inv_stack: move inv_stack,
-                            inv_slots: move inv_slots,
-                            inv_entries: move inv_entries,
-                            req_slots: move req_slots,
-                            row_facts: move row_facts,
-                            checked_targets: move checked_targets,
-                            checked_entries: move checked_entries,
-                            fused_row_pos_starts: move fused_row_pos_starts,
-                            fused_row_pos_lens: move fused_row_pos_lens,
-                            fused_row_has_proj: move fused_row_has_proj,
-                            fused_positions: move fused_positions,
-                            sync_plan_edge_starts: move sync_plan_edge_starts,
-                            sync_plan_edge_lens: move sync_plan_edge_lens,
-                            sync_plan_edges: move sync_plan_edges,
-                            sync_plan_row_node_starts: move sync_plan_row_node_starts,
-                            sync_plan_row_node_lens: move sync_plan_row_node_lens,
-                            sync_row_edges: move sync_row_edges,
-                            sync_authored_targets: move sync_authored_targets,
-                            sync_authored_entries: move sync_authored_entries,
-                            sync_row_nodes: move sync_row_nodes,
-                            sync_color: move sync_color,
-                            sync_dfs_nodes: move sync_dfs_nodes,
-                            sync_dfs_edge_pos: move sync_dfs_edge_pos,
-                            sync_visited: move sync_visited,
-                            sync_stack: move ok_sync_stack
-                        }
-                    }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sync_stack } ->
+            TpDynAlloc::Ok {
+                bufs: TpDynBufs {
+                    expected_roster: move expected_roster,
+                    sorted_supplied: move sorted_supplied,
+                    folded_preimages: move folded_preimages,
+                    sel_proj_rows: move sel_proj_rows,
+                    sel_proj_positions: move sel_proj_positions,
+                    inv_visited: move inv_visited,
+                    inv_stack: move inv_stack,
+                    inv_slots: move inv_slots,
+                    inv_entries: move inv_entries,
+                    req_slots: move req_slots,
+                    row_facts: move row_facts,
+                    checked_targets: move checked_targets,
+                    checked_entries: move checked_entries,
+                    fused_row_pos_starts: move fused_row_pos_starts,
+                    fused_row_pos_lens: move fused_row_pos_lens,
+                    fused_row_has_proj: move fused_row_has_proj,
+                    fused_positions: move fused_positions,
+                    sync_plan_edge_starts: move sync_plan_edge_starts,
+                    sync_plan_edge_lens: move sync_plan_edge_lens,
+                    sync_plan_edges: move sync_plan_edges,
+                    sync_plan_row_node_starts: move sync_plan_row_node_starts,
+                    sync_plan_row_node_lens: move sync_plan_row_node_lens,
+                    sync_row_edges: move sync_row_edges,
+                    sync_authored_targets: move sync_authored_targets,
+                    sync_authored_entries: move sync_authored_entries,
+                    sync_row_nodes: move sync_row_nodes,
+                    sync_color: move sync_color,
+                    sync_dfs_nodes: move sync_dfs_nodes,
+                    sync_dfs_edge_pos: move sync_dfs_edge_pos,
+                    sync_visited: move sync_visited,
+                    sync_stack: move ok_sync_stack
+                }
             }
     }
 }

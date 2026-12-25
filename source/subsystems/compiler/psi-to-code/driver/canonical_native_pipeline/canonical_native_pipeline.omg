@@ -84,18 +84,11 @@ public machine release_bounddynbufs(
 public machine alloc_bounddynbufs(
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::BoundFunctionEntry>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
+    match |dyn|::allocate_zeroed::<|bound_ir|::BoundFunctionEntry>(|bound_ir|::MAX_BOUND_FUNCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             BoundDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_functions } ->
-            match |dyn|::resize_zeroed::<|bound_ir|::BoundFunctionEntry>(move raw_functions, |bound_ir|::MAX_BOUND_FUNCTIONS) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_functions } -> {
-                    |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move kept_functions);
-                    BoundDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_functions } -> alloc_bounddynbufs_1(move ok_functions)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_functions } -> alloc_bounddynbufs_1(move ok_functions)
     }
 }
 
@@ -103,20 +96,12 @@ machine alloc_bounddynbufs_1(
     functions: |dyn|::DynamicBuffer<|bound_ir|::BoundFunctionEntry>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::ParameterMove>(|bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS) {
+    match |dyn|::allocate_zeroed::<|bound_ir|::ParameterMove>(|bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
             BoundDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_parameter_moves } ->
-            match |dyn|::resize_zeroed::<|bound_ir|::ParameterMove>(move raw_parameter_moves, |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_parameter_moves } -> {
-                    |dyn|::release::<|bound_ir|::ParameterMove>(move kept_parameter_moves);
-                    |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
-                    BoundDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_parameter_moves } -> alloc_bounddynbufs_2(move functions, move ok_parameter_moves)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_parameter_moves } -> alloc_bounddynbufs_2(move functions, move ok_parameter_moves)
     }
 }
 
@@ -125,22 +110,13 @@ machine alloc_bounddynbufs_2(
     parameter_moves: |dyn|::DynamicBuffer<|bound_ir|::ParameterMove>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::BoundBlockEntry>(|bound_ir|::MAX_BOUND_BLOCKS) {
+    match |dyn|::allocate_zeroed::<|bound_ir|::BoundBlockEntry>(|bound_ir|::MAX_BOUND_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
             |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
             BoundDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_blocks } ->
-            match |dyn|::resize_zeroed::<|bound_ir|::BoundBlockEntry>(move raw_blocks, |bound_ir|::MAX_BOUND_BLOCKS) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_blocks } -> {
-                    |dyn|::release::<|bound_ir|::BoundBlockEntry>(move kept_blocks);
-                    |dyn|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
-                    |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
-                    BoundDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_blocks } -> alloc_bounddynbufs_3(move functions, move parameter_moves, move ok_blocks)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_blocks } -> alloc_bounddynbufs_3(move functions, move parameter_moves, move ok_blocks)
     }
 }
 
@@ -150,25 +126,14 @@ machine alloc_bounddynbufs_3(
     blocks: |dyn|::DynamicBuffer<|bound_ir|::BoundBlockEntry>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::BoundInstructionEntry>(|bound_ir|::MAX_BOUND_INSTRUCTIONS) {
+    match |dyn|::allocate_zeroed::<|bound_ir|::BoundInstructionEntry>(|bound_ir|::MAX_BOUND_INSTRUCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
             |dyn|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
             |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
             BoundDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_instructions } ->
-            match |dyn|::resize_zeroed::<|bound_ir|::BoundInstructionEntry>(move raw_instructions, |bound_ir|::MAX_BOUND_INSTRUCTIONS) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_instructions } -> {
-                    |dyn|::release::<|bound_ir|::BoundInstructionEntry>(move kept_instructions);
-                    |dyn|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
-                    |dyn|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
-                    |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
-                    BoundDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_instructions } ->
-                    alloc_bounddynbufs_4(move functions, move parameter_moves, move blocks, move ok_instructions)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_instructions } -> alloc_bounddynbufs_4(move functions, move parameter_moves, move blocks, move ok_instructions)
     }
 }
 
@@ -179,7 +144,7 @@ machine alloc_bounddynbufs_4(
     instructions: |dyn|::DynamicBuffer<|bound_ir|::BoundInstructionEntry>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::BoundTerminatorEntry>(|bound_ir|::MAX_BOUND_BLOCKS) {
+    match |dyn|::allocate_zeroed::<|bound_ir|::BoundTerminatorEntry>(|bound_ir|::MAX_BOUND_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::BoundInstructionEntry>(move instructions);
             |dyn|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
@@ -187,19 +152,8 @@ machine alloc_bounddynbufs_4(
             |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
             BoundDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_terminators } ->
-            match |dyn|::resize_zeroed::<|bound_ir|::BoundTerminatorEntry>(move raw_terminators, |bound_ir|::MAX_BOUND_BLOCKS) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_terminators } -> {
-                    |dyn|::release::<|bound_ir|::BoundTerminatorEntry>(move kept_terminators);
-                    |dyn|::release::<|bound_ir|::BoundInstructionEntry>(move instructions);
-                    |dyn|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
-                    |dyn|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
-                    |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
-                    BoundDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_terminators } ->
-                    alloc_bounddynbufs_5(move functions, move parameter_moves, move blocks, move instructions, move ok_terminators)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_terminators } ->
+            alloc_bounddynbufs_5(move functions, move parameter_moves, move blocks, move instructions, move ok_terminators)
     }
 }
 
@@ -211,7 +165,7 @@ machine alloc_bounddynbufs_5(
     terminators: |dyn|::DynamicBuffer<|bound_ir|::BoundTerminatorEntry>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::TrappingInteger>(|bound_ir|::MAX_BOUND_TRAPPING) {
+    match |dyn|::allocate_zeroed::<|bound_ir|::TrappingInteger>(|bound_ir|::MAX_BOUND_TRAPPING) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::BoundTerminatorEntry>(move terminators);
             |dyn|::release::<|bound_ir|::BoundInstructionEntry>(move instructions);
@@ -220,20 +174,8 @@ machine alloc_bounddynbufs_5(
             |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
             BoundDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_trapping } ->
-            match |dyn|::resize_zeroed::<|bound_ir|::TrappingInteger>(move raw_trapping, |bound_ir|::MAX_BOUND_TRAPPING) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_trapping } -> {
-                    |dyn|::release::<|bound_ir|::TrappingInteger>(move kept_trapping);
-                    |dyn|::release::<|bound_ir|::BoundTerminatorEntry>(move terminators);
-                    |dyn|::release::<|bound_ir|::BoundInstructionEntry>(move instructions);
-                    |dyn|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
-                    |dyn|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
-                    |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
-                    BoundDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_trapping } ->
-                    alloc_bounddynbufs_6(move functions, move parameter_moves, move blocks, move instructions, move terminators, move ok_trapping)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_trapping } ->
+            alloc_bounddynbufs_6(move functions, move parameter_moves, move blocks, move instructions, move terminators, move ok_trapping)
     }
 }
 
@@ -246,7 +188,7 @@ machine alloc_bounddynbufs_6(
     trapping: |dyn|::DynamicBuffer<|bound_ir|::TrappingInteger>
 ) -> BoundDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bound_ir|::CallArgument>(|bound_ir|::MAX_BOUND_INSTRUCTIONS) {
+    match |dyn|::allocate_zeroed::<|bound_ir|::CallArgument>(|bound_ir|::MAX_BOUND_INSTRUCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|bound_ir|::TrappingInteger>(move trapping);
             |dyn|::release::<|bound_ir|::BoundTerminatorEntry>(move terminators);
@@ -256,30 +198,17 @@ machine alloc_bounddynbufs_6(
             |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
             BoundDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_arg_rows } ->
-            match |dyn|::resize_zeroed::<|bound_ir|::CallArgument>(move raw_arg_rows, |bound_ir|::MAX_BOUND_INSTRUCTIONS) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_arg_rows } -> {
-                    |dyn|::release::<|bound_ir|::CallArgument>(move kept_arg_rows);
-                    |dyn|::release::<|bound_ir|::TrappingInteger>(move trapping);
-                    |dyn|::release::<|bound_ir|::BoundTerminatorEntry>(move terminators);
-                    |dyn|::release::<|bound_ir|::BoundInstructionEntry>(move instructions);
-                    |dyn|::release::<|bound_ir|::BoundBlockEntry>(move blocks);
-                    |dyn|::release::<|bound_ir|::ParameterMove>(move parameter_moves);
-                    |dyn|::release::<|bound_ir|::BoundFunctionEntry>(move functions);
-                    BoundDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_arg_rows } ->
-                    BoundDynAlloc::Ok {
-                        bufs: BoundDynBufs {
-                            functions: move functions,
-                            parameter_moves: move parameter_moves,
-                            blocks: move blocks,
-                            instructions: move instructions,
-                            terminators: move terminators,
-                            trapping: move trapping,
-                            arg_rows: move ok_arg_rows
-                        }
-                    }
+        |dyn|::CreateOutcome::Ok { buffer as ok_arg_rows } ->
+            BoundDynAlloc::Ok {
+                bufs: BoundDynBufs {
+                    functions: move functions,
+                    parameter_moves: move parameter_moves,
+                    blocks: move blocks,
+                    instructions: move instructions,
+                    terminators: move terminators,
+                    trapping: move trapping,
+                    arg_rows: move ok_arg_rows
+                }
             }
     }
 }
@@ -315,18 +244,11 @@ public machine release_selecteddynbufs(
 public machine alloc_selecteddynbufs(
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|selected_ir|::SelectedFunctionEntry>(|selected_ir|::MAX_SELECTED_FUNCTIONS) {
+    match |dyn|::allocate_zeroed::<|selected_ir|::SelectedFunctionEntry>(|selected_ir|::MAX_SELECTED_FUNCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             SelectedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_functions } ->
-            match |dyn|::resize_zeroed::<|selected_ir|::SelectedFunctionEntry>(move raw_functions, |selected_ir|::MAX_SELECTED_FUNCTIONS) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_functions } -> {
-                    |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move kept_functions);
-                    SelectedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_functions } -> alloc_selecteddynbufs_1(move ok_functions)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_functions } -> alloc_selecteddynbufs_1(move ok_functions)
     }
 }
 
@@ -334,20 +256,12 @@ machine alloc_selecteddynbufs_1(
     functions: |dyn|::DynamicBuffer<|selected_ir|::SelectedFunctionEntry>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|selected_ir|::SelectedBlockEntry>(|selected_ir|::MAX_SELECTED_BLOCKS) {
+    match |dyn|::allocate_zeroed::<|selected_ir|::SelectedBlockEntry>(|selected_ir|::MAX_SELECTED_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
             SelectedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_blocks } ->
-            match |dyn|::resize_zeroed::<|selected_ir|::SelectedBlockEntry>(move raw_blocks, |selected_ir|::MAX_SELECTED_BLOCKS) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_blocks } -> {
-                    |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move kept_blocks);
-                    |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
-                    SelectedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_blocks } -> alloc_selecteddynbufs_2(move functions, move ok_blocks)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_blocks } -> alloc_selecteddynbufs_2(move functions, move ok_blocks)
     }
 }
 
@@ -356,22 +270,13 @@ machine alloc_selecteddynbufs_2(
     blocks: |dyn|::DynamicBuffer<|selected_ir|::SelectedBlockEntry>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|selected_ir|::SelectedInstructionEntry>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
+    match |dyn|::allocate_zeroed::<|selected_ir|::SelectedInstructionEntry>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
             |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
             SelectedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_instructions } ->
-            match |dyn|::resize_zeroed::<|selected_ir|::SelectedInstructionEntry>(move raw_instructions, |selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_instructions } -> {
-                    |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move kept_instructions);
-                    |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
-                    |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
-                    SelectedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_instructions } -> alloc_selecteddynbufs_3(move functions, move blocks, move ok_instructions)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_instructions } -> alloc_selecteddynbufs_3(move functions, move blocks, move ok_instructions)
     }
 }
 
@@ -381,25 +286,14 @@ machine alloc_selecteddynbufs_3(
     instructions: |dyn|::DynamicBuffer<|selected_ir|::SelectedInstructionEntry>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|selected_ir|::SelectedTerminatorEntry>(|selected_ir|::MAX_SELECTED_BLOCKS) {
+    match |dyn|::allocate_zeroed::<|selected_ir|::SelectedTerminatorEntry>(|selected_ir|::MAX_SELECTED_BLOCKS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
             |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
             |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
             SelectedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_terminators } ->
-            match |dyn|::resize_zeroed::<|selected_ir|::SelectedTerminatorEntry>(move raw_terminators, |selected_ir|::MAX_SELECTED_BLOCKS) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_terminators } -> {
-                    |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move kept_terminators);
-                    |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
-                    |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
-                    |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
-                    SelectedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_terminators } ->
-                    alloc_selecteddynbufs_4(move functions, move blocks, move instructions, move ok_terminators)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_terminators } -> alloc_selecteddynbufs_4(move functions, move blocks, move instructions, move ok_terminators)
     }
 }
 
@@ -410,7 +304,7 @@ machine alloc_selecteddynbufs_4(
     terminators: |dyn|::DynamicBuffer<|selected_ir|::SelectedTerminatorEntry>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|selected_ir|::TrappingInteger>(|selected_ir|::MAX_SELECTED_TRAPPING) {
+    match |dyn|::allocate_zeroed::<|selected_ir|::TrappingInteger>(|selected_ir|::MAX_SELECTED_TRAPPING) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
             |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
@@ -418,19 +312,8 @@ machine alloc_selecteddynbufs_4(
             |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
             SelectedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_trapping } ->
-            match |dyn|::resize_zeroed::<|selected_ir|::TrappingInteger>(move raw_trapping, |selected_ir|::MAX_SELECTED_TRAPPING) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_trapping } -> {
-                    |dyn|::release::<|selected_ir|::TrappingInteger>(move kept_trapping);
-                    |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
-                    |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
-                    |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
-                    |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
-                    SelectedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_trapping } ->
-                    alloc_selecteddynbufs_5(move functions, move blocks, move instructions, move terminators, move ok_trapping)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_trapping } ->
+            alloc_selecteddynbufs_5(move functions, move blocks, move instructions, move terminators, move ok_trapping)
     }
 }
 
@@ -442,7 +325,7 @@ machine alloc_selecteddynbufs_5(
     trapping: |dyn|::DynamicBuffer<|selected_ir|::TrappingInteger>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
+    match |dyn|::allocate_zeroed::<u64>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|selected_ir|::TrappingInteger>(move trapping);
             |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
@@ -451,20 +334,8 @@ machine alloc_selecteddynbufs_5(
             |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
             SelectedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_arg_vregs } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_arg_vregs, |selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_arg_vregs } -> {
-                    |dyn|::release::<u64>(move kept_arg_vregs);
-                    |dyn|::release::<|selected_ir|::TrappingInteger>(move trapping);
-                    |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
-                    |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
-                    |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
-                    |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
-                    SelectedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_arg_vregs } ->
-                    alloc_selecteddynbufs_6(move functions, move blocks, move instructions, move terminators, move trapping, move ok_arg_vregs)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_arg_vregs } ->
+            alloc_selecteddynbufs_6(move functions, move blocks, move instructions, move terminators, move trapping, move ok_arg_vregs)
     }
 }
 
@@ -477,7 +348,7 @@ machine alloc_selecteddynbufs_6(
     arg_vregs: |dyn|::DynamicBuffer<u64>
 ) -> SelectedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u16>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
+    match |dyn|::allocate_zeroed::<u16>(|selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move arg_vregs);
             |dyn|::release::<|selected_ir|::TrappingInteger>(move trapping);
@@ -487,30 +358,17 @@ machine alloc_selecteddynbufs_6(
             |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
             SelectedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_arg_param_bits } ->
-            match |dyn|::resize_zeroed::<u16>(move raw_arg_param_bits, |selected_ir|::MAX_SELECTED_INSTRUCTIONS) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_arg_param_bits } -> {
-                    |dyn|::release::<u16>(move kept_arg_param_bits);
-                    |dyn|::release::<u64>(move arg_vregs);
-                    |dyn|::release::<|selected_ir|::TrappingInteger>(move trapping);
-                    |dyn|::release::<|selected_ir|::SelectedTerminatorEntry>(move terminators);
-                    |dyn|::release::<|selected_ir|::SelectedInstructionEntry>(move instructions);
-                    |dyn|::release::<|selected_ir|::SelectedBlockEntry>(move blocks);
-                    |dyn|::release::<|selected_ir|::SelectedFunctionEntry>(move functions);
-                    SelectedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_arg_param_bits } ->
-                    SelectedDynAlloc::Ok {
-                        bufs: SelectedDynBufs {
-                            functions: move functions,
-                            blocks: move blocks,
-                            instructions: move instructions,
-                            terminators: move terminators,
-                            trapping: move trapping,
-                            arg_vregs: move arg_vregs,
-                            arg_param_bits: move ok_arg_param_bits
-                        }
-                    }
+        |dyn|::CreateOutcome::Ok { buffer as ok_arg_param_bits } ->
+            SelectedDynAlloc::Ok {
+                bufs: SelectedDynBufs {
+                    functions: move functions,
+                    blocks: move blocks,
+                    instructions: move instructions,
+                    terminators: move terminators,
+                    trapping: move trapping,
+                    arg_vregs: move arg_vregs,
+                    arg_param_bits: move ok_arg_param_bits
+                }
             }
     }
 }

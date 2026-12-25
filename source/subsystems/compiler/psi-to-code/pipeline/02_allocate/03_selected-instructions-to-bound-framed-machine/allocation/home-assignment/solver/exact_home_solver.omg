@@ -1380,7 +1380,7 @@ public machine solve_exact_homes(
     workspace: @mutable ExactSolverWorkspace
 ) -> SolveResult
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(2048u64) {
         |dyn|::CreateOutcome::Failed ->
             SolveResult {
                 status: SOLVER_STATUS_UNSUPPORTED,
@@ -1389,10 +1389,10 @@ public machine solve_exact_homes(
                 broken_copies: 0u64,
                 trials: 0u64
             },
-        |dyn|::CreateOutcome::Ok { buffer as cv_raw } ->
-            match |dyn|::resize_zeroed::<u64>(move cv_raw, 2048u64) {
-                |dyn|::GrowOutcome::Failed { buffer as cv_kept } -> {
-                    |dyn|::release::<u64>(move cv_kept);
+        |dyn|::CreateOutcome::Ok { buffer as cv_ok } ->
+            match |dyn|::allocate_zeroed::<u64>(128u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move cv_ok);
                     SolveResult {
                         status: SOLVER_STATUS_UNSUPPORTED,
                         has_optimum: false,
@@ -1401,53 +1401,25 @@ public machine solve_exact_homes(
                         trials: 0u64
                     }
                 },
-                |dyn|::GrowOutcome::Ok { buffer as cv_ok } ->
-                    match |dyn|::allocate::<u64>(1u64) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u64>(move cv_ok);
-                            SolveResult {
+                |dyn|::CreateOutcome::Ok { buffer as cp_ok } -> {
+                    mutable cv_buf: |dyn|::DynamicBuffer<u64> = move cv_ok;
+                    mutable cp_buf: |dyn|::DynamicBuffer<u64> = move cp_ok;
+                    let s_cv: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable cv_buf);
+                    let s_cp: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable cp_buf);
+                    let outcome: SolveResult = match s_cv.length == 2048u64 && s_cp.length == 128u64 {
+                        false -> SolveResult {
                                 status: SOLVER_STATUS_UNSUPPORTED,
                                 has_optimum: false,
                                 saved_count: 0u64,
                                 broken_copies: 0u64,
                                 trials: 0u64
-                            }
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as cp_raw } ->
-                            match |dyn|::resize_zeroed::<u64>(move cp_raw, 128u64) {
-                                |dyn|::GrowOutcome::Failed { buffer as cp_kept } -> {
-                                    |dyn|::release::<u64>(move cp_kept);
-                                    |dyn|::release::<u64>(move cv_ok);
-                                    SolveResult {
-                                        status: SOLVER_STATUS_UNSUPPORTED,
-                                        has_optimum: false,
-                                        saved_count: 0u64,
-                                        broken_copies: 0u64,
-                                        trials: 0u64
-                                    }
-                                },
-                                |dyn|::GrowOutcome::Ok { buffer as cp_ok } -> {
-                                    mutable cv_buf: |dyn|::DynamicBuffer<u64> = move cv_ok;
-                                    mutable cp_buf: |dyn|::DynamicBuffer<u64> = move cp_ok;
-                                    let s_cv: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable cv_buf);
-                                    let s_cp: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable cp_buf);
-                                    let outcome: SolveResult = match s_cv.length == 2048u64 && s_cp.length == 128u64 {
-                                        false ->
-                                            SolveResult {
-                                                status: SOLVER_STATUS_UNSUPPORTED,
-                                                has_optimum: false,
-                                                saved_count: 0u64,
-                                                broken_copies: 0u64,
-                                                trials: 0u64
-                                            },
-                                        true -> solve_exact_homes_with_bufs(problem, max_trials, workspace, s_cv, s_cp)
-                                    };
-                                    |dyn|::release::<u64>(move cp_buf);
-                                    |dyn|::release::<u64>(move cv_buf);
-                                    outcome
-                                }
-                            }
-                    }
+                            },
+                        true -> solve_exact_homes_with_bufs(problem, max_trials, workspace, s_cv, s_cp)
+                    };
+                    |dyn|::release::<u64>(move cp_buf);
+                    |dyn|::release::<u64>(move cv_buf);
+                    outcome
+                }
             }
     }
 }

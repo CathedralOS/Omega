@@ -102,18 +102,11 @@ machine release_boundeddynbufs(
 machine alloc_boundeddynbufs(
 ) -> BoundedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<Mask128>(1u64) {
+    match |dyn|::allocate_zeroed::<Mask128>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_closure } ->
-            match |dyn|::resize_zeroed::<Mask128>(move raw_closure, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_closure } -> {
-                    |dyn|::release::<Mask128>(move kept_closure);
-                    BoundedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_closure } -> alloc_boundeddynbufs_1(move ok_closure)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_closure } -> alloc_boundeddynbufs_1(move ok_closure)
     }
 }
 
@@ -121,20 +114,12 @@ machine alloc_boundeddynbufs_1(
     closure: |dyn|::DynamicBuffer<Mask128>
 ) -> BoundedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<BoundedDomain>(1u64) {
+    match |dyn|::allocate_zeroed::<BoundedDomain>(129u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_domains } ->
-            match |dyn|::resize_zeroed::<BoundedDomain>(move raw_domains, 129u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_domains } -> {
-                    |dyn|::release::<BoundedDomain>(move kept_domains);
-                    |dyn|::release::<Mask128>(move closure);
-                    BoundedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_domains } -> alloc_boundeddynbufs_2(move closure, move ok_domains)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_domains } -> alloc_boundeddynbufs_2(move closure, move ok_domains)
     }
 }
 
@@ -143,22 +128,13 @@ machine alloc_boundeddynbufs_2(
     domains: |dyn|::DynamicBuffer<BoundedDomain>
 ) -> BoundedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<BoundedChoice>(1u64) {
+    match |dyn|::allocate_zeroed::<BoundedChoice>(1152u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<BoundedDomain>(move domains);
             |dyn|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_choices } ->
-            match |dyn|::resize_zeroed::<BoundedChoice>(move raw_choices, 1152u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_choices } -> {
-                    |dyn|::release::<BoundedChoice>(move kept_choices);
-                    |dyn|::release::<BoundedDomain>(move domains);
-                    |dyn|::release::<Mask128>(move closure);
-                    BoundedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_choices } -> alloc_boundeddynbufs_3(move closure, move domains, move ok_choices)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_choices } -> alloc_boundeddynbufs_3(move closure, move domains, move ok_choices)
     }
 }
 
@@ -168,24 +144,14 @@ machine alloc_boundeddynbufs_3(
     choices: |dyn|::DynamicBuffer<BoundedChoice>
 ) -> BoundedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<Mask128>(1u64) {
+    match |dyn|::allocate_zeroed::<Mask128>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<BoundedChoice>(move choices);
             |dyn|::release::<BoundedDomain>(move domains);
             |dyn|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_links } ->
-            match |dyn|::resize_zeroed::<Mask128>(move raw_links, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_links } -> {
-                    |dyn|::release::<Mask128>(move kept_links);
-                    |dyn|::release::<BoundedChoice>(move choices);
-                    |dyn|::release::<BoundedDomain>(move domains);
-                    |dyn|::release::<Mask128>(move closure);
-                    BoundedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_links } -> alloc_boundeddynbufs_4(move closure, move domains, move choices, move ok_links)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_links } -> alloc_boundeddynbufs_4(move closure, move domains, move choices, move ok_links)
     }
 }
 
@@ -196,7 +162,7 @@ machine alloc_boundeddynbufs_4(
     links: |dyn|::DynamicBuffer<Mask128>
 ) -> BoundedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<Mask128>(1u64) {
+    match |dyn|::allocate_zeroed::<Mask128>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<Mask128>(move links);
             |dyn|::release::<BoundedChoice>(move choices);
@@ -204,19 +170,7 @@ machine alloc_boundeddynbufs_4(
             |dyn|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_elim_links } ->
-            match |dyn|::resize_zeroed::<Mask128>(move raw_elim_links, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_elim_links } -> {
-                    |dyn|::release::<Mask128>(move kept_elim_links);
-                    |dyn|::release::<Mask128>(move links);
-                    |dyn|::release::<BoundedChoice>(move choices);
-                    |dyn|::release::<BoundedDomain>(move domains);
-                    |dyn|::release::<Mask128>(move closure);
-                    BoundedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_elim_links } ->
-                    alloc_boundeddynbufs_5(move closure, move domains, move choices, move links, move ok_elim_links)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_elim_links } -> alloc_boundeddynbufs_5(move closure, move domains, move choices, move links, move ok_elim_links)
     }
 }
 
@@ -228,7 +182,7 @@ machine alloc_boundeddynbufs_5(
     elim_links: |dyn|::DynamicBuffer<Mask128>
 ) -> BoundedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<Mask128>(1u64) {
+    match |dyn|::allocate_zeroed::<Mask128>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<Mask128>(move elim_links);
             |dyn|::release::<Mask128>(move links);
@@ -237,20 +191,8 @@ machine alloc_boundeddynbufs_5(
             |dyn|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_incoming } ->
-            match |dyn|::resize_zeroed::<Mask128>(move raw_incoming, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_incoming } -> {
-                    |dyn|::release::<Mask128>(move kept_incoming);
-                    |dyn|::release::<Mask128>(move elim_links);
-                    |dyn|::release::<Mask128>(move links);
-                    |dyn|::release::<BoundedChoice>(move choices);
-                    |dyn|::release::<BoundedDomain>(move domains);
-                    |dyn|::release::<Mask128>(move closure);
-                    BoundedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_incoming } ->
-                    alloc_boundeddynbufs_6(move closure, move domains, move choices, move links, move elim_links, move ok_incoming)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_incoming } ->
+            alloc_boundeddynbufs_6(move closure, move domains, move choices, move links, move elim_links, move ok_incoming)
     }
 }
 
@@ -263,7 +205,7 @@ machine alloc_boundeddynbufs_6(
     incoming: |dyn|::DynamicBuffer<Mask128>
 ) -> BoundedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(129u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<Mask128>(move incoming);
             |dyn|::release::<Mask128>(move elim_links);
@@ -273,21 +215,8 @@ machine alloc_boundeddynbufs_6(
             |dyn|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_assignment } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_assignment, 129u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_assignment } -> {
-                    |dyn|::release::<u64>(move kept_assignment);
-                    |dyn|::release::<Mask128>(move incoming);
-                    |dyn|::release::<Mask128>(move elim_links);
-                    |dyn|::release::<Mask128>(move links);
-                    |dyn|::release::<BoundedChoice>(move choices);
-                    |dyn|::release::<BoundedDomain>(move domains);
-                    |dyn|::release::<Mask128>(move closure);
-                    BoundedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_assignment } ->
-                    alloc_boundeddynbufs_7(move closure, move domains, move choices, move links, move elim_links, move incoming, move ok_assignment)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_assignment } ->
+            alloc_boundeddynbufs_7(move closure, move domains, move choices, move links, move elim_links, move incoming, move ok_assignment)
     }
 }
 
@@ -301,7 +230,7 @@ machine alloc_boundeddynbufs_7(
     assignment: |dyn|::DynamicBuffer<u64>
 ) -> BoundedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<EliminationStep>(1u64) {
+    match |dyn|::allocate_zeroed::<EliminationStep>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move assignment);
             |dyn|::release::<Mask128>(move incoming);
@@ -312,22 +241,8 @@ machine alloc_boundeddynbufs_7(
             |dyn|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_steps } ->
-            match |dyn|::resize_zeroed::<EliminationStep>(move raw_steps, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_steps } -> {
-                    |dyn|::release::<EliminationStep>(move kept_steps);
-                    |dyn|::release::<u64>(move assignment);
-                    |dyn|::release::<Mask128>(move incoming);
-                    |dyn|::release::<Mask128>(move elim_links);
-                    |dyn|::release::<Mask128>(move links);
-                    |dyn|::release::<BoundedChoice>(move choices);
-                    |dyn|::release::<BoundedDomain>(move domains);
-                    |dyn|::release::<Mask128>(move closure);
-                    BoundedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_steps } ->
-                    alloc_boundeddynbufs_8(move closure, move domains, move choices, move links, move elim_links, move incoming, move assignment, move ok_steps)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_steps } ->
+            alloc_boundeddynbufs_8(move closure, move domains, move choices, move links, move elim_links, move incoming, move assignment, move ok_steps)
     }
 }
 
@@ -342,7 +257,7 @@ machine alloc_boundeddynbufs_8(
     steps: |dyn|::DynamicBuffer<EliminationStep>
 ) -> BoundedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<EliminationStep>(move steps);
             |dyn|::release::<u64>(move assignment);
@@ -354,33 +269,18 @@ machine alloc_boundeddynbufs_8(
             |dyn|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_survivors } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_survivors, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_survivors } -> {
-                    |dyn|::release::<u64>(move kept_survivors);
-                    |dyn|::release::<EliminationStep>(move steps);
-                    |dyn|::release::<u64>(move assignment);
-                    |dyn|::release::<Mask128>(move incoming);
-                    |dyn|::release::<Mask128>(move elim_links);
-                    |dyn|::release::<Mask128>(move links);
-                    |dyn|::release::<BoundedChoice>(move choices);
-                    |dyn|::release::<BoundedDomain>(move domains);
-                    |dyn|::release::<Mask128>(move closure);
-                    BoundedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_survivors } ->
-                    alloc_boundeddynbufs_9(
-                        move closure,
-                        move domains,
-                        move choices,
-                        move links,
-                        move elim_links,
-                        move incoming,
-                        move assignment,
-                        move steps,
-                        move ok_survivors
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_survivors } ->
+            alloc_boundeddynbufs_9(
+                move closure,
+                move domains,
+                move choices,
+                move links,
+                move elim_links,
+                move incoming,
+                move assignment,
+                move steps,
+                move ok_survivors
+            )
     }
 }
 
@@ -396,7 +296,7 @@ machine alloc_boundeddynbufs_9(
     survivors: |dyn|::DynamicBuffer<u64>
 ) -> BoundedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<bool8>(1u64) {
+    match |dyn|::allocate_zeroed::<bool8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move survivors);
             |dyn|::release::<EliminationStep>(move steps);
@@ -409,35 +309,19 @@ machine alloc_boundeddynbufs_9(
             |dyn|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_backup_has } ->
-            match |dyn|::resize_zeroed::<bool8>(move raw_backup_has, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_backup_has } -> {
-                    |dyn|::release::<bool8>(move kept_backup_has);
-                    |dyn|::release::<u64>(move survivors);
-                    |dyn|::release::<EliminationStep>(move steps);
-                    |dyn|::release::<u64>(move assignment);
-                    |dyn|::release::<Mask128>(move incoming);
-                    |dyn|::release::<Mask128>(move elim_links);
-                    |dyn|::release::<Mask128>(move links);
-                    |dyn|::release::<BoundedChoice>(move choices);
-                    |dyn|::release::<BoundedDomain>(move domains);
-                    |dyn|::release::<Mask128>(move closure);
-                    BoundedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_backup_has } ->
-                    alloc_boundeddynbufs_10(
-                        move closure,
-                        move domains,
-                        move choices,
-                        move links,
-                        move elim_links,
-                        move incoming,
-                        move assignment,
-                        move steps,
-                        move survivors,
-                        move ok_backup_has
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_backup_has } ->
+            alloc_boundeddynbufs_10(
+                move closure,
+                move domains,
+                move choices,
+                move links,
+                move elim_links,
+                move incoming,
+                move assignment,
+                move steps,
+                move survivors,
+                move ok_backup_has
+            )
     }
 }
 
@@ -454,7 +338,7 @@ machine alloc_boundeddynbufs_10(
     backup_has: |dyn|::DynamicBuffer<bool8>
 ) -> BoundedDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u32>(1u64) {
+    match |dyn|::allocate_zeroed::<u32>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<bool8>(move backup_has);
             |dyn|::release::<u64>(move survivors);
@@ -468,38 +352,21 @@ machine alloc_boundeddynbufs_10(
             |dyn|::release::<Mask128>(move closure);
             BoundedDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_backup_node } ->
-            match |dyn|::resize_zeroed::<u32>(move raw_backup_node, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_backup_node } -> {
-                    |dyn|::release::<u32>(move kept_backup_node);
-                    |dyn|::release::<bool8>(move backup_has);
-                    |dyn|::release::<u64>(move survivors);
-                    |dyn|::release::<EliminationStep>(move steps);
-                    |dyn|::release::<u64>(move assignment);
-                    |dyn|::release::<Mask128>(move incoming);
-                    |dyn|::release::<Mask128>(move elim_links);
-                    |dyn|::release::<Mask128>(move links);
-                    |dyn|::release::<BoundedChoice>(move choices);
-                    |dyn|::release::<BoundedDomain>(move domains);
-                    |dyn|::release::<Mask128>(move closure);
-                    BoundedDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_backup_node } ->
-                    BoundedDynAlloc::Ok {
-                        bufs: BoundedDynBufs {
-                            closure: move closure,
-                            domains: move domains,
-                            choices: move choices,
-                            links: move links,
-                            elim_links: move elim_links,
-                            incoming: move incoming,
-                            assignment: move assignment,
-                            steps: move steps,
-                            survivors: move survivors,
-                            backup_has: move backup_has,
-                            backup_node: move ok_backup_node
-                        }
-                    }
+        |dyn|::CreateOutcome::Ok { buffer as ok_backup_node } ->
+            BoundedDynAlloc::Ok {
+                bufs: BoundedDynBufs {
+                    closure: move closure,
+                    domains: move domains,
+                    choices: move choices,
+                    links: move links,
+                    elim_links: move elim_links,
+                    incoming: move incoming,
+                    assignment: move assignment,
+                    steps: move steps,
+                    survivors: move survivors,
+                    backup_has: move backup_has,
+                    backup_node: move ok_backup_node
+                }
             }
     }
 }
@@ -1524,52 +1391,37 @@ public machine bounded_extract(
         true -> 32768u64,
         false -> BOUNDED_MAX_ROWS
     };
-    match |dyn|::allocate::<u64>(table_cap) {
+    match |dyn|::allocate_zeroed::<u64>(table_cap) {
         |dyn|::CreateOutcome::Failed -> BoundedOutcome { status: BOUNDED_ERR_CAPACITY, width: 0u8, bytes: 0u64 },
-        |dyn|::CreateOutcome::Ok { buffer as c_raw } ->
-            match |dyn|::resize_zeroed::<u64>(move c_raw, table_cap) {
-                |dyn|::GrowOutcome::Failed { buffer as c_kept } -> {
-                    |dyn|::release::<u64>(move c_kept);
+        |dyn|::CreateOutcome::Ok { buffer as c_ok } ->
+            match |dyn|::allocate_zeroed::<u64>(table_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u64>(move c_ok);
                     BoundedOutcome { status: BOUNDED_ERR_CAPACITY, width: 0u8, bytes: 0u64 }
                 },
-                |dyn|::GrowOutcome::Ok { buffer as c_ok } ->
-                    match |dyn|::allocate::<u64>(table_cap) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u64>(move c_ok);
-                            BoundedOutcome { status: BOUNDED_ERR_CAPACITY, width: 0u8, bytes: 0u64 }
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as p_raw } ->
-                            match |dyn|::resize_zeroed::<u64>(move p_raw, table_cap) {
-                                |dyn|::GrowOutcome::Failed { buffer as p_kept } -> {
-                                    |dyn|::release::<u64>(move p_kept);
-                                    |dyn|::release::<u64>(move c_ok);
-                                    BoundedOutcome { status: BOUNDED_ERR_CAPACITY, width: 0u8, bytes: 0u64 }
-                                },
-                                |dyn|::GrowOutcome::Ok { buffer as p_ok } -> {
-                                    mutable c_buf: |dyn|::DynamicBuffer<u64> = move c_ok;
-                                    mutable p_buf: |dyn|::DynamicBuffer<u64> = move p_ok;
-                                    let outcome: BoundedOutcome = bounded_extract_alloc_ws(
-                                        selected,
-                                        class_count,
-                                        roots,
-                                        order,
-                                        classes,
-                                        nodes,
-                                        tree_costs,
-                                        reachable,
-                                        can_emit,
-                                        prices,
-                                        |dyn|::as_mut_slice::<u64>(@mutable c_buf),
-                                        |dyn|::as_mut_slice::<u64>(@mutable p_buf),
-                                        ws_selected_has,
-                                        ws_selected_node
-                                    );
-                                    |dyn|::release::<u64>(move p_buf);
-                                    |dyn|::release::<u64>(move c_buf);
-                                    outcome
-                                }
-                            }
-                    }
+                |dyn|::CreateOutcome::Ok { buffer as p_ok } -> {
+                    mutable c_buf: |dyn|::DynamicBuffer<u64> = move c_ok;
+                    mutable p_buf: |dyn|::DynamicBuffer<u64> = move p_ok;
+                    let outcome: BoundedOutcome = bounded_extract_alloc_ws(
+                        selected,
+                        class_count,
+                        roots,
+                        order,
+                        classes,
+                        nodes,
+                        tree_costs,
+                        reachable,
+                        can_emit,
+                        prices,
+                        |dyn|::as_mut_slice::<u64>(@mutable c_buf),
+                        |dyn|::as_mut_slice::<u64>(@mutable p_buf),
+                        ws_selected_has,
+                        ws_selected_node
+                    );
+                    |dyn|::release::<u64>(move p_buf);
+                    |dyn|::release::<u64>(move c_buf);
+                    outcome
+                }
             }
     }
 }
@@ -2858,18 +2710,11 @@ machine release_bytessolvedynbufs(
 machine alloc_bytessolvedynbufs(
 ) -> BytesSolveDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|dp|::ClassCost>(1u64) {
+    match |dyn|::allocate_zeroed::<|dp|::ClassCost>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_candidate } ->
-            match |dyn|::resize_zeroed::<|dp|::ClassCost>(move raw_candidate, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_candidate } -> {
-                    |dyn|::release::<|dp|::ClassCost>(move kept_candidate);
-                    BytesSolveDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_candidate } -> alloc_bytessolvedynbufs_1(move ok_candidate)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_candidate } -> alloc_bytessolvedynbufs_1(move ok_candidate)
     }
 }
 
@@ -2877,20 +2722,12 @@ machine alloc_bytessolvedynbufs_1(
     candidate: |dyn|::DynamicBuffer<|dp|::ClassCost>
 ) -> BytesSolveDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|dp|::ClassCost>(1u64) {
+    match |dyn|::allocate_zeroed::<|dp|::ClassCost>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|dp|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_tree } ->
-            match |dyn|::resize_zeroed::<|dp|::ClassCost>(move raw_tree, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_tree } -> {
-                    |dyn|::release::<|dp|::ClassCost>(move kept_tree);
-                    |dyn|::release::<|dp|::ClassCost>(move candidate);
-                    BytesSolveDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_tree } -> alloc_bytessolvedynbufs_2(move candidate, move ok_tree)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_tree } -> alloc_bytessolvedynbufs_2(move candidate, move ok_tree)
     }
 }
 
@@ -2899,22 +2736,13 @@ machine alloc_bytessolvedynbufs_2(
     tree: |dyn|::DynamicBuffer<|dp|::ClassCost>
 ) -> BytesSolveDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|dp|::ForestClass>(1u64) {
+    match |dyn|::allocate_zeroed::<|dp|::ForestClass>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|dp|::ClassCost>(move tree);
             |dyn|::release::<|dp|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_marks } ->
-            match |dyn|::resize_zeroed::<|dp|::ForestClass>(move raw_marks, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_marks } -> {
-                    |dyn|::release::<|dp|::ForestClass>(move kept_marks);
-                    |dyn|::release::<|dp|::ClassCost>(move tree);
-                    |dyn|::release::<|dp|::ClassCost>(move candidate);
-                    BytesSolveDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_marks } -> alloc_bytessolvedynbufs_3(move candidate, move tree, move ok_marks)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_marks } -> alloc_bytessolvedynbufs_3(move candidate, move tree, move ok_marks)
     }
 }
 
@@ -2924,24 +2752,14 @@ machine alloc_bytessolvedynbufs_3(
     marks: |dyn|::DynamicBuffer<|dp|::ForestClass>
 ) -> BytesSolveDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|dp|::ForestClass>(move marks);
             |dyn|::release::<|dp|::ClassCost>(move tree);
             |dyn|::release::<|dp|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_shared_u64 } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_shared_u64, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_shared_u64 } -> {
-                    |dyn|::release::<u64>(move kept_shared_u64);
-                    |dyn|::release::<|dp|::ForestClass>(move marks);
-                    |dyn|::release::<|dp|::ClassCost>(move tree);
-                    |dyn|::release::<|dp|::ClassCost>(move candidate);
-                    BytesSolveDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_shared_u64 } -> alloc_bytessolvedynbufs_4(move candidate, move tree, move marks, move ok_shared_u64)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_shared_u64 } -> alloc_bytessolvedynbufs_4(move candidate, move tree, move marks, move ok_shared_u64)
     }
 }
 
@@ -2952,7 +2770,7 @@ machine alloc_bytessolvedynbufs_4(
     shared_u64: |dyn|::DynamicBuffer<u64>
 ) -> BytesSolveDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<bool8>(1u64) {
+    match |dyn|::allocate_zeroed::<bool8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move shared_u64);
             |dyn|::release::<|dp|::ForestClass>(move marks);
@@ -2960,19 +2778,8 @@ machine alloc_bytessolvedynbufs_4(
             |dyn|::release::<|dp|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_reachable_bool } ->
-            match |dyn|::resize_zeroed::<bool8>(move raw_reachable_bool, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_reachable_bool } -> {
-                    |dyn|::release::<bool8>(move kept_reachable_bool);
-                    |dyn|::release::<u64>(move shared_u64);
-                    |dyn|::release::<|dp|::ForestClass>(move marks);
-                    |dyn|::release::<|dp|::ClassCost>(move tree);
-                    |dyn|::release::<|dp|::ClassCost>(move candidate);
-                    BytesSolveDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_reachable_bool } ->
-                    alloc_bytessolvedynbufs_5(move candidate, move tree, move marks, move shared_u64, move ok_reachable_bool)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_reachable_bool } ->
+            alloc_bytessolvedynbufs_5(move candidate, move tree, move marks, move shared_u64, move ok_reachable_bool)
     }
 }
 
@@ -2984,7 +2791,7 @@ machine alloc_bytessolvedynbufs_5(
     reachable_bool: |dyn|::DynamicBuffer<bool8>
 ) -> BytesSolveDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<bool8>(1u64) {
+    match |dyn|::allocate_zeroed::<bool8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<bool8>(move reachable_bool);
             |dyn|::release::<u64>(move shared_u64);
@@ -2993,20 +2800,8 @@ machine alloc_bytessolvedynbufs_5(
             |dyn|::release::<|dp|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_shared_bool } ->
-            match |dyn|::resize_zeroed::<bool8>(move raw_shared_bool, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_shared_bool } -> {
-                    |dyn|::release::<bool8>(move kept_shared_bool);
-                    |dyn|::release::<bool8>(move reachable_bool);
-                    |dyn|::release::<u64>(move shared_u64);
-                    |dyn|::release::<|dp|::ForestClass>(move marks);
-                    |dyn|::release::<|dp|::ClassCost>(move tree);
-                    |dyn|::release::<|dp|::ClassCost>(move candidate);
-                    BytesSolveDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_shared_bool } ->
-                    alloc_bytessolvedynbufs_6(move candidate, move tree, move marks, move shared_u64, move reachable_bool, move ok_shared_bool)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_shared_bool } ->
+            alloc_bytessolvedynbufs_6(move candidate, move tree, move marks, move shared_u64, move reachable_bool, move ok_shared_bool)
     }
 }
 
@@ -3019,7 +2814,7 @@ machine alloc_bytessolvedynbufs_6(
     shared_bool: |dyn|::DynamicBuffer<bool8>
 ) -> BytesSolveDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<bool8>(move shared_bool);
             |dyn|::release::<bool8>(move reachable_bool);
@@ -3029,29 +2824,8 @@ machine alloc_bytessolvedynbufs_6(
             |dyn|::release::<|dp|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_last_parent } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_last_parent, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_last_parent } -> {
-                    |dyn|::release::<u64>(move kept_last_parent);
-                    |dyn|::release::<bool8>(move shared_bool);
-                    |dyn|::release::<bool8>(move reachable_bool);
-                    |dyn|::release::<u64>(move shared_u64);
-                    |dyn|::release::<|dp|::ForestClass>(move marks);
-                    |dyn|::release::<|dp|::ClassCost>(move tree);
-                    |dyn|::release::<|dp|::ClassCost>(move candidate);
-                    BytesSolveDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_last_parent } ->
-                    alloc_bytessolvedynbufs_7(
-                        move candidate,
-                        move tree,
-                        move marks,
-                        move shared_u64,
-                        move reachable_bool,
-                        move shared_bool,
-                        move ok_last_parent
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_last_parent } ->
+            alloc_bytessolvedynbufs_7(move candidate, move tree, move marks, move shared_u64, move reachable_bool, move shared_bool, move ok_last_parent)
     }
 }
 
@@ -3065,7 +2839,7 @@ machine alloc_bytessolvedynbufs_7(
     last_parent: |dyn|::DynamicBuffer<u64>
 ) -> BytesSolveDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move last_parent);
             |dyn|::release::<bool8>(move shared_bool);
@@ -3076,31 +2850,17 @@ machine alloc_bytessolvedynbufs_7(
             |dyn|::release::<|dp|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_avail_u64 } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_avail_u64, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_avail_u64 } -> {
-                    |dyn|::release::<u64>(move kept_avail_u64);
-                    |dyn|::release::<u64>(move last_parent);
-                    |dyn|::release::<bool8>(move shared_bool);
-                    |dyn|::release::<bool8>(move reachable_bool);
-                    |dyn|::release::<u64>(move shared_u64);
-                    |dyn|::release::<|dp|::ForestClass>(move marks);
-                    |dyn|::release::<|dp|::ClassCost>(move tree);
-                    |dyn|::release::<|dp|::ClassCost>(move candidate);
-                    BytesSolveDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_avail_u64 } ->
-                    alloc_bytessolvedynbufs_8(
-                        move candidate,
-                        move tree,
-                        move marks,
-                        move shared_u64,
-                        move reachable_bool,
-                        move shared_bool,
-                        move last_parent,
-                        move ok_avail_u64
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_avail_u64 } ->
+            alloc_bytessolvedynbufs_8(
+                move candidate,
+                move tree,
+                move marks,
+                move shared_u64,
+                move reachable_bool,
+                move shared_bool,
+                move last_parent,
+                move ok_avail_u64
+            )
     }
 }
 
@@ -3115,7 +2875,7 @@ machine alloc_bytessolvedynbufs_8(
     avail_u64: |dyn|::DynamicBuffer<u64>
 ) -> BytesSolveDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<bool8>(1u64) {
+    match |dyn|::allocate_zeroed::<bool8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move avail_u64);
             |dyn|::release::<u64>(move last_parent);
@@ -3127,33 +2887,18 @@ machine alloc_bytessolvedynbufs_8(
             |dyn|::release::<|dp|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_emitted } ->
-            match |dyn|::resize_zeroed::<bool8>(move raw_emitted, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_emitted } -> {
-                    |dyn|::release::<bool8>(move kept_emitted);
-                    |dyn|::release::<u64>(move avail_u64);
-                    |dyn|::release::<u64>(move last_parent);
-                    |dyn|::release::<bool8>(move shared_bool);
-                    |dyn|::release::<bool8>(move reachable_bool);
-                    |dyn|::release::<u64>(move shared_u64);
-                    |dyn|::release::<|dp|::ForestClass>(move marks);
-                    |dyn|::release::<|dp|::ClassCost>(move tree);
-                    |dyn|::release::<|dp|::ClassCost>(move candidate);
-                    BytesSolveDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_emitted } ->
-                    alloc_bytessolvedynbufs_9(
-                        move candidate,
-                        move tree,
-                        move marks,
-                        move shared_u64,
-                        move reachable_bool,
-                        move shared_bool,
-                        move last_parent,
-                        move avail_u64,
-                        move ok_emitted
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_emitted } ->
+            alloc_bytessolvedynbufs_9(
+                move candidate,
+                move tree,
+                move marks,
+                move shared_u64,
+                move reachable_bool,
+                move shared_bool,
+                move last_parent,
+                move avail_u64,
+                move ok_emitted
+            )
     }
 }
 
@@ -3169,7 +2914,7 @@ machine alloc_bytessolvedynbufs_9(
     emitted: |dyn|::DynamicBuffer<bool8>
 ) -> BytesSolveDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|dp|::StackFrame>(1u64) {
+    match |dyn|::allocate_zeroed::<|dp|::StackFrame>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<bool8>(move emitted);
             |dyn|::release::<u64>(move avail_u64);
@@ -3182,35 +2927,19 @@ machine alloc_bytessolvedynbufs_9(
             |dyn|::release::<|dp|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_stack } ->
-            match |dyn|::resize_zeroed::<|dp|::StackFrame>(move raw_stack, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_stack } -> {
-                    |dyn|::release::<|dp|::StackFrame>(move kept_stack);
-                    |dyn|::release::<bool8>(move emitted);
-                    |dyn|::release::<u64>(move avail_u64);
-                    |dyn|::release::<u64>(move last_parent);
-                    |dyn|::release::<bool8>(move shared_bool);
-                    |dyn|::release::<bool8>(move reachable_bool);
-                    |dyn|::release::<u64>(move shared_u64);
-                    |dyn|::release::<|dp|::ForestClass>(move marks);
-                    |dyn|::release::<|dp|::ClassCost>(move tree);
-                    |dyn|::release::<|dp|::ClassCost>(move candidate);
-                    BytesSolveDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_stack } ->
-                    alloc_bytessolvedynbufs_10(
-                        move candidate,
-                        move tree,
-                        move marks,
-                        move shared_u64,
-                        move reachable_bool,
-                        move shared_bool,
-                        move last_parent,
-                        move avail_u64,
-                        move emitted,
-                        move ok_stack
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_stack } ->
+            alloc_bytessolvedynbufs_10(
+                move candidate,
+                move tree,
+                move marks,
+                move shared_u64,
+                move reachable_bool,
+                move shared_bool,
+                move last_parent,
+                move avail_u64,
+                move emitted,
+                move ok_stack
+            )
     }
 }
 
@@ -3227,7 +2956,7 @@ machine alloc_bytessolvedynbufs_10(
     stack: |dyn|::DynamicBuffer<|dp|::StackFrame>
 ) -> BytesSolveDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u32>(1u64) {
+    match |dyn|::allocate_zeroed::<u32>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|dp|::StackFrame>(move stack);
             |dyn|::release::<bool8>(move emitted);
@@ -3241,37 +2970,20 @@ machine alloc_bytessolvedynbufs_10(
             |dyn|::release::<|dp|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_sched } ->
-            match |dyn|::resize_zeroed::<u32>(move raw_sched, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_sched } -> {
-                    |dyn|::release::<u32>(move kept_sched);
-                    |dyn|::release::<|dp|::StackFrame>(move stack);
-                    |dyn|::release::<bool8>(move emitted);
-                    |dyn|::release::<u64>(move avail_u64);
-                    |dyn|::release::<u64>(move last_parent);
-                    |dyn|::release::<bool8>(move shared_bool);
-                    |dyn|::release::<bool8>(move reachable_bool);
-                    |dyn|::release::<u64>(move shared_u64);
-                    |dyn|::release::<|dp|::ForestClass>(move marks);
-                    |dyn|::release::<|dp|::ClassCost>(move tree);
-                    |dyn|::release::<|dp|::ClassCost>(move candidate);
-                    BytesSolveDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_sched } ->
-                    alloc_bytessolvedynbufs_11(
-                        move candidate,
-                        move tree,
-                        move marks,
-                        move shared_u64,
-                        move reachable_bool,
-                        move shared_bool,
-                        move last_parent,
-                        move avail_u64,
-                        move emitted,
-                        move stack,
-                        move ok_sched
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_sched } ->
+            alloc_bytessolvedynbufs_11(
+                move candidate,
+                move tree,
+                move marks,
+                move shared_u64,
+                move reachable_bool,
+                move shared_bool,
+                move last_parent,
+                move avail_u64,
+                move emitted,
+                move stack,
+                move ok_sched
+            )
     }
 }
 
@@ -3289,7 +3001,7 @@ machine alloc_bytessolvedynbufs_11(
     sched: |dyn|::DynamicBuffer<u32>
 ) -> BytesSolveDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<bool8>(1u64) {
+    match |dyn|::allocate_zeroed::<bool8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move sched);
             |dyn|::release::<|dp|::StackFrame>(move stack);
@@ -3304,39 +3016,21 @@ machine alloc_bytessolvedynbufs_11(
             |dyn|::release::<|dp|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_selected_has } ->
-            match |dyn|::resize_zeroed::<bool8>(move raw_selected_has, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_selected_has } -> {
-                    |dyn|::release::<bool8>(move kept_selected_has);
-                    |dyn|::release::<u32>(move sched);
-                    |dyn|::release::<|dp|::StackFrame>(move stack);
-                    |dyn|::release::<bool8>(move emitted);
-                    |dyn|::release::<u64>(move avail_u64);
-                    |dyn|::release::<u64>(move last_parent);
-                    |dyn|::release::<bool8>(move shared_bool);
-                    |dyn|::release::<bool8>(move reachable_bool);
-                    |dyn|::release::<u64>(move shared_u64);
-                    |dyn|::release::<|dp|::ForestClass>(move marks);
-                    |dyn|::release::<|dp|::ClassCost>(move tree);
-                    |dyn|::release::<|dp|::ClassCost>(move candidate);
-                    BytesSolveDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_selected_has } ->
-                    alloc_bytessolvedynbufs_12(
-                        move candidate,
-                        move tree,
-                        move marks,
-                        move shared_u64,
-                        move reachable_bool,
-                        move shared_bool,
-                        move last_parent,
-                        move avail_u64,
-                        move emitted,
-                        move stack,
-                        move sched,
-                        move ok_selected_has
-                    )
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_selected_has } ->
+            alloc_bytessolvedynbufs_12(
+                move candidate,
+                move tree,
+                move marks,
+                move shared_u64,
+                move reachable_bool,
+                move shared_bool,
+                move last_parent,
+                move avail_u64,
+                move emitted,
+                move stack,
+                move sched,
+                move ok_selected_has
+            )
     }
 }
 
@@ -3355,7 +3049,7 @@ machine alloc_bytessolvedynbufs_12(
     selected_has: |dyn|::DynamicBuffer<bool8>
 ) -> BytesSolveDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u32>(1u64) {
+    match |dyn|::allocate_zeroed::<u32>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<bool8>(move selected_has);
             |dyn|::release::<u32>(move sched);
@@ -3371,42 +3065,23 @@ machine alloc_bytessolvedynbufs_12(
             |dyn|::release::<|dp|::ClassCost>(move candidate);
             BytesSolveDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_selected_node } ->
-            match |dyn|::resize_zeroed::<u32>(move raw_selected_node, 128u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_selected_node } -> {
-                    |dyn|::release::<u32>(move kept_selected_node);
-                    |dyn|::release::<bool8>(move selected_has);
-                    |dyn|::release::<u32>(move sched);
-                    |dyn|::release::<|dp|::StackFrame>(move stack);
-                    |dyn|::release::<bool8>(move emitted);
-                    |dyn|::release::<u64>(move avail_u64);
-                    |dyn|::release::<u64>(move last_parent);
-                    |dyn|::release::<bool8>(move shared_bool);
-                    |dyn|::release::<bool8>(move reachable_bool);
-                    |dyn|::release::<u64>(move shared_u64);
-                    |dyn|::release::<|dp|::ForestClass>(move marks);
-                    |dyn|::release::<|dp|::ClassCost>(move tree);
-                    |dyn|::release::<|dp|::ClassCost>(move candidate);
-                    BytesSolveDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_selected_node } ->
-                    BytesSolveDynAlloc::Ok {
-                        bufs: BytesSolveDynBufs {
-                            candidate: move candidate,
-                            tree: move tree,
-                            marks: move marks,
-                            shared_u64: move shared_u64,
-                            reachable_bool: move reachable_bool,
-                            shared_bool: move shared_bool,
-                            last_parent: move last_parent,
-                            avail_u64: move avail_u64,
-                            emitted: move emitted,
-                            stack: move stack,
-                            sched: move sched,
-                            selected_has: move selected_has,
-                            selected_node: move ok_selected_node
-                        }
-                    }
+        |dyn|::CreateOutcome::Ok { buffer as ok_selected_node } ->
+            BytesSolveDynAlloc::Ok {
+                bufs: BytesSolveDynBufs {
+                    candidate: move candidate,
+                    tree: move tree,
+                    marks: move marks,
+                    shared_u64: move shared_u64,
+                    reachable_bool: move reachable_bool,
+                    shared_bool: move shared_bool,
+                    last_parent: move last_parent,
+                    avail_u64: move avail_u64,
+                    emitted: move emitted,
+                    stack: move stack,
+                    sched: move sched,
+                    selected_has: move selected_has,
+                    selected_node: move ok_selected_node
+                }
             }
     }
 }

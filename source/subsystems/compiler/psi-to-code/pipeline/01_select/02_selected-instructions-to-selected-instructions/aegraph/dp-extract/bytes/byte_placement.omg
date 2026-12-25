@@ -139,18 +139,11 @@ machine release_bpdynbufs(
 machine alloc_bpdynbufs(
 ) -> BpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             BpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_optional_consumer } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_optional_consumer, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_optional_consumer } -> {
-                    |dyn|::release::<u64>(move kept_optional_consumer);
-                    BpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_optional_consumer } -> alloc_bpdynbufs_1(move ok_optional_consumer)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_optional_consumer } -> alloc_bpdynbufs_1(move ok_optional_consumer)
     }
 }
 
@@ -158,20 +151,12 @@ machine alloc_bpdynbufs_1(
     optional_consumer: |dyn|::DynamicBuffer<u64>
 ) -> BpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move optional_consumer);
             BpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_optional_source } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_optional_source, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_optional_source } -> {
-                    |dyn|::release::<u64>(move kept_optional_source);
-                    |dyn|::release::<u64>(move optional_consumer);
-                    BpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_optional_source } -> alloc_bpdynbufs_2(move optional_consumer, move ok_optional_source)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_optional_source } -> alloc_bpdynbufs_2(move optional_consumer, move ok_optional_source)
     }
 }
 
@@ -180,22 +165,13 @@ machine alloc_bpdynbufs_2(
     optional_source: |dyn|::DynamicBuffer<u64>
 ) -> BpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<u64>(1u64) {
+    match |dyn|::allocate_zeroed::<u64>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move optional_source);
             |dyn|::release::<u64>(move optional_consumer);
             BpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_bfs_pending } ->
-            match |dyn|::resize_zeroed::<u64>(move raw_bfs_pending, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_bfs_pending } -> {
-                    |dyn|::release::<u64>(move kept_bfs_pending);
-                    |dyn|::release::<u64>(move optional_source);
-                    |dyn|::release::<u64>(move optional_consumer);
-                    BpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_bfs_pending } -> alloc_bpdynbufs_3(move optional_consumer, move optional_source, move ok_bfs_pending)
-            }
+        |dyn|::CreateOutcome::Ok { buffer as ok_bfs_pending } -> alloc_bpdynbufs_3(move optional_consumer, move optional_source, move ok_bfs_pending)
     }
 }
 
@@ -205,31 +181,21 @@ machine alloc_bpdynbufs_3(
     bfs_pending: |dyn|::DynamicBuffer<u64>
 ) -> BpDynAlloc
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<|bo|::OracleVerifyFrameU32>(1u64) {
+    match |dyn|::allocate_zeroed::<|bo|::OracleVerifyFrameU32>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move bfs_pending);
             |dyn|::release::<u64>(move optional_source);
             |dyn|::release::<u64>(move optional_consumer);
             BpDynAlloc::Failed
         },
-        |dyn|::CreateOutcome::Ok { buffer as raw_oracle_verify_stack } ->
-            match |dyn|::resize_zeroed::<|bo|::OracleVerifyFrameU32>(move raw_oracle_verify_stack, 256u64) {
-                |dyn|::GrowOutcome::Failed { buffer as kept_oracle_verify_stack } -> {
-                    |dyn|::release::<|bo|::OracleVerifyFrameU32>(move kept_oracle_verify_stack);
-                    |dyn|::release::<u64>(move bfs_pending);
-                    |dyn|::release::<u64>(move optional_source);
-                    |dyn|::release::<u64>(move optional_consumer);
-                    BpDynAlloc::Failed
-                },
-                |dyn|::GrowOutcome::Ok { buffer as ok_oracle_verify_stack } ->
-                    BpDynAlloc::Ok {
-                        bufs: BpDynBufs {
-                            optional_consumer: move optional_consumer,
-                            optional_source: move optional_source,
-                            bfs_pending: move bfs_pending,
-                            oracle_verify_stack: move ok_oracle_verify_stack
-                        }
-                    }
+        |dyn|::CreateOutcome::Ok { buffer as ok_oracle_verify_stack } ->
+            BpDynAlloc::Ok {
+                bufs: BpDynBufs {
+                    optional_consumer: move optional_consumer,
+                    optional_source: move optional_source,
+                    bfs_pending: move bfs_pending,
+                    oracle_verify_stack: move ok_oracle_verify_stack
+                }
             }
     }
 }
