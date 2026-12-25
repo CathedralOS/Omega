@@ -18,6 +18,10 @@ const P2: Register = Fixed(FIRST_STAGING + 2);
 const P3: Register = Fixed(FIRST_STAGING + 3);
 const P4: Register = Fixed(FIRST_STAGING + 4);
 const P5: Register = Fixed(FIRST_STAGING + 5);
+const P6: Register = Fixed(FIRST_STAGING + 6);
+const P7: Register = Fixed(FIRST_STAGING + 7);
+const P8: Register = Fixed(FIRST_STAGING + 8);
+const P9: Register = Fixed(FIRST_STAGING + 9);
 
 #[derive(Clone, Copy)]
 enum PackedLaneBinOp {
@@ -1235,6 +1239,294 @@ impl Selector<'_> {
         Ok(())
     }
 
+    fn emit_packed_interleave(
+        &mut self,
+        result_place: PlaceId,
+        source: &StructuralArgument,
+        channels: u64,
+        samples: u64,
+        deinterleave: bool,
+    ) -> Result<(), String> {
+        self.resolve_packed_argument(source)?;
+        self.code.push(Instruction::Mov(P1, SCRATCH));
+        self.local_address(result_place)?;
+        self.code.push(Instruction::Mov(P2, SCRATCH));
+        let outer_limit = if deinterleave { channels } else { samples };
+        let inner_limit = if deinterleave { samples } else { channels };
+        let outer_head = self.label();
+        let outer_done = self.label();
+        let inner_head = self.label();
+        let inner_done = self.label();
+        // P0 = outer index, P3 = inner index, P2 = advancing dst ptr.
+        self.code.extend([
+            Instruction::Imm(P0, 0),
+            Instruction::Label(outer_head),
+            Instruction::Imm(SCRATCH, outer_limit),
+            Instruction::JumpEqual(P0, SCRATCH, outer_done),
+            Instruction::Imm(P3, 0),
+            Instruction::Label(inner_head),
+            Instruction::Imm(SCRATCH, inner_limit),
+            Instruction::JumpEqual(P3, SCRATCH, inner_done),
+            // Deinterleave: src_idx = inner * channels + outer.
+            // Interleave:   src_idx = inner * samples + outer.
+            Instruction::Mov(P4, P3),
+            Instruction::Imm(SCRATCH, outer_limit),
+            Instruction::Mul(P4, SCRATCH),
+            Instruction::Add(P4, P0),
+            Instruction::Add(P4, P1),
+            Instruction::LoadByte(P5, P4),
+            Instruction::StoreByte(P2, P5),
+            Instruction::Imm(SCRATCH, 1),
+            Instruction::Add(P2, SCRATCH),
+            Instruction::Add(P3, SCRATCH),
+            Instruction::Jump(inner_head),
+            Instruction::Label(inner_done),
+            Instruction::Imm(SCRATCH, 1),
+            Instruction::Add(P0, SCRATCH),
+            Instruction::Jump(outer_head),
+            Instruction::Label(outer_done),
+        ]);
+        Ok(())
+    }
+
+    fn emit_packed_align_right_bytes(
+        &mut self,
+        result_place: PlaceId,
+        left: &StructuralArgument,
+        right: &StructuralArgument,
+        count: u8,
+        lanes_128: usize,
+    ) -> Result<(), String> {
+        if count > 15 {
+            return Err(format!(
+                "unsupported Alpha AlignRightBytes shift count {count}"
+            ));
+        }
+        let shift = u64::from(count);
+        self.resolve_packed_argument(left)?;
+        self.code.push(Instruction::Mov(P1, SCRATCH)); // high
+        self.resolve_packed_argument(right)?;
+        self.code.push(Instruction::Mov(P2, SCRATCH)); // low
+        self.local_address(result_place)?;
+        self.code.push(Instruction::Mov(P3, SCRATCH));
+        for lane in 0..lanes_128 {
+            let base = (lane * 16) as u64;
+            let loop_head = self.label();
+            let from_high = self.label();
+            let store_byte = self.label();
+            let done = self.label();
+            self.code.extend([
+                Instruction::Imm(P0, 0),
+                Instruction::Label(loop_head),
+                Instruction::Imm(SCRATCH, 16),
+                Instruction::JumpEqual(P0, SCRATCH, done),
+                // source_index = P0 + shift; if < 16 -> low[base + source_index], else high[base + source_index - 16].
+                Instruction::Mov(P4, P0),
+                Instruction::Imm(SCRATCH, shift),
+                Instruction::Add(P4, SCRATCH),
+                Instruction::Imm(SCRATCH, 16),
+                Instruction::JumpLess(P4, SCRATCH, store_byte),
+                Instruction::Jump(from_high),
+                Instruction::Label(store_byte),
+                Instruction::Imm(SCRATCH, base),
+                Instruction::Add(P4, SCRATCH),
+                Instruction::Add(P4, P2),
+                Instruction::LoadByte(P5, P4),
+                Instruction::Mov(SCRATCH, P3),
+                Instruction::Add(SCRATCH, P0),
+                Instruction::Imm(RIGHT_SCRATCH, base),
+                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                Instruction::StoreByte(SCRATCH, P5),
+                Instruction::Imm(SCRATCH, 1),
+                Instruction::Add(P0, SCRATCH),
+                Instruction::Jump(loop_head),
+                Instruction::Label(from_high),
+                Instruction::Sub(P4, SCRATCH),
+                Instruction::Imm(SCRATCH, base),
+                Instruction::Add(P4, SCRATCH),
+                Instruction::Add(P4, P1),
+                Instruction::LoadByte(P5, P4),
+                Instruction::Mov(SCRATCH, P3),
+                Instruction::Add(SCRATCH, P0),
+                Instruction::Imm(RIGHT_SCRATCH, base),
+                Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                Instruction::StoreByte(SCRATCH, P5),
+                Instruction::Imm(SCRATCH, 1),
+                Instruction::Add(P0, SCRATCH),
+                Instruction::Jump(loop_head),
+                Instruction::Label(done),
+            ]);
+        }
+        Ok(())
+    }
+
+    fn emit_packed_shift_lanes_16x8(
+        &mut self,
+        result_place: PlaceId,
+        left: &StructuralArgument,
+        right: &StructuralArgument,
+        signed: bool,
+    ) -> Result<(), String> {
+        self.resolve_packed_argument(left)?;
+        self.code.push(Instruction::Mov(P1, SCRATCH));
+        self.resolve_packed_argument(right)?;
+        self.code.push(Instruction::Mov(P2, SCRATCH));
+        self.local_address(result_place)?;
+        self.code.push(Instruction::Mov(P3, SCRATCH));
+        let loop_head = self.label();
+        let done = self.label();
+        let is_rshift = self.label();
+        let lshift_loop = self.label();
+        let lshift_zero = self.label();
+        let rshift_loop = self.label();
+        let rshift_sat = self.label();
+        let lane_done = self.label();
+        self.code.extend([
+            Instruction::Imm(P0, 8),
+            Instruction::Label(loop_head),
+            Instruction::JumpZero(P0, done),
+            Instruction::Mov(SCRATCH, P1),
+        ]);
+        self.load_le_bytes_to(P4, 2, signed)?;
+        // Shift amount is low byte of right[i] interpreted as signed i8.
+        self.code.push(Instruction::Mov(SCRATCH, P2));
+        self.load_le_bytes_to(P5, 1, true)?;
+        self.code.extend([
+            Instruction::Imm(SCRATCH, 0),
+            Instruction::JumpLess(P5, SCRATCH, is_rshift),
+            // Left shift by P5 >= 0.
+            Instruction::Imm(SCRATCH, 16),
+            Instruction::JumpLess(P5, SCRATCH, lshift_loop),
+            Instruction::Jump(lshift_zero),
+            Instruction::Label(lshift_loop),
+            Instruction::JumpZero(P5, lane_done),
+            Instruction::Add(P4, P4),
+            Instruction::Imm(SCRATCH, 1),
+            Instruction::Sub(P5, SCRATCH),
+            Instruction::Jump(lshift_loop),
+            Instruction::Label(lshift_zero),
+            Instruction::Imm(P4, 0),
+            Instruction::Jump(lane_done),
+            // Right shift by rshift = -P5 > 0.
+            Instruction::Label(is_rshift),
+            Instruction::Imm(SCRATCH, 0),
+            Instruction::Sub(SCRATCH, P5),
+            Instruction::Mov(P5, SCRATCH),
+            Instruction::Imm(SCRATCH, 16),
+            Instruction::JumpLess(P5, SCRATCH, rshift_loop),
+            Instruction::Jump(rshift_sat),
+            Instruction::Label(rshift_loop),
+            Instruction::JumpZero(P5, lane_done),
+        ]);
+        if signed {
+            let neg_step = self.label();
+            let div_step = self.label();
+            self.code.extend([
+                Instruction::Imm(SCRATCH, 0),
+                Instruction::JumpLess(P4, SCRATCH, neg_step),
+                Instruction::Jump(div_step),
+                Instruction::Label(neg_step),
+                Instruction::Imm(SCRATCH, 1),
+                Instruction::Sub(P4, SCRATCH),
+                Instruction::Label(div_step),
+            ]);
+        }
+        self.code.extend([
+            Instruction::Imm(SCRATCH, 2),
+            Instruction::Div(P4, SCRATCH),
+            Instruction::Imm(SCRATCH, 1),
+            Instruction::Sub(P5, SCRATCH),
+            Instruction::Jump(rshift_loop),
+            Instruction::Label(rshift_sat),
+        ]);
+        if signed {
+            let neg_fill = self.label();
+            self.code.extend([
+                Instruction::Imm(SCRATCH, 0),
+                Instruction::JumpLess(P4, SCRATCH, neg_fill),
+                Instruction::Imm(P4, 0),
+                Instruction::Jump(lane_done),
+                Instruction::Label(neg_fill),
+                Instruction::Imm(P4, u64::MAX),
+                Instruction::Jump(lane_done),
+            ]);
+        } else {
+            self.code
+                .extend([Instruction::Imm(P4, 0), Instruction::Jump(lane_done)]);
+        }
+        self.code
+            .extend([Instruction::Label(lane_done), Instruction::Mov(SCRATCH, P3)]);
+        self.store_le_bytes(P4, 2)?;
+        self.code.extend([
+            Instruction::Imm(SCRATCH, 2),
+            Instruction::Add(P1, SCRATCH),
+            Instruction::Add(P2, SCRATCH),
+            Instruction::Add(P3, SCRATCH),
+            Instruction::Imm(RIGHT_SCRATCH, 1),
+            Instruction::Sub(P0, RIGHT_SCRATCH),
+            Instruction::Jump(loop_head),
+            Instruction::Label(done),
+        ]);
+        Ok(())
+    }
+
+    // Carryless 64x64 -> 128-bit product of `a_reg` and `b_reg`, XOR-accumulated
+    // into `(acc_lo, acc_hi)` (`b_reg` is consumed; `a_reg` is preserved).
+    fn emit_clmul64_xor_into(
+        &mut self,
+        a_reg: Register,
+        b_reg: Register,
+        acc_lo: Register,
+        acc_hi: Register,
+    ) {
+        // Use P4 = prod_lo, P5 = prod_hi, P0 = remaining bit count (64).
+        let loop_head = self.label();
+        let no_carry = self.label();
+        let do_xor = self.label();
+        let after_xor = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::Imm(P4, 0),
+            Instruction::Imm(P5, 0),
+            Instruction::Imm(P0, 64),
+            Instruction::Label(loop_head),
+            Instruction::JumpZero(P0, done),
+            // Shift (P4, P5) left by 1 bit.
+            Instruction::Add(P5, P5),
+            Instruction::Imm(SCRATCH, 0),
+            Instruction::JumpLess(P4, SCRATCH, no_carry),
+            Instruction::Jump(after_xor),
+        ]);
+        // Rewrite carry check cleanly: if P4 < 0 then P5 += 1.
+        self.code.truncate(self.code.len() - 2);
+        let has_carry = self.label();
+        self.code.extend([
+            Instruction::JumpLess(P4, SCRATCH, has_carry),
+            Instruction::Jump(no_carry),
+            Instruction::Label(has_carry),
+            Instruction::Imm(SCRATCH, 1),
+            Instruction::Add(P5, SCRATCH),
+            Instruction::Label(no_carry),
+            Instruction::Add(P4, P4),
+            // If MSB of b_reg is set (b_reg < 0), P4 ^= a_reg.
+            Instruction::Imm(SCRATCH, 0),
+            Instruction::JumpLess(b_reg, SCRATCH, do_xor),
+            Instruction::Jump(after_xor),
+            Instruction::Label(do_xor),
+        ]);
+        self.bitwise_regs(BitwiseOp::Xor, P4, P4, a_reg);
+        self.code.extend([
+            Instruction::Label(after_xor),
+            Instruction::Add(b_reg, b_reg),
+            Instruction::Imm(SCRATCH, 1),
+            Instruction::Sub(P0, SCRATCH),
+            Instruction::Jump(loop_head),
+            Instruction::Label(done),
+        ]);
+        self.bitwise_regs(BitwiseOp::Xor, acc_lo, acc_lo, P4);
+        self.bitwise_regs(BitwiseOp::Xor, acc_hi, acc_hi, P5);
+    }
+
     pub(super) fn packed_integer_unary(
         &mut self,
         result_place: PlaceId,
@@ -1688,13 +1980,21 @@ impl Selector<'_> {
                 }
                 Ok(())
             }
-            UnaryOp::Deinterleave3U8x16
-            | UnaryOp::Interleave3U8x16
-            | UnaryOp::Deinterleave4U8x16
-            | UnaryOp::Interleave4U8x16
-            | UnaryOp::Interleave4U8x8 => Err(format!(
-                "unsupported Alpha PackedIntegerUnary operation {operation:?}"
-            )),
+            UnaryOp::Deinterleave3U8x16 => {
+                self.emit_packed_interleave(result_place, source, 3, 16, true)
+            }
+            UnaryOp::Interleave3U8x16 => {
+                self.emit_packed_interleave(result_place, source, 3, 16, false)
+            }
+            UnaryOp::Deinterleave4U8x16 => {
+                self.emit_packed_interleave(result_place, source, 4, 16, true)
+            }
+            UnaryOp::Interleave4U8x16 => {
+                self.emit_packed_interleave(result_place, source, 4, 16, false)
+            }
+            UnaryOp::Interleave4U8x8 => {
+                self.emit_packed_interleave(result_place, source, 4, 8, false)
+            }
         }
     }
 
@@ -3063,16 +3363,149 @@ impl Selector<'_> {
                 ]);
                 Ok(())
             }
-            BinaryOp::ShuffleI16x8 { .. }
-            | BinaryOp::ClmulStepU64x2
-            | BinaryOp::AlignRightBytesU8x16 { .. }
-            | BinaryOp::BroadcastPairI16x4ToI16x16
-            | BinaryOp::ShiftLanesI16x8
-            | BinaryOp::ShiftLanesU16x8
-            | BinaryOp::AlignRightBytesU8x32 { .. }
-            | BinaryOp::Permute2x128I16x16 { .. } => Err(format!(
-                "unsupported Alpha PackedIntegerBinary operation {operation:?}"
-            )),
+            BinaryOp::ShuffleI16x8 { lanes } => {
+                for lane_idx in lanes {
+                    if lane_idx >= 16 {
+                        return Err(format!(
+                            "unsupported Alpha ShuffleI16x8 lane index {lane_idx}"
+                        ));
+                    }
+                }
+                self.resolve_packed_argument(left)?;
+                self.code.push(Instruction::Mov(P8, SCRATCH));
+                self.resolve_packed_argument(right)?;
+                self.code.push(Instruction::Mov(P9, SCRATCH));
+                let dst_regs = [P0, P1, P2, P3, P4, P5, P6, P7];
+                for (&lane_idx, &dst_reg) in lanes.iter().zip(dst_regs.iter()) {
+                    let (base_reg, elem_idx) = if lane_idx < 8 {
+                        (P8, u64::from(lane_idx))
+                    } else {
+                        (P9, u64::from(lane_idx - 8))
+                    };
+                    self.code.push(Instruction::Mov(SCRATCH, base_reg));
+                    if elem_idx > 0 {
+                        self.code.extend([
+                            Instruction::Imm(RIGHT_SCRATCH, elem_idx * 2),
+                            Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                        ]);
+                    }
+                    self.load_le_bytes_to(dst_reg, 2, false)?;
+                }
+                self.local_address(result_place)?;
+                self.code.push(Instruction::Mov(P8, SCRATCH));
+                for (i, &dst_reg) in dst_regs.iter().enumerate() {
+                    self.code.push(Instruction::Mov(SCRATCH, P8));
+                    if i > 0 {
+                        self.code.extend([
+                            Instruction::Imm(RIGHT_SCRATCH, (i * 2) as u64),
+                            Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                        ]);
+                    }
+                    self.store_le_bytes(dst_reg, 2)?;
+                }
+                Ok(())
+            }
+            BinaryOp::ClmulStepU64x2 => {
+                // product = clmul64(left_lo, right_lo) ^ clmul64(left_hi, right_hi).
+                self.resolve_packed_argument(left)?;
+                self.code.extend([
+                    Instruction::Mov(TEMP1, SCRATCH),
+                    Instruction::Load(P1, TEMP1),
+                    Instruction::Add(TEMP1, STRIDE),
+                    Instruction::Load(P2, TEMP1),
+                ]);
+                self.resolve_packed_argument(right)?;
+                self.code.extend([
+                    Instruction::Mov(TEMP1, SCRATCH),
+                    Instruction::Load(P3, TEMP1),
+                    Instruction::Add(TEMP1, STRIDE),
+                    Instruction::Load(P8, TEMP1),
+                ]);
+                self.code
+                    .extend([Instruction::Imm(P6, 0), Instruction::Imm(P7, 0)]);
+                self.emit_clmul64_xor_into(P1, P3, P6, P7);
+                self.emit_clmul64_xor_into(P2, P8, P6, P7);
+                self.local_address(result_place)?;
+                self.code.extend([
+                    Instruction::Store(SCRATCH, P6),
+                    Instruction::Add(SCRATCH, STRIDE),
+                    Instruction::Store(SCRATCH, P7),
+                ]);
+                Ok(())
+            }
+            BinaryOp::AlignRightBytesU8x16 { count } => {
+                self.emit_packed_align_right_bytes(result_place, left, right, count, 1)
+            }
+            BinaryOp::AlignRightBytesU8x32 { count } => {
+                self.emit_packed_align_right_bytes(result_place, left, right, count, 2)
+            }
+            BinaryOp::BroadcastPairI16x4ToI16x16 => {
+                self.resolve_packed_argument(left)?;
+                self.code.push(Instruction::Load(P0, SCRATCH));
+                self.resolve_packed_argument(right)?;
+                self.code.push(Instruction::Load(P1, SCRATCH));
+                self.local_address(result_place)?;
+                self.code.extend([
+                    Instruction::Store(SCRATCH, P0),
+                    Instruction::Add(SCRATCH, STRIDE),
+                    Instruction::Store(SCRATCH, P0),
+                    Instruction::Add(SCRATCH, STRIDE),
+                    Instruction::Store(SCRATCH, P1),
+                    Instruction::Add(SCRATCH, STRIDE),
+                    Instruction::Store(SCRATCH, P1),
+                ]);
+                Ok(())
+            }
+            BinaryOp::ShiftLanesI16x8 => {
+                self.emit_packed_shift_lanes_16x8(result_place, left, right, true)
+            }
+            BinaryOp::ShiftLanesU16x8 => {
+                self.emit_packed_shift_lanes_16x8(result_place, left, right, false)
+            }
+            BinaryOp::Permute2x128I16x16 { imm } => {
+                self.resolve_packed_argument(left)?;
+                self.code.push(Instruction::Mov(P0, SCRATCH));
+                self.resolve_packed_argument(right)?;
+                self.code.push(Instruction::Mov(P1, SCRATCH));
+                let selectors = [imm & 0x0f, (imm >> 4) & 0x0f];
+                let out_pairs = [(P4, P5), (P6, P7)];
+                for (&selector, &(lo_reg, hi_reg)) in selectors.iter().zip(out_pairs.iter()) {
+                    if (selector & 8) != 0 {
+                        self.code
+                            .extend([Instruction::Imm(lo_reg, 0), Instruction::Imm(hi_reg, 0)]);
+                    } else {
+                        let (base_reg, high_half) = match selector & 3 {
+                            0 => (P0, false),
+                            1 => (P0, true),
+                            2 => (P1, false),
+                            _ => (P1, true),
+                        };
+                        self.code.push(Instruction::Mov(TEMP1, base_reg));
+                        if high_half {
+                            self.code.extend([
+                                Instruction::Add(TEMP1, STRIDE),
+                                Instruction::Add(TEMP1, STRIDE),
+                            ]);
+                        }
+                        self.code.extend([
+                            Instruction::Load(lo_reg, TEMP1),
+                            Instruction::Add(TEMP1, STRIDE),
+                            Instruction::Load(hi_reg, TEMP1),
+                        ]);
+                    }
+                }
+                self.local_address(result_place)?;
+                self.code.extend([
+                    Instruction::Store(SCRATCH, P4),
+                    Instruction::Add(SCRATCH, STRIDE),
+                    Instruction::Store(SCRATCH, P5),
+                    Instruction::Add(SCRATCH, STRIDE),
+                    Instruction::Store(SCRATCH, P6),
+                    Instruction::Add(SCRATCH, STRIDE),
+                    Instruction::Store(SCRATCH, P7),
+                ]);
+                Ok(())
+            }
         }
     }
 }
