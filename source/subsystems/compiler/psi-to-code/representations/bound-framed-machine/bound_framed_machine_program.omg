@@ -15,9 +15,11 @@ public const BOUND_CODEC_ALPHA: u8 = 3u8;
 
 public const PHYS_REG_NONE: u8 = 255u8;
 public const SPILL_SLOT_NONE: u16 = 0u16;
-// One-based stack homes use the full scaled imm12 range of an
-// AArch64 word load or store. The last slot starts at byte 32760.
-public const MAX_FRAME_SLOTS: u64 = 4096;
+// One-based stack homes up to 65,408 slots (523,264 B, ~511 KiB), leaving
+// 127 slots of headroom for LR, callee-saved GPRs, alignment, shadow, and
+// incoming stack parameters inside u16. AArch64 uses single-instruction imm12
+// up to slot 4,096 (32 KiB) and materializes SP + hi_pages<<12 in X17/X16 above that.
+public const MAX_FRAME_SLOTS: u64 = 65408;
 public const MAX_FRAME_BYTES: u64 = MAX_FRAME_SLOTS * 8u64;
 // Alpha computes every frame displacement with a 64-bit immediate against R1,
 // without AArch64's imm12 ceiling. Keep the frame within 2 GiB so u32 local

@@ -283,10 +283,10 @@ machine emit_call_arg_marshaling(
                                 _ -> 128
                             };
                             let total: u16 = prefix + outgoing;
-                            let reserved: u64 = |frames|::arm64_adjust_sp(text_store, false, total, text_len);
+                            let reserved: u64 = |frames|::arm64_adjust_sp(text_store, false, total as u64, text_len);
                             let stored: u64 = arm64_store_call_args_loop(text_store, arguments, spill_slot_count, prefix, total, 0, reserved, workspace);
                             let loaded: u64 = arm64_load_call_args_loop(text_store, arguments, 0, stored);
-                            |frames|::arm64_adjust_sp(text_store, true, prefix, loaded)
+                            |frames|::arm64_adjust_sp(text_store, true, prefix as u64, loaded)
                         }
                     }
             }

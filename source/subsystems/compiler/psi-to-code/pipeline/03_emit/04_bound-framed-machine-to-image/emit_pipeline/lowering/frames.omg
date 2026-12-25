@@ -337,10 +337,12 @@ machine emit_parameter_moves(
                         program.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && index >= bank.register_count -> {
                             // Slots are one-based. The saved return address sits
                             // between the realized frame and incoming slot zero.
-                            match frame_bytes <= |bound_ir|::MAX_FRAME_BYTES && program.scalar_calls.shadow_bytes <= 32 && source == |bound_ir|::PHYS_REG_NONE {
+                            let incoming_index: u64 = index - bank.register_count;
+                            match frame_bytes <= |bound_ir|::MAX_FRAME_BYTES && program.scalar_calls.shadow_bytes <= 32 && source == |bound_ir|::PHYS_REG_NONE
+                                    && incoming_index <= |bound_ir|::MAX_PARAMETERS {
                                 false -> |text|::INVALID_OFFSET,
                                 true -> {
-                                    let incoming: u16 = ((frame_bytes >> 3) + 2 + ((program.scalar_calls.shadow_bytes as u64) >> 3) + (index - bank.register_count)) as u16;
+                                    let incoming: u16 = ((frame_bytes >> 3) + 2 + ((program.scalar_calls.shadow_bytes as u64) >> 3) + incoming_index) as u16;
                                     match {
                                         destination == |bound_ir|::PHYS_REG_NONE && (move_record.spill_slot as u64) <= frame.spill_slot_count -> {
                                             let loaded: u64 = load_stack_parameter(text_store, 10, incoming, move_record.carrier, text_len, workspace);
@@ -534,7 +536,7 @@ machine grow_frame(
                 let x86: bool8 = target == |bound_ir|::BOUND_ARCH_X86_64;
                 let adjusted: u64 = match x86 {
                     true -> emit_x86_adjust_rsp(out, false, delta, cursor),
-                    false -> arm64_adjust_sp(out, false, delta as u16, cursor)
+                    false -> arm64_adjust_sp(out, false, delta, cursor)
                 };
                 transition !probe || adjusted > |text|::REL32_SPAN {
                     true -> adjusted,
@@ -657,7 +659,7 @@ machine emit_function_prologue(
                             match (callee_saved_mask == 0u32 && !include_lr) || after_growth > |text|::REL32_SPAN {
                                 true -> after_growth,
                                 false ->
-                                    match total_slots == 0u64 {
+                                    match total_slots == 0u64 || total_slots > 65535u64 {
                                         true -> |text|::INVALID_OFFSET,
                                         false -> {
                                             let slot_base: u16 = total_slots as u16;
@@ -792,7 +794,7 @@ machine emit_function_epilogue(
                             let after_restore: u64 = match callee_saved_mask == 0u32 && !include_lr {
                                 true -> text_len,
                                 false ->
-                                    match total_slots == 0u64 {
+                                    match total_slots == 0u64 || total_slots > 65535u64 {
                                         true -> |text|::INVALID_OFFSET,
                                         false -> {
                                             let slot_base: u16 = total_slots as u16;
@@ -840,7 +842,7 @@ machine emit_function_epilogue(
                                             },
                                         false -> {
                                             // ADD SP, SP, #frame_bytes (LR x30 was already restored above with callee-saved slots).
-                                            arm64_adjust_sp(text_store, true, frame_bytes as u16, after_restore)
+                                            arm64_adjust_sp(text_store, true, frame_bytes, after_restore)
                                         }
                                     }
                             }
@@ -886,10 +888,28 @@ machine emit_spill_load(
                 false ->
                     match dst_reg <= 30u8 {
                         false -> |text|::INVALID_OFFSET,
-                        true -> {
-                            let word: u32 = |opcodes|::ARM64_OPC_LDR_X_OFF | ((slot_index & 4095u32) << 10u32) | (31u32 << 5u32) | (dst_reg as u32);
-                            |text|::append_u32_le_text(word, text_len, text_store)
-                        }
+                        true ->
+                            match slot_index <= 4095u32 {
+                                true -> {
+                                    let word: u32 = |opcodes|::ARM64_OPC_LDR_X_OFF | ((slot_index & 4095u32) << 10u32) | (31u32 << 5u32) | (dst_reg as u32);
+                                    |text|::append_u32_le_text(word, text_len, text_store)
+                                },
+                                false -> {
+                                    // Materialize SP + hi_pages<<12 in X17 (self-reloading if dst_reg==17) so X16 stays live.
+                                    let disp: u32 = slot_index * 8u32;
+                                    let hi_pages: u32 = disp >> 12u32;
+                                    let lo_scaled: u32 = (disp & 4095u32) >> 3u32;
+                                    let add_word: u32 = |opcodes|::ARM64_OPC_ADD_X_IMM | |opcodes|::ARM64_IMM12_SHIFT_12 | ((hi_pages & 4095u32) << 10u32) | (31u32 << 5u32) | 17u32;
+                                    let after_add: u64 = |text|::append_u32_le_text(add_word, text_len, text_store);
+                                    match after_add > |text|::REL32_SPAN {
+                                        true -> after_add,
+                                        false -> {
+                                            let ldr_word: u32 = |opcodes|::ARM64_OPC_LDR_X_OFF | ((lo_scaled & 4095u32) << 10u32) | (17u32 << 5u32) | (dst_reg as u32);
+                                            |text|::append_u32_le_text(ldr_word, after_add, text_store)
+                                        }
+                                    }
+                                }
+                            }
                     }
             }
         }
@@ -931,10 +951,32 @@ machine emit_spill_store(
                 false ->
                     match src_reg <= 30u8 {
                         false -> |text|::INVALID_OFFSET,
-                        true -> {
-                            let word: u32 = |opcodes|::ARM64_OPC_STR_X_OFF | ((slot_index & 4095u32) << 10u32) | (31u32 << 5u32) | (src_reg as u32);
-                            |text|::append_u32_le_text(word, text_len, text_store)
-                        }
+                        true ->
+                            match slot_index <= 4095u32 {
+                                true -> {
+                                    let word: u32 = |opcodes|::ARM64_OPC_STR_X_OFF | ((slot_index & 4095u32) << 10u32) | (31u32 << 5u32) | (src_reg as u32);
+                                    |text|::append_u32_le_text(word, text_len, text_store)
+                                },
+                                false -> {
+                                    // Materialize SP + hi_pages<<12 in X17 (or X16 when storing X17 so src_reg is preserved).
+                                    let addr_reg: u32 = match src_reg == 17u8 {
+                                        true -> 16u32,
+                                        false -> 17u32
+                                    };
+                                    let disp: u32 = slot_index * 8u32;
+                                    let hi_pages: u32 = disp >> 12u32;
+                                    let lo_scaled: u32 = (disp & 4095u32) >> 3u32;
+                                    let add_word: u32 = |opcodes|::ARM64_OPC_ADD_X_IMM | |opcodes|::ARM64_IMM12_SHIFT_12 | ((hi_pages & 4095u32) << 10u32) | (31u32 << 5u32) | addr_reg;
+                                    let after_add: u64 = |text|::append_u32_le_text(add_word, text_len, text_store);
+                                    match after_add > |text|::REL32_SPAN {
+                                        true -> after_add,
+                                        false -> {
+                                            let str_word: u32 = |opcodes|::ARM64_OPC_STR_X_OFF | ((lo_scaled & 4095u32) << 10u32) | (addr_reg << 5u32) | (src_reg as u32);
+                                            |text|::append_u32_le_text(str_word, after_add, text_store)
+                                        }
+                                    }
+                                }
+                            }
                     }
             }
         }
@@ -969,7 +1011,7 @@ machine arm64_stack_immediate(
 machine arm64_adjust_sp(
     text: @mutable [u8],
     restore: bool8,
-    bytes: u16,
+    bytes: u64,
     position: u64
 ) -> u64 {
     let opcode: u32 = match restore {
@@ -977,8 +1019,8 @@ machine arm64_adjust_sp(
         false -> |opcodes|::ARM64_OPC_SUB_X_IMM
     };
     transition {
-        (bytes & 15) != 0 || position > |text|::REL32_SPAN -> |text|::INVALID_OFFSET,
-        bytes == 0 -> position,
-        _ -> arm64_stack_immediate(text, opcode, 31, bytes as u64, position)
+        (bytes & 15u64) != 0u64 || position > |text|::REL32_SPAN -> |text|::INVALID_OFFSET,
+        bytes == 0u64 -> position,
+        _ -> arm64_stack_immediate(text, opcode, 31, bytes, position)
     }
 }

@@ -23,6 +23,7 @@ use x86/x86_flags.omg;
 use x86/x86_instructions.omg as x86;
 use image/text_buffer.omg as text;
 use image/hosted_image.omg as hosted;
+use lowering/frames.omg;
 
 // The longest fixture crosses one 4 KiB text page. Keep a second page for
 // the patched branch and its destination, independent of the image buffer.
@@ -11754,4 +11755,72 @@ public machine test_emit_zext_u32_compact_movl_and_mapped_slice(
         @mutable bufs.image_output[..0u64]
     );
     require_ok(!mapped_empty.admitted && mapped_empty.status == |emitter|::EMIT_REFUSAL_BUFFER_TOO_SMALL);
+}
+
+public machine test_large_frame_slots_x64_and_aarch64_with_refusals(
+    bufs: @mutable EmitTestBuffers
+)
+    satisfies EmitPipelineTests::run
+    crashes? Trap {
+    let ws: @mutable |emitter|::EmitScratch = @mutable bufs.workspace.state;
+    // 1. AArch64 slot 4096 (offset 32760, max imm12) stays a single 4-byte LDR/STR.
+    let a64_imm12_load: u64 = |frames|::emit_spill_load(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_AARCH64, 0u8, 4096u16, 0u64, ws);
+    require_ok(a64_imm12_load == 4u64);
+    let a64_imm12_store: u64 = |frames|::emit_spill_store(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_AARCH64, 0u8, 4096u16, 4u64, ws);
+    require_ok(a64_imm12_store == 8u64);
+
+    // 2. AArch64 slot 12290 (offset 98312 = 24*4096 + 1*8 = 96 KiB + 8 B) emits ADD X17, SP, #24, lsl #12 + LDR/STR [X17, #8].
+    let a64_big_load: u64 = |frames|::emit_spill_load(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_AARCH64, 17u8, 12290u16, 0u64, ws);
+    require_ok(a64_big_load == 8u64);
+    // ADD X17, SP, #24, lsl #12 = 0x9140_63F1 = [0xF1, 0x63, 0x40, 0x91]
+    require_ok(bufs.workspace.text_bytes[0u64] == 0xF1u8 && bufs.workspace.text_bytes[1u64] == 0x63u8 && bufs.workspace.text_bytes[2u64] == 0x40u8
+        && bufs.workspace.text_bytes[3u64] == 0x91u8);
+    // LDR X17, [X17, #8] = 0xF940_0631 = [0x31, 0x06, 0x40, 0xF9] (self-reloads X17; X16 untouched)
+    require_ok(bufs.workspace.text_bytes[4u64] == 0x31u8 && bufs.workspace.text_bytes[5u64] == 0x06u8 && bufs.workspace.text_bytes[6u64] == 0x40u8
+        && bufs.workspace.text_bytes[7u64] == 0xF9u8);
+
+    // Storing X17 must use X16 as address register so X17 payload is preserved.
+    let a64_big_store17: u64 = |frames|::emit_spill_store(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_AARCH64, 17u8, 12290u16, 0u64, ws);
+    require_ok(a64_big_store17 == 8u64);
+    // ADD X16, SP, #24, lsl #12 = 0x9140_63F0
+    require_ok(bufs.workspace.text_bytes[0u64] == 0xF0u8 && bufs.workspace.text_bytes[1u64] == 0x63u8 && bufs.workspace.text_bytes[2u64] == 0x40u8
+        && bufs.workspace.text_bytes[3u64] == 0x91u8);
+    // STR X17, [X16, #8] = 0xF900_0611
+    require_ok(bufs.workspace.text_bytes[4u64] == 0x11u8 && bufs.workspace.text_bytes[5u64] == 0x06u8 && bufs.workspace.text_bytes[6u64] == 0x00u8
+        && bufs.workspace.text_bytes[7u64] == 0xF9u8);
+
+    // 3. AArch64 arm64_adjust_sp handles frame_bytes = 98,320 (> u16 max 65,535) without truncation.
+    let a64_epilogue: u64 = |frames|::arm64_adjust_sp(@mutable bufs.workspace.text_bytes[..], true, 98320u64, 0u64);
+    require_ok(a64_epilogue == 8u64);
+    // ADD SP, SP, #24, lsl #12 = 0x9140_63FF; ADD SP, SP, #16 = 0x9100_43FF
+    require_ok(bufs.workspace.text_bytes[0u64] == 0xFFu8 && bufs.workspace.text_bytes[1u64] == 0x63u8 && bufs.workspace.text_bytes[2u64] == 0x40u8
+        && bufs.workspace.text_bytes[3u64] == 0x91u8);
+    require_ok(bufs.workspace.text_bytes[4u64] == 0xFFu8 && bufs.workspace.text_bytes[5u64] == 0x43u8 && bufs.workspace.text_bytes[6u64] == 0x00u8
+        && bufs.workspace.text_bytes[7u64] == 0x91u8);
+
+    // 4. x86-64 disp32 handles slot 12290 (offset 98312 = 0x0001_8008) cleanly.
+    let x64_big_load: u64 = |frames|::emit_spill_load(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_X86_64, 0u8, 12290u16, 0u64, ws);
+    require_ok(x64_big_load == 8u64);
+    require_ok(bufs.workspace.text_bytes[4u64] == 0x08u8 && bufs.workspace.text_bytes[5u64] == 0x80u8 && bufs.workspace.text_bytes[6u64] == 0x01u8
+        && bufs.workspace.text_bytes[7u64] == 0x00u8);
+
+    // 5. Negative twins: SPILL_SLOT_NONE (0) and MAX_FRAME_SLOTS + 1 (65,409) fail closed on both targets.
+    require_ok(|frames|::emit_spill_load(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_AARCH64, 0u8, |bound_ir|::SPILL_SLOT_NONE, 0u64, ws) == |text|::INVALID_OFFSET);
+    require_ok(|frames|::emit_spill_store(
+        @mutable bufs.workspace.text_bytes[..],
+        |bound_ir|::BOUND_ARCH_AARCH64,
+        0u8,
+        (|bound_ir|::MAX_FRAME_SLOTS + 1u64) as u16,
+        0u64,
+        ws
+    ) == |text|::INVALID_OFFSET);
+    require_ok(|frames|::emit_spill_load(@mutable bufs.workspace.text_bytes[..], |bound_ir|::BOUND_ARCH_X86_64, 0u8, |bound_ir|::SPILL_SLOT_NONE, 0u64, ws) == |text|::INVALID_OFFSET);
+    require_ok(|frames|::emit_spill_store(
+        @mutable bufs.workspace.text_bytes[..],
+        |bound_ir|::BOUND_ARCH_X86_64,
+        0u8,
+        (|bound_ir|::MAX_FRAME_SLOTS + 1u64) as u16,
+        0u64,
+        ws
+    ) == |text|::INVALID_OFFSET);
 }
