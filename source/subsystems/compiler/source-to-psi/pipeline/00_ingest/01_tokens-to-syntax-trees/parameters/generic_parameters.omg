@@ -208,7 +208,7 @@ machine duplicate(
     let named_lifetime: bool8 = lifetime < (page.lifetime_count as u64) && lifetime < page.lifetimes.length;
     let named_type: bool8 = index < (page.type_count as u64) && index < page.types.length;
     transition {
-        offset >= page.lifetime_count && offset >= page.type_count -> false,
+        (!named_lifetime && !named_type) || offset == 4294967295u32 -> false,
         named_lifetime && same_name(source, name, |decl|::gen_lifetimes_get(page, lifetime).source_span.span) -> true,
         named_type && same_name(source, name, |decl|::gen_types_get(page, index).name.source_span.span) -> true,
         _ -> duplicate(source, name, page, lifetimes, types, offset + 1u32)

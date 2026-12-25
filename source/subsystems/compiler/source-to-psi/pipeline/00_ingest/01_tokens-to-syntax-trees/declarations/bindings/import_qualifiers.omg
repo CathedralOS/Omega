@@ -27,8 +27,7 @@ public machine pending_create(
     reaches |vm|::OsPageMemory {
     transition |dyn|::allocate::<|uses|::Occurrence>(0u64) {
         |dyn|::CreateOutcome::Failed -> PendingCreateOutcome::Failed,
-        |dyn|::CreateOutcome::Ok { buffer as rows } ->
-            PendingCreateOutcome::Ok { pending: Pending { rows: move rows, count: 0u64 } }
+        |dyn|::CreateOutcome::Ok { buffer as rows } -> PendingCreateOutcome::Ok { pending: Pending { rows: move rows, count: 0u64 } }
     }
 }
 
@@ -101,7 +100,8 @@ public machine close_declaration(
         !record_qualifier(pending, head, owner.start as u64) -> false,
         first.type_qualifiers != tables.type_references.qualified_count && !collect(pending, @|types|::tref_nodes_slice(@tables.type_references)[first.types..end], @|types|::tref_constraints_slice(@tables.type_references)[0..used], 0) ->
             false,
-        first.expressions != recorded && !record_expressions(pending, @|values|::expr_qualifiers_slice(@tables.expressions)[first.expressions..recorded], 0) -> false,
+        first.expressions != recorded && !record_expressions(pending, @|values|::expr_qualifiers_slice(@tables.expressions)[first.expressions..recorded], 0) ->
+            false,
         _ -> {
             let limit: u64 = pending.count;
             let rows_view: @mutable [|uses|::Occurrence] = |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
@@ -214,16 +214,31 @@ public machine close_declaration(
         let alias: |spans|::SyntaxSpan = qualifier.source_span.span;
         match qualifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED {
             false -> true,
-            true -> alias.start < alias.end && ensure_pending_row_slot(pending, pending.count) && |uses|::record(|dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows), @mutable pending.count, offset, alias)
+            true ->
+                alias.start < alias.end && ensure_pending_row_slot(pending, pending.count) && |uses|::record(
+                    |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows),
+                    @mutable pending.count,
+                    offset,
+                    alias
+                )
         }
     }
 }
 
 // Resolve only after checking all aliases. An import may follow its uses.
 // Each bounded import gets a contiguous range directly in its syntax page.
-// Precompute alias edge bytes once per occurrence so `append_matches` avoids
-// cold `source[start]` / `source[end - 1]` loads across every `(item, row)` pair.
-machine fill_alias_edges(
+// `append_matches` visits every `(item, row)` pair and nearly all differ.
+// One word holding the alias length and edge bytes rejects them in one compare.
+machine alias_key(
+    source: @[u8],
+    start: u32,
+    end: u32
+) -> u64
+    requires start < end, (end as u64) <= source.length {
+    (((end - start) as u64) << 16u64) | ((source[start as u64] as u64) << 8u64) | (source[(end - 1u32) as u64] as u64)
+}
+
+machine fill_alias_keys(
     source: @[u8],
     rows: @mutable [|uses|::Occurrence],
     index: u64
@@ -233,14 +248,13 @@ machine fill_alias_edges(
     transition index == rows.length {
         true -> true,
         false -> {
-            let start: u64 = rows[index].alias.start as u64;
-            let end: u64 = rows[index].alias.end as u64;
-            transition start < end && end <= source.length {
+            let start: u32 = rows[index].alias.start;
+            let end: u32 = rows[index].alias.end;
+            transition start < end && (end as u64) <= source.length {
                 false -> false,
                 true -> {
-                    rows[index].alias_first = source[start];
-                    rows[index].alias_last = source[end - 1u64];
-                    fill_alias_edges(source, rows, index + 1u64)
+                    rows[index].alias_key = alias_key(source, start, end);
+                    fill_alias_keys(source, rows, index + 1u64)
                 }
             }
         }
@@ -258,25 +272,152 @@ public machine attach(
     let count: u64 = pending.count;
     let rows_mut: @mutable [|uses|::Occurrence] = |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
     transition count <= rows_mut.length {
-        true ->
-            count == 0 || items.length == 0 || (fill_alias_edges(source, @mutable rows_mut[0..count], 0) && group(
-                source,
-                generation,
-                items,
-                members,
-                @rows_mut[0..count],
-                output,
-                0
-            )),
-        false -> false
+        false -> false,
+        true -> {
+            transition count == 0 || items.length == 0 {
+                true -> true,
+                false -> {
+                    transition fill_alias_keys(source, @mutable rows_mut[0..count], 0) {
+                        false -> false,
+                        true -> {
+                            let reflect_alias: |spans|::SyntaxSpan = find_reflect_alias(source, items, members, 0);
+                            transition items.length > 4 && count > 32 {
+                                true -> {
+                                    sort_rows_by_key_and_offset(@mutable rows_mut[0..count]);
+                                    group_sorted(source, generation, items, reflect_alias, @rows_mut[0..count], output, 0)
+                                },
+                                false -> group_linear(source, generation, items, reflect_alias, @rows_mut[0..count], output, 0)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
-machine group(
+// Compare by (alias_key, offset) so equal aliases form contiguous runs in
+// ascending source-offset order, matching the output order of `group_linear`.
+machine row_before(
+    left: |uses|::Occurrence,
+    right: |uses|::Occurrence
+) -> bool8 {
+    left.alias_key < right.alias_key || (left.alias_key == right.alias_key && left.offset < right.offset)
+}
+
+// Zero-allocation in-place heapsort: O(R log R) worst-case, O(1) stack.
+machine sort_rows_by_key_and_offset(
+    rows: @mutable [|uses|::Occurrence]
+) {
+    let count: u64 = rows.length;
+    transition count > 1 {
+        false -> {},
+        true -> {
+            heapify(rows, count / 2, count);
+            drain(rows, count);
+        }
+    }
+
+    machine heapify(
+        rows: @mutable [|uses|::Occurrence],
+        remaining: u64,
+        count: u64
+    )
+        requires remaining <= count && count <= rows.length
+        terminates by remaining {
+        transition remaining > 0 {
+            false -> {},
+            true -> {
+                sift_down(rows, remaining - 1, count, count);
+                heapify(rows, remaining - 1, count)
+            }
+        }
+    }
+
+    machine drain(
+        rows: @mutable [|uses|::Occurrence],
+        end: u64
+    )
+        requires end <= rows.length
+        terminates by end {
+        transition end > 1 {
+            false -> {},
+            true -> {
+                let last: u64 = end - 1;
+                let top: |uses|::Occurrence = rows[0];
+                rows[0] = rows[last];
+                rows[last] = top;
+                sift_down(rows, 0, last, last);
+                drain(rows, last)
+            }
+        }
+    }
+
+    machine sift_down(
+        rows: @mutable [|uses|::Occurrence],
+        root: u64,
+        limit: u64,
+        budget: u64
+    )
+        requires root < limit && limit <= rows.length
+        terminates by budget {
+        let left: u64 = root *% 2 +% 1;
+        transition budget == 0 || left >= limit {
+            true -> {},
+            false -> {
+                let right: u64 = left +% 1;
+                let largest_left: u64 = match row_before(rows[root], rows[left]) {
+                    true -> left,
+                    false -> root
+                };
+                let right_wins: bool8 = match right < limit {
+                    true -> row_before(rows[largest_left], rows[right]),
+                    false -> false
+                };
+                let largest: u64 = match right_wins {
+                    true -> right,
+                    false -> largest_left
+                };
+                transition largest == root || largest >= limit {
+                    true -> {},
+                    false -> {
+                        let saved: |uses|::Occurrence = rows[root];
+                        rows[root] = rows[largest];
+                        rows[largest] = saved;
+                        sift_down(rows, largest, limit, budget - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine first_row_with_key(
+    rows: @[|uses|::Occurrence],
+    key: u64,
+    low: u64,
+    high: u64
+) -> u64
+    requires low <= high && high <= rows.length
+    ensures result <= rows.length
+    terminates by high - low {
+    transition low == high {
+        true -> low,
+        false -> {
+            let middle: u64 = low + (high - low) / 2;
+            transition rows[middle].alias_key < key {
+                true -> first_row_with_key(rows, key, middle + 1, high),
+                false -> first_row_with_key(rows, key, low, middle)
+            }
+        }
+    }
+}
+
+machine group_sorted(
     source: @[u8],
     generation: u32,
     items: @mutable [|imports|::UseItem],
-    members: @[|ids|::Identifier],
+    reflect_alias: |spans|::SyntaxSpan,
     rows: @[|uses|::Occurrence],
     output: @mutable QualifierPage,
     index: u64
@@ -290,7 +431,87 @@ machine group(
             let first: u64 = output.used;
             transition {
                 alias.start >= alias.end || alias.end > source.length -> false,
-                !append_matches(source, @source[(alias.start as u64)..(alias.end as u64)], (alias.end - alias.start) as u64, source[alias.start as u64], source[(alias.end - 1u32) as u64], items, members, rows, output, 0) ->
+                _ -> {
+                    let key: u64 = alias_key(source, alias.start, alias.end);
+                    let run_start: u64 = first_row_with_key(rows, key, 0, rows.length);
+                    transition !append_run_matches(source, @source[(alias.start as u64)..(alias.end as u64)], key, reflect_alias, rows, output, run_start) {
+                        true -> false,
+                        false -> {
+                            let end: u64 = output.used;
+                            match first < end && end <= output.rows.length {
+                                true -> {
+                                    items[index].qualifiers = |spans|::PageHandleSpan {
+                                        start: |spans|::PageHandle { arena_index: (first + 1) as u32, generation: generation },
+                                        count: (end - first) as u32
+                                    };
+                                },
+                                false -> {}
+                            };
+                            group_sorted(source, generation, items, reflect_alias, rows, output, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine append_run_matches(
+    source: @[u8],
+    alias: @[u8],
+    key: u64,
+    reflect_alias: |spans|::SyntaxSpan,
+    rows: @[|uses|::Occurrence],
+    output: @mutable QualifierPage,
+    index: u64
+) -> bool8
+    requires index <= rows.length
+    terminates by rows.length - index {
+    transition index == rows.length || rows[index].alias_key != key {
+        true -> true,
+        false -> {
+            let start: u64 = rows[index].alias.start as u64;
+            let end: u64 = rows[index].alias.end as u64;
+            transition {
+                start >= end || end > source.length -> false,
+                !|keywords|::lexeme_equals(@source[start..end], alias) -> append_run_matches(source, alias, key, reflect_alias, rows, output, index + 1),
+                _ -> {
+                    let slot: u64 = output.used;
+                    transition slot >= output.rows.length {
+                        true -> false,
+                        false -> {
+                            let row: |uses|::Occurrence = rows[index];
+                            let reflect: bool8 = is_reflect_use(source, row.role, reflect_alias);
+                            output.rows[slot] = |uses|::file_qualifier(row, reflect, false, false);
+                            output.used = slot + 1;
+                            append_run_matches(source, alias, key, reflect_alias, rows, output, index + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine group_linear(
+    source: @[u8],
+    generation: u32,
+    items: @mutable [|imports|::UseItem],
+    reflect_alias: |spans|::SyntaxSpan,
+    rows: @[|uses|::Occurrence],
+    output: @mutable QualifierPage,
+    index: u64
+) -> bool8
+    requires index <= items.length
+    terminates by items.length - index {
+    transition index == items.length {
+        true -> true,
+        false -> {
+            let alias: |spans|::SyntaxSpan = items[index].alias.source_span.span;
+            let first: u64 = output.used;
+            transition {
+                alias.start >= alias.end || alias.end > source.length -> false,
+                !append_matches(source, @source[(alias.start as u64)..(alias.end as u64)], alias_key(source, alias.start, alias.end), reflect_alias, rows, output, 0) ->
                     false,
                 _ -> {
                     let end: u64 = output.used;
@@ -303,7 +524,7 @@ machine group(
                         },
                         false -> {}
                     };
-                    group(source, generation, items, members, rows, output, index + 1)
+                    group_linear(source, generation, items, reflect_alias, rows, output, index + 1)
                 }
             }
         }
@@ -313,11 +534,8 @@ machine group(
 machine append_matches(
     source: @[u8],
     alias: @[u8],
-    alias_length: u64,
-    alias_first: u8,
-    alias_last: u8,
-    items: @[|imports|::UseItem],
-    members: @[|ids|::Identifier],
+    key: u64,
+    reflect_alias: |spans|::SyntaxSpan,
     rows: @[|uses|::Occurrence],
     output: @mutable QualifierPage,
     index: u64
@@ -330,29 +548,19 @@ machine append_matches(
             let start: u64 = rows[index].alias.start as u64;
             let end: u64 = rows[index].alias.end as u64;
             transition {
+                rows[index].alias_key != key -> append_matches(source, alias, key, reflect_alias, rows, output, index + 1),
                 start >= end || end > source.length -> false,
-                end - start != alias_length || alias_length == 0u64 || rows[index].alias_first != alias_first || rows[index].alias_last != alias_last || !|keywords|::lexeme_equals(@source[start..end], alias) ->
-                    append_matches(source, alias, alias_length, alias_first, alias_last, items, members, rows, output, index + 1),
+                !|keywords|::lexeme_equals(@source[start..end], alias) -> append_matches(source, alias, key, reflect_alias, rows, output, index + 1),
                 _ -> {
                     let slot: u64 = output.used;
                     transition slot >= output.rows.length {
                         true -> false,
                         false -> {
                             let row: |uses|::Occurrence = rows[index];
-                            let reflect: bool8 = match row.role {
-                                |uses|::QualifierUse::Description { api } ->
-                                    api.start < api.end && api.end <= source.length && reflect_import(
-                                        source,
-                                        @source[(api.start as u64)..(api.end as u64)],
-                                        items,
-                                        members,
-                                        0
-                                    ),
-                                _ -> false
-                            };
+                            let reflect: bool8 = is_reflect_use(source, row.role, reflect_alias);
                             output.rows[slot] = |uses|::file_qualifier(row, reflect, false, false);
                             output.used = slot + 1;
-                            append_matches(source, alias, alias_length, alias_first, alias_last, items, members, rows, output, index + 1)
+                            append_matches(source, alias, key, reflect_alias, rows, output, index + 1)
                         }
                     }
                 }
@@ -361,28 +569,42 @@ machine append_matches(
     }
 }
 
-// The file's checked imports have unique aliases. No other package or
-// same-named local helper can select a declaration on behalf of core.
-machine reflect_import(
+machine is_reflect_use(
     source: @[u8],
-    alias: @[u8],
+    role: |uses|::QualifierUse,
+    reflect_alias: |spans|::SyntaxSpan
+) -> bool8 {
+    match role {
+        |uses|::QualifierUse::Description { api } ->
+            reflect_alias.start < reflect_alias.end && reflect_alias.end <= source.length && api.start < api.end && api.end <= source.length && |keywords|::lexeme_equals(
+                @source[(api.start as u64)..(api.end as u64)],
+                @source[(reflect_alias.start as u64)..(reflect_alias.end as u64)]
+            ),
+        _ -> false
+    }
+}
+
+// The file's checked imports have unique aliases. Find `{omega}/language/core/types/reflect.omg`
+// once up front so every Description occurrence checks equality in O(1).
+machine find_reflect_alias(
+    source: @[u8],
     items: @[|imports|::UseItem],
     members: @[|ids|::Identifier],
     index: u64
-) -> bool8
+) -> |spans|::SyntaxSpan
     requires index <= items.length
     terminates by items.length - index {
     transition index < items.length {
-        false -> false,
+        false -> |spans|::SyntaxSpan { start: 0u32, end: 0u32 },
         true -> {
             let item: |imports|::UseItem = items[index];
             let first: u64 = item.components.start.arena_index as u64;
-            transition {
-                !named(source, item.alias, alias) -> reflect_import(source, alias, items, members, index + 1),
-                !named(source, item.root, "omega") || item.components.count != 4 || first == 0 || first + 2 >= members.length -> false,
-                _ ->
-                    named(source, members[first - 1], "language") && named(source, members[first], "core") && named(source, members[first + 1], "types")
-                        && named(source, members[first + 2], "reflect")
+            let matches_reflect: bool8 = named(source, item.root, "omega") && item.components.count == 4 && first > 0 && first + 2 < members.length
+                && named(source, members[first - 1], "language") && named(source, members[first], "core") && named(source, members[first + 1], "types")
+                && named(source, members[first + 2], "reflect");
+            transition matches_reflect {
+                true -> item.alias.source_span.span,
+                false -> find_reflect_alias(source, items, members, index + 1)
             }
         }
     }

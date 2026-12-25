@@ -84,20 +84,22 @@ public machine test_compact_decimal_and_operator_boundaries()
     satisfies IngestTests::run
     crashes? Trap {
     match |tokens|::compact_token_stream_create() {
-        |tokens|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-    let source: @[u8] = "0->12::345==9u8&&0x20||2.5<=3e2>=4 abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz";
-    let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
-    check(result.status == |lexer|::OK && stream.finished && stream.token_len == 17u64);
-    let decimal: u8 = |tokens|::compact_encode_int(|tokens|::NUM_BASE_DECIMAL, false, false);
-    check(|tokens|::stream_kind(@stream, 0) == decimal && |tokens|::stream_kind(@stream, 2) == decimal && |tokens|::stream_kind(@stream, 4) == decimal);
-    check(|tokens|::stream_start(@stream, 1) == 1u32 && |tokens|::stream_start(@stream, 3) == 5u32 && |tokens|::stream_start(@stream, 5) == 10u32);
-    check(|tokens|::stream_kind(@stream, 6) == |tokens|::compact_encode_int(|tokens|::NUM_BASE_DECIMAL, false, true));
-    check(|tokens|::stream_kind(@stream, 8) == |tokens|::compact_encode_int(|tokens|::NUM_BASE_HEXADECIMAL, false, false));
-    check(|tokens|::stream_kind(@stream, 10) == |tokens|::compact_encode_float(false, false, false));
-    check(|tokens|::stream_kind(@stream, 12) == |tokens|::compact_encode_float(true, false, false));
-    check(|tokens|::stream_kind(@stream, 14) == decimal && |tokens|::stream_start(@stream, 14) == 33u32);
+            let source: @[u8] = "0->12::345==9u8&&0x20||2.5<=3e2>=4 abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz";
+            let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
+            check(result.status == |lexer|::OK && stream.finished && stream.token_len == 17u64);
+            let decimal: u8 = |tokens|::compact_encode_int(|tokens|::NUM_BASE_DECIMAL, false, false);
+            check(|tokens|::stream_kind(@stream, 0) == decimal && |tokens|::stream_kind(@stream, 2) == decimal && |tokens|::stream_kind(@stream, 4) == decimal);
+            check(|tokens|::stream_start(@stream, 1) == 1u32 && |tokens|::stream_start(@stream, 3) == 5u32 && |tokens|::stream_start(@stream, 5) == 10u32);
+            check(|tokens|::stream_kind(@stream, 6) == |tokens|::compact_encode_int(|tokens|::NUM_BASE_DECIMAL, false, true));
+            check(|tokens|::stream_kind(@stream, 8) == |tokens|::compact_encode_int(|tokens|::NUM_BASE_HEXADECIMAL, false, false));
+            check(|tokens|::stream_kind(@stream, 10) == |tokens|::compact_encode_float(false, false, false));
+            check(|tokens|::stream_kind(@stream, 12) == |tokens|::compact_encode_float(true, false, false));
+            check(|tokens|::stream_kind(@stream, 14) == decimal && |tokens|::stream_start(@stream, 14) == 33u32);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -110,45 +112,47 @@ public machine test_compact_keyword_vocabulary()
     // examples include near matches with the same length and leading pair.
     let source: @[u8] = "as calling_convention capability contains data else false foreign host if let library loop machine match owns platform public return self state struct target transition true use when while matcx sele whez machinX callinx_convention abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789";
     match |tokens|::compact_token_stream_create() {
-        |tokens|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-    let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
-    check(result.status == |lexer|::OK && stream.finished && stream.token_len == 67u64);
-    check(|tokens|::stream_kind(@stream, 0) == |tokens|::compact_encode_keyword(|keywords|::KW_AS));
-    check(|tokens|::stream_kind(@stream, 2) == |tokens|::compact_encode_keyword(|keywords|::KW_CALLING_CONVENTION));
-    check(|tokens|::stream_kind(@stream, 4) == |tokens|::compact_encode_keyword(|keywords|::KW_CAPABILITY));
-    check(|tokens|::stream_kind(@stream, 6) == |tokens|::compact_encode_keyword(|keywords|::KW_CONTAINS));
-    check(|tokens|::stream_kind(@stream, 8) == |tokens|::compact_encode_keyword(|keywords|::KW_DATA));
-    check(|tokens|::stream_kind(@stream, 10) == |tokens|::compact_encode_keyword(|keywords|::KW_ELSE));
-    check(|tokens|::stream_kind(@stream, 12) == |tokens|::compact_encode_keyword(|keywords|::KW_FALSE));
-    check(|tokens|::stream_kind(@stream, 14) == |tokens|::compact_encode_keyword(|keywords|::KW_FOREIGN));
-    check(|tokens|::stream_kind(@stream, 16) == |tokens|::compact_encode_keyword(|keywords|::KW_HOST));
-    check(|tokens|::stream_kind(@stream, 18) == |tokens|::compact_encode_keyword(|keywords|::KW_IF));
-    check(|tokens|::stream_kind(@stream, 20) == |tokens|::compact_encode_keyword(|keywords|::KW_LET));
-    check(|tokens|::stream_kind(@stream, 22) == |tokens|::compact_encode_keyword(|keywords|::KW_LIBRARY));
-    check(|tokens|::stream_kind(@stream, 24) == |tokens|::compact_encode_keyword(|keywords|::KW_LOOP));
-    check(|tokens|::stream_kind(@stream, 26) == |tokens|::compact_encode_keyword(|keywords|::KW_MACHINE));
-    check(|tokens|::stream_kind(@stream, 28) == |tokens|::compact_encode_keyword(|keywords|::KW_MATCH));
-    check(|tokens|::stream_kind(@stream, 30) == |tokens|::compact_encode_keyword(|keywords|::KW_OWNS));
-    check(|tokens|::stream_kind(@stream, 32) == |tokens|::compact_encode_keyword(|keywords|::KW_PLATFORM));
-    check(|tokens|::stream_kind(@stream, 34) == |tokens|::compact_encode_keyword(|keywords|::KW_PUBLIC));
-    check(|tokens|::stream_kind(@stream, 36) == |tokens|::compact_encode_keyword(|keywords|::KW_RETURN));
-    check(|tokens|::stream_kind(@stream, 38) == |tokens|::compact_encode_keyword(|keywords|::KW_SELF_VALUE));
-    check(|tokens|::stream_kind(@stream, 40) == |tokens|::compact_encode_keyword(|keywords|::KW_STATE));
-    check(|tokens|::stream_kind(@stream, 42) == |tokens|::compact_encode_keyword(|keywords|::KW_STRUCT));
-    check(|tokens|::stream_kind(@stream, 44) == |tokens|::compact_encode_keyword(|keywords|::KW_TARGET));
-    check(|tokens|::stream_kind(@stream, 46) == |tokens|::compact_encode_keyword(|keywords|::KW_TRANSITION));
-    check(|tokens|::stream_kind(@stream, 48) == |tokens|::compact_encode_keyword(|keywords|::KW_TRUE));
-    check(|tokens|::stream_kind(@stream, 50) == |tokens|::compact_encode_keyword(|keywords|::KW_USE));
-    check(|tokens|::stream_kind(@stream, 52) == |tokens|::compact_encode_keyword(|keywords|::KW_WHEN));
-    check(|tokens|::stream_kind(@stream, 54) == |tokens|::compact_encode_keyword(|keywords|::KW_WHILE));
-    check(|tokens|::stream_kind(@stream, 56) == |tokens|::KIND_IDENTIFIER);
-    check(|tokens|::stream_kind(@stream, 58) == |tokens|::KIND_IDENTIFIER);
-    check(|tokens|::stream_kind(@stream, 60) == |tokens|::KIND_IDENTIFIER);
-    check(|tokens|::stream_kind(@stream, 62) == |tokens|::KIND_IDENTIFIER);
-    check(|tokens|::stream_kind(@stream, 64) == |tokens|::KIND_IDENTIFIER);
-    check(|tokens|::stream_kind(@stream, 66) == |tokens|::KIND_IDENTIFIER);
+            let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
+            check(result.status == |lexer|::OK && stream.finished && stream.token_len == 67u64);
+            check(|tokens|::stream_kind(@stream, 0) == |tokens|::compact_encode_keyword(|keywords|::KW_AS));
+            check(|tokens|::stream_kind(@stream, 2) == |tokens|::compact_encode_keyword(|keywords|::KW_CALLING_CONVENTION));
+            check(|tokens|::stream_kind(@stream, 4) == |tokens|::compact_encode_keyword(|keywords|::KW_CAPABILITY));
+            check(|tokens|::stream_kind(@stream, 6) == |tokens|::compact_encode_keyword(|keywords|::KW_CONTAINS));
+            check(|tokens|::stream_kind(@stream, 8) == |tokens|::compact_encode_keyword(|keywords|::KW_DATA));
+            check(|tokens|::stream_kind(@stream, 10) == |tokens|::compact_encode_keyword(|keywords|::KW_ELSE));
+            check(|tokens|::stream_kind(@stream, 12) == |tokens|::compact_encode_keyword(|keywords|::KW_FALSE));
+            check(|tokens|::stream_kind(@stream, 14) == |tokens|::compact_encode_keyword(|keywords|::KW_FOREIGN));
+            check(|tokens|::stream_kind(@stream, 16) == |tokens|::compact_encode_keyword(|keywords|::KW_HOST));
+            check(|tokens|::stream_kind(@stream, 18) == |tokens|::compact_encode_keyword(|keywords|::KW_IF));
+            check(|tokens|::stream_kind(@stream, 20) == |tokens|::compact_encode_keyword(|keywords|::KW_LET));
+            check(|tokens|::stream_kind(@stream, 22) == |tokens|::compact_encode_keyword(|keywords|::KW_LIBRARY));
+            check(|tokens|::stream_kind(@stream, 24) == |tokens|::compact_encode_keyword(|keywords|::KW_LOOP));
+            check(|tokens|::stream_kind(@stream, 26) == |tokens|::compact_encode_keyword(|keywords|::KW_MACHINE));
+            check(|tokens|::stream_kind(@stream, 28) == |tokens|::compact_encode_keyword(|keywords|::KW_MATCH));
+            check(|tokens|::stream_kind(@stream, 30) == |tokens|::compact_encode_keyword(|keywords|::KW_OWNS));
+            check(|tokens|::stream_kind(@stream, 32) == |tokens|::compact_encode_keyword(|keywords|::KW_PLATFORM));
+            check(|tokens|::stream_kind(@stream, 34) == |tokens|::compact_encode_keyword(|keywords|::KW_PUBLIC));
+            check(|tokens|::stream_kind(@stream, 36) == |tokens|::compact_encode_keyword(|keywords|::KW_RETURN));
+            check(|tokens|::stream_kind(@stream, 38) == |tokens|::compact_encode_keyword(|keywords|::KW_SELF_VALUE));
+            check(|tokens|::stream_kind(@stream, 40) == |tokens|::compact_encode_keyword(|keywords|::KW_STATE));
+            check(|tokens|::stream_kind(@stream, 42) == |tokens|::compact_encode_keyword(|keywords|::KW_STRUCT));
+            check(|tokens|::stream_kind(@stream, 44) == |tokens|::compact_encode_keyword(|keywords|::KW_TARGET));
+            check(|tokens|::stream_kind(@stream, 46) == |tokens|::compact_encode_keyword(|keywords|::KW_TRANSITION));
+            check(|tokens|::stream_kind(@stream, 48) == |tokens|::compact_encode_keyword(|keywords|::KW_TRUE));
+            check(|tokens|::stream_kind(@stream, 50) == |tokens|::compact_encode_keyword(|keywords|::KW_USE));
+            check(|tokens|::stream_kind(@stream, 52) == |tokens|::compact_encode_keyword(|keywords|::KW_WHEN));
+            check(|tokens|::stream_kind(@stream, 54) == |tokens|::compact_encode_keyword(|keywords|::KW_WHILE));
+            check(|tokens|::stream_kind(@stream, 56) == |tokens|::KIND_IDENTIFIER);
+            check(|tokens|::stream_kind(@stream, 58) == |tokens|::KIND_IDENTIFIER);
+            check(|tokens|::stream_kind(@stream, 60) == |tokens|::KIND_IDENTIFIER);
+            check(|tokens|::stream_kind(@stream, 62) == |tokens|::KIND_IDENTIFIER);
+            check(|tokens|::stream_kind(@stream, 64) == |tokens|::KIND_IDENTIFIER);
+            check(|tokens|::stream_kind(@stream, 66) == |tokens|::KIND_IDENTIFIER);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -158,27 +162,29 @@ public machine test_compact_runs_cross_simd_windows()
     satisfies IngestTests::run
     crashes? Trap {
     match |tokens|::compact_token_stream_create() {
-        |tokens|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-    // The identifier and following whitespace each extend one byte past
-    // a full window. The comment must hide its internal run boundaries.
-    let source: @[u8] = "abcdefghijklmno_abcdefghijklmno_abcdefghijklmno_abcdefghijklmno_9                                                                \t/* let x */let x9";
-    let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
-    check(result.status == |lexer|::OK && stream.finished && stream.token_len == 6u64);
-    check(|tokens|::stream_kind(@stream, 0) == |tokens|::KIND_IDENTIFIER && |tokens|::stream_start(@stream, 0) == 0u32);
-    check(|tokens|::stream_kind(@stream, 1) == |tokens|::KIND_WHITESPACE && |tokens|::stream_start(@stream, 1) == 65u32);
-    check(|tokens|::stream_kind(@stream, 2) == |tokens|::KIND_COMMENT_BLOCK && |tokens|::stream_start(@stream, 2) == 130u32);
-    check(|tokens|::stream_kind(@stream, 3) == |tokens|::compact_encode_keyword(|keywords|::KW_LET) && |tokens|::stream_start(@stream, 3) == 141u32);
-    check(|tokens|::stream_kind(@stream, 4) == |tokens|::KIND_WHITESPACE && |tokens|::stream_start(@stream, 4) == 144u32);
-    check(|tokens|::stream_kind(@stream, 5) == |tokens|::KIND_IDENTIFIER && |tokens|::stream_start(@stream, 5) == 145u32);
-    check(|tokens|::stream_start(@stream, 6) == 147u32);
+            // The identifier and following whitespace each extend one byte past
+            // a full window. The comment must hide its internal run boundaries.
+            let source: @[u8] = "abcdefghijklmno_abcdefghijklmno_abcdefghijklmno_abcdefghijklmno_9                                                                \t/* let x */let x9";
+            let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, @mutable stream);
+            check(result.status == |lexer|::OK && stream.finished && stream.token_len == 6u64);
+            check(|tokens|::stream_kind(@stream, 0) == |tokens|::KIND_IDENTIFIER && |tokens|::stream_start(@stream, 0) == 0u32);
+            check(|tokens|::stream_kind(@stream, 1) == |tokens|::KIND_WHITESPACE && |tokens|::stream_start(@stream, 1) == 65u32);
+            check(|tokens|::stream_kind(@stream, 2) == |tokens|::KIND_COMMENT_BLOCK && |tokens|::stream_start(@stream, 2) == 130u32);
+            check(|tokens|::stream_kind(@stream, 3) == |tokens|::compact_encode_keyword(|keywords|::KW_LET) && |tokens|::stream_start(@stream, 3) == 141u32);
+            check(|tokens|::stream_kind(@stream, 4) == |tokens|::KIND_WHITESPACE && |tokens|::stream_start(@stream, 4) == 144u32);
+            check(|tokens|::stream_kind(@stream, 5) == |tokens|::KIND_IDENTIFIER && |tokens|::stream_start(@stream, 5) == 145u32);
+            check(|tokens|::stream_start(@stream, 6) == 147u32);
 
-    // r at a run boundary must still reach the raw-quote diagnostic.
-    let raw: @[u8] = "let abcdefghijklmnop = r##\"0123456789012345678901234567890123456789\"##";
-    let rejected: |lexer|::LexResult = |lexer|::lex_unit_reusing(raw, @mutable stream);
-    check(rejected.status == |lexer|::OUTSIDE_LEXICAL_PROFILE && rejected.span_start == 23 && rejected.span_end == 27);
-    check(!stream.finished && stream.token_len == 0u64);
+            // r at a run boundary must still reach the raw-quote diagnostic.
+            let raw: @[u8] = "let abcdefghijklmnop = r##\"0123456789012345678901234567890123456789\"##";
+            let rejected: |lexer|::LexResult = |lexer|::lex_unit_reusing(raw, @mutable stream);
+            check(rejected.status == |lexer|::OUTSIDE_LEXICAL_PROFILE && rejected.span_start == 23 && rejected.span_end == 27);
+            check(!stream.finished && stream.token_len == 0u64);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -189,17 +195,19 @@ public machine test_declaration_with_nested_comment_and_literals()
     crashes? Trap {
     let source: @[u8] = "public machine foo(x: u64) -> u64 /* nested /* c */ */ { \"hi\\n\"; 0x10u64 }";
     match |tokens|::compact_token_stream_create() {
-        |tokens|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-    let first: |input|::ParserCursor = lex(source, @mutable stream);
-    check(|input|::cursor_code(@stream, first) == |tokens|::compact_encode_keyword(|keywords|::KW_PUBLIC));
-    check(|input|::cursor_code(@stream, advance(@stream, first, 1)) == |tokens|::compact_encode_keyword(|keywords|::KW_MACHINE));
-    check(|input|::cursor_code(@stream, advance(@stream, first, 2)) == |tokens|::KIND_IDENTIFIER);
-    check(stream.decoded_len == 1 && stream.decoded_byte_len == 3);
-    let dec: @[u8] = |tokens|::stream_decoded_bytes(@stream);
-    check(dec.length >= 3 && dec[0] == 104 && dec[1] == 105 && dec[2] == 10);
-    check(|input|::cursor_code(@stream, advance(@stream, first, 13)) == |tokens|::compact_encode_int(|tokens|::NUM_BASE_HEXADECIMAL, false, true));
+            let first: |input|::ParserCursor = lex(source, @mutable stream);
+            check(|input|::cursor_code(@stream, first) == |tokens|::compact_encode_keyword(|keywords|::KW_PUBLIC));
+            check(|input|::cursor_code(@stream, advance(@stream, first, 1)) == |tokens|::compact_encode_keyword(|keywords|::KW_MACHINE));
+            check(|input|::cursor_code(@stream, advance(@stream, first, 2)) == |tokens|::KIND_IDENTIFIER);
+            check(stream.decoded_len == 1 && stream.decoded_byte_len == 3);
+            let dec: @[u8] = |tokens|::stream_decoded_bytes(@stream);
+            check(dec.length >= 3 && dec[0] == 104 && dec[1] == 105 && dec[2] == 10);
+            check(|input|::cursor_code(@stream, advance(@stream, first, 13)) == |tokens|::compact_encode_int(|tokens|::NUM_BASE_HEXADECIMAL, false, true));
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -209,14 +217,16 @@ public machine test_comment_and_escape_refusals()
     satisfies IngestTests::run
     crashes? Trap {
     match |tokens|::compact_token_stream_create() {
-        |tokens|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-    let comment: |lexer|::LexResult = |lexer|::lex_unit_reusing("/* outer /* in */", @mutable stream);
-    check(comment.status == |lexer|::UNTERMINATED_BLOCK_COMMENT && comment.span_start == 0 && comment.span_end == 17);
-    let escape: |lexer|::LexResult = |lexer|::lex_unit_reusing("\"bad\\qstr\"", @mutable stream);
-    check(escape.status == |quoted|::QUOTED_ERR_UNSUPPORTED_ESCAPE && escape.span_start == 4 && escape.span_end == 6);
-    check(!stream.finished && stream.token_len == 0 && stream.decoded_len == 0);
+            let comment: |lexer|::LexResult = |lexer|::lex_unit_reusing("/* outer /* in */", @mutable stream);
+            check(comment.status == |lexer|::UNTERMINATED_BLOCK_COMMENT && comment.span_start == 0 && comment.span_end == 17);
+            let escape: |lexer|::LexResult = |lexer|::lex_unit_reusing("\"bad\\qstr\"", @mutable stream);
+            check(escape.status == |quoted|::QUOTED_ERR_UNSUPPORTED_ESCAPE && escape.span_start == 4 && escape.span_end == 6);
+            check(!stream.finished && stream.token_len == 0 && stream.decoded_len == 0);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -236,19 +246,22 @@ public machine test_expected_token_describes_compact_kinds()
     satisfies IngestTests::run
     crashes? Trap {
     match |tokens|::compact_token_stream_create() {
-        |tokens|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-    describe(@mutable stream, "0xFFu8", "expected identifier, found numeric literal `0xFFu8`");
-    describe(@mutable stream, "1.25e2f64", "expected identifier, found numeric literal `1.25e2f64`");
-    describe(@mutable stream, "\"text\"", "expected identifier, found string literal");
-    describe(@mutable stream, " ", "expected identifier, found whitespace");
-    describe(@mutable stream, "// note", "expected identifier, found line comment");
-    describe(@mutable stream, "/* note */", "expected identifier, found block comment");
+            describe(@mutable stream, "0xFFu8", "expected identifier, found numeric literal `0xFFu8`");
+            describe(@mutable stream, "1.25e2f64", "expected identifier, found numeric literal `1.25e2f64`");
+            describe(@mutable stream, "\"text\"", "expected identifier, found string literal");
+            describe(@mutable stream, " ", "expected identifier, found whitespace");
+            describe(@mutable stream, "// note", "expected identifier, found line comment");
+            describe(@mutable stream, "/* note */", "expected identifier, found block comment");
 
             |tokens|::compact_token_stream_release(move stream);
         }
     };
+
     machine describe(
         stream: @mutable |tokens|::CompactTokenStream,
         source: @[u8],
@@ -270,19 +283,21 @@ public machine test_missing_import_component()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as text_init } -> {
             mutable text: |syntax|::ParsedText = move text_init;
-    check(|syntax|::parse_text("use foo.omg;", @mutable text) in |syntax|::ParseResult::Complete);
-    check(text.roots.count == 1 && text.roots.import_count == 1);
-    let missing: |syntax|::ParseResult = |syntax|::parse_text("use ;", @mutable text);
-    check(
-        match missing {
-            |syntax|::ParseResult::Parse { error } -> error.start == 4 && error.end == 5,
-            _ -> false
-        }
-    );
-    check(text.roots.count == 0 && text.roots.import_count == 0);
+            check(|syntax|::parse_text("use foo.omg;", @mutable text) in |syntax|::ParseResult::Complete);
+            check(text.roots.count == 1 && text.roots.import_count == 1);
+            let missing: |syntax|::ParseResult = |syntax|::parse_text("use ;", @mutable text);
+            check(
+                match missing {
+                    |syntax|::ParseResult::Parse { error } -> error.start == 4 && error.end == 5,
+                    _ -> false
+                }
+            );
+            check(text.roots.count == 0 && text.roots.import_count == 0);
             |syntax|::parsed_text_release(move text);
         }
     };
@@ -293,25 +308,27 @@ public machine test_declaration_heads_after_import()
     crashes? Trap {
     let source: @[u8] = "use foo.omg; public data Pair [copy] { a: u64; } public machine add(x: u64) -> u64 requires x > 0 crashes? Trap { x }";
     match |tokens|::compact_token_stream_create() {
-        |tokens|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-    let result: |imports|::ImportResult = parse_import(source, @mutable stream);
-    check(result.status in |imports|::ImportStatus::Parsed);
-    check(result.item.alias.source_span.span.start == 4 && result.item.alias.source_span.span.end == 7);
-    let start: |input|::ParserCursor = result.rest;
-    check(|input|::cursor_code(@stream, start) == |tokens|::compact_encode_keyword(|keywords|::KW_PUBLIC));
-    let record: |input|::ParserCursor = advance(@stream, start, 1);
-    check(|items|::classify_top_level_item_word(|input|::cursor_code(@stream, record), word(source, @stream, record)) == |items|::ITEM_WORD_DATA);
-    let property: u32 = |props|::classify_type_property_word(word(source, @stream, advance(@stream, start, 4)));
-    check(|props|::apply_multiplicity_property(|props|::MULTIPLICITY_UNSET, property) == |props|::MULTIPLICITY_COPY);
-    let next: |input|::ParserCursor = advance(@stream, start, 12);
-    check(|input|::cursor_code(@stream, next) == |tokens|::compact_encode_keyword(|keywords|::KW_PUBLIC));
-    let head: |input|::ParserCursor = advance(@stream, next, 1);
-    check(|items|::classify_top_level_item_word(|input|::cursor_code(@stream, head), word(source, @stream, head)) == |items|::ITEM_WORD_MACHINE);
-    check(|clauses|::classify_machine_clause_word(word(source, @stream, advance(@stream, next, 10))) == |clauses|::CLAUSE_WORD_REQUIRES);
-    check(|clauses|::classify_machine_clause_word(word(source, @stream, advance(@stream, next, 14))) == |clauses|::CLAUSE_WORD_CRASHES);
-    check(|clauses|::classify_crash_cause(word(source, @stream, advance(@stream, next, 16))) == |clauses|::CRASH_CAUSE_TRAP);
+            let result: |imports|::ImportResult = parse_import(source, @mutable stream);
+            check(result.status in |imports|::ImportStatus::Parsed);
+            check(result.item.alias.source_span.span.start == 4 && result.item.alias.source_span.span.end == 7);
+            let start: |input|::ParserCursor = result.rest;
+            check(|input|::cursor_code(@stream, start) == |tokens|::compact_encode_keyword(|keywords|::KW_PUBLIC));
+            let record: |input|::ParserCursor = advance(@stream, start, 1);
+            check(|items|::classify_top_level_item_word(|input|::cursor_code(@stream, record), word(source, @stream, record)) == |items|::ITEM_WORD_DATA);
+            let property: u32 = |props|::classify_type_property_word(word(source, @stream, advance(@stream, start, 4)));
+            check(|props|::apply_multiplicity_property(|props|::MULTIPLICITY_UNSET, property) == |props|::MULTIPLICITY_COPY);
+            let next: |input|::ParserCursor = advance(@stream, start, 12);
+            check(|input|::cursor_code(@stream, next) == |tokens|::compact_encode_keyword(|keywords|::KW_PUBLIC));
+            let head: |input|::ParserCursor = advance(@stream, next, 1);
+            check(|items|::classify_top_level_item_word(|input|::cursor_code(@stream, head), word(source, @stream, head)) == |items|::ITEM_WORD_MACHINE);
+            check(|clauses|::classify_machine_clause_word(word(source, @stream, advance(@stream, next, 10))) == |clauses|::CLAUSE_WORD_REQUIRES);
+            check(|clauses|::classify_machine_clause_word(word(source, @stream, advance(@stream, next, 14))) == |clauses|::CLAUSE_WORD_CRASHES);
+            check(|clauses|::classify_crash_cause(word(source, @stream, advance(@stream, next, 16))) == |clauses|::CRASH_CAUSE_TRAP);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -321,22 +338,24 @@ public machine test_retired_words_and_conflicting_properties()
     satisfies IngestTests::run
     crashes? Trap {
     match |tokens|::compact_token_stream_create() {
-        |tokens|::CompactTokenStreamCreateOutcome::Failed -> { crash Trap; },
+        |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as stream_init } -> {
             mutable stream: |tokens|::CompactTokenStream = move stream_init;
-    let retired: @[u8] = "module legacy";
-    let first: |input|::ParserCursor = lex(retired, @mutable stream);
-    check(|items|::classify_top_level_item_word(|input|::cursor_code(@stream, first), word(retired, @stream, first)) == |items|::ITEM_WORD_RETIRED_MODULE);
-    let conflict: @[u8] = "data Bad [copy, linear] { x: u8; }";
-    let data_head: |input|::ParserCursor = lex(conflict, @mutable stream);
-    let left: u32 = |props|::classify_type_property_word(word(conflict, @stream, advance(@stream, data_head, 3)));
-    let right: u32 = |props|::classify_type_property_word(word(conflict, @stream, advance(@stream, data_head, 5)));
-    check(left == |props|::TYPE_PROPERTY_COPY && right == |props|::TYPE_PROPERTY_LINEAR);
-    let state: u32 = |props|::apply_multiplicity_property(|props|::MULTIPLICITY_UNSET, left);
-    check(|props|::apply_multiplicity_property(state, right) == |props|::MULTIPLICITY_CONFLICT);
-    let clause: @[u8] = "machine f(n: u64) decreases n { n }";
-    let func: |input|::ParserCursor = lex(clause, @mutable stream);
-    check(|clauses|::classify_machine_clause_word(word(clause, @stream, advance(@stream, func, 7))) == |clauses|::CLAUSE_WORD_RETIRED_DECREASES);
+            let retired: @[u8] = "module legacy";
+            let first: |input|::ParserCursor = lex(retired, @mutable stream);
+            check(|items|::classify_top_level_item_word(|input|::cursor_code(@stream, first), word(retired, @stream, first)) == |items|::ITEM_WORD_RETIRED_MODULE);
+            let conflict: @[u8] = "data Bad [copy, linear] { x: u8; }";
+            let data_head: |input|::ParserCursor = lex(conflict, @mutable stream);
+            let left: u32 = |props|::classify_type_property_word(word(conflict, @stream, advance(@stream, data_head, 3)));
+            let right: u32 = |props|::classify_type_property_word(word(conflict, @stream, advance(@stream, data_head, 5)));
+            check(left == |props|::TYPE_PROPERTY_COPY && right == |props|::TYPE_PROPERTY_LINEAR);
+            let state: u32 = |props|::apply_multiplicity_property(|props|::MULTIPLICITY_UNSET, left);
+            check(|props|::apply_multiplicity_property(state, right) == |props|::MULTIPLICITY_CONFLICT);
+            let clause: @[u8] = "machine f(n: u64) decreases n { n }";
+            let func: |input|::ParserCursor = lex(clause, @mutable stream);
+            check(|clauses|::classify_machine_clause_word(word(clause, @stream, advance(@stream, func, 7))) == |clauses|::CLAUSE_WORD_RETIRED_DECREASES);
             |tokens|::compact_token_stream_release(move stream);
         }
     };
@@ -348,7 +367,9 @@ public machine test_import_delimiter_diagnostics()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as text_init } -> {
             mutable text: |syntax|::ParsedText = move text_init;
             check(|syntax|::parse_text("use {pkg}/x.omg;", @mutable text) in |syntax|::ParseResult::Complete);
@@ -364,23 +385,25 @@ public machine test_declaration_prefix_diagnostics()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as text_init } -> {
             mutable text: |syntax|::ParsedText = move text_init;
-    let missing: @[u8] = "expected one of `use`, `data`, `domain`, `abi`, `machine`, `capability`, `let`, `library`, `measure`, `host`, `package`, `platform`, `public`, `trait`, `boundary let`, `boundary requirement`, `boundary data`, `boundary trait`, found EOF";
-    let dup_public: @[u8] = "duplicate `public` visibility modifier";
-    check_parse_diagnostic(@mutable text, "public", 6, 6, missing);
-    check_parse_diagnostic(@mutable text, "public public //x\n", 7, 13, dup_public);
-    check_parse_diagnostic(@mutable text, "public public machine f() {}", 7, 13, dup_public);
-    check_parse_diagnostic(@mutable text, "machine outer() { public public machine inner() {} }", 25, 31, dup_public);
-    check_parse_diagnostic(@mutable text, "use x.omg; public", 17, 17, missing);
-    let retired: @[u8] = "target-prefixed machine declarations are retired; declare ordinary named implementations and select them per target in `build.omg` with `Build::select_provider`";
-    check_parse_diagnostic(@mutable text, "linux_x86_64 machine helper() -> u64 { 1 }", 0, 12, retired);
-    check_parse_diagnostic(@mutable text, "public linux_x86_64 /*x*/ boundary machine f() {}", 7, 19, retired);
-    check_parse_diagnostic(@mutable text, "machine ok() {} module machine f() {}", 16, 22, retired);
-    check(|syntax|::parse_text("", @mutable text) in |syntax|::ParseResult::Complete);
-    check(|syntax|::parse_text("public machine f() {}", @mutable text) in |syntax|::ParseResult::Complete);
-    check(|syntax|::parse_text("Adapter satisfies T {}", @mutable text) in |syntax|::ParseResult::Complete);
+            let missing: @[u8] = "expected one of `use`, `data`, `domain`, `abi`, `machine`, `capability`, `let`, `library`, `measure`, `host`, `package`, `platform`, `public`, `trait`, `boundary let`, `boundary requirement`, `boundary data`, `boundary trait`, found EOF";
+            let dup_public: @[u8] = "duplicate `public` visibility modifier";
+            check_parse_diagnostic(@mutable text, "public", 6, 6, missing);
+            check_parse_diagnostic(@mutable text, "public public //x\n", 7, 13, dup_public);
+            check_parse_diagnostic(@mutable text, "public public machine f() {}", 7, 13, dup_public);
+            check_parse_diagnostic(@mutable text, "machine outer() { public public machine inner() {} }", 25, 31, dup_public);
+            check_parse_diagnostic(@mutable text, "use x.omg; public", 17, 17, missing);
+            let retired: @[u8] = "target-prefixed machine declarations are retired; declare ordinary named implementations and select them per target in `build.omg` with `Build::select_provider`";
+            check_parse_diagnostic(@mutable text, "linux_x86_64 machine helper() -> u64 { 1 }", 0, 12, retired);
+            check_parse_diagnostic(@mutable text, "public linux_x86_64 /*x*/ boundary machine f() {}", 7, 19, retired);
+            check_parse_diagnostic(@mutable text, "machine ok() {} module machine f() {}", 16, 22, retired);
+            check(|syntax|::parse_text("", @mutable text) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_text("public machine f() {}", @mutable text) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_text("Adapter satisfies T {}", @mutable text) in |syntax|::ParseResult::Complete);
             |syntax|::parsed_text_release(move text);
         }
     };
@@ -412,27 +435,30 @@ public machine test_unterminated_literals_follow_the_lexer()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as text_init } -> {
             mutable text: |syntax|::ParsedText = move text_init;
-    check(
-        match |syntax|::parse_text("const S = \"oops\n", @mutable text) {
-            |syntax|::ParseResult::Lex { error } -> error.status == |lexer|::OUTSIDE_LEXICAL_PROFILE && error.span_start == 15 && error.span_end == 16,
-            _ -> false
-        }
-    );
-    check(
-        match |syntax|::parse_text("const S = \"oops", @mutable text) {
-            |syntax|::ParseResult::Lex { error } -> error.status == |quoted|::QUOTED_ERR_UNTERMINATED_STRING && error.span_start == 10 && error.span_end == 15,
-            _ -> false
-        }
-    );
-    check(
-        match |syntax|::parse_text("/* outer /* inner", @mutable text) {
-            |syntax|::ParseResult::Lex { error } -> error.status == |lexer|::UNTERMINATED_BLOCK_COMMENT && error.span_start == 0 && error.span_end == 17,
-            _ -> false
-        }
-    );
+            check(
+                match |syntax|::parse_text("const S = \"oops\n", @mutable text) {
+                    |syntax|::ParseResult::Lex { error } -> error.status == |lexer|::OUTSIDE_LEXICAL_PROFILE && error.span_start == 15 && error.span_end == 16,
+                    _ -> false
+                }
+            );
+            check(
+                match |syntax|::parse_text("const S = \"oops", @mutable text) {
+                    |syntax|::ParseResult::Lex { error } ->
+                        error.status == |quoted|::QUOTED_ERR_UNTERMINATED_STRING && error.span_start == 10 && error.span_end == 15,
+                    _ -> false
+                }
+            );
+            check(
+                match |syntax|::parse_text("/* outer /* inner", @mutable text) {
+                    |syntax|::ParseResult::Lex { error } -> error.status == |lexer|::UNTERMINATED_BLOCK_COMMENT && error.span_start == 0 && error.span_end == 17,
+                    _ -> false
+                }
+            );
             |syntax|::parsed_text_release(move text);
         }
     };
@@ -442,42 +468,44 @@ public machine test_parse_text_refuses_retired_and_public_roots()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as text_init } -> {
             mutable text: |syntax|::ParsedText = move text_init;
-    let mod_res: |syntax|::ParseResult = |syntax|::parse_text("module legacy", @mutable text);
-    check(
-        match mod_res {
-            |syntax|::ParseResult::Parse { error } -> error.start == 0 && error.end == 6,
-            _ -> false
-        }
-    );
-    check(text.roots.count == 0);
+            let mod_res: |syntax|::ParseResult = |syntax|::parse_text("module legacy", @mutable text);
+            check(
+                match mod_res {
+                    |syntax|::ParseResult::Parse { error } -> error.start == 0 && error.end == 6,
+                    _ -> false
+                }
+            );
+            check(text.roots.count == 0);
 
-    let tgt_res: |syntax|::ParseResult = |syntax|::parse_text("target linux_x86_64", @mutable text);
-    check(
-        match tgt_res {
-            |syntax|::ParseResult::Parse { error } -> error.start == 0 && error.end == 6,
-            _ -> false
-        }
-    );
+            let tgt_res: |syntax|::ParseResult = |syntax|::parse_text("target linux_x86_64", @mutable text);
+            check(
+                match tgt_res {
+                    |syntax|::ParseResult::Parse { error } -> error.start == 0 && error.end == 6,
+                    _ -> false
+                }
+            );
 
-    let breq_res: |syntax|::ParseResult = |syntax|::parse_text("boundary requirement Foo", @mutable text);
-    check(
-        match breq_res {
-            |syntax|::ParseResult::Parse { error } -> error.start == 9 && error.end == 20,
-            _ -> false
-        }
-    );
+            let breq_res: |syntax|::ParseResult = |syntax|::parse_text("boundary requirement Foo", @mutable text);
+            check(
+                match breq_res {
+                    |syntax|::ParseResult::Parse { error } -> error.start == 9 && error.end == 20,
+                    _ -> false
+                }
+            );
 
-    let pub_use: |syntax|::ParseResult = |syntax|::parse_text("public use foo.omg;", @mutable text);
-    check(
-        match pub_use {
-            |syntax|::ParseResult::Parse { error } -> error.start == 19 && error.end == 19,
-            _ -> false
-        }
-    );
-    check(text.roots.count == 0 && text.roots.import_count == 0);
+            let pub_use: |syntax|::ParseResult = |syntax|::parse_text("public use foo.omg;", @mutable text);
+            check(
+                match pub_use {
+                    |syntax|::ParseResult::Parse { error } -> error.start == 19 && error.end == 19,
+                    _ -> false
+                }
+            );
+            check(text.roots.count == 0 && text.roots.import_count == 0);
             |syntax|::parsed_text_release(move text);
         }
     };
@@ -487,34 +515,40 @@ public machine test_data_members_fill_across_declarations()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    // Eight payload-free cases per declaration isolate the member page
-    // from the type and payload pages. A field needs the same next slot.
-    mutable source: [u8; 5120];
-    let full: u64 = variants(@mutable source[..], 0, 64);
-    let extra: u64 = |src|::append_bytes(@mutable source[..], full, "data Extra { value: u8; }");
-    check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
-    check(file.roots.count == 0 && file.roots.tables.data_member_count == 0);
-    check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 64 && file.roots.tables.data_member_count == 512);
-    check(file.roots.tables.type_references.count == 0 && file.roots.tables.payload_field_count == 0);
-    match file.roots.items[63] {
-        |parser|::Root::Data { item } -> {
-            match item {
-                |records|::DataItem::Definition { definition } -> {
-                    check(definition.members.start.arena_index == 505 && definition.members.start.generation == 1 && definition.members.count == 8);
+            // Eight payload-free cases per declaration isolate the member page
+            // from the type and payload pages. A field needs the same next slot.
+            // The declarations fill the page exactly, whatever its capacity is.
+            mutable source: [u8; 10240];
+            let declarations: u64 = |trees|::DATA_MEMBER_CAPACITY / 8;
+            let full: u64 = variants(@mutable source[..], 0, declarations);
+            let extra: u64 = |src|::append_bytes(@mutable source[..], full, "data Extra { value: u8; }");
+            check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
+            check(file.roots.count == 0 && file.roots.tables.data_member_count == 0);
+            check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == declarations && file.roots.tables.data_member_count == |trees|::DATA_MEMBER_CAPACITY);
+            check(file.roots.tables.type_references.count == 0 && file.roots.tables.payload_field_count == 0);
+            match file.roots.items[declarations - 1] {
+                |parser|::Root::Data { item } -> {
+                    match item {
+                        |records|::DataItem::Definition { definition } -> {
+                            check((definition.members.start.arena_index as u64) == |trees|::DATA_MEMBER_CAPACITY - 7 && definition.members.start.generation == 1
+                                && definition.members.count == 8);
+                        },
+                        _ -> check(false)
+                    }
                 },
                 _ -> check(false)
-            }
-        },
-        _ -> check(false)
-    };
+            };
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine variants(
         output: @mutable [u8],
         start: u64,
@@ -539,37 +573,42 @@ public machine test_parse_text_trait_and_capability_roots()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as text_init } -> {
             mutable text: |syntax|::ParsedText = move text_init;
-    check(|syntax|::parse_text("trait Empty {} public trait Pub {} boundary trait Sys {} public boundary trait PubSys {} capability Cap {}", @mutable text) in |syntax|::ParseResult::Complete);
-    check(text.roots.count == 5);
+            check(|syntax|::parse_text(
+                "trait Empty {} public trait Pub {} boundary trait Sys {} public boundary trait PubSys {} capability Cap {}",
+                @mutable text
+            ) in |syntax|::ParseResult::Complete);
+            check(text.roots.count == 5);
 
-    let pub_cap: |syntax|::ParseResult = |syntax|::parse_text("public capability Cap {}", @mutable text);
-    check(
-        match pub_cap {
-            |syntax|::ParseResult::Parse { error } -> error.start == 24 && error.end == 24,
-            _ -> false
-        }
-    );
-    check(text.roots.count == 0);
+            let pub_cap: |syntax|::ParseResult = |syntax|::parse_text("public capability Cap {}", @mutable text);
+            check(
+                match pub_cap {
+                    |syntax|::ParseResult::Parse { error } -> error.start == 24 && error.end == 24,
+                    _ -> false
+                }
+            );
+            check(text.roots.count == 0);
 
-    let cap_entry: |syntax|::ParseResult = |syntax|::parse_text("capability Cap { entry foo }", @mutable text);
-    check(
-        match cap_entry {
-            |syntax|::ParseResult::Parse { error } -> error.start == 17 && error.end == 22,
-            _ -> false
-        }
-    );
-    check(text.roots.count == 0);
+            let cap_entry: |syntax|::ParseResult = |syntax|::parse_text("capability Cap { entry foo }", @mutable text);
+            check(
+                match cap_entry {
+                    |syntax|::ParseResult::Parse { error } -> error.start == 17 && error.end == 22,
+                    _ -> false
+                }
+            );
+            check(text.roots.count == 0);
 
-    let bad_trait: |syntax|::ParseResult = |syntax|::parse_text("trait Bad ;", @mutable text);
-    check(
-        match bad_trait {
-            |syntax|::ParseResult::Parse { error } -> error.start == 10 && error.end == 11,
-            _ -> false
-        }
-    );
+            let bad_trait: |syntax|::ParseResult = |syntax|::parse_text("trait Bad ;", @mutable text);
+            check(
+                match bad_trait {
+                    |syntax|::ParseResult::Parse { error } -> error.start == 10 && error.end == 11,
+                    _ -> false
+                }
+            );
             |syntax|::parsed_text_release(move text);
         }
     };
@@ -579,41 +618,43 @@ public machine test_capability_field_spans_and_qualified_types()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "capability A { entry /* gap */ : bool8; dataBytes: [u8; 4] item: |p|::I } capability B {} capability C { value: u32 } use p.omg;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 4 && file.roots.tables.capability_member_count == 4);
-    check(file.roots.imports[0].qualifiers.count == 1);
-    match file.roots.items[0] {
-        |parser|::Root::Capability { declaration } -> {
-            check(declaration.span.span.start == 11 && declaration.span.span.end == 73);
-            check(declaration.members.start.arena_index == 1 && declaration.members.start.generation == 1 && declaration.members.count == 3);
-        },
-        _ -> check(false)
-    };
-    match file.roots.items[1] {
-        |parser|::Root::Capability { declaration } -> check(declaration.members.start.arena_index == 0 && declaration.members.count == 0),
-        _ -> check(false)
-    };
-    match file.roots.items[2] {
-        |parser|::Root::Capability { declaration } -> check(declaration.members.start.arena_index == 4 && declaration.members.count == 1),
-        _ -> check(false)
-    };
-    match |trees|::tables_capability_members_get(@file.roots.tables, 0) {
-        |decl|::CapabilityMember::Field { name, type_reference } -> {
-            check(name.source_span.span.start == 15 && name.source_span.span.end == 20);
-            check(type_reference.arena_index == 1 && type_reference.generation == 1);
-        },
-        _ -> check(false)
-    };
-    match |trees|::tables_capability_members_get(@file.roots.tables, 1) {
-        |decl|::CapabilityMember::Field { name, type_reference } -> {
-            check(type_reference.arena_index == 3 && |types|::tref_nodes_get(@file.roots.tables.type_references, 2) in |types|::TypeReferenceNode::FixedArray);
-        },
-        _ -> check(false)
-    };
+            let source: @[u8] = "capability A { entry /* gap */ : bool8; dataBytes: [u8; 4] item: |p|::I } capability B {} capability C { value: u32 } use p.omg;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == 4 && file.roots.tables.capability_member_count == 4);
+            check(file.roots.imports[0].qualifiers.count == 1);
+            match file.roots.items[0] {
+                |parser|::Root::Capability { declaration } -> {
+                    check(declaration.span.span.start == 11 && declaration.span.span.end == 73);
+                    check(declaration.members.start.arena_index == 1 && declaration.members.start.generation == 1 && declaration.members.count == 3);
+                },
+                _ -> check(false)
+            };
+            match file.roots.items[1] {
+                |parser|::Root::Capability { declaration } -> check(declaration.members.start.arena_index == 0 && declaration.members.count == 0),
+                _ -> check(false)
+            };
+            match file.roots.items[2] {
+                |parser|::Root::Capability { declaration } -> check(declaration.members.start.arena_index == 4 && declaration.members.count == 1),
+                _ -> check(false)
+            };
+            match |trees|::tables_capability_members_get(@file.roots.tables, 0) {
+                |decl|::CapabilityMember::Field { name, type_reference } -> {
+                    check(name.source_span.span.start == 15 && name.source_span.span.end == 20);
+                    check(type_reference.arena_index == 1 && type_reference.generation == 1);
+                },
+                _ -> check(false)
+            };
+            match |trees|::tables_capability_members_get(@file.roots.tables, 1) {
+                |decl|::CapabilityMember::Field { name, type_reference } -> {
+                    check(type_reference.arena_index == 3 && |types|::tref_nodes_get(@file.roots.tables.type_references, 2) in |types|::TypeReferenceNode::FixedArray);
+                },
+                _ -> check(false)
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -623,7 +664,9 @@ public machine test_capability_field_errors_rewind_the_file()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
             refused(@mutable file, "capability A { ok: u8; entry old }", 23, 28);
@@ -658,21 +701,24 @@ public machine test_capability_state_member_boundaries()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    states(@mutable file, "capability Current { state read() { requires true; ensures true } state write() requires true; entry: bool8; }");
-    states(@mutable file, "capability Current { state read() requires true /* gap */ ensures true state write() requires true; entry: bool8; }");
-    check(|syntax|::parse_text("capability C { state read() requires x in Ready entry: bool8; }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.capability_member_count == 2 && |signatures|::clause_facts_get(@file.roots.clauses, 0) in |signatures|::ProofFact::Membership);
-    check(|syntax|::parse_text("capability C { state read() requires x in Ready }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.capability_member_count == 1 && file.roots.clauses.fact_count == 1);
-    check(|syntax|::parse_text("capability C { state read() requires true state write() ensures true }", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.capability_member_count == 2 && file.roots.clauses.fact_count == 2);
+            states(@mutable file, "capability Current { state read() { requires true; ensures true } state write() requires true; entry: bool8; }");
+            states(@mutable file, "capability Current { state read() requires true /* gap */ ensures true state write() requires true; entry: bool8; }");
+            check(|syntax|::parse_text("capability C { state read() requires x in Ready entry: bool8; }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.capability_member_count == 2 && |signatures|::clause_facts_get(@file.roots.clauses, 0) in |signatures|::ProofFact::Membership);
+            check(|syntax|::parse_text("capability C { state read() requires x in Ready }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.capability_member_count == 1 && file.roots.clauses.fact_count == 1);
+            check(|syntax|::parse_text("capability C { state read() requires true state write() ensures true }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.capability_member_count == 2 && file.roots.clauses.fact_count == 2);
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine states(
         file: @mutable |syntax|::ParsedText,
         source: @[u8]
@@ -701,25 +747,28 @@ public machine test_capability_signatures_and_contract_facts()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "capability C { entry: bool8; state read(x: |p|::T) -> bool8 requires x in Ready & Valid ensures x ready state reset {} value: u8 } use p.omg;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.imports[0].qualifiers.count == 1 && file.roots.tables.capability_member_count == 4);
-    match |trees|::tables_capability_members_get(@file.roots.tables, 1) {
-        |decl|::CapabilityMember::State { parameters, return_type, contracts,.. } -> {
-            check(parameters.start.arena_index == 1 && parameters.start.generation == 1 && parameters.count == 1);
-            check(return_type.arena_index == 3 && return_type.generation == 1 && contracts.count == 2);
-        },
-        _ -> check(false)
-    };
-    check(|signatures|::clause_items_get(@file.roots.clauses, 0).keyword.span.start == 60 && |signatures|::clause_items_get(@file.roots.clauses, 0).facts.count == 2);
-    check(|signatures|::clause_fact_spans_get(@file.roots.clauses, 1).span.start == 69 && |signatures|::clause_fact_spans_get(@file.roots.clauses, 1).span.end == 87);
-    check(|signatures|::clause_items_get(@file.roots.clauses, 1).facts.start.arena_index == 3 && |signatures|::clause_items_get(@file.roots.clauses, 1).facts.count == 1);
-    check(|syntax|::parse_text("capability C { state empty requires; ensures } machine f() requires true {}", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.clauses.used == 3 && file.roots.clauses.fact_count == 1);
-    check(|signatures|::clause_items_get(@file.roots.clauses, 0).facts.count == 0 && |signatures|::clause_items_get(@file.roots.clauses, 1).facts.count == 0 && |signatures|::clause_items_get(@file.roots.clauses, 2).facts.count == 1);
+            let source: @[u8] = "capability C { entry: bool8; state read(x: |p|::T) -> bool8 requires x in Ready & Valid ensures x ready state reset {} value: u8 } use p.omg;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.imports[0].qualifiers.count == 1 && file.roots.tables.capability_member_count == 4);
+            match |trees|::tables_capability_members_get(@file.roots.tables, 1) {
+                |decl|::CapabilityMember::State { parameters, return_type, contracts,.. } -> {
+                    check(parameters.start.arena_index == 1 && parameters.start.generation == 1 && parameters.count == 1);
+                    check(return_type.arena_index == 3 && return_type.generation == 1 && contracts.count == 2);
+                },
+                _ -> check(false)
+            };
+            check(|signatures|::clause_items_get(@file.roots.clauses, 0).keyword.span.start == 60 && |signatures|::clause_items_get(@file.roots.clauses, 0).facts.count == 2);
+            check(|signatures|::clause_fact_spans_get(@file.roots.clauses, 1).span.start == 69 && |signatures|::clause_fact_spans_get(@file.roots.clauses, 1).span.end == 87);
+            check(|signatures|::clause_items_get(@file.roots.clauses, 1).facts.start.arena_index == 3 && |signatures|::clause_items_get(@file.roots.clauses, 1).facts.count == 1);
+            check(|syntax|::parse_text("capability C { state empty requires; ensures } machine f() requires true {}", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.clauses.used == 3 && file.roots.clauses.fact_count == 1);
+            check(|signatures|::clause_items_get(@file.roots.clauses, 0).facts.count == 0 && |signatures|::clause_items_get(@file.roots.clauses, 1).facts.count == 0
+                && |signatures|::clause_items_get(@file.roots.clauses, 2).facts.count == 1);
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -729,7 +778,9 @@ public machine test_capability_state_contract_errors()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
             let boundary: @[u8] = "trailing `boundary host` and `boundary Name` clauses were removed; declare `boundary trait` or `boundary machine` and bind native targets with `Build::bind_native` in `build.omg`";
@@ -780,26 +831,29 @@ public machine test_root_constants_fill_the_file_and_rewind()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    mutable source: [u8; 12288];
-    let capacity: u64 = file.roots.items.length;
-    let full: u64 = write_constants(@mutable source[..], 0, capacity);
-    // Even at capacity a dangling modifier is a syntax error.
-    let dangling: u64 = |src|::append_bytes(@mutable source[..], full, "public");
-    check(|syntax|::parse_text(@source[..dangling], @mutable file) in |syntax|::ParseResult::Parse);
-    check(file.roots.count == 0 && file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
-    let extra: u64 = |src|::append_bytes(@mutable source[..], full, "const extra:u8=0;");
-    check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
-    check(file.roots.count == 0 && file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
-    check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == capacity && file.roots.items[capacity - 1] in |parser|::Root::Constant);
-    check(file.roots.tables.type_references.count == capacity && file.roots.tables.expressions.count == capacity);
+            mutable source: [u8; 12288];
+            let capacity: u64 = file.roots.items.length;
+            let full: u64 = write_constants(@mutable source[..], 0, capacity);
+            // Even at capacity a dangling modifier is a syntax error.
+            let dangling: u64 = |src|::append_bytes(@mutable source[..], full, "public");
+            check(|syntax|::parse_text(@source[..dangling], @mutable file) in |syntax|::ParseResult::Parse);
+            check(file.roots.count == 0 && file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
+            let extra: u64 = |src|::append_bytes(@mutable source[..], full, "const extra:u8=0;");
+            check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
+            check(file.roots.count == 0 && file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
+            check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == capacity && file.roots.items[capacity - 1] in |parser|::Root::Constant);
+            check(file.roots.tables.type_references.count == capacity && file.roots.tables.expressions.count == capacity);
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine write_constants(
         output: @mutable [u8],
         start: u64,
@@ -824,29 +878,32 @@ public machine test_parameters_fill_across_machine_bodies()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    mutable source: [u8; |types|::TYPE_NODE_CAPACITY * 8];
-    let capacity: u64 = file.roots.parameters.items.length;
-    // Sixteen parameters per body fill the 7,168 slots exactly and keep
-    // the child count below the separate nested-machine limit.
-    let pairs: u64 = capacity / 32;
-    check(pairs >= 1 && capacity >= 16 && pairs * 32 == capacity);
-    let full: u64 = write_machines(@mutable source[..], 0, pairs);
-    let extra: u64 = |src|::append_bytes(@mutable source[..], full, "machine extra(x:u8) {}");
-    check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
-    check(file.roots.count == 0 && file.roots.parameters.used == 0);
-    check(file.roots.tables.type_references.count == 0 && file.roots.tables.nested_machines.used == 0);
-    check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == pairs && (file.roots.tables.nested_machines.used as u64) == pairs);
-    check((file.roots.parameters.used as u64) == capacity && (|signatures|::param_items_get(@file.roots.parameters, capacity - 1).type_reference.arena_index as u64) == capacity);
-    let child: |signatures|::Machine = |signatures|::mach_items_get(@file.roots.tables.nested_machines, pairs - 1);
-    check((child.parameters.start.arena_index as u64) == capacity - 15 && child.parameters.start.generation == 1 && child.parameters.count == 16);
+            mutable source: [u8; |types|::TYPE_NODE_CAPACITY * 8];
+            let capacity: u64 = file.roots.parameters.items.length;
+            // Sixteen parameters per body fill the 7,168 slots exactly and keep
+            // the child count below the separate nested-machine limit.
+            let pairs: u64 = capacity / 32;
+            check(pairs >= 1 && capacity >= 16 && pairs * 32 == capacity);
+            let full: u64 = write_machines(@mutable source[..], 0, pairs);
+            let extra: u64 = |src|::append_bytes(@mutable source[..], full, "machine extra(x:u8) {}");
+            check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
+            check(file.roots.count == 0 && file.roots.parameters.used == 0);
+            check(file.roots.tables.type_references.count == 0 && file.roots.tables.nested_machines.used == 0);
+            check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == pairs && (file.roots.tables.nested_machines.used as u64) == pairs);
+            check((file.roots.parameters.used as u64) == capacity && (|signatures|::param_items_get(@file.roots.parameters, capacity - 1).type_reference.arena_index as u64) == capacity);
+            let child: |signatures|::Machine = |signatures|::mach_items_get(@file.roots.tables.nested_machines, pairs - 1);
+            check((child.parameters.start.arena_index as u64) == capacity - 15 && child.parameters.start.generation == 1 && child.parameters.count == 16);
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine write_machines(
         output: @mutable [u8],
         start: u64,
@@ -875,32 +932,35 @@ public machine test_policy_signature_pages_across_declarations()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let constraints: u64 = file.roots.tables.type_references.constraints.length;
-    let parameters: u64 = file.roots.tables.generics.types.length;
-    let clauses: u64 = file.roots.clauses.items.length;
-    // Minimum file-wide counts required by core/numeric/numeric_policy.omg.
-    check(constraints >= 493 && parameters >= 258 && clauses >= 575 && file.roots.clauses.facts.length == clauses);
-    check(constraints >= 2 && parameters > 0 && clauses >= 2);
-    check(signature(@mutable file, constraints - 1, parameters - 1, clauses - 2, clauses - 2) in |machines|::MachineResult::Incomplete);
-    check(signature(@mutable file, constraints - 2, parameters, clauses - 2, clauses - 2) in |machines|::MachineResult::Incomplete);
-    check(signature(@mutable file, constraints - 2, parameters - 1, clauses - 1, clauses - 2) in |machines|::MachineResult::Incomplete);
-    check(signature(@mutable file, constraints - 2, parameters - 1, clauses - 2, clauses - 1) in |machines|::MachineResult::Incomplete);
-    check(signature(@mutable file, constraints - 2, parameters - 1, clauses - 2, clauses - 2) in |machines|::MachineResult::Parsed);
-    check(file.roots.tables.type_references.constraint_count == constraints);
-    check(|types|::tref_constraints_get(@file.roots.tables.type_references, constraints - 1).name.path.start.generation == 1);
-    check((file.roots.tables.generics.type_count as u64) == parameters);
-    check(|decl|::gen_types_get(@file.roots.tables.generics, parameters - 1).name.source_gen == 1);
-    check((file.roots.clauses.used as u64) == clauses && (file.roots.clauses.fact_count as u64) == clauses);
-    check((|signatures|::clause_items_get(@file.roots.clauses, clauses - 1).facts.start.arena_index as u64) == clauses);
+            let constraints: u64 = file.roots.tables.type_references.constraints.length;
+            let parameters: u64 = file.roots.tables.generics.types.length;
+            let clauses: u64 = file.roots.clauses.items.length;
+            // Minimum file-wide counts required by core/numeric/numeric_policy.omg.
+            check(constraints >= 493 && parameters >= 258 && clauses >= 575 && file.roots.clauses.facts.length == clauses);
+            check(constraints >= 2 && parameters > 0 && clauses >= 2);
+            check(signature(@mutable file, constraints - 1, parameters - 1, clauses - 2, clauses - 2) in |machines|::MachineResult::Incomplete);
+            check(signature(@mutable file, constraints - 2, parameters, clauses - 2, clauses - 2) in |machines|::MachineResult::Incomplete);
+            check(signature(@mutable file, constraints - 2, parameters - 1, clauses - 1, clauses - 2) in |machines|::MachineResult::Incomplete);
+            check(signature(@mutable file, constraints - 2, parameters - 1, clauses - 2, clauses - 1) in |machines|::MachineResult::Incomplete);
+            check(signature(@mutable file, constraints - 2, parameters - 1, clauses - 2, clauses - 2) in |machines|::MachineResult::Parsed);
+            check(file.roots.tables.type_references.constraint_count == constraints);
+            check(|types|::tref_constraints_get(@file.roots.tables.type_references, constraints - 1).name.path.start.generation == 1);
+            check((file.roots.tables.generics.type_count as u64) == parameters);
+            check(|decl|::gen_types_get(@file.roots.tables.generics, parameters - 1).name.source_gen == 1);
+            check((file.roots.clauses.used as u64) == clauses && (file.roots.clauses.fact_count as u64) == clauses);
+            check((|signatures|::clause_items_get(@file.roots.clauses, clauses - 1).facts.start.arena_index as u64) == clauses);
 
-    // Position each append cursor at the final declaration. Replaying
-    // hundreds of unrelated declarations for each bound is unnecessary.
+            // Position each append cursor at the final declaration. Replaying
+            // hundreds of unrelated declarations for each bound is unnecessary.
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine signature(
         file: @mutable |syntax|::ParsedText,
         constraints: u64,
@@ -926,21 +986,24 @@ public machine test_requirement_realizations_share_the_file_page()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let capacity: u64 = file.roots.clauses.realizations.length;
-    // resolve_pipeline_test.omg has 132 machines satisfying the same requirement.
-    check(capacity >= 132 && capacity <= 4294967295);
-    check(realize(@mutable file, capacity - 1) in |machines|::MachineResult::Parsed);
-    check((file.roots.clauses.realization_count as u64) == capacity);
-    check(|signatures|::clause_realizations_get(@file.roots.clauses, capacity - 1).trait_reference.generation == 1);
-    check(realize(@mutable file, capacity) in |machines|::MachineResult::Incomplete);
-    check((file.roots.clauses.realization_count as u64) == capacity);
+            let capacity: u64 = file.roots.clauses.realizations.length;
+            // resolve_pipeline_test.omg has 132 machines satisfying the same requirement.
+            check(capacity >= 132 && capacity <= 4294967295);
+            check(realize(@mutable file, capacity - 1) in |machines|::MachineResult::Parsed);
+            check((file.roots.clauses.realization_count as u64) == capacity);
+            check(|signatures|::clause_realizations_get(@file.roots.clauses, capacity - 1).trait_reference.generation == 1);
+            check(realize(@mutable file, capacity) in |machines|::MachineResult::Incomplete);
+            check((file.roots.clauses.realization_count as u64) == capacity);
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine realize(
         file: @mutable |syntax|::ParsedText,
         used: u64
@@ -1003,36 +1066,38 @@ public machine test_domain_carriers_and_indices()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "public domain C /* gap */ :: Point; domain<X, T> T::Selected<X>; domain<const T: u64> T::Bound;";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 3 && file.roots.tables.type_references.constraint_count == 0);
-    match file.roots.items[0] {
-        |parser|::Root::Domain { declaration } -> {
-            check(declaration.is_public && declaration.target_type.arena_index == 1u32);
-            check(declaration.name.kind == |ids|::IDENT_KIND_OWNED && declaration.name.source_span.span.start == 29);
-            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..8], "C::Point"));
-        },
-        _ -> check(false)
-    };
-    match file.roots.items[1] {
-        |parser|::Root::Domain { declaration } -> {
-            check(!declaration.is_public && declaration.generics.type_parameters.count == 2u32);
-            check(declaration.carrier.kind == |ids|::IDENT_KIND_MISSING && |ids|::ident_is_source_backed(declaration.name));
-            check(declaration.index_arguments.count == 1u32 && declaration.index_arguments.start.arena_index == 1u32);
-            check(|types|::tref_arguments_get(@file.roots.tables.type_references, 0).arena_index == 3u32);
-        },
-        _ -> check(false)
-    };
-    match file.roots.items[2] {
-        |parser|::Root::Domain { declaration } -> {
-            check(|ids|::ident_is_source_backed(declaration.carrier));
-            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[8..16], "T::Bound"));
-        },
-        _ -> check(false)
-    };
+            let source: @[u8] = "public domain C /* gap */ :: Point; domain<X, T> T::Selected<X>; domain<const T: u64> T::Bound;";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == 3 && file.roots.tables.type_references.constraint_count == 0);
+            match file.roots.items[0] {
+                |parser|::Root::Domain { declaration } -> {
+                    check(declaration.is_public && declaration.target_type.arena_index == 1u32);
+                    check(declaration.name.kind == |ids|::IDENT_KIND_OWNED && declaration.name.source_span.span.start == 29);
+                    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..8], "C::Point"));
+                },
+                _ -> check(false)
+            };
+            match file.roots.items[1] {
+                |parser|::Root::Domain { declaration } -> {
+                    check(!declaration.is_public && declaration.generics.type_parameters.count == 2u32);
+                    check(declaration.carrier.kind == |ids|::IDENT_KIND_MISSING && |ids|::ident_is_source_backed(declaration.name));
+                    check(declaration.index_arguments.count == 1u32 && declaration.index_arguments.start.arena_index == 1u32);
+                    check(|types|::tref_arguments_get(@file.roots.tables.type_references, 0).arena_index == 3u32);
+                },
+                _ -> check(false)
+            };
+            match file.roots.items[2] {
+                |parser|::Root::Domain { declaration } -> {
+                    check(|ids|::ident_is_source_backed(declaration.carrier));
+                    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[8..16], "T::Bound"));
+                },
+                _ -> check(false)
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -1042,29 +1107,32 @@ public machine test_domain_refusal_rewinds_the_file()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    refused(@mutable file, "domain C::Point; domain C::;", 27, 28);
-    refused(@mutable file, "domain Point;", 12, 13);
-    refused(@mutable file, "boundary domain C::Point;", 9, 15);
-    refused(@mutable file, "domain C::Point", 15, 15);
-    refused(@mutable file, "domain<'a, T> T::Point;", 14, 15);
-    refused(@mutable file, "domain C::Point {}", 16, 17);
-    check(|syntax|::parse_text("public domain<T> T::Placement;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 1 && file.roots.tables.generics.type_count == 1u32);
-    check(|syntax|::parse_text("domain<T, const N: u64> Buffer<Pair<T, u32>, N>::Live<T>;", @mutable file) in |syntax|::ParseResult::Complete);
-    match file.roots.items[0] {
-        |parser|::Root::Domain { declaration } -> {
-            check(declaration.index_arguments.count == 1u32 && declaration.index_arguments.start.arena_index == 5u32);
-            check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..12], "Buffer::Live"));
-        },
-        _ -> check(false)
-    };
+            refused(@mutable file, "domain C::Point; domain C::;", 27, 28);
+            refused(@mutable file, "domain Point;", 12, 13);
+            refused(@mutable file, "boundary domain C::Point;", 9, 15);
+            refused(@mutable file, "domain C::Point", 15, 15);
+            refused(@mutable file, "domain<'a, T> T::Point;", 14, 15);
+            refused(@mutable file, "domain C::Point {}", 16, 17);
+            check(|syntax|::parse_text("public domain<T> T::Placement;", @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == 1 && file.roots.tables.generics.type_count == 1u32);
+            check(|syntax|::parse_text("domain<T, const N: u64> Buffer<Pair<T, u32>, N>::Live<T>;", @mutable file) in |syntax|::ParseResult::Complete);
+            match file.roots.items[0] {
+                |parser|::Root::Domain { declaration } -> {
+                    check(declaration.index_arguments.count == 1u32 && declaration.index_arguments.start.arena_index == 5u32);
+                    check(|keywords|::lexeme_equals(@file.roots.tables.type_references.generated_names.owned_bytes[..12], "Buffer::Live"));
+                },
+                _ -> check(false)
+            };
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine refused(
         file: @mutable |syntax|::ParsedText,
         source: @[u8],
@@ -1085,22 +1153,25 @@ public machine test_import_components_fill_independently_of_root_count()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    mutable source: [u8; 8192];
-    let import_count: u64 = file.roots.members.length / 8;
-    let full: u64 = imports_source(@mutable source[..], 0, import_count);
-    let extra: u64 = |src|::append_bytes(@mutable source[..], full, "use extra.omg;");
-    check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
-    check(file.roots.used == 0 && file.roots.import_count == 0 && file.roots.count == 0);
-    check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
-    check((file.roots.used as u64) == file.roots.members.length && file.roots.import_count == import_count && file.roots.count == import_count);
-    check((file.roots.imports[import_count - 1].components.start.arena_index as u64) == file.roots.members.length - 7 && file.roots.imports[import_count - 1].components.count == 8);
+            mutable source: [u8; 8192];
+            let import_count: u64 = file.roots.members.length / 8;
+            let full: u64 = imports_source(@mutable source[..], 0, import_count);
+            let extra: u64 = |src|::append_bytes(@mutable source[..], full, "use extra.omg;");
+            check(|syntax|::parse_text(@source[..extra], @mutable file) in |syntax|::ParseResult::Incomplete);
+            check(file.roots.used == 0 && file.roots.import_count == 0 && file.roots.count == 0);
+            check(|syntax|::parse_text(@source[..full], @mutable file) in |syntax|::ParseResult::Complete);
+            check((file.roots.used as u64) == file.roots.members.length && file.roots.import_count == import_count && file.roots.count == import_count);
+            check((file.roots.imports[import_count - 1].components.start.arena_index as u64) == file.roots.members.length - 7 && file.roots.imports[import_count - 1].components.count == 8);
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine imports_source(
         out: @mutable [u8],
         offset: u64,
@@ -1124,23 +1195,26 @@ public machine test_provider_calls_share_file_storage_across_bodies()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    mutable source: [u8; 20000];
-    let first: u64 = |src|::append_bytes(@mutable source[..], 0, "use p.omg; machine a() {");
-    let middle: u64 = calls(@mutable source[..], first, 260);
-    let second: u64 = |src|::append_bytes(@mutable source[..], middle, "} machine b() {");
-    let end: u64 = calls(@mutable source[..], second, 260);
-    let size: u64 = |src|::append_bytes(@mutable source[..], end, "}");
-    check(|syntax|::parse_text(@source[..size], @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.statements.count == 520 && |flow|::stmt_handles_get(@file.roots.tables.statements, 519).arena_index == 520);
-    check(file.roots.tables.expressions.static_count == 520 && file.roots.tables.expressions.path_count == 2080);
-    check(file.roots.imports[0].qualifiers.count == 1040 && file.roots.qualifiers.used == 1040);
+            mutable source: [u8; 20000];
+            let first: u64 = |src|::append_bytes(@mutable source[..], 0, "use p.omg; machine a() {");
+            let middle: u64 = calls(@mutable source[..], first, 260);
+            let second: u64 = |src|::append_bytes(@mutable source[..], middle, "} machine b() {");
+            let end: u64 = calls(@mutable source[..], second, 260);
+            let size: u64 = |src|::append_bytes(@mutable source[..], end, "}");
+            check(|syntax|::parse_text(@source[..size], @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.tables.statements.count == 520 && |flow|::stmt_handles_get(@file.roots.tables.statements, 519).arena_index == 520);
+            check(file.roots.tables.expressions.static_count == 520 && file.roots.tables.expressions.path_count == 2080);
+            check(file.roots.imports[0].qualifiers.count == 1040 && file.roots.qualifiers.used == 1040);
 
             |syntax|::parsed_text_release(move file);
         }
     };
+
     machine calls(
         out: @mutable [u8],
         offset: u64,
@@ -1163,32 +1237,34 @@ public machine test_computed_measure_keeps_signature_and_expression()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "measure Counter::Rank(value: u64) -> u64 { next(value, 1) }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 1 && file.roots.parameters.used == 1);
-    match file.roots.items[0] {
-        |parser|::Root::Measure { declaration } -> {
-            check(!declaration.lexicographic && declaration.name.count == 2 && declaration.name.start.arena_index == 1);
-            check(declaration.parameter.arena_index == 1 && declaration.return_type.arena_index == 2);
-            check(declaration.body.count == 1 && declaration.body.start.arena_index == 3);
-            check((|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 2).arena_index as u64) == file.roots.tables.expressions.count);
-            check(file.tokens.token_len >= 2 && declaration.token_count == file.tokens.token_len - 2);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    // The resolver owns missing result and wrong arity diagnostics.
-    check(|syntax|::parse_text("measure Rank(lower: u64, upper: u64) { lower }", @mutable file) in |syntax|::ParseResult::Complete);
-    match file.roots.items[0] {
-        |parser|::Root::Measure { declaration } -> check(declaration.parameter.arena_index == 0 && declaration.return_type.arena_index == 0),
-        _ -> {
-            crash Trap;
-        }
-    };
+            let source: @[u8] = "measure Counter::Rank(value: u64) -> u64 { next(value, 1) }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == 1 && file.roots.parameters.used == 1);
+            match file.roots.items[0] {
+                |parser|::Root::Measure { declaration } -> {
+                    check(!declaration.lexicographic && declaration.name.count == 2 && declaration.name.start.arena_index == 1);
+                    check(declaration.parameter.arena_index == 1 && declaration.return_type.arena_index == 2);
+                    check(declaration.body.count == 1 && declaration.body.start.arena_index == 3);
+                    check((|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 2).arena_index as u64) == file.roots.tables.expressions.count);
+                    check(file.tokens.token_len >= 2 && declaration.token_count == file.tokens.token_len - 2);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            // The resolver owns missing result and wrong arity diagnostics.
+            check(|syntax|::parse_text("measure Rank(lower: u64, upper: u64) { lower }", @mutable file) in |syntax|::ParseResult::Complete);
+            match file.roots.items[0] {
+                |parser|::Root::Measure { declaration } -> check(declaration.parameter.arena_index == 0 && declaration.return_type.arena_index == 0),
+                _ -> {
+                    crash Trap;
+                }
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -1198,42 +1274,51 @@ public machine test_lexicographic_measure_publishes_only_its_components()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
-    let source: @[u8] = "use metrics.omg; measure |metrics|::Counter::Rank lexicographic { remaining, distance(lower, upper), size(items), } measure Empty lexicographic {} measure Depth lexicographic { depth, limit }";
-    check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.count == 4 && file.roots.qualifiers.used == 1);
-    match file.roots.items[1] {
-        |parser|::Root::Measure { declaration } -> {
-            check(declaration.lexicographic && declaration.name.count == 2);
-            check(declaration.parameter.arena_index == 0 && declaration.return_type.arena_index == 0);
-            check(declaration.body.start.arena_index == 4 && declaration.body.count == 3);
-            check(file.roots.tables.expressions.handle_count == 8);
-            check(|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 3).arena_index == 1);
-            check(|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 4).arena_index < |exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 5).arena_index);
-            check((|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 5).arena_index as u64) < file.roots.tables.expressions.count);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match file.roots.items[3] {
-        |parser|::Root::Measure { declaration } -> {
-            check(declaration.lexicographic && declaration.body.start.arena_index == 7 && declaration.body.count == 2);
-            check(|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 5).arena_index < |exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 6).arena_index);
-            check((|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 7).arena_index as u64) == file.roots.tables.expressions.count);
-        },
-        _ -> {
-            crash Trap;
-        }
-    };
-    match file.roots.items[2] {
-        |parser|::Root::Measure { declaration } -> check(declaration.lexicographic && declaration.body.count == 0 && declaration.body.start.arena_index == 0),
-        _ -> {
-            crash Trap;
-        }
-    };
+            let source: @[u8] = "use metrics.omg; measure |metrics|::Counter::Rank lexicographic { remaining, distance(lower, upper), size(items), } measure Empty lexicographic {} measure Depth lexicographic { depth, limit }";
+            check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
+            check(file.roots.count == 4 && file.roots.qualifiers.used == 1);
+            match file.roots.items[1] {
+                |parser|::Root::Measure { declaration } -> {
+                    check(declaration.lexicographic && declaration.name.count == 2);
+                    check(declaration.parameter.arena_index == 0 && declaration.return_type.arena_index == 0);
+                    check(declaration.body.start.arena_index == 4 && declaration.body.count == 3);
+                    check(file.roots.tables.expressions.handle_count == 8);
+                    check(|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 3).arena_index == 1);
+                    check(|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 4).arena_index < |exprs|::expr_expression_handles_get(
+                        @file.roots.tables.expressions,
+                        5
+                    ).arena_index);
+                    check((|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 5).arena_index as u64) < file.roots.tables.expressions.count);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match file.roots.items[3] {
+                |parser|::Root::Measure { declaration } -> {
+                    check(declaration.lexicographic && declaration.body.start.arena_index == 7 && declaration.body.count == 2);
+                    check(|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 5).arena_index < |exprs|::expr_expression_handles_get(
+                        @file.roots.tables.expressions,
+                        6
+                    ).arena_index);
+                    check((|exprs|::expr_expression_handles_get(@file.roots.tables.expressions, 7).arena_index as u64) == file.roots.tables.expressions.count);
+                },
+                _ -> {
+                    crash Trap;
+                }
+            };
+            match file.roots.items[2] {
+                |parser|::Root::Measure { declaration } ->
+                    check(declaration.lexicographic && declaration.body.count == 0 && declaration.body.start.arena_index == 0),
+                _ -> {
+                    crash Trap;
+                }
+            };
             |syntax|::parsed_text_release(move file);
         }
     };
@@ -1243,7 +1328,9 @@ public machine test_measure_errors_rewind_the_file()
     satisfies IngestTests::run
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as file_init } -> {
             mutable file: |syntax|::ParsedText = move file_init;
             check_parse_diagnostic(@mutable file, "measure Order lexicographic { remaining limit }", 40, 45, "expected `}`, found identifier `limit`");
