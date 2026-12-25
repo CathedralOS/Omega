@@ -14,7 +14,7 @@ const F64_INF_KEY: i128 = 9218868437227405312i128;
 machine is_float_type(
     type_id: u32
 ) -> bool8 {
-    type_id == |lowered_types|::TYPE_F32 || type_id == |lowered_types|::TYPE_F64
+    type_id == |lowered_types|::TYPE_F32 || type_id == |lowered_types|::TYPE_F64 || type_id == |lowered_types|::TYPE_UNTYPED_FLOAT
 }
 
 machine float_carrier_interval(

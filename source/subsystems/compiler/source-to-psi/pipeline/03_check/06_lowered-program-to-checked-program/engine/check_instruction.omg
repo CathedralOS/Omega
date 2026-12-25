@@ -3498,6 +3498,7 @@ machine direct_nonzero_guard(
     facts: @|lowered_types|::LoweredTypes,
     verdict: @|cverdict|::CheckedProgramVerdict,
     machine_idx: u32,
+    block_idx: u32,
     divisor_val: u32,
     is_signed: bool8,
     branches: @[|branch_bounds|::Branch],
@@ -3521,7 +3522,15 @@ machine direct_nonzero_guard(
         0u64,
         glim
     );
-    let by_col_guard: bool8 = !by_entry_range && !by_branch && !by_guard && machine_idx != 0u32 && col_length_nonzero_by_guard(
+    let by_field_guard: bool8 = !by_entry_range && !by_branch && !by_guard && machine_idx != 0u32 && field_nonzero_by_guard(
+        program,
+        facts,
+        machine_idx,
+        block_idx,
+        divisor_val,
+        glim
+    );
+    let by_col_guard: bool8 = !by_entry_range && !by_branch && !by_guard && !by_field_guard && machine_idx != 0u32 && col_length_nonzero_by_guard(
         program,
         machine_idx,
         divisor_val,
@@ -3529,7 +3538,96 @@ machine direct_nonzero_guard(
         branches,
         dominators
     );
-    by_entry_range || by_branch || by_guard || by_col_guard
+    by_entry_range || by_branch || by_guard || by_field_guard || by_col_guard
+
+    machine peel_same_carrier_cast(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        val_id: u32,
+        fuel: u32
+    ) -> u32
+        terminates by fuel {
+        let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, val_id);
+        let uid: u64 = unwrapped as u64;
+        transition fuel == 0u32 || uid == 0u64 || uid > program.insts.length {
+            true -> unwrapped,
+            false -> {
+                let row: |lpir|::LoweredInst = program.insts[uid - 1u64];
+                let src_id: u64 = row.arg_a as u64;
+                let same_carrier: bool8 = row.op == |lpir|::OP_CAST && row.imm_u64 == 0u64 && row.arg_b == 0u32 && src_id > 0u64 && src_id <= program.insts.length
+                    && |scalar_facts|::unwrap_integer_carrier(@facts.pool, program.insts[src_id - 1u64].type_id as u32) == |scalar_facts|::unwrap_integer_carrier(
+                    @facts.pool,
+                    row.type_id as u32
+                );
+                transition same_carrier {
+                    true -> peel_same_carrier_cast(program, facts, row.arg_a, fuel - 1u32),
+                    false -> unwrapped
+                }
+            }
+        }
+    }
+
+    machine field_nonzero_by_guard(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        machine_idx: u32,
+        block_idx: u32,
+        divisor_val: u32,
+        limit: u64
+    ) -> bool8
+        requires limit <= program.guards.length {
+        let peeled: u32 = peel_same_carrier_cast(program, facts, divisor_val, 4u32);
+        let pid: u64 = peeled as u64;
+        transition pid == 0u64 || pid > program.insts.length || program.insts[pid - 1u64].op != |lpir|::OP_FIELD_READ || program.insts[pid - 1u64].imm_u64 != 0u64 {
+            true -> false,
+            false -> {
+                let fread: |lpir|::LoweredInst = program.insts[pid - 1u64];
+                let param_local: u32 = |branch_bounds|::loaded_local(program, fread.arg_a);
+                let field_one: u32 = fread.arg_b +| 1u32;
+                let pslot: u64 = (param_local as u64) -| 1u64;
+                let unmodified: bool8 = param_local != 0u32 && pslot < program.locals.length && program.locals[pslot].is_param && |field_bounds|::ref_param_unmodified_in_entry_block(
+                    program,
+                    facts,
+                    machine_idx,
+                    block_idx,
+                    peeled,
+                    param_local,
+                    field_one as u64
+                );
+                transition unmodified {
+                    false -> false,
+                    true -> scan_field_nz_guards(program, machine_idx, param_local, field_one, 0u64, limit)
+                }
+            }
+        }
+    }
+
+    machine scan_field_nz_guards(
+        program: @|lpir|::LoweredProgram,
+        machine_idx: u32,
+        param_local: u32,
+        field_one: u32,
+        slot: u64,
+        limit: u64
+    ) -> bool8
+        requires slot <= limit && limit <= program.guards.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> false,
+            false -> {
+                let g: |lpir|::EntryGuard = program.guards[slot];
+                let ok: bool8 = g.machine_id == machine_idx && match g.predicate {
+                    |lpir|::ScalarGuard::NotEqual { subject, value } ->
+                        value == 0i128 && subject.local == param_local && subject.field == field_one && !subject.is_length,
+                    _ -> false
+                };
+                transition ok {
+                    true -> true,
+                    false -> scan_field_nz_guards(program, machine_idx, param_local, field_one, slot + 1u64, limit)
+                }
+            }
+        }
+    }
 
     machine const_iv_of(
         program: @|lpir|::LoweredProgram,
@@ -4605,7 +4703,30 @@ machine check_instruction(
                 false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, inst.type_id as u32)
             };
         },
-        op == |lpir|::OP_CONST_INT -> {},
+        op == |lpir|::OP_CONST_INT -> {
+            let const_kind: u8 = |lowered_types|::type_kind(@facts.pool, inst.type_id as u32);
+            match const_kind == |lowered_types|::TY_KIND_UNTYPED_INT {
+                true -> {
+                    |cverdict|::set_value_range(verdict, inst_id, |integer_bounds|::signed_word(inst.imm_u64, 64u32));
+                    let const_kb: |s6_kb|::KnownBits = |s6_kb|::kb_constant(64u32, inst.imm_u64);
+                    |scalar_facts|::store_value_kb(workspace, verdict, inst_id, const_kb, false, false);
+                },
+                false ->
+                    match !is_signed && inst.imm_u64 <= 9223372036854775807u64 && carrier.known && inst.imm_u64 <= carrier.maximum {
+                        true -> {
+                            |cverdict|::set_value_range(verdict, inst_id, |cverdict|::unsigned_interval(inst.imm_u64, inst.imm_u64));
+                            match effective_width <= 64u32 {
+                                true -> {
+                                    let const_kb: |s6_kb|::KnownBits = |s6_kb|::kb_constant(effective_width, inst.imm_u64);
+                                    |scalar_facts|::store_value_kb(workspace, verdict, inst_id, const_kb, false, false);
+                                },
+                                false -> {}
+                            };
+                        },
+                        false -> {}
+                    }
+            };
+        },
         op == |lpir|::OP_CONST_BOOL -> {
             let bit: i128 = match inst.imm_u64 != 0u64 {
                 true -> 1i128,
@@ -4761,7 +4882,13 @@ machine check_instruction(
                                         false -> {}
                                     };
                                 },
-                                false -> |cverdict|::set_value_range(verdict, inst_id, fact)
+                                false -> {
+                                    let tightened_param: |cverdict|::Interval = match !program.locals[at].is_mutable && carrier.known {
+                                        true -> tighten_param_from_record_field_guard(program, facts, machine_idx, inst.arg_a, carrier, fact),
+                                        false -> fact
+                                    };
+                                    |cverdict|::set_value_range(verdict, inst_id, tightened_param);
+                                }
                             };
                         },
                         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, inst.arg_a)
@@ -4969,8 +5096,16 @@ machine check_instruction(
                 float_op && inst.imm_u64 != 0u64 ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, machine_idx, block_idx, inst_id, 0u32),
                 float_op -> {
-                    let lhs_ok: bool8 = inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < program.insts.length && program.insts[(inst.arg_a - 1u32) as u64].type_id == inst.type_id;
-                    let rhs_ok: bool8 = inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < program.insts.length && program.insts[(inst.arg_b - 1u32) as u64].type_id == inst.type_id;
+                    let lhs_ok: bool8 = inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < program.insts.length && |lowered_types|::types_compatible(
+                        @facts.pool,
+                        inst.type_id as u32,
+                        program.insts[(inst.arg_a - 1u32) as u64].type_id as u32
+                    );
+                    let rhs_ok: bool8 = inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < program.insts.length && |lowered_types|::types_compatible(
+                        @facts.pool,
+                        inst.type_id as u32,
+                        program.insts[(inst.arg_b - 1u32) as u64].type_id as u32
+                    );
                     match lhs_ok && rhs_ok {
                         true -> {},
                         false ->
@@ -5008,6 +5143,7 @@ machine check_instruction(
                         facts,
                         verdict,
                         machine_idx,
+                        block_idx,
                         inst.arg_b,
                         is_signed,
                         @workspace.branches[..],
@@ -5073,8 +5209,16 @@ machine check_instruction(
                 float_op && inst.imm_u64 != 0u64 ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_POLICY, machine_idx, block_idx, inst_id, 0u32),
                 float_op -> {
-                    let lhs_ok: bool8 = inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < program.insts.length && program.insts[(inst.arg_a - 1u32) as u64].type_id == inst.type_id;
-                    let rhs_ok: bool8 = inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < program.insts.length && program.insts[(inst.arg_b - 1u32) as u64].type_id == inst.type_id;
+                    let lhs_ok: bool8 = inst.arg_a > 0u32 && ((inst.arg_a - 1u32) as u64) < program.insts.length && |lowered_types|::types_compatible(
+                        @facts.pool,
+                        inst.type_id as u32,
+                        program.insts[(inst.arg_a - 1u32) as u64].type_id as u32
+                    );
+                    let rhs_ok: bool8 = inst.arg_b > 0u32 && ((inst.arg_b - 1u32) as u64) < program.insts.length && |lowered_types|::types_compatible(
+                        @facts.pool,
+                        inst.type_id as u32,
+                        program.insts[(inst.arg_b - 1u32) as u64].type_id as u32
+                    );
                     match lhs_ok && rhs_ok {
                         true -> {},
                         false ->
@@ -7249,6 +7393,135 @@ machine check_instruction(
 
 // A same-carrier OP_CAST (domain addition or removal) preserves collection
 // extent and origin metadata because the runtime carrier is unchanged.
+// Tighten an immutable scalar parameter from `requires param <= rec.field`
+// using `rec`'s unconditional `FieldBound` upper invariant (which holds at machine entry).
+machine tighten_param_from_record_field_guard(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    machine_idx: u32,
+    param_local: u32,
+    carrier: |cverdict|::Interval,
+    prior: |cverdict|::Interval
+) -> |cverdict|::Interval {
+    let glim: u64 = match program.guard_count <= program.guards.length {
+        true -> program.guard_count,
+        false -> program.guards.length
+    };
+    let fblim: u64 = match program.field_bound_count <= program.field_bounds.length {
+        true -> program.field_bound_count,
+        false -> program.field_bounds.length
+    };
+    transition machine_idx == 0u32 || !carrier.known || glim == 0u64 || fblim == 0u64 {
+        true -> prior,
+        false -> scan_guards(program, facts, machine_idx, param_local, carrier, fblim, 0u64, glim, prior)
+    }
+
+    machine intersect_upper(
+        carrier: |cverdict|::Interval,
+        current: |cverdict|::Interval,
+        bound_max: i128
+    ) -> |cverdict|::Interval {
+        let base: |cverdict|::Interval = match current.known {
+            true -> current,
+            false -> carrier
+        };
+        let next_max: i128 = match bound_max < base.maximum {
+            true -> bound_max,
+            false -> base.maximum
+        };
+        match base.known && base.minimum <= next_max {
+            true -> |cverdict|::Interval { known: true, minimum: base.minimum, maximum: next_max },
+            false -> current
+        }
+    }
+
+    machine scan_field_bounds(
+        program: @|lpir|::LoweredProgram,
+        owner_sym: u32,
+        field_off: u32,
+        carrier: |cverdict|::Interval,
+        slot: u64,
+        limit: u64,
+        acc: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires slot <= limit && limit <= program.field_bounds.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> acc,
+            false -> {
+                let bound: |lpir|::FieldBound = program.field_bounds[slot];
+                let hit: bool8 = bound.owner == owner_sym && bound.alternative == 0u32 && bound.sufficient_case == 0u32 && bound.multiple == 0u64
+                    && bound.equal_field == 0u64 && bound.ordered_field == 0u64 && bound.depth == 1u64 && bound.offsets[0] == field_off && bound.upper;
+                let next_acc: |cverdict|::Interval = match hit {
+                    false -> acc,
+                    true -> {
+                        let raw_end: i128 = |lpir|::field_bound_endpoint_i128(bound);
+                        let cap: i128 = match bound.strict {
+                            true -> raw_end - 1i128,
+                            false -> raw_end
+                        };
+                        intersect_upper(carrier, acc, cap)
+                    }
+                };
+                scan_field_bounds(program, owner_sym, field_off, carrier, slot + 1u64, limit, next_acc)
+            }
+        }
+    }
+
+    machine scan_guards(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
+        machine_idx: u32,
+        param_local: u32,
+        carrier: |cverdict|::Interval,
+        fblim: u64,
+        slot: u64,
+        limit: u64,
+        acc: |cverdict|::Interval
+    ) -> |cverdict|::Interval
+        requires slot <= limit && limit <= program.guards.length && fblim <= program.field_bounds.length
+        terminates by limit - slot {
+        transition slot == limit {
+            true -> acc,
+            false -> {
+                let g: |lpir|::EntryGuard = program.guards[slot];
+                let next_acc: |cverdict|::Interval = match g.machine_id == machine_idx {
+                    false -> acc,
+                    true ->
+                        match g.predicate {
+                            |lpir|::ScalarGuard::Ordered { lower, upper, upper_prefix } -> {
+                                let u_slot: u64 = (upper.local as u64) -| 1u64;
+                                match upper_prefix == 0u32 && !lower.is_length && lower.local == param_local && lower.field == 0u32 && !upper.is_length
+                                        && upper.local != 0u32 && upper.field > 0u32 && u_slot < program.locals.length {
+                                    false -> acc,
+                                    true -> {
+                                        let rec_carrier: u32 = |lowered_types|::reference_carrier(@facts.pool, program.locals[u_slot].type_id as u32);
+                                        let rec_kind: u8 = |lowered_types|::type_kind(@facts.pool, rec_carrier);
+                                        match rec_kind == |lowered_types|::TY_KIND_DATA || rec_kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE {
+                                            false -> acc,
+                                            true ->
+                                                scan_field_bounds(
+                                                    program,
+                                                    |lowered_types|::type_data_a(@facts.pool, rec_carrier),
+                                                    upper.field - 1u32,
+                                                    carrier,
+                                                    0u64,
+                                                    fblim,
+                                                    acc
+                                                )
+                                        }
+                                    }
+                                }
+                            },
+                            _ -> acc
+                        }
+                };
+                scan_guards(program, facts, machine_idx, param_local, carrier, fblim, slot + 1u64, limit, next_acc)
+            }
+        }
+    }
+}
+
 machine propagate_same_carrier_cast_metadata(
     program: @|lpir|::LoweredProgram,
     inst: |lpir|::LoweredInst,

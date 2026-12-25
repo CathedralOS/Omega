@@ -346,7 +346,8 @@ machine check_producer(
         inst.op == |lpir|::OP_CONST_BYTES -> true,
         inst.op == |lpir|::OP_CALL -> call_dependencies(program, work, inst),
         inst.op == |lpir|::OP_BOUNDARY_CALL -> boundary_call_dependencies(program, work, inst),
-        inst.op == |lpir|::OP_COLLECTION_WINDOW || inst.op == |lpir|::OP_BORROW || inst.op == |lpir|::OP_FIELD_READ -> push_source(program, work, inst.arg_a),
+        inst.op == |lpir|::OP_COLLECTION_WINDOW || inst.op == |lpir|::OP_BORROW || inst.op == |lpir|::OP_FIELD_READ || inst.op == |lpir|::OP_INDEX_READ || inst.op == |lpir|::OP_CAST || inst.op == |lpir|::OP_DEREF ->
+            push_source(program, work, inst.arg_a),
         inst.op == |lpir|::OP_STRUCT_INIT || inst.op == |lpir|::OP_CASE_INIT -> struct_init_dependencies(program, work, inst),
         inst.op == |lpir|::OP_BLOCK_PARAM -> block_param_dependencies(program, workspace, owner, work, id),
         inst.op == |lpir|::OP_PARAM || inst.op == |lpir|::OP_LOAD_LOCAL ->

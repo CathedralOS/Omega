@@ -1933,6 +1933,34 @@ machine referent_is_value_storage(
     }
 }
 
+machine peel_window_base_to_borrow(
+    program: @|lpir|::LoweredProgram,
+    workspace: @|check_workspace|::MachineCheckWorkspace,
+    consumer_id: u32,
+    current_id: u32,
+    access: u32,
+    expected_loan_id: u32,
+    fuel: u32
+) -> bool8
+    terminates by fuel {
+    let idx: u64 = current_id as u64;
+    transition fuel == 0u32 || idx == 0u64 || idx >= (consumer_id as u64) || idx > program.insts.length || !|check_workspace|::inst_slot_in_window(
+            workspace,
+            idx - 1u64
+        ) || |check_workspace|::first_use_at(workspace, idx - 1u64) != consumer_id {
+        true -> false,
+        false -> {
+            let row: |lpir|::LoweredInst = program.insts[idx - 1u64];
+            transition {
+                row.op == |lpir|::OP_BORROW && row.arg_b == access && current_id == expected_loan_id -> true,
+                row.op == |lpir|::OP_CAST && row.arg_a != 0u32 ->
+                    peel_window_base_to_borrow(program, workspace, current_id, row.arg_a, access, expected_loan_id, fuel - 1u32),
+                _ -> false
+            }
+        }
+    }
+}
+
 machine peel_single_call_arg(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -1986,10 +2014,15 @@ machine peel_single_call_arg(
                     );
                     let base_id: u32 = argument.arg_a;
                     let base_idx: u64 = base_id as u64;
-                    let peels_base: bool8 = window && active >= 2 && base_idx > 0 && base_idx < (arg_id as u64) && base_idx <= program.insts.length
-                        && |check_workspace|::inst_slot_in_window(workspace, base_idx - 1) && program.insts[base_idx - 1].op == |lpir|::OP_BORROW
-                        && program.insts[base_idx - 1].arg_b == access && workspace.loans[active - 2].instruction == base_id && workspace.loans[active - 2].access == access
-                        && |check_workspace|::first_use_at(workspace, base_idx - 1) == arg_id;
+                    let peels_base: bool8 = window && active >= 2 && workspace.loans[active - 2].access == access && peel_window_base_to_borrow(
+                        program,
+                        workspace,
+                        arg_id,
+                        base_id,
+                        access,
+                        workspace.loans[active - 2].instruction,
+                        4u32
+                    );
                     let next_active: u64 = match peels_base {
                         true -> active - 2,
                         false -> active - 1
@@ -2534,10 +2567,15 @@ machine finish_call_temporaries(
                                     );
                                     let base_id: u32 = argument.arg_a;
                                     let base_idx: u64 = base_id as u64;
-                                    let peels_base_borrow: bool8 = window && active >= 2 && base_idx > 0 && base_idx < (id as u64) && base_idx <= program.insts.length
-                                        && |check_workspace|::inst_slot_in_window(workspace, base_idx - 1) && program.insts[base_idx - 1].op == |lpir|::OP_BORROW
-                                        && program.insts[base_idx - 1].arg_b == access && workspace.loans[active - 2].instruction == base_id && workspace.loans[active - 2].access == access
-                                        && |check_workspace|::first_use_at(workspace, base_idx - 1) == id;
+                                    let peels_base_borrow: bool8 = window && active >= 2 && workspace.loans[active - 2].access == access && peel_window_base_to_borrow(
+                                        program,
+                                        workspace,
+                                        id,
+                                        base_id,
+                                        access,
+                                        workspace.loans[active - 2].instruction,
+                                        4u32
+                                    );
                                     let base_peel: PeelCallLoans = match window && !peels_base_borrow {
                                         true -> peel_window_base_call(program, facts, workspace, id, base_id, block_idx, active),
                                         false -> PeelCallLoans {

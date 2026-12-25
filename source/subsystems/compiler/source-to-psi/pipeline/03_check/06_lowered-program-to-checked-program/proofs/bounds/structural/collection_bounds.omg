@@ -1703,9 +1703,26 @@ public machine window(
         branch_diff_any.upper_val,
         branch_diff_any.upper_field
     );
-    let branch_diff_ok: bool8 = branch_diff_direct.proved || branch_diff_val_ok || branch_diff_field_ok || (branch_diff_any.proved && ((branch_diff_any.upper_local != 0u32
-        && ordered(parameter_order(program, machine_idx, branch_diff_any.upper_local, branch_diff_any.upper_is_length, length.local, true))) || (branch_diff_any.upper_range.known
-        && extent.known && branch_diff_any.upper_range.maximum <= extent.minimum)));
+    let sum_sub_cancel_ok: bool8 = stop_is_sum && sum_sub_cancellation_fits(
+        program,
+        facts,
+        history,
+        verdict,
+        machine_idx,
+        stop_sum_a,
+        stop_sum_b,
+        extent,
+        length.local
+    );
+    let branch_diff_ok: bool8 = branch_diff_direct.proved || branch_diff_val_ok || branch_diff_field_ok || sum_sub_cancel_ok || (branch_diff_any.proved
+        && ((branch_diff_any.upper_local != 0u32 && ordered(parameter_order(
+        program,
+        machine_idx,
+        branch_diff_any.upper_local,
+        branch_diff_any.upper_is_length,
+        length.local,
+        true
+    ))) || (branch_diff_any.upper_range.known && extent.known && branch_diff_any.upper_range.maximum <= extent.minimum)));
     let col_init_id: u64 = |bounds|::unique_immutable_init(program, instruction.arg_a) as u64;
     let col_prefix_end: u32 = match col_init_id > 0u64 && col_init_id <= program.insts.length && program.insts[col_init_id - 1u64].op == |ir|::OP_COLLECTION_WINDOW {
         false -> 0u32,
@@ -2966,6 +2983,71 @@ machine difference_bound_subject(
                 field: 0u32,
                 is_length: false
             }
+    }
+}
+
+// Exact unsigned cancellation: `a + (u - a) == u` (or `(u - b) + b == u`).
+// If `u` is bounded by the collection extent or parameter length order, the sum fits.
+machine sum_sub_cancellation_fits(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    history: @|projection|::History,
+    verdict: @|checks|::CheckedProgramVerdict,
+    machine_idx: u32,
+    sum_a: u32,
+    sum_b: u32,
+    extent: |checks|::Interval,
+    length_local: u32
+) -> bool8 {
+    one_side(program, facts, history, verdict, machine_idx, sum_a, sum_b, extent, length_local) || one_side(
+        program,
+        facts,
+        history,
+        verdict,
+        machine_idx,
+        sum_b,
+        sum_a,
+        extent,
+        length_local
+    )
+
+    machine one_side(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        history: @|projection|::History,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        other_val: u32,
+        sub_val: u32,
+        extent: |checks|::Interval,
+        length_local: u32
+    ) -> bool8 {
+        let sub_id: u32 = |bounds|::unique_immutable_init(program, sub_val);
+        let sub_slot: u64 = (sub_id as u64) -| 1u64;
+        transition sub_id == 0u32 || sub_slot >= program.insts.length || sub_slot >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[sub_slot]
+                || program.insts[sub_slot].op != |ir|::OP_SUB || program.insts[sub_slot].type_id != |types|::TYPE_U64 || program.insts[sub_slot].imm_u64 != 0u64 {
+            true -> false,
+            false -> {
+                let sub_inst: |ir|::LoweredInst = program.insts[sub_slot];
+                transition !same_window_endpoint(program, facts, history, other_val, sub_inst.arg_b, 8u64) {
+                    true -> false,
+                    false -> {
+                        let upper_val: u32 = sub_inst.arg_a;
+                        let upper_slot: u64 = (upper_val as u64) -| 1u64;
+                        let upper_iv: |checks|::Interval = match upper_val != 0u32 && upper_slot < |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(
+                                verdict,
+                                upper_slot
+                            ) {
+                            true -> |checks|::value_range_at(verdict, upper_slot),
+                            false -> |checks|::Interval { .. }
+                        };
+                        let upper_local: u32 = |bounds|::stable_local(program, upper_val);
+                        (upper_iv.known && upper_iv.minimum >= 0i128 && extent.known && upper_iv.maximum <= extent.minimum) || (upper_local != 0u32
+                            && length_local != 0u32 && ordered(parameter_order(program, machine_idx, upper_local, false, length_local, true)))
+                    }
+                }
+            }
+        }
     }
 }
 
