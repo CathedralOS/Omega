@@ -433,16 +433,82 @@ impl<'artifact> TerminalExecution<'artifact> {
                                     | OperationKind::SaturatingIntegerRemainder { left, right, .. } => {
                                         self.execute_integer_arithmetic(operation, left, right)?
                                     }
-                                    OperationKind::PackedIntegerBinary { .. }
-                                    | OperationKind::PackedIntegerUnary { .. }
-                                    | OperationKind::PackedIntegerTernary { .. } => {
-                                        self.execute_packed_integer(operation)?;
+                                    OperationKind::PackedIntegerBinary {
+                                        operation: packed_operation,
+                                        ref left,
+                                        ref right,
+                                    } => {
+                                        self.execute_packed_integer_binary(
+                                            operation,
+                                            packed_operation,
+                                            left,
+                                            right,
+                                        )?;
                                         OperationFlow::Advance
                                     }
-                                    OperationKind::PackedFloatUnary { .. }
-                                    | OperationKind::PackedFloatBinary { .. }
-                                    | OperationKind::PackedFloatTernary { .. } => {
-                                        self.execute_packed_float(operation)?;
+                                    OperationKind::PackedIntegerUnary {
+                                        operation: packed_operation,
+                                        ref source,
+                                    } => {
+                                        self.execute_packed_integer_unary(
+                                            operation,
+                                            packed_operation,
+                                            source,
+                                        )?;
+                                        OperationFlow::Advance
+                                    }
+                                    OperationKind::PackedIntegerTernary {
+                                        operation: packed_operation,
+                                        a: ref first,
+                                        b: ref second,
+                                        c: ref third,
+                                    } => {
+                                        self.execute_packed_integer_ternary(
+                                            operation,
+                                            packed_operation,
+                                            first,
+                                            second,
+                                            third,
+                                        )?;
+                                        OperationFlow::Advance
+                                    }
+                                    OperationKind::PackedFloatBinary {
+                                        operation: packed_operation,
+                                        ref left,
+                                        ref right,
+                                    } => {
+                                        self.execute_packed_float_binary(
+                                            operation,
+                                            packed_operation,
+                                            left,
+                                            right,
+                                        )?;
+                                        OperationFlow::Advance
+                                    }
+                                    OperationKind::PackedFloatUnary {
+                                        operation: packed_operation,
+                                        ref source,
+                                    } => {
+                                        self.execute_packed_float_unary(
+                                            operation,
+                                            packed_operation,
+                                            source,
+                                        )?;
+                                        OperationFlow::Advance
+                                    }
+                                    OperationKind::PackedFloatTernary {
+                                        operation: packed_operation,
+                                        a: ref first,
+                                        b: ref second,
+                                        c: ref third,
+                                    } => {
+                                        self.execute_packed_float_ternary(
+                                            operation,
+                                            packed_operation,
+                                            first,
+                                            second,
+                                            third,
+                                        )?;
                                         OperationFlow::Advance
                                     }
                                     OperationKind::EstablishScalarArray { ref elements } => {
