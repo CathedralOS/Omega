@@ -492,15 +492,24 @@ impl<'a> SideTableContext<'a> {
         spec_type_args_len: usize,
     ) -> Option<usize> {
         let params = self.syntax.items.type_parameters(params_span);
-        if params.is_empty() || spec_type_args_len < params.len() {
+        // Existential `some` parameters are opened as witnesses and omitted from
+        // specialization argument lists; index only the supplied public parameters.
+        let public_count = params
+            .iter()
+            .filter(|param| !matches!(param.kind, syntax_trees::item::TypeParameterKind::SomeType))
+            .count();
+        if public_count == 0 || spec_type_args_len < public_count {
             return None;
         }
-        let own_pos = params.iter().position(|param| {
-            self.resolved
-                .parameter_symbol(param.name.source_span())
-                .is_some_and(|sym| sym.raw() == param_symbol)
-        })?;
-        Some(spec_type_args_len - params.len() + own_pos)
+        let own_pos = params
+            .iter()
+            .filter(|param| !matches!(param.kind, syntax_trees::item::TypeParameterKind::SomeType))
+            .position(|param| {
+                self.resolved
+                    .parameter_symbol(param.name.source_span())
+                    .is_some_and(|sym| sym.raw() == param_symbol)
+            })?;
+        Some(spec_type_args_len - public_count + own_pos)
     }
 
     pub(in super::super) fn resolve_raw_arg_in_outer_frames(
