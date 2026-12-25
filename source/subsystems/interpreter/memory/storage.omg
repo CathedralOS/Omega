@@ -13,6 +13,7 @@ use {interpreter_byte_sequences}/predicates/predicate.omg as bs_pred;
 use {interpreter_byte_sequences}/access/storage.omg as bs_store;
 use {interpreter_byte_sequences}/access/write.omg as bs_write;
 use {interpreter_host_imports}/io/numerics_and_io.omg as host_io;
+use {interpreter_host_filesystem}/private_filesystem.omg as pfs;
 use {interpreter_numeric_imports}/numeric_imports.omg as num_imp;
 use {interpreter_storage_access}/storage_access.omg as sa_check;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
@@ -1334,6 +1335,10 @@ public data InterpreterState [linear] {
     cpu_observations: CpuFeatureObservations;
     // True when executing untrusted/unverified bytes under strict containment.
     contained: bool8;
+    // Optional executing in-memory private POSIX filesystem for confined runs.
+    // Inactive (`false`) unless explicitly enabled via `enable_private_fs`.
+    private_fs_active: bool8;
+    private_fs: |pfs|::PrivateFilesystem;
 
     // Host-installed boundary adapter slots keyed by canonical BoundaryMachineId.
     // Configured by the embedding before launch; never matched by name substring.
@@ -1469,14 +1474,26 @@ public data CreateStateOutcome {
 public machine create_interpreter_state(
 ) -> CreateStateOutcome
     reaches |vmem|::OsPageMemory {
+    transition |pfs|::create(|pfs|::ABI_LINUX_X64) {
+        |pfs|::CreateOutcome::Failed -> CreateStateOutcome::Failed,
+        |pfs|::CreateOutcome::Ok { filesystem as initial_private_fs } -> create_interpreter_state_with_private_fs(move initial_private_fs)
+    }
+}
+
+machine create_interpreter_state_with_private_fs(
+    initial_private_fs: |pfs|::PrivateFilesystem
+) -> CreateStateOutcome
+    reaches |vmem|::OsPageMemory {
     transition allocate_host_io_buffers() {
         HostIoBuffersOutcome::Failed -> {
+            |pfs|::release(move initial_private_fs);
             CreateStateOutcome::Failed
         },
         HostIoBuffersOutcome::Ok { part as host_io_buffers } -> {
             transition allocate_program_index_buffers() {
                 ProgramIndexBuffersOutcome::Failed -> {
                     release_host_io_buffers(move host_io_buffers);
+                    |pfs|::release(move initial_private_fs);
                     CreateStateOutcome::Failed
                 },
                 ProgramIndexBuffersOutcome::Ok { part as program_index_buffers } -> {
@@ -1484,6 +1501,7 @@ public machine create_interpreter_state(
                         StructMapBuffersOutcome::Failed -> {
                             release_program_index_buffers(move program_index_buffers);
                             release_host_io_buffers(move host_io_buffers);
+                            |pfs|::release(move initial_private_fs);
                             CreateStateOutcome::Failed
                         },
                         StructMapBuffersOutcome::Ok { part as struct_map_buffers } -> {
@@ -1492,6 +1510,7 @@ public machine create_interpreter_state(
                                     release_struct_map_buffers(move struct_map_buffers);
                                     release_program_index_buffers(move program_index_buffers);
                                     release_host_io_buffers(move host_io_buffers);
+                                    |pfs|::release(move initial_private_fs);
                                     CreateStateOutcome::Failed
                                 },
                                 FieldMapBuffersOutcome::Ok { part as field_map_buffers } -> {
@@ -1501,6 +1520,7 @@ public machine create_interpreter_state(
                                             release_struct_map_buffers(move struct_map_buffers);
                                             release_program_index_buffers(move program_index_buffers);
                                             release_host_io_buffers(move host_io_buffers);
+                                            |pfs|::release(move initial_private_fs);
                                             CreateStateOutcome::Failed
                                         },
                                         FrameSlotBuffersOutcome::Ok { part as frame_slot_buffers } -> {
@@ -1511,6 +1531,7 @@ public machine create_interpreter_state(
                                                     release_struct_map_buffers(move struct_map_buffers);
                                                     release_program_index_buffers(move program_index_buffers);
                                                     release_host_io_buffers(move host_io_buffers);
+                                                    |pfs|::release(move initial_private_fs);
                                                     CreateStateOutcome::Failed
                                                 },
                                                 CellArenaBuffersOutcome::Ok { part as cell_arena_buffers } -> {
@@ -1522,6 +1543,7 @@ public machine create_interpreter_state(
                                                             release_struct_map_buffers(move struct_map_buffers);
                                                             release_program_index_buffers(move program_index_buffers);
                                                             release_host_io_buffers(move host_io_buffers);
+                                                            |pfs|::release(move initial_private_fs);
                                                             CreateStateOutcome::Failed
                                                         },
                                                         TmpArgBuffersOutcome::Ok { part as tmp_arg_buffers } -> {
@@ -1534,6 +1556,7 @@ public machine create_interpreter_state(
                                                                     release_struct_map_buffers(move struct_map_buffers);
                                                                     release_program_index_buffers(move program_index_buffers);
                                                                     release_host_io_buffers(move host_io_buffers);
+                                                                    |pfs|::release(move initial_private_fs);
                                                                     CreateStateOutcome::Failed
                                                                 },
                                                                 CleanupPathBuffersOutcome::Ok { part as cleanup_path_buffers } -> {
@@ -1617,6 +1640,8 @@ public machine create_interpreter_state(
                                                                     } = move cleanup_path_buffers;
                                                                     CreateStateOutcome::Ok {
                                                                         vm: InterpreterState {
+                                                                            private_fs_active: false,
+                                                                            private_fs: move initial_private_fs,
                                                                             entry_result: EntryResult::Absent,
                                                                             prepared_record: PreparedRecord {
                                                                                 machine_id: 0u64,
@@ -1756,6 +1781,8 @@ public machine release_interpreter_state(
         waiting as _,
         cpu_observations as _,
         contained as _,
+        private_fs_active as _,
+        private_fs,
         host_adapter_count as _,
         stdin_len as _,
         stdin_pos as _,
@@ -1919,6 +1946,157 @@ public machine release_interpreter_state(
     |dyn|::release::<|num_imp|::NumericRealization>(move host_adapter_numeric);
     |dyn|::release::<u8>(move host_adapter_kinds);
     |dyn|::release::<u64>(move host_adapter_boundary_ids);
+    |pfs|::release(move private_fs);
+}
+
+public machine has_private_fs(
+    vm: @InterpreterState
+) -> bool8
+    reaches none {
+    vm.private_fs_active
+}
+
+public machine enable_private_fs(
+    vm: @mutable InterpreterState,
+    target_abi: u8
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    transition |pfs|::create(target_abi) {
+        |pfs|::CreateOutcome::Failed -> false,
+        |pfs|::CreateOutcome::Ok { filesystem } -> {
+            let previous: |pfs|::PrivateFilesystem = replace_private_fs(@mutable vm.private_fs, move filesystem);
+            |pfs|::release(move previous);
+            vm.private_fs_active = true;
+            true
+        }
+    }
+}
+
+public machine disable_private_fs(
+    vm: @mutable InterpreterState
+)
+    reaches |vmem|::OsPageMemory {
+    vm.private_fs_active = false;
+    transition |pfs|::create(|pfs|::ABI_LINUX_X64) {
+        |pfs|::CreateOutcome::Failed -> {},
+        |pfs|::CreateOutcome::Ok { filesystem } -> {
+            let previous: |pfs|::PrivateFilesystem = replace_private_fs(@mutable vm.private_fs, move filesystem);
+            |pfs|::release(move previous);
+        }
+    }
+}
+
+machine replace_private_fs(
+    slot: @mutable |pfs|::PrivateFilesystem,
+    replacement: |pfs|::PrivateFilesystem
+) -> |pfs|::PrivateFilesystem
+    reaches none {
+    let previous: |pfs|::PrivateFilesystem = move $slot;
+    $slot = move replacement;
+    move previous
+}
+
+public machine seed_private_fs_file(
+    vm: @mutable InterpreterState,
+    path: @[u8],
+    contents: @[u8]
+) -> i64
+    reaches |vmem|::OsPageMemory {
+    match vm.private_fs_active {
+        false -> 0i64 - |pfs|::ENOENT,
+        true -> |pfs|::seed_initial_file(@mutable vm.private_fs, path, contents)
+    }
+}
+
+public machine read_private_fs_file(
+    vm: @InterpreterState,
+    path: @[u8],
+    remaining_allowance: u64,
+    output: @mutable [u8]
+) -> |pfs|::FixtureReadOutcome
+    reaches |vmem|::OsPageMemory {
+    match vm.private_fs_active {
+        false -> |pfs|::FixtureReadOutcome {
+                status: |pfs|::FIXTURE_READ_ERROR,
+                errno: |pfs|::ENOENT,
+                length: 0u64
+            },
+        true -> |pfs|::read_declared_file(@vm.private_fs, path, remaining_allowance, output)
+    }
+}
+
+// Writes `vm.out_buf[..byte_count]` into a writable byte place binding in the
+// interpreter's byte arena, returning the updated binding (mirrors
+// `read_stdin_line_into_place`).
+public machine write_out_buf_to_place(
+    vm: @mutable InterpreterState,
+    destination: PlaceBinding,
+    byte_count: u64
+) -> StdinReadResult
+    reaches |vmem|::OsPageMemory {
+    let invalid: StdinReadResult = StdinReadResult { ok: false, bytes_read: 0u64, updated_binding: empty_place() };
+    let writable: bool8 = destination.access != |tags|::ACCESS_SHARED_BORROW && destination.kind != PLACE_BYTES_SEMANTIC;
+    let out_len: u64 = |dyn|::len::<u8>(@vm.out_buf);
+    let capacity: u64 = match destination.cap > 0u64 {
+        true -> destination.cap,
+        false -> destination.len
+    };
+    let arena_pos: u64 = vm.byte_arena_used;
+    transition !writable || byte_count > out_len || byte_count > capacity || byte_count > MAX_U64 - arena_pos {
+        true -> invalid,
+        false -> {
+            let next_arena: u64 = arena_pos + byte_count;
+            transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.byte_arena, next_arena) {
+                false -> invalid,
+                true -> {
+                    let src: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
+                    let dst: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena);
+                    transition byte_count <= src.length && arena_pos <= dst.length && byte_count <= dst.length - arena_pos {
+                        false -> invalid,
+                        true -> {
+                            copy_region_words(dst, arena_pos, src, 0u64, byte_count);
+                            vm.byte_arena_used = next_arena;
+                            mutable updated: PlaceBinding = destination;
+                            updated.kind = PLACE_BYTES_ARENA;
+                            updated.offset = arena_pos;
+                            updated.len = byte_count;
+                            updated.cap = capacity;
+                            StdinReadResult { ok: true, bytes_read: byte_count, updated_binding: updated }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine stage_place_bytes_into_buffer(
+    semantic: @[u8],
+    vm: @mutable InterpreterState,
+    binding: PlaceBinding,
+    destination: @mutable |dyn|::DynamicBuffer<u8>
+) -> bool8
+    reaches |vmem|::OsPageMemory {
+    transition stage_place_bytes_to_out(semantic, vm, binding, false) {
+        false -> false,
+        true -> {
+            let count: u64 = vm.out_len;
+            transition |dyn|::ensure_len_zeroed_in_place::<u8>(destination, count) {
+                false -> false,
+                true -> {
+                    let src: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
+                    let dst: @mutable [u8] = |dyn|::as_mut_slice::<u8>(destination);
+                    transition count <= src.length && count <= dst.length {
+                        false -> false,
+                        true -> {
+                            copy_region_words(dst, 0u64, src, 0u64, count);
+                            true
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine reset_interpreter_state(
@@ -1974,6 +2152,13 @@ public machine reset_interpreter_state(
     |dyn|::clear::<u8>(@mutable vm.host_adapter_c_kind);
     |dyn|::clear::<bool8>(@mutable vm.host_adapter_contained_ok);
     |dyn|::clear::<u8>(@mutable vm.stdin_buf);
+    reset_run_buffers(vm);
+}
+
+public machine reset_run_buffers(
+    vm: @mutable InterpreterState
+)
+    reaches none {
     |dyn|::clear::<u64>(@mutable vm.provider_machines);
     |dyn|::clear::<u64>(@mutable vm.machine_block_starts);
     |dyn|::clear::<u64>(@mutable vm.machine_block_counts);
@@ -2396,11 +2581,7 @@ public machine field_scan_range(
 ) -> FieldRange
     ensures result.start <= result.end {
     let shapes: @[ZeroShape] = |dyn|::as_slice::<ZeroShape>(@vm.zero_shapes);
-    let field_len: u64 = |dyn|::len::<u64>(@vm.field_ids);
-    let limit: u64 = match vm.field_map_count <= field_len {
-        true -> vm.field_map_count,
-        false -> field_len
-    };
+    let limit: u64 = vm.field_map_count;
     transition owner_type > 0u64 && owner_type <= vm.structural_type_count && owner_type <= shapes.length {
         false -> FieldRange { start: 0u64, end: limit },
         true -> {

@@ -13,6 +13,7 @@ use engine/calls_and_control.omg as ctl;
 use engine/indexing.omg as idx;
 use engine/op_dispatch.omg as op_disp;
 use engine/paths_and_views.omg as paths;
+use engine/private_fs_boundary.omg as pfs_ops;
 use engine/scalar_and_atomic_ops.omg as scalar_ops;
 use installed_providers.omg as providers;
 use record_requests.omg as requests;
@@ -85,7 +86,7 @@ public data CapturedExecution [copy] {
     can_exit: bool8;
 }
 
-data OpOutcome [copy] {
+public data OpOutcome [copy] {
     // 0=continue, 1=pushed_call (do not overwrite active frame), 2=yield_event
     kind: u8;
     event: RunEvent;
@@ -945,6 +946,7 @@ machine index_entry(
     vm.provider_count = 0;
     input.pending = |requests|::Pending { .. };
     begin_launch(vm);
+    |st|::reset_run_buffers(vm);
     input.root_id = 0;
     vm.block_total = 0u64;
     vm.structural_type_count = 0u64;
@@ -1560,6 +1562,17 @@ machine exec_boundary_call_op(
                                                 }
                                             }
                                         },
+                                        |bounds|::is_private_fs_host_kind(host_kind) ->
+                                            |pfs_ops|::exec_private_fs_boundary(
+                                                semantic,
+                                                vm,
+                                                host_kind,
+                                                counts.scalars,
+                                                counts.structural,
+                                                has_sres,
+                                                sres_id,
+                                                sres_ty
+                                            ),
                                         host_kind == |st|::HOST_ADAPTER_KIND_NUMERIC ->
                                             |scalar_ops|::exec_numeric_boundary(vm, host_numeric, counts.scalars, counts.structural, has_sres, sres_id, sres_ty),
                                         host_kind == |st|::HOST_ADAPTER_KIND_C_NUMERIC ->

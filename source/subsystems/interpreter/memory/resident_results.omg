@@ -175,6 +175,12 @@ machine supply(
                             vm.cell_count = cells;
                             vm.case_count = cases;
                             vm.byte_field_count = bytes;
+                            |dyn|::truncate::<|st|::LeafCell>(@mutable vm.cells, cells);
+                            |dyn|::truncate::<|st|::CaseCell>(@mutable vm.cases, cases);
+                            |dyn|::truncate::<|st|::ByteFieldCell>(@mutable vm.byte_fields, bytes);
+                            vm.cell_index_dirty = true;
+                            vm.case_index_dirty = true;
+                            vm.byte_field_index_dirty = true;
                         },
                         false -> {}
                     };
