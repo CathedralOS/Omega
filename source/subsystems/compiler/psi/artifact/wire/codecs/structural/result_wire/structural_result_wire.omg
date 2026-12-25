@@ -284,45 +284,70 @@ public machine decode_operation_result_prefix(
         structural_type: 0u64,
         multiplicity: TAG_MULTIPLICITY_UNRESTRICTED
     };
-    let r0: ReadU64 = read_u64_le(buf, offset);
-    match r0.code == OK {
-        false -> DecodeOperationResultPrefix { code: r0.code, offset: offset, value: fallback },
+    mutable code: u32 = OK;
+    mutable cur: u64 = offset;
+    mutable slot_id: u64 = 0u64;
+    mutable structural_type: u64 = 0u64;
+    mutable multiplicity: u8 = TAG_MULTIPLICITY_UNRESTRICTED;
+    let r0: ReadU64 = read_u64_le(buf, cur);
+    match {
+        r0.code != OK -> {
+            code = r0.code;
+        },
+        r0.value == 0u64 -> {
+            code = ERR_ZERO_IDENTITY;
+        },
+        _ -> {
+            slot_id = r0.value;
+            cur = r0.offset;
+        }
+    };
+    match code == OK {
+        true -> {
+            let r1: ReadU64 = read_u64_le(buf, cur);
+            match {
+                r1.code != OK -> {
+                    code = r1.code;
+                },
+                r1.value == 0u64 -> {
+                    code = ERR_ZERO_IDENTITY;
+                },
+                _ -> {
+                    structural_type = r1.value;
+                    cur = r1.offset;
+                }
+            };
+        },
+        false -> {}
+    };
+    match code == OK {
+        true -> {
+            let r2: ReadU8 = read_u8(buf, cur);
+            match {
+                r2.code != OK -> {
+                    code = r2.code;
+                },
+                r2.value < TAG_MULTIPLICITY_UNRESTRICTED || r2.value > TAG_MULTIPLICITY_LINEAR -> {
+                    code = ERR_INVALID_MULTIPLICITY;
+                },
+                _ -> {
+                    multiplicity = r2.value;
+                    cur = r2.offset;
+                }
+            };
+        },
+        false -> {}
+    };
+    match code == OK {
+        false -> DecodeOperationResultPrefix { code: code, offset: offset, value: fallback },
         true ->
-            match r0.value == 0u64 {
-                true -> DecodeOperationResultPrefix { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
-                false -> {
-                    let r1: ReadU64 = read_u64_le(buf, r0.offset);
-                    match r1.code == OK {
-                        false -> DecodeOperationResultPrefix { code: r1.code, offset: offset, value: fallback },
-                        true ->
-                            match r1.value == 0u64 {
-                                true -> DecodeOperationResultPrefix { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
-                                false -> {
-                                    let r2: ReadU8 = read_u8(buf, r1.offset);
-                                    match r2.code == OK {
-                                        false -> DecodeOperationResultPrefix { code: r2.code, offset: offset, value: fallback },
-                                        true ->
-                                            match r2.value < TAG_MULTIPLICITY_UNRESTRICTED || r2.value > TAG_MULTIPLICITY_LINEAR {
-                                                true -> DecodeOperationResultPrefix {
-                                                        code: ERR_INVALID_MULTIPLICITY,
-                                                        offset: offset,
-                                                        value: fallback
-                                                    },
-                                                false ->
-                                                    DecodeOperationResultPrefix {
-                                                        code: OK,
-                                                        offset: r2.offset,
-                                                        value: OperationResultPrefix {
-                                                            slot_id: r0.value,
-                                                            structural_type: r1.value,
-                                                            multiplicity: r2.value
-                                                        }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
-                    }
+            DecodeOperationResultPrefix {
+                code: OK,
+                offset: cur,
+                value: OperationResultPrefix {
+                    slot_id: slot_id,
+                    structural_type: structural_type,
+                    multiplicity: multiplicity
                 }
             }
     }
@@ -491,6 +516,28 @@ machine result_code(
     }
 }
 
+machine write_u64_le_after(
+    buf: @mutable [u8],
+    prev: WireCursor,
+    value: u64
+) -> WireCursor {
+    match prev.code == OK {
+        false -> prev,
+        true -> write_u64_le(buf, prev.offset, value)
+    }
+}
+
+machine write_u32_le_after(
+    buf: @mutable [u8],
+    prev: WireCursor,
+    value: u32
+) -> WireCursor {
+    match prev.code == OK {
+        false -> prev,
+        true -> write_u32_le(buf, prev.offset, value)
+    }
+}
+
 public machine encode_qualification_change_header(
     buf: @mutable [u8],
     offset: u64,
@@ -500,36 +547,62 @@ public machine encode_qualification_change_header(
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> {
             let r0: WireCursor = write_u64_le(buf, offset, hdr.machine_id);
-            match r0.code == OK {
-                false -> r0,
-                true -> {
-                    let r1: WireCursor = write_u64_le(buf, r0.offset, hdr.edge_id);
-                    match r1.code == OK {
-                        false -> r1,
-                        true -> {
-                            let r2: WireCursor = write_u32_le(buf, r1.offset, hdr.argument_ordinal);
-                            match r2.code == OK {
-                                false -> r2,
-                                true -> {
-                                    let r3: WireCursor = write_u64_le(buf, r2.offset, hdr.source_id);
-                                    match r3.code == OK {
-                                        false -> r3,
-                                        true -> {
-                                            let r4: WireCursor = write_u64_le(buf, r3.offset, hdr.destination_id);
-                                            match r4.code == OK {
-                                                false -> r4,
-                                                true -> write_u32_le(buf, r4.offset, hdr.establishment_count)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            let r1: WireCursor = write_u64_le_after(buf, r0, hdr.edge_id);
+            let r2: WireCursor = write_u32_le_after(buf, r1, hdr.argument_ordinal);
+            let r3: WireCursor = write_u64_le_after(buf, r2, hdr.source_id);
+            let r4: WireCursor = write_u64_le_after(buf, r3, hdr.destination_id);
+            write_u32_le_after(buf, r4, hdr.establishment_count)
         }
     }
+}
+
+machine read_nonzero_id_step(
+    buf: @[u8],
+    code: @mutable u32,
+    cur: @mutable u64,
+    out_value: @mutable u64
+) {
+    match $code == OK {
+        false -> {},
+        true -> {
+            let read_res: ReadU64 = read_u64_le(buf, $cur);
+            match {
+                read_res.code != OK -> {
+                    $code = read_res.code;
+                },
+                read_res.value == 0u64 -> {
+                    $code = ERR_ZERO_IDENTITY;
+                },
+                _ -> {
+                    $out_value = read_res.value;
+                    $cur = read_res.offset;
+                }
+            };
+        }
+    };
+}
+
+machine read_u32_step(
+    buf: @[u8],
+    code: @mutable u32,
+    cur: @mutable u64,
+    out_value: @mutable u32
+) {
+    match $code == OK {
+        false -> {},
+        true -> {
+            let read_res: ReadU32 = read_u32_le(buf, $cur);
+            match read_res.code != OK {
+                true -> {
+                    $code = read_res.code;
+                },
+                false -> {
+                    $out_value = read_res.value;
+                    $cur = read_res.offset;
+                }
+            };
+        }
+    };
 }
 
 public machine decode_qualification_change_header(
@@ -544,96 +617,38 @@ public machine decode_qualification_change_header(
         destination_id: 0u64,
         establishment_count: 0u32
     };
-    let r0: ReadU64 = read_u64_le(buf, offset);
-    match r0.code == OK {
-        false -> DecodeQualificationChangeHeader { code: r0.code, offset: offset, value: fallback },
-        true ->
-            match r0.value == 0u64 {
-                true -> DecodeQualificationChangeHeader { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
-                false -> {
-                    let r1: ReadU64 = read_u64_le(buf, r0.offset);
-                    match r1.code == OK {
-                        false -> DecodeQualificationChangeHeader { code: r1.code, offset: offset, value: fallback },
-                        true ->
-                            match r1.value == 0u64 {
-                                true -> DecodeQualificationChangeHeader { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
-                                false -> {
-                                    let r2: ReadU32 = read_u32_le(buf, r1.offset);
-                                    match r2.code == OK {
-                                        false -> DecodeQualificationChangeHeader { code: r2.code, offset: offset, value: fallback },
-                                        true -> {
-                                            let r3: ReadU64 = read_u64_le(buf, r2.offset);
-                                            match r3.code == OK {
-                                                false -> DecodeQualificationChangeHeader { code: r3.code, offset: offset, value: fallback },
-                                                true ->
-                                                    match r3.value == 0u64 {
-                                                        true -> DecodeQualificationChangeHeader { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
-                                                        false -> {
-                                                            let r4: ReadU64 = read_u64_le(buf, r3.offset);
-                                                            match r4.code == OK {
-                                                                false -> DecodeQualificationChangeHeader { code: r4.code, offset: offset, value: fallback },
-                                                                true ->
-                                                                    match r4.value == 0u64 {
-                                                                        true ->
-                                                                            DecodeQualificationChangeHeader {
-                                                                                code: ERR_ZERO_IDENTITY,
-                                                                                offset: offset,
-                                                                                value: fallback
-                                                                            },
-                                                                        false -> {
-                                                                            let r5: ReadU32 = read_u32_le(buf, r4.offset);
-                                                                            match r5.code == OK {
-                                                                                false ->
-                                                                                    DecodeQualificationChangeHeader {
-                                                                                        code: r5.code,
-                                                                                        offset: offset,
-                                                                                        value: fallback
-                                                                                    },
-                                                                                true -> {
-                                                                                    let cnt: u64 = r5.value as u64;
-                                                                                    match r5.offset > buf.length {
-                                                                                        true ->
-                                                                                            DecodeQualificationChangeHeader {
-                                                                                                code: ERR_UNEXPECTED_END,
-                                                                                                offset: offset,
-                                                                                                value: fallback
-                                                                                            },
-                                                                                        false ->
-                                                                                            match cnt >(buf.length - r5.offset) / ESTABLISHMENT_WIRE_BYTES {
-                                                                                                true ->
-                                                                                                    DecodeQualificationChangeHeader {
-                                                                                                        code: ERR_UNEXPECTED_END,
-                                                                                                        offset: offset,
-                                                                                                        value: fallback
-                                                                                                    },
-                                                                                                false ->
-                                                                                                    DecodeQualificationChangeHeader {
-                                                                                                        code: OK,
-                                                                                                        offset: r5.offset,
-                                                                                                        value: QualificationChangeHeader {
-                                                                                                            machine_id: r0.value,
-                                                                                                            edge_id: r1.value,
-                                                                                                            argument_ordinal: r2.value,
-                                                                                                            source_id: r3.value,
-                                                                                                            destination_id: r4.value,
-                                                                                                            establishment_count: r5.value
-                                                                                                        }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    }
+    mutable code: u32 = OK;
+    mutable cur: u64 = offset;
+    mutable machine_id: u64 = 0u64;
+    mutable edge_id: u64 = 0u64;
+    mutable argument_ordinal: u32 = 0u32;
+    mutable source_id: u64 = 0u64;
+    mutable destination_id: u64 = 0u64;
+    mutable establishment_count: u32 = 0u32;
+    read_nonzero_id_step(buf, @mutable code, @mutable cur, @mutable machine_id);
+    read_nonzero_id_step(buf, @mutable code, @mutable cur, @mutable edge_id);
+    read_u32_step(buf, @mutable code, @mutable cur, @mutable argument_ordinal);
+    read_nonzero_id_step(buf, @mutable code, @mutable cur, @mutable source_id);
+    read_nonzero_id_step(buf, @mutable code, @mutable cur, @mutable destination_id);
+    read_u32_step(buf, @mutable code, @mutable cur, @mutable establishment_count);
+    let end_cursor: u64 = cur;
+    let count_u64: u64 = establishment_count as u64;
+    match {
+        code != OK -> DecodeQualificationChangeHeader { code: code, offset: offset, value: fallback },
+        end_cursor > buf.length -> DecodeQualificationChangeHeader { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
+        count_u64 >(buf.length - end_cursor) / ESTABLISHMENT_WIRE_BYTES ->
+            DecodeQualificationChangeHeader { code: ERR_UNEXPECTED_END, offset: offset, value: fallback },
+        _ ->
+            DecodeQualificationChangeHeader {
+                code: OK,
+                offset: end_cursor,
+                value: QualificationChangeHeader {
+                    machine_id: machine_id,
+                    edge_id: edge_id,
+                    argument_ordinal: argument_ordinal,
+                    source_id: source_id,
+                    destination_id: destination_id,
+                    establishment_count: establishment_count
                 }
             }
     }

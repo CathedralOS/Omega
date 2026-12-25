@@ -107,57 +107,47 @@ public machine bind_runtime_callable_scopes(
                 let entry: PendingContractScopeRow = pending_table[pending_index];
                 let scope_slot: u64 = entry.scope_index as u64;
                 let contract_slot: u64 = entry.contract_index as u64;
-                transition scope_slot >= scope_table.length || !scope_table[scope_slot].has_owner {
-                    true -> ScopeBindResult {
+                match {
+                    scope_slot >= scope_table.length || !scope_table[scope_slot].has_owner ->
+                        ScopeBindResult {
                             status: SCOPE_BIND_LOST_SCOPE_OWNER,
                             failing_contract_index: entry.contract_index,
                             bound_count: 0u32
                         },
-                    false -> {
+                    scope_table[scope_slot].owner_symbol == CALLABLE_SCOPE_ABSENT ->
+                        ScopeBindResult {
+                            status: SCOPE_BIND_OWNER_MISSING_SYMBOL,
+                            failing_contract_index: entry.contract_index,
+                            bound_count: 0u32
+                        },
+                    contract_slot >= contract_table.length ->
+                        ScopeBindResult {
+                            status: SCOPE_BIND_LOST_SCOPE_OWNER,
+                            failing_contract_index: entry.contract_index,
+                            bound_count: 0u32
+                        },
+                    contract_table[contract_slot].lexical_owner_symbol != CALLABLE_SCOPE_ABSENT ->
+                        ScopeBindResult {
+                            status: SCOPE_BIND_ALREADY_BOUND,
+                            failing_contract_index: entry.contract_index,
+                            bound_count: 0u32
+                        },
+                    _ -> {
                         let owner_symbol: u32 = scope_table[scope_slot].owner_symbol;
-                        transition owner_symbol == CALLABLE_SCOPE_ABSENT {
-                            true -> ScopeBindResult {
-                                    status: SCOPE_BIND_OWNER_MISSING_SYMBOL,
-                                    failing_contract_index: entry.contract_index,
-                                    bound_count: 0u32
-                                },
-                            false -> {
-                                transition contract_slot >= contract_table.length {
-                                    true ->
-                                        ScopeBindResult {
-                                            status: SCOPE_BIND_LOST_SCOPE_OWNER,
-                                            failing_contract_index: entry.contract_index,
-                                            bound_count: 0u32
-                                        },
-                                    false -> {
-                                        let existing: RuntimeCallableContractRow = contract_table[contract_slot];
-                                        transition existing.lexical_owner_symbol != CALLABLE_SCOPE_ABSENT {
-                                            true ->
-                                                ScopeBindResult {
-                                                    status: SCOPE_BIND_ALREADY_BOUND,
-                                                    failing_contract_index: entry.contract_index,
-                                                    bound_count: 0u32
-                                                },
-                                            false -> {
-                                                contract_table[contract_slot] = RuntimeCallableContractRow {
-                                                    signature_symbol: existing.signature_symbol,
-                                                    lexical_owner_symbol: owner_symbol,
-                                                    own_parameter_start: existing.own_parameter_start,
-                                                    own_parameter_count: existing.own_parameter_count,
-                                                    opened_parameter_start: existing.opened_parameter_start,
-                                                    opened_parameter_count: existing.opened_parameter_count
-                                                };
-                                                let next_bound: u64 = match bound_count < 18446744073709551615u64 {
-                                                    true -> bound_count + 1u64,
-                                                    false -> bound_count
-                                                };
-                                                bind_loop(scope_table, pending_table, pending_index + 1u64, contract_table, next_bound)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        let existing: RuntimeCallableContractRow = contract_table[contract_slot];
+                        contract_table[contract_slot] = RuntimeCallableContractRow {
+                            signature_symbol: existing.signature_symbol,
+                            lexical_owner_symbol: owner_symbol,
+                            own_parameter_start: existing.own_parameter_start,
+                            own_parameter_count: existing.own_parameter_count,
+                            opened_parameter_start: existing.opened_parameter_start,
+                            opened_parameter_count: existing.opened_parameter_count
+                        };
+                        let next_bound: u64 = match bound_count < 18446744073709551615u64 {
+                            true -> bound_count + 1u64,
+                            false -> bound_count
+                        };
+                        bind_loop(scope_table, pending_table, pending_index + 1u64, contract_table, next_bound)
                     }
                 }
             }
@@ -222,6 +212,145 @@ machine append_unique_parameters(
                     true -> true,
                     false -> contains_parameter(table, scan_index + 1u64, scan_end, target)
                 }
+            }
+        }
+    }
+}
+
+data OwnerWalkStep [copy] {
+    done: bool8;
+    result: OwnerParameterWalkResult;
+    next_owner: u32;
+    next_count: u64;
+}
+
+machine walk_done_step(
+    status: u32,
+    collected_count: u32
+) -> OwnerWalkStep {
+    OwnerWalkStep {
+        done: true,
+        result: OwnerParameterWalkResult { status: status, collected_parameter_count: collected_count },
+        next_owner: CALLABLE_SCOPE_ABSENT,
+        next_count: 0u64
+    }
+}
+
+machine walk_continue_step(
+    next_owner: u32,
+    next_count: u64
+) -> OwnerWalkStep {
+    OwnerWalkStep {
+        done: false,
+        result: OwnerParameterWalkResult { status: OWNER_WALK_OK, collected_parameter_count: 0u32 },
+        next_owner: next_owner,
+        next_count: next_count
+    }
+}
+
+machine step_contract_owner(
+    contract_table: @[RuntimeCallableContractRow],
+    pool: @[u32],
+    node: DeclarationScopeNode,
+    output: @mutable [u32],
+    collected_count: u64
+) -> OwnerWalkStep {
+    let enclosing_slot: u64 = node.contract_index as u64;
+    match enclosing_slot >= contract_table.length {
+        true -> walk_done_step(OWNER_WALK_LOST_SCOPE, 0u32),
+        false -> {
+            let enclosing: RuntimeCallableContractRow = contract_table[enclosing_slot];
+            let after_own: ParamAppendResult = append_unique_parameters(
+                pool,
+                enclosing.own_parameter_start as u64,
+                enclosing.own_parameter_count as u64,
+                output,
+                collected_count
+            );
+            match after_own.overflow {
+                true -> walk_done_step(OWNER_WALK_CAPACITY_EXCEEDED, 0u32),
+                false -> {
+                    let after_open: ParamAppendResult = append_unique_parameters(
+                        pool,
+                        enclosing.opened_parameter_start as u64,
+                        enclosing.opened_parameter_count as u64,
+                        output,
+                        after_own.output_count
+                    );
+                    match after_open.overflow {
+                        true -> walk_done_step(OWNER_WALK_CAPACITY_EXCEEDED, 0u32),
+                        false -> walk_continue_step(enclosing.lexical_owner_symbol, after_open.output_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_machine_owner(
+    declaration_table: @[DeclarationScopeNode],
+    pool: @[u32],
+    node: DeclarationScopeNode,
+    output: @mutable [u32],
+    collected_count: u64
+) -> OwnerWalkStep {
+    let after_machine: ParamAppendResult = append_unique_parameters(pool, node.parameter_start as u64, node.parameter_count as u64, output, collected_count);
+    match {
+        after_machine.overflow -> walk_done_step(OWNER_WALK_CAPACITY_EXCEEDED, 0u32),
+        node.attached_data_symbol == CALLABLE_SCOPE_ABSENT -> walk_done_step(OWNER_WALK_OK, clamp_u64_to_u32(after_machine.output_count)),
+        _ -> {
+            let attached_slot: u64 = node.attached_data_symbol as u64;
+            match attached_slot >= declaration_table.length {
+                true -> walk_done_step(OWNER_WALK_LOST_SCOPE, 0u32),
+                false -> {
+                    let data_node: DeclarationScopeNode = declaration_table[attached_slot];
+                    let after_data: ParamAppendResult = append_unique_parameters(
+                        pool,
+                        data_node.parameter_start as u64,
+                        data_node.parameter_count as u64,
+                        output,
+                        after_machine.output_count
+                    );
+                    match after_data.overflow {
+                        true -> walk_done_step(OWNER_WALK_CAPACITY_EXCEEDED, 0u32),
+                        false -> walk_done_step(OWNER_WALK_OK, clamp_u64_to_u32(after_data.output_count))
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_owner_declaration(
+    contract_table: @[RuntimeCallableContractRow],
+    declaration_table: @[DeclarationScopeNode],
+    pool: @[u32],
+    node: DeclarationScopeNode,
+    output: @mutable [u32],
+    collected_count: u64
+) -> OwnerWalkStep {
+    let kind: u32 = node.declaration_kind;
+    let is_terminal_declaration: bool8 = kind == DECL_KIND_DATA || kind == DECL_KIND_TYPE_ALIAS || kind == DECL_KIND_DOMAIN || kind == DECL_KIND_TRAIT
+        || kind == DECL_KIND_CONFORMANCE || kind == DECL_KIND_MATHEMATICAL || kind == DECL_KIND_PROPOSITION;
+    let is_climbing_scope: bool8 = kind == DECL_KIND_TRAIT_STATE || kind == DECL_KIND_PARAMETER_CONTRACT || kind == DECL_KIND_STATE_OR_PARAM_PASSTHROUGH;
+    match {
+        kind == DECL_KIND_CALLABLE_CONTRACT -> step_contract_owner(contract_table, pool, node, output, collected_count),
+        kind == DECL_KIND_MACHINE -> step_machine_owner(declaration_table, pool, node, output, collected_count),
+        is_terminal_declaration -> {
+            let final_app: ParamAppendResult = append_unique_parameters(pool, node.parameter_start as u64, node.parameter_count as u64, output, collected_count);
+            match final_app.overflow {
+                true -> walk_done_step(OWNER_WALK_CAPACITY_EXCEEDED, 0u32),
+                false -> walk_done_step(OWNER_WALK_OK, clamp_u64_to_u32(final_app.output_count))
+            }
+        },
+        kind == DECL_KIND_MEASURE -> walk_done_step(OWNER_WALK_OK, clamp_u64_to_u32(collected_count)),
+        !is_climbing_scope -> walk_done_step(OWNER_WALK_LOST_SCOPE, 0u32),
+        kind == DECL_KIND_STATE_OR_PARAM_PASSTHROUGH -> walk_continue_step(node.parent_symbol, collected_count),
+        _ -> {
+            let next_app: ParamAppendResult = append_unique_parameters(pool, node.parameter_start as u64, node.parameter_count as u64, output, collected_count);
+            match next_app.overflow {
+                true -> walk_done_step(OWNER_WALK_CAPACITY_EXCEEDED, 0u32),
+                false -> walk_continue_step(node.parent_symbol, next_app.output_count)
             }
         }
     }
@@ -300,249 +429,42 @@ public machine collect_callable_inherited_parameters(
         rem_unvisited: u64
     ) -> OwnerParameterWalkResult
         terminates by rem_unvisited {
-        transition owner_symbol == CALLABLE_SCOPE_ABSENT {
-            true -> OwnerParameterWalkResult {
+        let owner_slot: u64 = owner_symbol as u64;
+        let word_index: u64 = owner_slot >> 6u64;
+        let bit_mask: u64 = 1u64 << (owner_slot & 63u64);
+        match {
+            owner_symbol == CALLABLE_SCOPE_ABSENT -> OwnerParameterWalkResult {
                     status: OWNER_WALK_MISSING_OWNER,
                     collected_parameter_count: 0u32
                 },
-            false -> {
-                let owner_slot: u64 = owner_symbol as u64;
-                match owner_slot >= declaration_table.length {
-                    true -> OwnerParameterWalkResult {
-                            status: OWNER_WALK_LOST_SCOPE,
-                            collected_parameter_count: 0u32
-                        },
-                    false -> {
-                        let node: DeclarationScopeNode = declaration_table[owner_slot];
-                        match node.declaration_kind == DECL_KIND_ROOT {
-                            true -> OwnerParameterWalkResult {
-                                    status: OWNER_WALK_OK,
-                                    collected_parameter_count: clamp_u64_to_u32(collected_count)
-                                },
-                            false ->
-                                match rem_unvisited == 0u64 {
-                                    true -> OwnerParameterWalkResult { status: OWNER_WALK_CYCLE, collected_parameter_count: 0u32 },
-                                    false -> {
-                                        let word_index: u64 = owner_slot >> 6u64;
-                                        let bit_mask: u64 = 1u64 << (owner_slot & 63u64);
-                                        match word_index >= visited.length {
-                                            true -> OwnerParameterWalkResult {
-                                                    status: OWNER_WALK_CAPACITY_EXCEEDED,
-                                                    collected_parameter_count: 0u32
-                                                },
-                                            false -> {
-                                                let is_cycle: bool8 = (visited[word_index] & bit_mask) != 0u64;
-                                                match is_cycle {
-                                                    true -> OwnerParameterWalkResult { status: OWNER_WALK_CYCLE, collected_parameter_count: 0u32 },
-                                                    false -> {
-                                                        visited[word_index] = visited[word_index] | bit_mask;
-                                                        match node.declaration_kind == DECL_KIND_CALLABLE_CONTRACT {
-                                                            true -> {
-                                                                let enclosing_slot: u64 = node.contract_index as u64;
-                                                                match enclosing_slot >= contract_table.length {
-                                                                    true ->
-                                                                        OwnerParameterWalkResult {
-                                                                            status: OWNER_WALK_LOST_SCOPE,
-                                                                            collected_parameter_count: 0u32
-                                                                        },
-                                                                    false -> {
-                                                                        let enclosing: RuntimeCallableContractRow = contract_table[enclosing_slot];
-                                                                        let after_own: ParamAppendResult = append_unique_parameters(
-                                                                            pool,
-                                                                            enclosing.own_parameter_start as u64,
-                                                                            enclosing.own_parameter_count as u64,
-                                                                            output,
-                                                                            collected_count
-                                                                        );
-                                                                        match after_own.overflow {
-                                                                            true ->
-                                                                                OwnerParameterWalkResult {
-                                                                                    status: OWNER_WALK_CAPACITY_EXCEEDED,
-                                                                                    collected_parameter_count: 0u32
-                                                                                },
-                                                                            false -> {
-                                                                                let after_open: ParamAppendResult = append_unique_parameters(
-                                                                                    pool,
-                                                                                    enclosing.opened_parameter_start as u64,
-                                                                                    enclosing.opened_parameter_count as u64,
-                                                                                    output,
-                                                                                    after_own.output_count
-                                                                                );
-                                                                                match after_open.overflow {
-                                                                                    true ->
-                                                                                        OwnerParameterWalkResult {
-                                                                                            status: OWNER_WALK_CAPACITY_EXCEEDED,
-                                                                                            collected_parameter_count: 0u32
-                                                                                        },
-                                                                                    false ->
-                                                                                        walk_owners(
-                                                                                            contract_table,
-                                                                                            declaration_table,
-                                                                                            pool,
-                                                                                            enclosing.lexical_owner_symbol,
-                                                                                            visited,
-                                                                                            output,
-                                                                                            after_open.output_count,
-                                                                                            rem_unvisited - 1u64
-                                                                                        )
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            },
-                                                            false ->
-                                                                match node.declaration_kind == DECL_KIND_MACHINE {
-                                                                    true -> {
-                                                                        let after_machine: ParamAppendResult = append_unique_parameters(
-                                                                            pool,
-                                                                            node.parameter_start as u64,
-                                                                            node.parameter_count as u64,
-                                                                            output,
-                                                                            collected_count
-                                                                        );
-                                                                        match after_machine.overflow {
-                                                                            true ->
-                                                                                OwnerParameterWalkResult {
-                                                                                    status: OWNER_WALK_CAPACITY_EXCEEDED,
-                                                                                    collected_parameter_count: 0u32
-                                                                                },
-                                                                            false ->
-                                                                                match node.attached_data_symbol == CALLABLE_SCOPE_ABSENT {
-                                                                                    true ->
-                                                                                        OwnerParameterWalkResult {
-                                                                                            status: OWNER_WALK_OK,
-                                                                                            collected_parameter_count: clamp_u64_to_u32(after_machine.output_count)
-                                                                                        },
-                                                                                    false -> {
-                                                                                        let attached_slot: u64 = node.attached_data_symbol as u64;
-                                                                                        match attached_slot < declaration_table.length {
-                                                                                            false ->
-                                                                                                OwnerParameterWalkResult {
-                                                                                                    status: OWNER_WALK_LOST_SCOPE,
-                                                                                                    collected_parameter_count: 0u32
-                                                                                                },
-                                                                                            true -> {
-                                                                                                let data_node: DeclarationScopeNode = declaration_table[attached_slot];
-                                                                                                let after_data: ParamAppendResult = append_unique_parameters(
-                                                                                                    pool,
-                                                                                                    data_node.parameter_start as u64,
-                                                                                                    data_node.parameter_count as u64,
-                                                                                                    output,
-                                                                                                    after_machine.output_count
-                                                                                                );
-                                                                                                match after_data.overflow {
-                                                                                                    true ->
-                                                                                                        OwnerParameterWalkResult {
-                                                                                                            status: OWNER_WALK_CAPACITY_EXCEEDED,
-                                                                                                            collected_parameter_count: 0u32
-                                                                                                        },
-                                                                                                    false ->
-                                                                                                        OwnerParameterWalkResult {
-                                                                                                            status: OWNER_WALK_OK,
-                                                                                                            collected_parameter_count: clamp_u64_to_u32(after_data.output_count)
-                                                                                                        }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                        }
-                                                                    },
-                                                                    false -> {
-                                                                        let is_terminal_declaration: bool8 = node.declaration_kind == DECL_KIND_DATA
-                                                                            || node.declaration_kind == DECL_KIND_TYPE_ALIAS || node.declaration_kind == DECL_KIND_DOMAIN
-                                                                            || node.declaration_kind == DECL_KIND_TRAIT || node.declaration_kind == DECL_KIND_CONFORMANCE
-                                                                            || node.declaration_kind == DECL_KIND_MATHEMATICAL || node.declaration_kind == DECL_KIND_PROPOSITION;
-                                                                        match is_terminal_declaration {
-                                                                            true -> {
-                                                                                let final_app: ParamAppendResult = append_unique_parameters(
-                                                                                    pool,
-                                                                                    node.parameter_start as u64,
-                                                                                    node.parameter_count as u64,
-                                                                                    output,
-                                                                                    collected_count
-                                                                                );
-                                                                                match final_app.overflow {
-                                                                                    true ->
-                                                                                        OwnerParameterWalkResult {
-                                                                                            status: OWNER_WALK_CAPACITY_EXCEEDED,
-                                                                                            collected_parameter_count: 0u32
-                                                                                        },
-                                                                                    false ->
-                                                                                        OwnerParameterWalkResult {
-                                                                                            status: OWNER_WALK_OK,
-                                                                                            collected_parameter_count: clamp_u64_to_u32(final_app.output_count)
-                                                                                        }
-                                                                                }
-                                                                            },
-                                                                            false ->
-                                                                                match node.declaration_kind == DECL_KIND_MEASURE {
-                                                                                    true ->
-                                                                                        OwnerParameterWalkResult {
-                                                                                            status: OWNER_WALK_OK,
-                                                                                            collected_parameter_count: clamp_u64_to_u32(collected_count)
-                                                                                        },
-                                                                                    false -> {
-                                                                                        let is_climbing_scope: bool8 = node.declaration_kind == DECL_KIND_TRAIT_STATE
-                                                                                            || node.declaration_kind == DECL_KIND_PARAMETER_CONTRACT
-                                                                                            || node.declaration_kind == DECL_KIND_STATE_OR_PARAM_PASSTHROUGH;
-                                                                                        match !is_climbing_scope {
-                                                                                            true ->
-                                                                                                OwnerParameterWalkResult {
-                                                                                                    status: OWNER_WALK_LOST_SCOPE,
-                                                                                                    collected_parameter_count: 0u32
-                                                                                                },
-                                                                                            false -> {
-                                                                                                let next_app: ParamAppendResult = match node.declaration_kind == DECL_KIND_STATE_OR_PARAM_PASSTHROUGH {
-                                                                                                    true ->
-                                                                                                        ParamAppendResult {
-                                                                                                            output_count: collected_count,
-                                                                                                            overflow: false
-                                                                                                        },
-                                                                                                    false ->
-                                                                                                        append_unique_parameters(
-                                                                                                            pool,
-                                                                                                            node.parameter_start as u64,
-                                                                                                            node.parameter_count as u64,
-                                                                                                            output,
-                                                                                                            collected_count
-                                                                                                        )
-                                                                                                };
-                                                                                                match next_app.overflow {
-                                                                                                    true ->
-                                                                                                        OwnerParameterWalkResult {
-                                                                                                            status: OWNER_WALK_CAPACITY_EXCEEDED,
-                                                                                                            collected_parameter_count: 0u32
-                                                                                                        },
-                                                                                                    false ->
-                                                                                                        walk_owners(
-                                                                                                            contract_table,
-                                                                                                            declaration_table,
-                                                                                                            pool,
-                                                                                                            node.parent_symbol,
-                                                                                                            visited,
-                                                                                                            output,
-                                                                                                            next_app.output_count,
-                                                                                                            rem_unvisited - 1u64
-                                                                                                        )
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                        }
-                                                                    }
-                                                                }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                        }
-                    }
+            owner_slot >= declaration_table.length -> OwnerParameterWalkResult {
+                    status: OWNER_WALK_LOST_SCOPE,
+                    collected_parameter_count: 0u32
+                },
+            declaration_table[owner_slot].declaration_kind == DECL_KIND_ROOT ->
+                OwnerParameterWalkResult {
+                    status: OWNER_WALK_OK,
+                    collected_parameter_count: clamp_u64_to_u32(collected_count)
+                },
+            rem_unvisited == 0u64 -> OwnerParameterWalkResult { status: OWNER_WALK_CYCLE, collected_parameter_count: 0u32 },
+            word_index >= visited.length -> OwnerParameterWalkResult {
+                    status: OWNER_WALK_CAPACITY_EXCEEDED,
+                    collected_parameter_count: 0u32
+                },
+            (visited[word_index] & bit_mask) != 0u64 -> OwnerParameterWalkResult { status: OWNER_WALK_CYCLE, collected_parameter_count: 0u32 },
+            _ -> {
+                visited[word_index] = visited[word_index] | bit_mask;
+                let step: OwnerWalkStep = step_owner_declaration(
+                    contract_table,
+                    declaration_table,
+                    pool,
+                    declaration_table[owner_slot],
+                    output,
+                    collected_count
+                );
+                match step.done {
+                    true -> step.result,
+                    false -> walk_owners(contract_table, declaration_table, pool, step.next_owner, visited, output, step.next_count, rem_unvisited - 1u64)
                 }
             }
         }
