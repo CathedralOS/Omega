@@ -275,7 +275,7 @@ public machine install_reason(
         !collect(@companion.calls[..count], @mutable session.calls[..count], @mutable session.host.sites[..], @mutable rows, 0) -> 10u8,
         rows.services != rows.descriptions || rows.product_services != rows.product_descriptions -> 11u8,
         rows.native_preparations != rows.native_commits || rows.native_commits > |tickets|::MAX_BINDING_PAIRS -> 12u8,
-        rows.unsafe_preparations != rows.unsafe_selections || (rows.extends && rows.services == 0 && rows.product_services == 0) -> 13u8,
+        rows.unsafe_preparations != rows.unsafe_selections -> 13u8,
         rows.boundary_preparations != rows.boundary_selections || rows.repr_preparations != rows.repr_selections || rows.audit_preparations != rows.audit_selections || rows.exclusion_preparations != rows.exclusion_selections ->
             17u8,
         !|bindings|::collect(@companion.roots, @mutable session.calls[..], count, 0) -> 14u8,
@@ -360,7 +360,6 @@ data RowCounts {
     exclusion_selections: u64;
     native_preparations: u64;
     native_commits: u64;
-    extends: bool8;
 }
 
 machine collect(
@@ -470,10 +469,11 @@ machine collect(
                         |source|::Request::FilesystemComplete -> true,
                         |source|::Request::FilesystemFail -> true,
                         |source|::Request::ProductQuery { .. } -> true,
-                        |source|::Request::ExtendReach -> {
-                            rows.extends = true;
-                            true
-                        },
+                        // A Build importing `{omega}/build/dependency.omg` contains an
+                        // `ExtendReach` site even when every `|dependency|::add` call passes
+                        // an empty service slice (`services == 0`); runtime ticket checks in
+                        // `service_requests::extend` still reject any unissued marker.
+                        |source|::Request::ExtendReach -> true,
                         _ -> {
                             match kind in |dependencies|::Source::Unknown || rows.registrations >= sites.length {
                                 true -> false,

@@ -549,7 +549,7 @@ public machine test_invalid_last_site_never_installs_a_prefix(
     |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.companion.calls[2].request = |source|::Request::DescribeService { occurrence: 1, service: 4 };
     |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
-    buffers.companion.calls[2].request = |source|::Request::ExtendReach;
+    buffers.companion.calls[2].request = |source|::Request::PrepareUnsafe { occurrence: 1u32, atom: 1u8 };
     |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
     buffers.companion.calls[2].request = |source|::Request::Unsupported;
     |fixtures|::check(!|installed|::install(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers));
@@ -1134,4 +1134,21 @@ public machine test_aud5_boundary_and_representation_pairing(
         request: |source|::Request::SelectServiceExclusion { occurrence: 4u32, operand: empty_op }
     };
     |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 0u8);
+
+    // Positive twin: ExtendReach without any PrepareService/PrepareProductService site
+    // (as produced by `{omega}/build/dependency.omg::add` with an empty max_reach slice)
+    // must be accepted; runtime ticket validation in `service_requests::extend` enforces
+    // that any executed marker was issued by this activation.
+    buffers.companion.count = 1;
+    buffers.companion.calls[0] = |source|::Call {
+        machine_id: 1,
+        operation_id: 1,
+        boundary_id: 1,
+        request: |source|::Request::ExtendReach
+    };
+    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 0u8);
+
+    // Negative twin: unpaired PrepareUnsafe still fails closed with reason 13.
+    buffers.companion.calls[0].request = |source|::Request::PrepareUnsafe { occurrence: 1u32, atom: 1u8 };
+    |fixtures|::check(|installed|::install_reason(@buffers.companion, 2, @fingerprint, @mutable buffers.session, @mutable buffers.session_buffers) == 13u8);
 }
