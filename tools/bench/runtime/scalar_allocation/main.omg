@@ -24,62 +24,83 @@ use {system}/arguments/arguments.omg;
 use {system}/console/console.omg;
 use {system}/time/time.omg;
 use {system}/time/time_host.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+data BenchWorkspace {
+    input: |selected|::SelectedInstructionProgram;
+    si_functions: [|selected|::SelectedFunctionEntry; |selected|::MAX_SELECTED_FUNCTIONS];
+    si_blocks: [|selected|::SelectedBlockEntry; |selected|::MAX_SELECTED_BLOCKS];
+    si_instructions: [|selected|::SelectedInstructionEntry; |selected|::MAX_SELECTED_INSTRUCTIONS];
+    si_terminators: [|selected|::SelectedTerminatorEntry; |selected|::MAX_SELECTED_BLOCKS];
+    si_trapping: [|selected|::TrappingInteger; |selected|::MAX_SELECTED_TRAPPING];
+    si_arg_vregs: [u64; |selected|::MAX_SELECTED_INSTRUCTIONS];
+    si_arg_param_bits: [u16; |selected|::MAX_SELECTED_INSTRUCTIONS];
+    output: |bound|::BoundFramedMachineProgram;
+    bf_functions: [|bound|::BoundFunctionEntry; |bound|::MAX_BOUND_FUNCTIONS];
+    bf_parameter_moves: [|bound|::ParameterMove; |bound|::MAX_BOUND_FUNCTIONS * |bound|::MAX_PARAMETERS];
+    bf_blocks: [|bound|::BoundBlockEntry; |bound|::MAX_BOUND_BLOCKS];
+    bf_instructions: [|bound|::BoundInstructionEntry; |bound|::MAX_BOUND_INSTRUCTIONS];
+    bf_terminators: [|bound|::BoundTerminatorEntry; |bound|::MAX_BOUND_BLOCKS];
+    bf_trapping: [|bound|::TrappingInteger; |bound|::MAX_BOUND_TRAPPING];
+    bf_arg_rows: [|bound|::CallArgument; |bound|::MAX_BOUND_INSTRUCTIONS];
+    vstate: |allocator|::VregAllocationState;
+}
 
 // Identical input on every host. Both arms read the entry value and
 // finish with an edge copy to the same virtual register at the join.
 machine seed(
-    program: @mutable |selected|::SelectedInstructionProgram,
+    ws: @mutable BenchWorkspace,
     arch: u8
 ) {
-    program.admitted = true;
-    program.target_arch = arch;
-    program.entry_machine_id = 1u64;
-    program.function_count = 1u64;
-    program.block_count = 4u64;
-    program.instruction_count = 32u64;
-    program.vreg_count = 32u64;
-    program.functions[0] = |selected|::SelectedFunctionEntry {
+    ws.input.admitted = true;
+    ws.input.target_arch = arch;
+    ws.input.entry_machine_id = 1u64;
+    ws.input.function_count = 1u64;
+    ws.input.block_count = 4u64;
+    ws.input.instruction_count = 32u64;
+    ws.input.vreg_count = 32u64;
+    ws.si_functions[0] = |selected|::SelectedFunctionEntry {
         machine_id: 1u64,
         entry_block_id: 1u64,
         parameter_count: 1u64,
         blocks_len: 4u64,
         ..
     };
-    program.blocks[0] = |selected|::SelectedBlockEntry { block_id: 1u64, .. };
-    program.blocks[1] = |selected|::SelectedBlockEntry { block_id: 2u64, instructions_len: 16u64, .. };
-    program.blocks[2] = |selected|::SelectedBlockEntry {
+    ws.si_blocks[0] = |selected|::SelectedBlockEntry { block_id: 1u64, .. };
+    ws.si_blocks[1] = |selected|::SelectedBlockEntry { block_id: 2u64, instructions_len: 16u64, .. };
+    ws.si_blocks[2] = |selected|::SelectedBlockEntry {
         block_id: 3u64,
         instructions_start: 16u64,
         instructions_len: 16u64,
         ..
     };
-    program.blocks[3] = |selected|::SelectedBlockEntry { block_id: 4u64, instructions_start: 32u64, .. };
-    program.terminators[0] = |selected|::SelectedTerminatorEntry {
+    ws.si_blocks[3] = |selected|::SelectedBlockEntry { block_id: 4u64, instructions_start: 32u64, .. };
+    ws.si_terminators[0] = |selected|::SelectedTerminatorEntry {
         terminator_kind: |selected|::SEL_TERM_COND_BRANCH,
         condition_vreg: 1u64,
         taken_target_block: 2u64,
         fallthrough_target_block: 3u64,
         ..
     };
-    program.terminators[1] = |selected|::SelectedTerminatorEntry {
+    ws.si_terminators[1] = |selected|::SelectedTerminatorEntry {
         terminator_kind: |selected|::SEL_TERM_JUMP,
         taken_target_block: 4u64,
         ..
     };
-    program.terminators[2] = program.terminators[1];
-    program.terminators[3] = |selected|::SelectedTerminatorEntry {
+    ws.si_terminators[2] = ws.si_terminators[1];
+    ws.si_terminators[3] = |selected|::SelectedTerminatorEntry {
         terminator_kind: |selected|::SEL_TERM_RETURN_VALUE,
         condition_vreg: 32u64,
         ..
     };
-    fill(program, 0u64, 1u64)
+    fill(@mutable ws.si_instructions[..], 0u64, 1u64)
 
     machine fill(
-        target: @mutable |selected|::SelectedInstructionProgram,
+        instructions: @mutable [|selected|::SelectedInstructionEntry],
         index: u64,
         source: u64
     )
-        requires index <= 32u64
+        requires index <= 32u64 && instructions.length >= 32u64
         terminates by 32u64 - index {
         transition index < 32u64 {
             false -> {},
@@ -90,14 +111,14 @@ machine seed(
                     index < 15u64 -> index + 2u64,
                     _ -> index + 1u64
                 };
-                target.instructions[index] = |selected|::SelectedInstructionEntry {
+                instructions[index] = |selected|::SelectedInstructionEntry {
                     opcode: match edge {
                         true -> |selected|::SEL_OP_COPY_I64,
                         false -> |selected|::SEL_OP_ADD_RI
                     },
                     register_class: |selected|::SEL_REG_CLASS_GPR64,
-                    source_left_vreg: source,
-                    destination_vreg: destination,
+                    source_left_vreg: (source & 65535u64) as u16,
+                    destination_vreg: (destination & 65535u64) as u16,
                     immediate_value: match edge {
                         true -> 0u64,
                         false -> index + 1u64
@@ -105,7 +126,7 @@ machine seed(
                     ..
                 };
                 fill(
-                    target,
+                    instructions,
                     index + 1u64,
                     match edge {
                         true -> 1u64,
@@ -118,31 +139,31 @@ machine seed(
 }
 
 machine valid_output(
-    output: @|bound|::BoundFramedMachineProgram,
+    ws: @BenchWorkspace,
     index: u64
 ) -> bool8
     requires index <= 32u64
     terminates by 32u64 - index {
     transition index < 32u64 {
         false ->
-            output.admitted && output.instruction_count == 32u64 && output.spilled_vreg_count == 0u64 && output.instructions[15].destination_preg == output.terminators[3].condition_preg
-                && output.instructions[31].destination_preg == output.terminators[3].condition_preg,
+            ws.output.admitted && ws.output.instruction_count == 32u64 && ws.output.spilled_vreg_count == 0u64 && ws.bf_instructions[15].destination_preg == ws.bf_terminators[3].condition_preg
+                && ws.bf_instructions[31].destination_preg == ws.bf_terminators[3].condition_preg,
         true -> {
             let source: u8 = match index == 0u64 || index == 16u64 {
-                true -> output.terminators[0].condition_preg,
-                false -> output.instructions[index - 1u64].destination_preg
+                true -> ws.bf_terminators[0].condition_preg,
+                false -> ws.bf_instructions[index - 1u64].destination_preg
             };
-            transition source != |bound|::PHYS_REG_NONE && output.instructions[index].source_left_preg == source && output.instructions[index].destination_preg != |bound|::PHYS_REG_NONE {
+            transition source != |bound|::PHYS_REG_NONE && ws.bf_instructions[index].source_left_preg == source && ws.bf_instructions[index].destination_preg != |bound|::PHYS_REG_NONE {
                 false -> false,
-                true -> valid_output(output, index + 1u64)
+                true -> valid_output(ws, index + 1u64)
             }
         }
     }
 }
 
 machine repeat_allocation(
-    input: @|selected|::SelectedInstructionProgram,
-    output: @mutable |bound|::BoundFramedMachineProgram,
+    ws: @mutable BenchWorkspace,
+    bufs: @mutable |allocator|::AllocBuffers,
     abi: u8,
     remaining: u64,
     checksum: u64
@@ -151,12 +172,32 @@ machine repeat_allocation(
     transition remaining > 0u64 {
         false -> checksum,
         true -> {
-            let status: u32 = |allocator|::allocate_selected_instructions(input, abi, output);
-            transition status == |bound|::ALLOC_OK && output.admitted {
+            let status: u32 = |allocator|::allocate_with_buffers(
+                @ws.input,
+                @ws.si_functions[..],
+                @ws.si_blocks[..],
+                @ws.si_instructions[..],
+                @ws.si_terminators[..],
+                @ws.si_trapping[..],
+                @ws.si_arg_vregs[..],
+                @ws.si_arg_param_bits[..],
+                abi,
+                @mutable ws.output,
+                @mutable ws.bf_functions[..],
+                @mutable ws.bf_parameter_moves[..],
+                @mutable ws.bf_blocks[..],
+                @mutable ws.bf_instructions[..],
+                @mutable ws.bf_terminators[..],
+                @mutable ws.bf_trapping[..],
+                @mutable ws.bf_arg_rows[..],
+                @mutable ws.vstate,
+                bufs
+            );
+            transition status == |bound|::ALLOC_OK && ws.output.admitted {
                 false -> 0u64,
                 true -> {
-                    let next_checksum: u64 = checksum *% 16777619u64 +% (output.terminators[3].condition_preg as u64) +% output.allocated_vreg_count;
-                    repeat_allocation(input, output, abi, remaining - 1u64, next_checksum)
+                    let next_checksum: u64 = checksum *% 16777619u64 +% (ws.bf_terminators[3].condition_preg as u64) +% ws.output.allocated_vreg_count;
+                    repeat_allocation(ws, bufs, abi, remaining - 1u64, next_checksum)
                 }
             }
         }
@@ -165,7 +206,7 @@ machine repeat_allocation(
 
 public machine main()
     blocks?
-    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_exit|::ProcessExit + |time_host|::TimeHost + |vm|::OsPageMemory
     terminates? {
     mutable raw: [u8; 4096];
     let length: u64 = |arguments|::CommandLine::read_command_line_slice(@mutable raw[..]);
@@ -183,36 +224,64 @@ public machine main()
     transition iterations.ok && iterations.value <= 1000000u64 && profile.ok && abi != 0u8 && args.count <= 3u64 {
         false -> |proc_exit|::ProcessExit::exit_process(2),
         true -> {
-            mutable input: |selected|::SelectedInstructionProgram;
-            mutable output: |bound|::BoundFramedMachineProgram;
-            seed(
-                @mutable input,
-                match profile.value <= 2u64 {
-                    true -> |selected|::SEL_ARCH_X86_64,
-                    false -> |selected|::SEL_ARCH_AARCH64
-                }
-            );
-            let warmup: u64 = repeat_allocation(@input, @mutable output, abi, 1u64, 1u64);
-            transition {
-                warmup == 0u64 || !valid_output(@output, 0u64) -> |proc_exit|::ProcessExit::exit_process(3),
-                iterations.value == 0u64 -> {
-                    |console|::Console::write_line("verified");
-                    |proc_exit|::ProcessExit::exit_process(0);
-                },
-                _ -> {
-                    let start: |time|::Instant = |time|::instant_now();
-                    let checksum: u64 = repeat_allocation(@input, @mutable output, abi, iterations.value, 1u64);
-                    let duration: |time|::Duration = |time|::elapsed_since(start);
-                    transition checksum != 0u64 && valid_output(@output, 0u64) {
-                        false -> |proc_exit|::ProcessExit::exit_process(4),
-                        true -> {
-                            mutable line: |harness|::TextBuf;
-                            |harness|::format_result_line(@mutable line, "scalar_allocation", iterations.value, iterations.value, "functions", checksum);
-                            |console|::Console::write(@line.bytes[0..line.len]);
-                            |harness|::format_timing_line(@mutable line, |harness|::duration_to_ns(duration.seconds, duration.subsecond_nanoseconds));
-                            |console|::Console::write(@line.bytes[0..line.len]);
-                            |proc_exit|::ProcessExit::exit_process(0);
-                        }
+            let exit_code: i32 = match |allocator|::alloc_buffers_new() {
+                |allocator|::AllocBuffersOutcome::Failed -> 3i32,
+                |allocator|::AllocBuffersOutcome::Ok { buffers as raw_bufs } -> run_with_buffers(move raw_bufs, abi, profile.value, iterations.value)
+            };
+            |proc_exit|::ProcessExit::exit_process(exit_code);
+        }
+    }
+
+    machine run_with_buffers(
+        raw_bufs: |allocator|::AllocBuffers,
+        selected_abi: u8,
+        profile_value: u64,
+        iteration_count: u64
+    ) -> i32
+        reaches |proc_auth|::StandardOutput + |time_host|::TimeHost + |vm|::OsPageMemory
+        terminates? {
+        mutable bufs: |allocator|::AllocBuffers = move raw_bufs;
+        mutable ws: BenchWorkspace;
+        seed(
+            @mutable ws,
+            match profile_value <= 2u64 {
+                true -> |selected|::SEL_ARCH_X86_64,
+                false -> |selected|::SEL_ARCH_AARCH64
+            }
+        );
+        let exit_code: i32 = run_timed(@mutable ws, @mutable bufs, selected_abi, iteration_count);
+        |allocator|::release_alloc_buffers(move bufs);
+        exit_code
+    }
+
+    machine run_timed(
+        ws: @mutable BenchWorkspace,
+        bufs: @mutable |allocator|::AllocBuffers,
+        selected_abi: u8,
+        iteration_count: u64
+    ) -> i32
+        reaches |proc_auth|::StandardOutput + |time_host|::TimeHost
+        terminates? {
+        let warmup: u64 = repeat_allocation(ws, bufs, selected_abi, 1u64, 1u64);
+        match {
+            warmup == 0u64 || !valid_output(ws, 0u64) -> 3i32,
+            iteration_count == 0u64 -> {
+                |console|::Console::write_line("verified");
+                0i32
+            },
+            _ -> {
+                let start: |time|::Instant = |time|::instant_now();
+                let checksum: u64 = repeat_allocation(ws, bufs, selected_abi, iteration_count, 1u64);
+                let duration: |time|::Duration = |time|::elapsed_since(start);
+                match checksum != 0u64 && valid_output(ws, 0u64) {
+                    false -> 4i32,
+                    true -> {
+                        mutable line: |harness|::TextBuf;
+                        |harness|::format_result_line(@mutable line, "scalar_allocation", iteration_count, iteration_count, "functions", checksum);
+                        |console|::Console::write(@line.bytes[0..line.len]);
+                        |harness|::format_timing_line(@mutable line, |harness|::duration_to_ns(duration.seconds, duration.subsecond_nanoseconds));
+                        |console|::Console::write(@line.bytes[0..line.len]);
+                        0i32
                     }
                 }
             }
